@@ -45,8 +45,11 @@ function okRunner(): { runner: Runner; argv: string[][] } {
 
 const base = { dryRun: false, skipChecks: false, overwrite: false, homeDir: os.tmpdir() };
 
-test("Resend 401 is reported as SKIP with the sending-only message, and setup does not fail", async () => {
-  const { fetchImpl } = fakeFetch(401);
+test("Resend 401 restricted_api_key is reported as SKIP with the sending-only message, and setup does not fail", async () => {
+  const fetchImpl = (async (url: string | URL | Request) => {
+    if (String(url).includes("posthog.com")) return new Response(JSON.stringify({ results: [[1]] }), { status: 200 });
+    return new Response(JSON.stringify({ name: "restricted_api_key", message: "This API key is restricted to only send emails" }), { status: 401 });
+  }) as FetchImpl;
   const results = await runSetup(config(), { ...base, fetchImpl, runner: okRunner().runner });
   const rs = results.find((r) => r.step === STEPS.resend);
   assert.equal(rs?.status, "skipped");

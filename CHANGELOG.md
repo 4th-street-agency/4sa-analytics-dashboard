@@ -23,7 +23,7 @@ First scaffold release. Installed as a git dependency pinned to a tag.
 - The package exports only the `./core`, `./theme` and `./cli` subpaths. There is no root import.
 - `tsconfig` emits declaration files.
 - `npm run test:smoke` consumer smoke test. It packs the package, installs it into a temp project, and checks the subpaths.
-- Resend check reports SKIP when a sending-only key gets 401 or 403 on the domain check. `--skip-resend-check` skips the check on purpose.
+- Resend check reports SKIP only when the domain check returns 401 with error name `restricted_api_key` (a sending-only key). Invalid, inactive (403 `restricted_api_key`), and suspended keys, and any other non-2xx response, FAIL. `--skip-resend-check` skips the check on purpose.
 - `--replace-vercel`: without it the tool never overwrites an existing Vercel variable. It reports the existing name and asks for the flag. With it, those variables are overwritten.
 - `--dry-run` needs none of `POSTHOG_PERSONAL_API_KEY`, `RESEND_API_KEY`, or `--vercel-project`.
 - The Vercel step no longer echoes stderr or stdout, so secret values cannot leak through command output.

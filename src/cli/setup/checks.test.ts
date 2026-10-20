@@ -67,19 +67,84 @@ test("Resend unverified domain fails with status", async () => {
   assert.match(r.detail, /pending/);
 });
 
-for (const status of [401, 403]) {
-  test(`Resend ${status} (sending-only key) is a skip with the dashboard hint`, async () => {
-    const r = await checkResend({ senderEmail: "reports@acme.com", apiKey: "re_fake_key" }, fakeFetch(status, {}));
-    assert.equal(r.skipped, true);
-    assert.equal(r.ok, false);
-    assert.equal(r.detail, RESEND_SENDING_ONLY_DETAIL);
-    assert.equal(
-      r.detail,
-      "Resend key is sending-only; domain check needs a full-access key. Verify the domain in the Resend dashboard.",
-    );
-    assert.ok(!r.detail.includes("re_fake_key"));
-  });
-}
+const RESEND_TEST_KEY = "re_test_key";
+const RESEND_ARGS = { senderEmail: "reports@acme.com", apiKey: RESEND_TEST_KEY };
+
+test("Resend 401 restricted_api_key (sending-only key) is a skip with the dashboard hint", async () => {
+  const r = await checkResend(
+    RESEND_ARGS,
+    fakeFetch(401, { name: "restricted_api_key", message: "This API key is restricted to only send emails" }),
+  );
+  assert.equal(r.skipped, true);
+  assert.equal(r.ok, false);
+  assert.equal(r.detail, RESEND_SENDING_ONLY_DETAIL);
+  assert.equal(
+    r.detail,
+    "Resend key is sending-only; domain check needs a full-access key. Verify the domain in the Resend dashboard.",
+  );
+  assert.ok(!r.detail.includes(RESEND_TEST_KEY));
+});
+
+test("Resend 403 restricted_api_key (key not active) fails", async () => {
+  const r = await checkResend(RESEND_ARGS, fakeFetch(403, { name: "restricted_api_key", message: "API key is not active" }));
+  assert.equal(r.ok, false);
+  assert.ok(!r.skipped);
+  assert.match(r.detail, /403/);
+});
+
+test("Resend 401 validation_error (invalid key) fails without leaking the key or raw body", async () => {
+  const r = await checkResend(
+    RESEND_ARGS,
+    fakeFetch(401, { name: "validation_error", message: "API key is invalid re_test_key SECRET_BODY_TEXT" }),
+  );
+  assert.equal(r.ok, false);
+  assert.ok(!r.skipped);
+  assert.match(r.detail, /401/);
+  assert.match(r.detail, /validation_error/);
+  assert.ok(!r.detail.includes(RESEND_TEST_KEY));
+  assert.ok(!r.detail.includes("SECRET_BODY_TEXT"));
+});
+
+test("Resend 403 suspended_api_key fails", async () => {
+  const r = await checkResend(RESEND_ARGS, fakeFetch(403, { name: "suspended_api_key", message: "suspended" }));
+  assert.equal(r.ok, false);
+  assert.ok(!r.skipped);
+  assert.match(r.detail, /suspended_api_key/);
+});
+
+test("Resend 401 with a non-JSON body fails and does not echo it", async () => {
+  const f = (async () => new Response("<html>GARBAGE_BODY re_test_key</html>", { status: 401 })) as FetchImpl;
+  const r = await checkResend(RESEND_ARGS, f);
+  assert.equal(r.ok, false);
+  assert.ok(!r.skipped);
+  assert.ok(!r.detail.includes("GARBAGE_BODY"));
+  assert.ok(!r.detail.includes(RESEND_TEST_KEY));
+});
+
+test("Resend 401 with an empty body fails", async () => {
+  const f = (async () => new Response("", { status: 401 })) as FetchImpl;
+  const r = await checkResend(RESEND_ARGS, f);
+  assert.equal(r.ok, false);
+  assert.ok(!r.skipped);
+});
+
+test("Resend 401 JSON without a name field fails", async () => {
+  const r = await checkResend(RESEND_ARGS, fakeFetch(401, { message: "restricted_api_key" }));
+  assert.equal(r.ok, false);
+  assert.ok(!r.skipped);
+});
+
+test("Resend 401 with a non-string name fails", async () => {
+  const r = await checkResend(RESEND_ARGS, fakeFetch(401, { name: 123 }));
+  assert.equal(r.ok, false);
+  assert.ok(!r.skipped);
+});
+
+test("Resend error name is truncated to 64 characters", async () => {
+  const r = await checkResend(RESEND_ARGS, fakeFetch(401, { name: "x".repeat(200) }));
+  assert.equal(r.ok, false);
+  assert.ok(!r.detail.includes("x".repeat(65)));
+});
 
 test("Resend 200 with a verified domain is not a skip", async () => {
   const f = fakeFetch(200, { data: [{ name: "acme.com", status: "verified" }] });

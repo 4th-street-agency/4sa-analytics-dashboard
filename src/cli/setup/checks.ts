@@ -90,12 +90,23 @@ export async function checkResend(
   } catch {
     return { ok: false, detail: "Network error reaching Resend." };
   }
-  // Sending-only keys cannot list domains, so the check cannot run with them.
-  if (res.status === 401 || res.status === 403) {
-    return { ok: false, skipped: true, detail: RESEND_SENDING_ONLY_DETAIL };
-  }
   if (res.status !== 200) {
-    return { ok: false, detail: `Resend returned HTTP ${res.status}; check the API key.` };
+    // Parse the error body defensively; garbage or empty bodies must never throw.
+    let errorName: string | undefined;
+    try {
+      const parsed: unknown = JSON.parse(await res.text());
+      const n = isRecord(parsed) ? parsed["name"] : undefined;
+      if (typeof n === "string") errorName = n;
+    } catch {
+      // Not JSON: treated as an unnamed error.
+    }
+    // Only a 401 restricted_api_key is a sending-only key, which cannot list domains.
+    // A 403 restricted_api_key means the key is not active, which must fail.
+    if (res.status === 401 && errorName === "restricted_api_key") {
+      return { ok: false, skipped: true, detail: RESEND_SENDING_ONLY_DETAIL };
+    }
+    const named = errorName !== undefined ? ` (${errorName.slice(0, 64)})` : "";
+    return { ok: false, detail: `Resend returned HTTP ${res.status}${named}; check the API key.` };
   }
   let body: unknown;
   try {
