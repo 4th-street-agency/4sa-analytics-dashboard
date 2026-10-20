@@ -1,6 +1,6 @@
 import { VERCEL_ENV_NAMES } from "../env-names.js";
 import { checkPostHog, checkResend, type FetchImpl } from "./checks.js";
-import { buildEnvValues, type SetupConfig } from "./config.js";
+import { POSTHOG_APP_HOSTS, buildEnvValues, type SetupConfig } from "./config.js";
 import { writeSecretsFile } from "./secrets-file.js";
 import { defaultRunner, writeVercelEnv, type Runner } from "./vercel.js";
 
@@ -15,7 +15,7 @@ export interface StepResult {
 export interface RunOptions {
   dryRun: boolean;
   skipChecks: boolean;
-  force: boolean;
+  overwrite: boolean;
   homeDir: string;
   cwd?: string;
   fetchImpl?: FetchImpl;
@@ -37,9 +37,9 @@ export async function runSetup(config: SetupConfig, opts: RunOptions): Promise<S
 
   if (opts.dryRun) {
     log(`Dry run. Planned actions (names only, no values):`);
-    log(`  1. POST PostHog HogQL query (${config.host}) for project ${config.projectId}`);
+    log(`  1. POST PostHog HogQL query (${POSTHOG_APP_HOSTS[config.host]}) for project ${config.projectId}`);
     log(`  2. GET Resend domains, expect sender domain verified`);
-    log(`  3. vercel env add <NAME> ${config.vercelTarget} for: ${names}`);
+    log(`  3. vercel env add <NAME> ${config.vercelTarget} --project ${config.vercelProject ?? "<name>"} --yes for: ${names}`);
     log(
       config.writeSecretsFile
         ? `  4. Write ~/.secrets/${config.clientSlug}.env with: ${names}`
@@ -62,14 +62,18 @@ export async function runSetup(config: SetupConfig, opts: RunOptions): Promise<S
   }
 
   const values = buildEnvValues(config);
-  const vc = await writeVercelEnv(values, config.vercelTarget, opts.runner ?? defaultRunner, opts.cwd);
-  results.push({
-    step: STEPS.vercel,
-    status: vc.ok ? "pass" : "fail",
-    detail: vc.ok
-      ? `Added ${vc.written.length} names to ${config.vercelTarget} (project ${config.vercelProject}).`
-      : vc.failures.join("; "),
-  });
+  if (!config.vercelProject) {
+    results.push({ step: STEPS.vercel, status: "fail", detail: "--vercel-project is required to write env vars." });
+  } else {
+    const vc = await writeVercelEnv(values, config.vercelTarget, config.vercelProject, opts.runner ?? defaultRunner, opts.cwd);
+    results.push({
+      step: STEPS.vercel,
+      status: vc.ok ? "pass" : "fail",
+      detail: vc.ok
+        ? `Added ${vc.written.length} names to ${config.vercelTarget} (project ${config.vercelProject}).`
+        : vc.failures.join("; "),
+    });
+  }
 
   if (!config.writeSecretsFile) {
     results.push({ step: STEPS.secrets, status: "skipped", detail: "not requested" });
@@ -79,7 +83,7 @@ export async function runSetup(config: SetupConfig, opts: RunOptions): Promise<S
         homeDir: opts.homeDir,
         client: config.clientSlug,
         values,
-        force: opts.force,
+        overwrite: opts.overwrite,
       });
       results.push({ step: STEPS.secrets, status: "pass", detail: `Wrote ${file} (mode 600).` });
     } catch (err) {

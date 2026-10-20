@@ -47,11 +47,28 @@ test("low-contrast brand is rejected with the ratio", () => {
   assert.ok(errs.some((e) => /brand\.color #FFEB3B is \d\.\d\d:1 against the light card surface; minimum 3:1/.test(e)));
 });
 
-test("dark mode checks against the dark surface", () => {
-  const dark = { ...base(), brand: { color: "#1A2B3C" }, defaultMode: "dark" };
-  assert.ok(errorsOf(dark).some((e) => e.includes("dark card surface")));
-  // Same color passes in light mode.
-  assert.equal(validateTheme({ ...dark, defaultMode: "light" }).ok, true);
+test("brand that clears 3:1 on both surfaces passes in either default mode", () => {
+  // #1F6FEB: about 4.6:1 on light, about 4.0:1 on dark.
+  assert.equal(validateTheme({ ...base(), defaultMode: "light" }).ok, true);
+  assert.equal(validateTheme({ ...base(), defaultMode: "dark" }).ok, true);
+});
+
+test("brand below 3:1 on the light surface only names the light surface", () => {
+  // #FFEB3B: about 1.2:1 on light, about 15:1 on dark.
+  for (const defaultMode of ["light", "dark"]) {
+    const errs = errorsOf({ ...base(), brand: { color: "#FFEB3B" }, defaultMode });
+    assert.equal(errs.length, 1);
+    assert.match(errs[0] ?? "", /#FFEB3B is \d+\.\d\d:1 against the light card surface; minimum 3:1/);
+  }
+});
+
+test("brand below 3:1 on the dark surface only names the dark surface", () => {
+  // #1A2B3C: about 14:1 on light, about 1.3:1 on dark.
+  for (const defaultMode of ["light", "dark"]) {
+    const errs = errorsOf({ ...base(), brand: { color: "#1A2B3C" }, defaultMode });
+    assert.equal(errs.length, 1);
+    assert.match(errs[0] ?? "", /#1A2B3C is \d+\.\d\d:1 against the dark card surface; minimum 3:1/);
+  }
 });
 
 test("bad time zone is rejected", () => {

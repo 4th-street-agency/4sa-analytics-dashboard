@@ -1,4 +1,4 @@
-import { POSTHOG_APP_HOSTS, type PostHogRegion } from "./config.js";
+import { POSTHOG_APP_HOSTS, type PostHogHost } from "./config.js";
 
 export type FetchImpl = typeof fetch;
 
@@ -15,7 +15,7 @@ export interface BuiltRequest {
 const HOGQL = "SELECT count() FROM events WHERE timestamp > now() - INTERVAL 1 DAY";
 
 export function buildPostHogQuery(args: {
-  host: PostHogRegion;
+  host: PostHogHost;
   projectId: string;
   personalApiKey: string;
 }): BuiltRequest {
@@ -44,7 +44,7 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 }
 
 export async function checkPostHog(
-  args: { host: PostHogRegion; projectId: string; personalApiKey: string },
+  args: { host: PostHogHost; projectId: string; personalApiKey: string },
   fetchImpl: FetchImpl = globalThis.fetch,
 ): Promise<CheckResult> {
   const req = buildPostHogQuery(args);

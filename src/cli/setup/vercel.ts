@@ -42,12 +42,13 @@ function scrub(text: string, secrets: string[]): string {
 }
 
 /**
- * Runs `vercel env add <NAME> <target>` per name, value via stdin only.
- * The project comes from the linked directory (.vercel/project.json) in `cwd`.
+ * Runs `vercel env add <NAME> <target> --project <project> --yes` per name, value via stdin only.
+ * The project is always named explicitly, never taken from a linked directory.
  */
 export async function writeVercelEnv(
   values: Record<EnvName, string>,
   target: VercelTarget,
+  project: string,
   runner: Runner = defaultRunner,
   cwd?: string,
 ): Promise<VercelWriteResult> {
@@ -59,7 +60,7 @@ export async function writeVercelEnv(
   const failures: string[] = [];
   for (const name of VERCEL_ENV_NAMES) {
     const value = values[name];
-    const res = await runner("vercel", ["env", "add", name, target], { stdin: `${value}\n`, cwd });
+    const res = await runner("vercel", ["env", "add", name, target, "--project", project, "--yes"], { stdin: `${value}\n`, cwd });
     if (res.code === 0) {
       written.push(name);
     } else {

@@ -1,6 +1,7 @@
 import {
+  CARD_SURFACE_DARK,
+  CARD_SURFACE_LIGHT,
   MARK_MIN_CONTRAST,
-  cardSurface,
   contrastRatio,
   contrastSafeVariant,
   isHexColor,
@@ -83,13 +84,19 @@ export function validateTheme(input: unknown): Result {
     errors.push(`Unknown brand key: ${bad.join(", ")}`);
   } else if (typeof brand["color"] !== "string" || !isHexColor(brand["color"])) {
     errors.push("brand.color must be a #RRGGBB hex color");
-  } else if (modeOk) {
-    const surface = cardSurface(mode);
-    const ratio = contrastRatio(brand["color"], surface);
-    if (ratio < MARK_MIN_CONTRAST) {
-      errors.push(
-        `brand.color ${brand["color"]} is ${ratio.toFixed(2)}:1 against the ${mode} card surface; minimum ${MARK_MIN_CONTRAST}:1`,
-      );
+  } else {
+    // Both surfaces are checked, since the dashboard can render in either mode.
+    const surfaces: readonly [string, string][] = [
+      ["light", CARD_SURFACE_LIGHT],
+      ["dark", CARD_SURFACE_DARK],
+    ];
+    for (const [name, surface] of surfaces) {
+      const ratio = contrastRatio(brand["color"], surface);
+      if (ratio < MARK_MIN_CONTRAST) {
+        errors.push(
+          `brand.color ${brand["color"]} is ${ratio.toFixed(2)}:1 against the ${name} card surface; minimum ${MARK_MIN_CONTRAST}:1`,
+        );
+      }
     }
   }
 

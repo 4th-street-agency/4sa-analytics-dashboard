@@ -14,9 +14,10 @@
     "node": ">=20"
   },
   "scripts": {
+    "prepare": "npm run build",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "npm run build && node --test dist/*/*.test.js",
+    "test": "npm run build && node --test dist/*/*.test.js dist/*/*/*.test.js",
     "setup": "npm run build && node dist/cli/index.js setup"
   },
   "dependencies": {

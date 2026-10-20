@@ -1,0 +1,39 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Command } from "commander";
+import { registerSetupCommand } from "./command.js";
+
+function setupCommand(): { program: Command; setup: Command } {
+  const program = new Command();
+  // Set before registering so the subcommand inherits them: throw instead of exiting, stay quiet.
+  program.exitOverride().configureOutput({ writeErr: () => {}, writeOut: () => {} });
+  registerSetupCommand(program);
+  const setup = program.commands.find((c) => c.name() === "setup");
+  assert.ok(setup);
+  return { program, setup };
+}
+
+test("--force is rejected as an unknown option", async () => {
+  const { program } = setupCommand();
+  await assert.rejects(
+    () => program.parseAsync(["node", "cli", "setup", "--force"]),
+    (err: { code?: string }) => err.code === "commander.unknownOption",
+  );
+});
+
+test("--overwrite is a known option and --force is not", () => {
+  const { setup } = setupCommand();
+  const flags = setup.options.map((o) => o.long);
+  assert.ok(flags.includes("--overwrite"));
+  assert.ok(!flags.includes("--force"));
+  const parsed = setup.parseOptions(["--overwrite"]);
+  assert.deepEqual(parsed.unknown, []);
+  assert.equal(setup.opts<{ overwrite?: boolean }>().overwrite, true);
+});
+
+test("--posthog-host has no default value", () => {
+  const { setup } = setupCommand();
+  const opt = setup.options.find((o) => o.long === "--posthog-host");
+  assert.ok(opt);
+  assert.equal(opt.defaultValue, undefined);
+});

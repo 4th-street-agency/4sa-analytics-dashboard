@@ -15,7 +15,7 @@ function fakeFetch(status: number, body: unknown): FetchImpl {
 }
 
 test("PostHog request builder shape per host", () => {
-  const us = buildPostHogQuery({ host: "us", projectId: "42", personalApiKey: KEY });
+  const us = buildPostHogQuery({ host: "https://us.i.posthog.com",projectId: "42", personalApiKey: KEY });
   assert.equal(us.url, "https://us.posthog.com/api/projects/42/query/");
   assert.equal(us.init.method, "POST");
   assert.equal(us.init.headers["Authorization"], `Bearer ${KEY}`);
@@ -23,7 +23,7 @@ test("PostHog request builder shape per host", () => {
   const body = JSON.parse(us.init.body ?? "{}") as { query: { kind: string; query: string } };
   assert.equal(body.query.kind, "HogQLQuery");
   assert.equal(body.query.query, "SELECT count() FROM events WHERE timestamp > now() - INTERVAL 1 DAY");
-  const eu = buildPostHogQuery({ host: "eu", projectId: "42", personalApiKey: KEY });
+  const eu = buildPostHogQuery({ host: "https://eu.i.posthog.com",projectId: "42", personalApiKey: KEY });
   assert.equal(eu.url, "https://eu.posthog.com/api/projects/42/query/");
 });
 
@@ -35,20 +35,20 @@ test("Resend request builder shape", () => {
 });
 
 test("PostHog passes with numeric count", async () => {
-  const r = await checkPostHog({ host: "us", projectId: "1", personalApiKey: KEY }, fakeFetch(200, { results: [[17]] }));
+  const r = await checkPostHog({ host: "https://us.i.posthog.com", projectId: "1", personalApiKey: KEY }, fakeFetch(200, { results: [[17]] }));
   assert.equal(r.ok, true);
   assert.match(r.detail, /17/);
 });
 
 test("PostHog 401 fails without leaking the key", async () => {
-  const r = await checkPostHog({ host: "us", projectId: "1", personalApiKey: KEY }, fakeFetch(401, {}));
+  const r = await checkPostHog({ host: "https://us.i.posthog.com", projectId: "1", personalApiKey: KEY }, fakeFetch(401, {}));
   assert.equal(r.ok, false);
   assert.match(r.detail, /401/);
   assert.ok(!r.detail.includes(KEY));
 });
 
 test("PostHog 200 without a count fails", async () => {
-  const r = await checkPostHog({ host: "us", projectId: "1", personalApiKey: KEY }, fakeFetch(200, { results: [] }));
+  const r = await checkPostHog({ host: "https://us.i.posthog.com", projectId: "1", personalApiKey: KEY }, fakeFetch(200, { results: [] }));
   assert.equal(r.ok, false);
 });
 

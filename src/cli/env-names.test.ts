@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ENV, VERCEL_ENV_NAMES } from "./env-names.js";
 
-test("ENV has exactly the 7 names and values equal keys", () => {
+test("ENV has exactly the 8 names and values equal keys", () => {
   assert.deepEqual(Object.keys(ENV).sort(), [
     "ADMIN_ALLOWLIST",
     "ADMIN_EMAIL_FROM",
     "ADMIN_EMAIL_FROM_NAME",
+    "POSTHOG_APP_HOST",
     "POSTHOG_HOST",
     "POSTHOG_PERSONAL_API_KEY",
     "POSTHOG_PROJECT_ID",

@@ -30,10 +30,9 @@ export async function collectInteractive(preset: RawSetupInput): Promise<RawSetu
   out.host ??= unwrap(
     await select({
       message: "PostHog host",
-      initialValue: "us",
       options: [
-        { value: "us", label: "US (us.posthog.com)" },
-        { value: "eu", label: "EU (eu.posthog.com)" },
+        { value: "https://us.i.posthog.com", label: "https://us.i.posthog.com" },
+        { value: "https://eu.i.posthog.com", label: "https://eu.i.posthog.com" },
       ],
     }),
   );

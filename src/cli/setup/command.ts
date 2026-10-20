@@ -18,7 +18,7 @@ interface SetupFlags {
   writeSecretsFile?: boolean;
   dryRun?: boolean;
   skipChecks?: boolean;
-  force?: boolean;
+  overwrite?: boolean;
 }
 
 /** Non-interactive input: flags for non-secrets, env vars (named in ENV) for everything else. */
@@ -26,7 +26,7 @@ function readNonInteractive(flags: SetupFlags, env: NodeJS.ProcessEnv): { input:
   const pick = (flag: string | undefined, name: string): string | undefined => flag ?? (env[name] || undefined);
   const input: RawSetupInput = {
     projectId: pick(flags.posthogProjectId, ENV.POSTHOG_PROJECT_ID),
-    host: pick(flags.posthogHost, ENV.POSTHOG_HOST),
+    host: flags.posthogHost,
     posthogPersonalApiKey: env[ENV.POSTHOG_PERSONAL_API_KEY] || undefined,
     resendApiKey: env[ENV.RESEND_API_KEY] || undefined,
     senderName: pick(flags.senderName, ENV.ADMIN_EMAIL_FROM_NAME),
@@ -39,13 +39,13 @@ function readNonInteractive(flags: SetupFlags, env: NodeJS.ProcessEnv): { input:
   };
   const missing: string[] = [];
   if (!input.projectId) missing.push(ENV.POSTHOG_PROJECT_ID);
-  if (!input.host) missing.push(ENV.POSTHOG_HOST);
+  if (!input.host) missing.push("--posthog-host");
   if (!input.posthogPersonalApiKey) missing.push(ENV.POSTHOG_PERSONAL_API_KEY);
   if (!input.resendApiKey) missing.push(ENV.RESEND_API_KEY);
   if (!input.senderEmail) missing.push(ENV.ADMIN_EMAIL_FROM);
   if (!input.senderName) missing.push(ENV.ADMIN_EMAIL_FROM_NAME);
   if (!input.allowlist) missing.push(ENV.ADMIN_ALLOWLIST);
-  if (!input.vercelProject) missing.push("--vercel-project");
+  if (!input.vercelProject && !flags.dryRun) missing.push("--vercel-project");
   if (input.writeSecretsFile && !input.clientSlug) missing.push("--client");
   return { input, missing };
 }
@@ -56,17 +56,17 @@ export function registerSetupCommand(program: Command): void {
     .description("Check connections, write env vars to Vercel, and optionally save a local secrets file.")
     .option("--non-interactive", `read secrets only from environment variables (${ENV.POSTHOG_PERSONAL_API_KEY}, ${ENV.RESEND_API_KEY})`)
     .option("--posthog-project-id <id>", "PostHog project id")
-    .option("--posthog-host <us|eu>", "PostHog region")
+    .option("--posthog-host <url>", "PostHog ingest host, exactly https://us.i.posthog.com or https://eu.i.posthog.com (required)")
     .option("--sender-name <name>", "sender display name")
     .option("--sender-email <address>", "sender email address")
     .option("--allowlist <list>", "comma or space separated domains (@example.com) and addresses")
-    .option("--vercel-project <name>", "Vercel project name")
+    .option("--vercel-project <name>", "Vercel project name (required unless --dry-run)")
     .option("--vercel-target <preview|production>", "Vercel environment to write to", "preview")
     .option("--client <slug>", "client slug used for ~/.secrets/<slug>.env")
     .option("--write-secrets-file", "write ~/.secrets/<client>.env (mode 600)")
     .option("--dry-run", "print planned actions only; no network calls or writes")
     .option("--skip-checks", "skip the PostHog and Resend connection checks")
-    .option("--force", "overwrite an existing secrets file")
+    .option("--overwrite", "overwrite an existing secrets file")
     .action(async (flags: SetupFlags) => {
       const interactive = !flags.nonInteractive && Boolean(process.stdin.isTTY);
       let input: RawSetupInput;
@@ -96,7 +96,7 @@ export function registerSetupCommand(program: Command): void {
         process.exit(2);
       }
 
-      const parsed = parseSetupInput(input);
+      const parsed = parseSetupInput(input, { dryRun: Boolean(flags.dryRun) });
       if (!parsed.ok) {
         for (const e of parsed.errors) console.error(`Error: ${e}`);
         process.exit(2);
@@ -105,7 +105,7 @@ export function registerSetupCommand(program: Command): void {
       const results = await runSetup(parsed.config, {
         dryRun: Boolean(flags.dryRun),
         skipChecks: Boolean(flags.skipChecks),
-        force: Boolean(flags.force),
+        overwrite: Boolean(flags.overwrite),
         homeDir: os.homedir(),
         log: (line) => console.log(line),
       });

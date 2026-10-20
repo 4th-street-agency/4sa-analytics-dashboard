@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildEnvValues, parseSetupInput, type RawSetupInput } from "./config.js";
+import { POSTHOG_APP_HOSTS, buildEnvValues, parseSetupInput, type RawSetupInput } from "./config.js";
 
 const PH_SECRET = "phx_supersecret_value";
 const RS_SECRET = "re_supersecret_value";
 
 const valid: RawSetupInput = {
   projectId: "12345",
-  host: "us",
+  host: "https://us.i.posthog.com",
   posthogPersonalApiKey: PH_SECRET,
   resendApiKey: RS_SECRET,
   senderName: "Acme Reports",
@@ -29,14 +29,66 @@ test("valid input parses", () => {
   const r = parseSetupInput(valid);
   assert.equal(r.ok, true);
   if (r.ok) {
-    assert.equal(r.config.host, "us");
+    assert.equal(r.config.host, "https://us.i.posthog.com");
     assert.equal(r.config.vercelTarget, "preview");
-    assert.equal(buildEnvValues(r.config).POSTHOG_HOST, "https://us.posthog.com");
   }
 });
 
-test("bad host fails", () => {
-  assert.match(errorsFor({ host: "asia" }).join("\n"), /host/i);
+test("accepts the US ingest host and derives the US app host", () => {
+  const r = parseSetupInput({ ...valid, host: "https://us.i.posthog.com" });
+  assert.equal(r.ok, true);
+  if (r.ok) {
+    const env = buildEnvValues(r.config);
+    assert.equal(env.POSTHOG_HOST, "https://us.i.posthog.com");
+    assert.equal(env.POSTHOG_APP_HOST, "https://us.posthog.com");
+  }
+});
+
+test("accepts the EU ingest host and derives the EU app host", () => {
+  const r = parseSetupInput({ ...valid, host: "https://eu.i.posthog.com" });
+  assert.equal(r.ok, true);
+  if (r.ok) {
+    const env = buildEnvValues(r.config);
+    assert.equal(env.POSTHOG_HOST, "https://eu.i.posthog.com");
+    assert.equal(env.POSTHOG_APP_HOST, "https://eu.posthog.com");
+  }
+});
+
+test("app host mapping is exact", () => {
+  assert.deepEqual(POSTHOG_APP_HOSTS, {
+    "https://us.i.posthog.com": "https://us.posthog.com",
+    "https://eu.i.posthog.com": "https://eu.posthog.com",
+  });
+});
+
+test("rejects shorthand, app hosts, other hosts, http and trailing slashes", () => {
+  for (const host of [
+    "us",
+    "eu",
+    "asia",
+    "https://us.posthog.com",
+    "https://eu.posthog.com",
+    "https://app.posthog.com",
+    "https://example.com",
+    "http://us.i.posthog.com",
+    "https://us.i.posthog.com/",
+    "https://EU.i.posthog.com",
+    " https://eu.i.posthog.com",
+  ]) {
+    assert.match(errorsFor({ host }).join("\n"), /host/i, host);
+  }
+});
+
+test("missing host fails with no default", () => {
+  assert.match(errorsFor({ host: undefined }).join("\n"), /host is required/i);
+  assert.match(errorsFor({ host: "" }).join("\n"), /host is required/i);
+});
+
+test("vercel project is required unless dry run", () => {
+  assert.match(errorsFor({ vercelProject: "" }).join("\n"), /--vercel-project/);
+  const dry = parseSetupInput({ ...valid, vercelProject: undefined }, { dryRun: true });
+  assert.equal(dry.ok, true);
+  if (dry.ok) assert.equal(dry.config.vercelProject, undefined);
 });
 
 test("bad sender email fails", () => {

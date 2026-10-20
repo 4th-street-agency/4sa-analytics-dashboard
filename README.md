@@ -36,12 +36,30 @@ dist/              Build output (gitignored). The bin points at dist/cli/index.j
 
 ## Install
 
-Open decision, not yet made. Two options are on the table:
+The package is installed as a git dependency. Consumers pin a release tag:
 
-- **Option A: private npm package under the @4sa scope.** Published to a private registry, installed with `npm install @4sa/analytics`.
-- **Option B: git dependency.** Installed straight from the repo, for example `npm install git+ssh://git@github.com/<org>/4sa-analytics-dashboard.git#<tag>`.
+```
+npm install github:4th-street-agency/4sa-analytics-dashboard#v0.x.y
+```
 
-Pick one before the first client install. Tracked in the V2 spec, section 13, item 8.
+Replace `v0.x.y` with the tag you want (see Releasing). Always pin a tag, never a branch. The `prepare` script builds `dist/` on install, so the consumer needs Node 20 or newer and access to the GitHub repo.
+
+## Releasing
+
+Releases follow v0.x semver, tagged in git.
+
+1. Bump `version` in `package.json` (the package.json version stays `0.1.0` for the first release).
+2. Add the entry to `CHANGELOG.md` and merge the PR into `main`.
+3. After the PR is merged, tag `vX.Y.Z` on `main` and push the tag:
+
+```
+git tag vX.Y.Z
+git push origin vX.Y.Z
+```
+
+4. Consumers pin that tag in their install (`...#vX.Y.Z`).
+
+Tag only after the merge, so the tag always points at code that is on `main`.
 
 ## Setup CLI
 
@@ -53,14 +71,19 @@ npm run build
 node dist/cli/index.js setup
 ```
 
-Interactive prompts ask for: PostHog project id, host (US or EU), PostHog personal API key (read-only query scope), Resend API key, sender name and address, allowlist (domains like `@example.com` and exact addresses), Vercel project, and Vercel target (`preview` by default).
+Interactive prompts ask for: PostHog project id, PostHog ingest host, PostHog personal API key (read-only query scope), Resend API key, sender name and address, allowlist (domains like `@example.com` and exact addresses), Vercel project, and Vercel target (`preview` by default).
 
 Flags:
 
-- `--dry-run`: no network calls, no Vercel writes, no file writes. Prints the planned actions by env var name.
+- `--dry-run`: no network calls, no Vercel writes, no file writes. Prints the planned actions by env var name. Does not need `--vercel-project`.
 - `--skip-checks`: skips the PostHog and Resend connection checks.
 - `--non-interactive`: reads every secret from environment variables. Fails with the list of missing names.
-- `--posthog-project-id <id>`, `--posthog-host <us|eu>`, `--sender-name <name>`, `--sender-email <address>`, `--allowlist <list>`, `--vercel-project <name>`, `--vercel-target <preview|production>`, `--client <slug>`, `--write-secrets-file`, `--force`.
+- `--posthog-host <url>`: required. Must be exactly `https://us.i.posthog.com` or `https://eu.i.posthog.com`. No `us` or `eu` shorthand, and no other value is accepted. The app host (`https://us.posthog.com` or `https://eu.posthog.com`) is derived from it and written as `POSTHOG_APP_HOST`.
+- `--vercel-project <name>`: required for any run that writes to Vercel. Not needed for `--dry-run`.
+- `--overwrite`: replace an existing `~/.secrets/<client>.env`. This flag was previously `--force`. `--force` was removed and is not accepted.
+- `--posthog-project-id <id>`, `--sender-name <name>`, `--sender-email <address>`, `--allowlist <list>`, `--vercel-target <preview|production>`, `--client <slug>`, `--write-secrets-file`.
+
+The setup CLI writes both `POSTHOG_HOST` (the ingest host you passed) and `POSTHOG_APP_HOST` (the derived app host) to Vercel and, if requested, the secrets file. Neither is read from the environment. `--posthog-host` is the only input for the host, including in non-interactive mode.
 
 Secrets are never accepted as flags. A key on the command line ends up in shell history.
 
@@ -68,8 +91,8 @@ The setup run checks:
 
 1. PostHog: runs `SELECT count() FROM events WHERE timestamp > now() - INTERVAL 1 DAY` through the query API.
 2. Resend: lists the account's domains and checks that the sender's domain is `verified`.
-3. Vercel: writes each env var by name with `vercel env add <NAME> <target>`. The value goes through stdin only. The CLI prints names, never values.
-4. Optional: writes `~/.secrets/<client>.env` with mode 600.
+3. Vercel: writes each env var by name with `vercel env add <NAME> <target> --project <name> --yes`. The project comes from `--vercel-project`. The value goes through stdin only. The CLI prints names, never values.
+4. Optional: writes `~/.secrets/<client>.env` with mode 600. An existing file is only replaced with `--overwrite`.
 
 The summary screen prints PASS, FAIL or SKIP for each step.
 

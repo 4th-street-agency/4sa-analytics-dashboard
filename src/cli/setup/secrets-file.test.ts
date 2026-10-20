@@ -10,7 +10,7 @@ test("renderSecretsFile emits NAME=value lines and quotes unsafe values", () => 
   assert.equal(out, 'A=plain\nB="has space"\nC="q\\"\\$x"\n');
 });
 
-test("write yields mode 600 and refuses overwrite without force", async () => {
+test("write yields mode 600 and refuses overwrite without the overwrite option", async () => {
   const home = mkdtempSync(path.join(tmpdir(), "secrets-test-"));
   try {
     const args = { homeDir: home, client: "acme", values: { A: "1" } };
@@ -18,8 +18,8 @@ test("write yields mode 600 and refuses overwrite without force", async () => {
     assert.equal(file, path.join(home, ".secrets", "acme.env"));
     assert.equal(statSync(file).mode & 0o777, 0o600);
     assert.equal(statSync(path.dirname(file)).mode & 0o777, 0o700);
-    await assert.rejects(() => writeSecretsFile(args), /--force/);
-    await writeSecretsFile({ ...args, values: { A: "2" }, force: true });
+    await assert.rejects(() => writeSecretsFile(args), /--overwrite/);
+    await writeSecretsFile({ ...args, values: { A: "2" }, overwrite: true });
     assert.equal(readFileSync(file, "utf8"), "A=2\n");
     assert.equal(statSync(file).mode & 0o777, 0o600);
   } finally {

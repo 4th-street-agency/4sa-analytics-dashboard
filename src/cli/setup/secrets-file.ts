@@ -15,7 +15,7 @@ export interface WriteSecretsArgs {
   homeDir: string;
   client: string;
   values: Record<string, string>;
-  force?: boolean;
+  overwrite?: boolean;
 }
 
 export async function writeSecretsFile(args: WriteSecretsArgs): Promise<string> {
@@ -26,12 +26,12 @@ export async function writeSecretsFile(args: WriteSecretsArgs): Promise<string> 
     await mkdir(dir, { recursive: true, mode: 0o700 });
     await chmod(dir, 0o700);
   }
-  // "wx" fails if the file exists; without force we refuse to overwrite.
+  // "wx" fails if the file exists; without overwrite we refuse to replace it.
   try {
-    await writeFile(file, renderSecretsFile(args.values), { mode: 0o600, flag: args.force ? "w" : "wx" });
+    await writeFile(file, renderSecretsFile(args.values), { mode: 0o600, flag: args.overwrite ? "w" : "wx" });
   } catch (err) {
     if (err instanceof Error && "code" in err && err.code === "EEXIST") {
-      throw new Error(`${file} already exists. Re-run with --force to overwrite.`);
+      throw new Error(`${file} already exists. Re-run with --overwrite to replace it.`);
     }
     throw err;
   }

@@ -23,7 +23,7 @@ function fakeRunner(respond: (call: Call) => RunResult): { runner: Runner; calls
 
 test("value goes on stdin and never in argv", async () => {
   const { runner, calls } = fakeRunner(() => ({ code: 0, stdout: "", stderr: "" }));
-  const res = await writeVercelEnv(values, "preview", runner);
+  const res = await writeVercelEnv(values, "preview", "acme-site", runner);
   assert.equal(res.ok, true);
   const adds = calls.filter((c) => c.cmd === "vercel");
   assert.equal(adds.length, VERCEL_ENV_NAMES.length);
@@ -36,13 +36,26 @@ test("value goes on stdin and never in argv", async () => {
   }
 });
 
+test("every add names the project and passes --yes", async () => {
+  const { runner, calls } = fakeRunner(() => ({ code: 0, stdout: "", stderr: "" }));
+  await writeVercelEnv(values, "production", "acme-site", runner);
+  const adds = calls.filter((c) => c.cmd === "vercel");
+  assert.equal(adds.length, VERCEL_ENV_NAMES.length);
+  for (const c of adds) {
+    const i = c.args.indexOf("--project");
+    assert.ok(i >= 0);
+    assert.equal(c.args[i + 1], "acme-site");
+    assert.ok(c.args.includes("--yes"));
+  }
+});
+
 test("failure message is scrubbed of the value", async () => {
   const { runner } = fakeRunner((c) =>
     c.cmd === "vercel"
       ? { code: 1, stdout: "", stderr: `Error: bad input ${values.RESEND_API_KEY} ${values.POSTHOG_PERSONAL_API_KEY}` }
       : { code: 0, stdout: "/usr/bin/vercel", stderr: "" },
   );
-  const res = await writeVercelEnv(values, "production", runner);
+  const res = await writeVercelEnv(values, "production", "acme-site", runner);
   assert.equal(res.ok, false);
   const msg = res.failures.join("\n");
   assert.match(msg, /RESEND_API_KEY: exit 1/);
@@ -52,7 +65,7 @@ test("failure message is scrubbed of the value", async () => {
 
 test("missing CLI fails clearly and runs nothing else", async () => {
   const { runner, calls } = fakeRunner(() => ({ code: 1, stdout: "", stderr: "" }));
-  const res = await writeVercelEnv(values, "preview", runner);
+  const res = await writeVercelEnv(values, "preview", "acme-site", runner);
   assert.equal(res.ok, false);
   assert.deepEqual(res.failures, ["Vercel CLI not found on PATH"]);
   assert.equal(calls.length, 1);
