@@ -15,7 +15,7 @@
     "forceConsistentCasingInFileNames": true,
     "rootDir": "src",
     "outDir": "dist",
-    "declaration": false,
+    "declaration": true,
     "sourceMap": false
   },
   "include": ["src/**/*.ts"],

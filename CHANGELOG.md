@@ -4,6 +4,12 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- The package now exports only the `./core`, `./theme` and `./cli` subpaths. There is no root import.
+- `tsconfig` now emits declaration files.
+- Added the `npm run test:smoke` consumer smoke test. It packs the package, installs it into a temp project, and checks the subpaths.
+
 ## [0.1.0]
 
 First scaffold release. Installed as a git dependency pinned to a tag.

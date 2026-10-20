@@ -7,8 +7,23 @@
   "bin": {
     "4sa-analytics": "dist/cli/index.js"
   },
+  "exports": {
+    "./core": {
+      "types": "./dist/core/index.d.ts",
+      "import": "./dist/core/index.js"
+    },
+    "./theme": {
+      "types": "./dist/theme/index.d.ts",
+      "import": "./dist/theme/index.js"
+    },
+    "./cli": {
+      "types": "./dist/cli/api.d.ts",
+      "import": "./dist/cli/api.js"
+    }
+  },
   "files": [
-    "dist"
+    "dist",
+    "!dist/**/*.test.*"
   ],
   "engines": {
     "node": ">=20"
@@ -18,6 +33,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && node --test dist/*/*.test.js dist/*/*/*.test.js",
+    "test:smoke": "npm run build && node scripts/smoke-consumer.mjs",
     "setup": "npm run build && node dist/cli/index.js setup"
   },
   "dependencies": {

@@ -44,6 +44,34 @@ npm install github:4th-street-agency/4sa-analytics-dashboard#v0.x.y
 
 Replace `v0.x.y` with the tag you want (see Releasing). Always pin a tag, never a branch. The `prepare` script builds `dist/` on install, so the consumer needs Node 20 or newer and access to the GitHub repo.
 
+The package has three subpath exports: `@4sa/analytics/core`, `@4sa/analytics/theme` and `@4sa/analytics/cli`. There is no root import, so a bare `import ... from "@4sa/analytics"` fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`.
+
+## Using the package
+
+Import from the subpath you need. Each one is a separate entry point.
+
+Core library (layout, components, allowlist and the other shared modules):
+
+```ts
+import { isAllowed, normalizeAllowlist } from "@4sa/analytics/core";
+```
+
+Theme contract (define and validate the per-client theme):
+
+```ts
+import { defineTheme, validateTheme, contrastRatio } from "@4sa/analytics/theme";
+import type { Theme, ThemeInput } from "@4sa/analytics/theme";
+```
+
+Setup CLI library surface (for code that drives setup directly):
+
+```ts
+import { registerSetupCommand, runSetup, formatSummary, parseSetupInput } from "@4sa/analytics/cli";
+import type { SetupConfig, StepResult } from "@4sa/analytics/cli";
+```
+
+The executable is separate. The `4sa-analytics` bin points at `dist/cli/index.js`, so `node dist/cli/index.js setup` still works.
+
 ## Releasing
 
 Releases follow v0.x semver, tagged in git.
@@ -104,7 +132,12 @@ npm run typecheck    tsc --noEmit with strict mode
 npm run build        Compile src/ to dist/
 npm test             Build, then run node:test on dist/*/*.test.js
 npm run setup        Build, then run the setup CLI
+npm run test:smoke   Build, pack, and install into a temp project. Needs network and npm. Separate from npm test
 ```
+
+### Consumer smoke test
+
+`npm run test:smoke` builds the package, packs it, and installs the tarball into a temporary consumer project, so it needs network access and npm. It is kept apart from `npm test` on purpose. It asserts that the `core`, `theme` and `cli` subpaths type-check under NodeNext, that `core` and `theme` import and run, and that a bare `@4sa/analytics` root import fails. The temp directory is removed when the run ends.
 
 ## Security notes
 
