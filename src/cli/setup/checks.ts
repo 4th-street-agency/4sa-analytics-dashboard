@@ -4,8 +4,13 @@ export type FetchImpl = typeof fetch;
 
 export interface CheckResult {
   ok: boolean;
+  /** Set when the check could not run (reported as SKIP, not FAIL). */
+  skipped?: boolean;
   detail: string;
 }
+
+export const RESEND_SENDING_ONLY_DETAIL =
+  "Resend key is sending-only; domain check needs a full-access key. Verify the domain in the Resend dashboard.";
 
 export interface BuiltRequest {
   url: string;
@@ -84,6 +89,10 @@ export async function checkResend(
     res = await fetchImpl(req.url, req.init);
   } catch {
     return { ok: false, detail: "Network error reaching Resend." };
+  }
+  // Sending-only keys cannot list domains, so the check cannot run with them.
+  if (res.status === 401 || res.status === 403) {
+    return { ok: false, skipped: true, detail: RESEND_SENDING_ONLY_DETAIL };
   }
   if (res.status !== 200) {
     return { ok: false, detail: `Resend returned HTTP ${res.status}; check the API key.` };

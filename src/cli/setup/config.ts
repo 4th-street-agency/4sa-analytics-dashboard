@@ -8,7 +8,9 @@ export type VercelTarget = "preview" | "production";
 export interface SetupConfig {
   projectId: string;
   host: PostHogHost;
+  /** Empty only in a dry run. */
   posthogPersonalApiKey: string;
+  /** Empty only in a dry run. */
   resendApiKey: string;
   senderName: string;
   senderEmail: string;
@@ -67,10 +69,11 @@ export function parseSetupInput(input: RawSetupInput, opts: { dryRun?: boolean }
   const host = normalizeHost(input.host ?? "");
   if (!host) errors.push("PostHog host is required and must be exactly https://us.i.posthog.com or https://eu.i.posthog.com.");
 
+  // A dry run makes no calls and writes nothing, so it needs no secrets.
   const posthogPersonalApiKey = (input.posthogPersonalApiKey ?? "").trim();
-  if (!posthogPersonalApiKey) errors.push(`${ENV.POSTHOG_PERSONAL_API_KEY} is required.`);
+  if (!posthogPersonalApiKey && !opts.dryRun) errors.push(`${ENV.POSTHOG_PERSONAL_API_KEY} is required.`);
   const resendApiKey = (input.resendApiKey ?? "").trim();
-  if (!resendApiKey) errors.push(`${ENV.RESEND_API_KEY} is required.`);
+  if (!resendApiKey && !opts.dryRun) errors.push(`${ENV.RESEND_API_KEY} is required.`);
 
   const senderName = (input.senderName ?? "").trim();
   if (!senderName) errors.push("Sender name is required.");

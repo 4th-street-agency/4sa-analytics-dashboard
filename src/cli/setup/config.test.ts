@@ -91,6 +91,14 @@ test("vercel project is required unless dry run", () => {
   if (dry.ok) assert.equal(dry.config.vercelProject, undefined);
 });
 
+test("both secrets are required unless dry run", () => {
+  const errs = errorsFor({ posthogPersonalApiKey: undefined, resendApiKey: undefined }).join("\n");
+  assert.match(errs, /POSTHOG_PERSONAL_API_KEY is required/);
+  assert.match(errs, /RESEND_API_KEY is required/);
+  const dry = parseSetupInput({ ...valid, posthogPersonalApiKey: undefined, resendApiKey: undefined }, { dryRun: true });
+  assert.equal(dry.ok, true);
+});
+
 test("bad sender email fails", () => {
   assert.match(errorsFor({ senderEmail: "not-an-email" }).join("\n"), /email/i);
 });

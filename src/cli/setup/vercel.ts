@@ -35,15 +35,14 @@ export interface VercelWriteResult {
   failures: string[];
 }
 
-function scrub(text: string, secrets: string[]): string {
-  let out = text;
-  for (const s of secrets) if (s) out = out.split(s).join("[redacted]");
-  return out.trim().split("\n").filter(Boolean).pop()?.slice(0, 200) ?? "";
-}
+// Matched against the child's output only to classify the failure. The output itself is never shown.
+const ALREADY_EXISTS_RE = /already (exists|been added)/i;
 
 /**
  * Runs `vercel env add <NAME> <target> --project <project> --yes` per name, value via stdin only.
  * The project is always named explicitly, never taken from a linked directory.
+ * Without `replace` an existing name is left untouched (no --force). With `replace`, --force overwrites it.
+ * The child's stdout and stderr are never echoed: it may print the value it read from stdin.
  */
 export async function writeVercelEnv(
   values: Record<EnvName, string>,
@@ -51,6 +50,7 @@ export async function writeVercelEnv(
   project: string,
   runner: Runner = defaultRunner,
   cwd?: string,
+  replace = false,
 ): Promise<VercelWriteResult> {
   const probe = await runner("sh", ["-c", "command -v vercel"]);
   if (probe.code !== 0) {
@@ -60,12 +60,17 @@ export async function writeVercelEnv(
   const failures: string[] = [];
   for (const name of VERCEL_ENV_NAMES) {
     const value = values[name];
-    const res = await runner("vercel", ["env", "add", name, target, "--project", project, "--yes"], { stdin: `${value}\n`, cwd });
+    const args = ["env", "add", name, target, "--project", project, "--yes"];
+    if (replace) args.push("--force");
+    const res = await runner("vercel", args, { stdin: `${value}\n`, cwd });
     if (res.code === 0) {
       written.push(name);
+    } else if (!replace && ALREADY_EXISTS_RE.test(`${res.stdout}\n${res.stderr}`)) {
+      failures.push(
+        `${name}: exit ${res.code ?? "null"}, already exists in ${target} and was not changed. Pass --replace-vercel to overwrite it`,
+      );
     } else {
-      const line = scrub(res.stderr || res.stdout, Object.values(values));
-      failures.push(`${name}: exit ${res.code ?? "null"}${line ? ` (${line})` : ""}`);
+      failures.push(`${name}: exit ${res.code ?? "null"}`);
     }
   }
   return { ok: failures.length === 0, written, failures };

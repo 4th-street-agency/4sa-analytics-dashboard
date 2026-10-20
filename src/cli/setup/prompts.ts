@@ -13,11 +13,29 @@ function unwrap<T>(value: T | symbol): T {
   return value as T;
 }
 
+/** Injection point: tests pass fakes to observe which prompts are shown. */
+export interface PromptApi {
+  intro: typeof intro;
+  text: typeof text;
+  password: typeof password;
+  select: typeof select;
+  confirm: typeof confirm;
+}
+
+const clackPrompts: PromptApi = { intro, text, password, select, confirm };
+
+export interface CollectOptions {
+  /** A dry run needs no secrets and no Vercel project, so neither is asked for. */
+  dryRun?: boolean;
+  prompts?: PromptApi;
+}
+
 /**
  * Asks for every value in order. Values already supplied (via flags) are not asked again.
  * Secrets are read with masked prompts and never echoed.
  */
-export async function collectInteractive(preset: RawSetupInput): Promise<RawSetupInput> {
+export async function collectInteractive(preset: RawSetupInput, opts: CollectOptions = {}): Promise<RawSetupInput> {
+  const { intro, text, password, select, confirm } = opts.prompts ?? clackPrompts;
   intro("4SA analytics setup");
   const out: RawSetupInput = { ...preset };
 
@@ -36,18 +54,20 @@ export async function collectInteractive(preset: RawSetupInput): Promise<RawSetu
       ],
     }),
   );
-  out.posthogPersonalApiKey ??= unwrap(
-    await password({
-      message: `${ENV.POSTHOG_PERSONAL_API_KEY} (personal key, read-only query scope; never printed)`,
-      validate: (v) => (v?.trim() ? undefined : "Required."),
-    }),
-  );
-  out.resendApiKey ??= unwrap(
-    await password({
-      message: `${ENV.RESEND_API_KEY} (never printed)`,
-      validate: (v) => (v?.trim() ? undefined : "Required."),
-    }),
-  );
+  if (!opts.dryRun) {
+    out.posthogPersonalApiKey ??= unwrap(
+      await password({
+        message: `${ENV.POSTHOG_PERSONAL_API_KEY} (personal key, read-only query scope; never printed)`,
+        validate: (v) => (v?.trim() ? undefined : "Required."),
+      }),
+    );
+    out.resendApiKey ??= unwrap(
+      await password({
+        message: `${ENV.RESEND_API_KEY} (never printed)`,
+        validate: (v) => (v?.trim() ? undefined : "Required."),
+      }),
+    );
+  }
   out.senderName ??= unwrap(
     await text({ message: "Sender name", validate: (v) => (v?.trim() ? undefined : "Required.") }),
   );
@@ -68,9 +88,11 @@ export async function collectInteractive(preset: RawSetupInput): Promise<RawSetu
       },
     }),
   );
-  out.vercelProject ??= unwrap(
-    await text({ message: "Vercel project name", validate: (v) => (v?.trim() ? undefined : "Required.") }),
-  );
+  if (!opts.dryRun) {
+    out.vercelProject ??= unwrap(
+      await text({ message: "Vercel project name", validate: (v) => (v?.trim() ? undefined : "Required.") }),
+    );
+  }
   out.vercelTarget ??= unwrap(
     await select({
       message: "Vercel target",

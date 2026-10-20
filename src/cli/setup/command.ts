@@ -18,7 +18,9 @@ interface SetupFlags {
   writeSecretsFile?: boolean;
   dryRun?: boolean;
   skipChecks?: boolean;
+  skipResendCheck?: boolean;
   overwrite?: boolean;
+  replaceVercel?: boolean;
 }
 
 /** Non-interactive input: flags for non-secrets, env vars (named in ENV) for everything else. */
@@ -40,8 +42,8 @@ function readNonInteractive(flags: SetupFlags, env: NodeJS.ProcessEnv): { input:
   const missing: string[] = [];
   if (!input.projectId) missing.push(ENV.POSTHOG_PROJECT_ID);
   if (!input.host) missing.push("--posthog-host");
-  if (!input.posthogPersonalApiKey) missing.push(ENV.POSTHOG_PERSONAL_API_KEY);
-  if (!input.resendApiKey) missing.push(ENV.RESEND_API_KEY);
+  if (!input.posthogPersonalApiKey && !flags.dryRun) missing.push(ENV.POSTHOG_PERSONAL_API_KEY);
+  if (!input.resendApiKey && !flags.dryRun) missing.push(ENV.RESEND_API_KEY);
   if (!input.senderEmail) missing.push(ENV.ADMIN_EMAIL_FROM);
   if (!input.senderName) missing.push(ENV.ADMIN_EMAIL_FROM_NAME);
   if (!input.allowlist) missing.push(ENV.ADMIN_ALLOWLIST);
@@ -66,24 +68,29 @@ export function registerSetupCommand(program: Command): void {
     .option("--write-secrets-file", "write ~/.secrets/<client>.env (mode 600)")
     .option("--dry-run", "print planned actions only; no network calls or writes")
     .option("--skip-checks", "skip the PostHog and Resend connection checks")
+    .option("--skip-resend-check", "skip only the Resend sender domain check")
     .option("--overwrite", "overwrite an existing secrets file")
+    .option("--replace-vercel", "overwrite Vercel env vars that already exist (vercel env add --force)")
     .action(async (flags: SetupFlags) => {
       const interactive = !flags.nonInteractive && Boolean(process.stdin.isTTY);
       let input: RawSetupInput;
       if (interactive) {
-        input = await collectInteractive({
-          projectId: flags.posthogProjectId,
-          host: flags.posthogHost,
-          senderName: flags.senderName,
-          senderEmail: flags.senderEmail,
-          allowlist: flags.allowlist,
-          vercelProject: flags.vercelProject,
-          vercelTarget: flags.vercelTarget === "preview" ? undefined : flags.vercelTarget,
-          writeSecretsFile: flags.writeSecretsFile ? true : undefined,
-          clientSlug: flags.client,
-          posthogPersonalApiKey: process.env[ENV.POSTHOG_PERSONAL_API_KEY] || undefined,
-          resendApiKey: process.env[ENV.RESEND_API_KEY] || undefined,
-        });
+        input = await collectInteractive(
+          {
+            projectId: flags.posthogProjectId,
+            host: flags.posthogHost,
+            senderName: flags.senderName,
+            senderEmail: flags.senderEmail,
+            allowlist: flags.allowlist,
+            vercelProject: flags.vercelProject,
+            vercelTarget: flags.vercelTarget === "preview" ? undefined : flags.vercelTarget,
+            writeSecretsFile: flags.writeSecretsFile ? true : undefined,
+            clientSlug: flags.client,
+            posthogPersonalApiKey: process.env[ENV.POSTHOG_PERSONAL_API_KEY] || undefined,
+            resendApiKey: process.env[ENV.RESEND_API_KEY] || undefined,
+          },
+          { dryRun: Boolean(flags.dryRun) },
+        );
       } else if (flags.nonInteractive) {
         const read = readNonInteractive(flags, process.env);
         if (read.missing.length > 0) {
@@ -105,7 +112,9 @@ export function registerSetupCommand(program: Command): void {
       const results = await runSetup(parsed.config, {
         dryRun: Boolean(flags.dryRun),
         skipChecks: Boolean(flags.skipChecks),
+        skipResendCheck: Boolean(flags.skipResendCheck),
         overwrite: Boolean(flags.overwrite),
+        replaceVercel: Boolean(flags.replaceVercel),
         homeDir: os.homedir(),
         log: (line) => console.log(line),
       });

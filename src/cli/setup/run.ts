@@ -15,7 +15,11 @@ export interface StepResult {
 export interface RunOptions {
   dryRun: boolean;
   skipChecks: boolean;
+  /** Skip only the Resend domain check (reported as SKIP). */
+  skipResendCheck?: boolean;
   overwrite: boolean;
+  /** Overwrite names that already exist in Vercel (vercel env add --force). Off by default. */
+  replaceVercel?: boolean;
   homeDir: string;
   cwd?: string;
   fetchImpl?: FetchImpl;
@@ -38,8 +42,14 @@ export async function runSetup(config: SetupConfig, opts: RunOptions): Promise<S
   if (opts.dryRun) {
     log(`Dry run. Planned actions (names only, no values):`);
     log(`  1. POST PostHog HogQL query (${POSTHOG_APP_HOSTS[config.host]}) for project ${config.projectId}`);
-    log(`  2. GET Resend domains, expect sender domain verified`);
-    log(`  3. vercel env add <NAME> ${config.vercelTarget} --project ${config.vercelProject ?? "<name>"} --yes for: ${names}`);
+    log(
+      opts.skipChecks || opts.skipResendCheck
+        ? `  2. Resend domain check skipped`
+        : `  2. GET Resend domains, expect sender domain verified`,
+    );
+    log(
+      `  3. vercel env add <NAME> ${config.vercelTarget} --project ${config.vercelProject ?? "<name>"} --yes${opts.replaceVercel ? " --force" : ""} for: ${names}`,
+    );
     log(
       config.writeSecretsFile
         ? `  4. Write ~/.secrets/${config.clientSlug}.env with: ${names}`
@@ -57,15 +67,26 @@ export async function runSetup(config: SetupConfig, opts: RunOptions): Promise<S
       opts.fetchImpl,
     );
     results.push({ step: STEPS.posthog, status: ph.ok ? "pass" : "fail", detail: ph.detail });
-    const rs = await checkResend({ senderEmail: config.senderEmail, apiKey: config.resendApiKey }, opts.fetchImpl);
-    results.push({ step: STEPS.resend, status: rs.ok ? "pass" : "fail", detail: rs.detail });
+    if (opts.skipResendCheck) {
+      results.push({ step: STEPS.resend, status: "skipped", detail: "skip-resend-check" });
+    } else {
+      const rs = await checkResend({ senderEmail: config.senderEmail, apiKey: config.resendApiKey }, opts.fetchImpl);
+      results.push({ step: STEPS.resend, status: rs.skipped ? "skipped" : rs.ok ? "pass" : "fail", detail: rs.detail });
+    }
   }
 
   const values = buildEnvValues(config);
   if (!config.vercelProject) {
     results.push({ step: STEPS.vercel, status: "fail", detail: "--vercel-project is required to write env vars." });
   } else {
-    const vc = await writeVercelEnv(values, config.vercelTarget, config.vercelProject, opts.runner ?? defaultRunner, opts.cwd);
+    const vc = await writeVercelEnv(
+      values,
+      config.vercelTarget,
+      config.vercelProject,
+      opts.runner ?? defaultRunner,
+      opts.cwd,
+      Boolean(opts.replaceVercel),
+    );
     results.push({
       step: STEPS.vercel,
       status: vc.ok ? "pass" : "fail",
