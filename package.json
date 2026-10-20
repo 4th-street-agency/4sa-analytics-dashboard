@@ -1,0 +1,47 @@
+{
+  "name": "@4sa/analytics",
+  "version": "0.1.0",
+  "description": "4th Street Agency shared analytics dashboard package (core, theme and setup CLI).",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "4sa-analytics": "dist/cli/index.js"
+  },
+  "exports": {
+    "./core": {
+      "types": "./dist/core/index.d.ts",
+      "import": "./dist/core/index.js"
+    },
+    "./theme": {
+      "types": "./dist/theme/index.d.ts",
+      "import": "./dist/theme/index.js"
+    },
+    "./cli": {
+      "types": "./dist/cli/api.d.ts",
+      "import": "./dist/cli/api.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.test.*"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "prepare": "npm run build",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test dist/*/*.test.js dist/*/*/*.test.js",
+    "test:smoke": "npm run build && node scripts/smoke-consumer.mjs",
+    "setup": "npm run build && node dist/cli/index.js setup"
+  },
+  "dependencies": {
+    "@clack/prompts": "^0.11.0",
+    "commander": "^13.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  }
+}
