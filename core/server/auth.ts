@@ -1,0 +1,148 @@
+// Magic link sign-in for /admin.
+//   POST /admin/api/login        { "email": "..." }  always the same answer for allowed and unknown addresses
+//   GET  /admin/api/verify?token= single use, 15 minutes; sets the session cookie and redirects to /admin
+//   POST /admin/api/logout       ends the session and clears the cookie
+//   GET  /admin/api/me           { signedIn: true, email } or 401 { signedIn: false }
+// Tokens and sessions are stored only as keyed hashes (HMAC with ANALYTICS_SECRET).
+import {
+  allowed, clientIp, cookieValue, db, guard, hit, isProduction, json, keyedHash, normalEmail, nowOf, randomToken,
+  sameOrigin, sessionEmail, SESSION_COOKIE, SESSION_HOURS, signedOut, text, type Env
+} from './shared.ts';
+
+export const TOKEN_MINUTES = 15;
+export const LOGIN_LIMIT = 5;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const SENT = 'If that address can sign in, a sign-in link is on its way. It works once, for 15 minutes.';
+
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+function sessionCookie(value: string, maxAge: number): string {
+  return `${SESSION_COOKIE}=${value}; Path=/admin; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+}
+
+async function readEmail(request: Request): Promise<unknown> {
+  const raw = (await request.text()).slice(0, 2000);
+  const type = (request.headers.get('content-type') || '').toLowerCase();
+  if (type.includes('application/x-www-form-urlencoded')) return new URLSearchParams(raw).get('email');
+  try { return (JSON.parse(raw) as { email?: unknown }).email; } catch { return null; }
+}
+
+async function sendLink(env: Env, email: string, link: string): Promise<void> {
+  const key = env.RESEND_API_KEY, from = env.ADMIN_EMAIL_FROM;
+  if (!key || !from) {
+    // Only reached outside production (production refuses earlier). The link is for local and preview testing.
+    (env.log || console.log)(`analytics: sign-in link for ${email} (email is not set up here): ${link}`);
+    return;
+  }
+  const doFetch = env.fetch || fetch;
+  const res = await doFetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      from,
+      to: [email],
+      subject: 'Your dashboard sign-in link',
+      text: `Use this link to sign in to your dashboard:\n\n${link}\n\nIt works once, for 15 minutes. If you did not ask for it, you can ignore this email.`,
+      html: `<p>Use this link to sign in to your dashboard:</p><p><a href="${link}">Sign in</a></p><p>It works once, for 15 minutes. If you did not ask for it, you can ignore this email.</p>`
+    })
+  }).catch(() => null);
+  if (!res || !res.ok) console.error(`analytics: Resend did not accept the sign-in email (status ${res ? res.status : 'no response'}).`);
+}
+
+export async function login(request: Request, env: Env): Promise<Response> {
+  const started = Date.now();
+  const res = await guard(async () => {
+    if (request.method !== 'POST') return text('Use POST.', 405, { allow: 'POST' });
+    if (isProduction(env) && (!env.RESEND_API_KEY || !env.ADMIN_EMAIL_FROM)) {
+      return text('Sign-in by email is not set up yet. Add RESEND_API_KEY and ADMIN_EMAIL_FROM to the site settings.', 503);
+    }
+    if (!sameOrigin(request)) return json({ ok: false, message: 'Sign in from the dashboard page.' }, 403);
+    const q = db(env), now = nowOf(env);
+    const raw = await readEmail(request);
+    const email = normalEmail(raw);
+    if (!email) return json({ ok: false, message: 'Enter a valid email address.' }, 400);
+
+    // 5 per 15 minutes per IP and per address. The address is hashed, so a_rate holds no emails.
+    const [byIp, byEmail] = await Promise.all([
+      hit(q, `login:ip:${keyedHash(env, 'ip', clientIp(request))}`, LOGIN_WINDOW_MS, now),
+      hit(q, `login:email:${keyedHash(env, 'email', email)}`, LOGIN_WINDOW_MS, now)
+    ]);
+    if (byIp > LOGIN_LIMIT || byEmail > LOGIN_LIMIT) {
+      return json({ ok: false, message: 'Too many sign-in requests. Wait 15 minutes and try again.' }, 429, { 'retry-after': '900' });
+    }
+
+    if (allowed(env, email)) {
+      const token = randomToken();
+      await q(`INSERT INTO a_tokens (hash, email, expires_at) VALUES ($1::text, $2::text, $3::timestamptz)`,
+        [keyedHash(env, 'token', token), email, new Date(now.getTime() + TOKEN_MINUTES * 60_000).toISOString()]);
+      const link = `${new URL(request.url).origin}/admin/api/verify?token=${encodeURIComponent(token)}`;
+      await sendLink(env, email, link);
+      // Housekeeping: drop tokens and sessions that ended more than a day ago.
+      const old = new Date(now.getTime() - 86_400_000).toISOString();
+      await q(`DELETE FROM a_tokens WHERE expires_at < $1::timestamptz`, [old]);
+      await q(`DELETE FROM a_sessions WHERE expires_at < $1::timestamptz`, [old]);
+    }
+    return json({ ok: true, message: SENT });
+  });
+  // Allowed and unknown addresses take about the same time, so timing does not tell them apart.
+  const wait = (env.loginMinMs ?? 700) - (Date.now() - started);
+  if (wait > 0) await sleep(wait);
+  return res;
+}
+
+const failPage = (msg: string, status: number) => new Response(
+  `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Sign-in link</title>` +
+  `<body style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;line-height:1.5">` +
+  `<p>${msg}</p><p><a href="/admin">Back to the sign-in page</a></p></body>`,
+  { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } }
+);
+
+export async function verify(request: Request, env: Env): Promise<Response> {
+  return guard(async () => {
+    if (request.method !== 'GET') return text('Use GET.', 405, { allow: 'GET' });
+    const token = new URL(request.url).searchParams.get('token') || '';
+    if (!token || token.length > 100) return failPage('This sign-in link is not valid. Ask for a new one.', 400);
+    const q = db(env), now = nowOf(env);
+    // One statement marks the token used, so two clicks at once cannot both sign in.
+    const rows = await q(
+      `UPDATE a_tokens SET used_at = $2::timestamptz
+       WHERE hash = $1::text AND used_at IS NULL AND expires_at > $2::timestamptz
+       RETURNING email`,
+      [keyedHash(env, 'token', token), now.toISOString()]
+    );
+    const email = rows[0]?.email;
+    if (typeof email !== 'string' || !allowed(env, email)) {
+      return failPage('This sign-in link has expired or was already used. Ask for a new one.', 400);
+    }
+    const session = randomToken();
+    await q(`INSERT INTO a_sessions (hash, email, created_at, expires_at) VALUES ($1::text, $2::text, $3::timestamptz, $4::timestamptz)`,
+      [keyedHash(env, 'session', session), email, now.toISOString(), new Date(now.getTime() + SESSION_HOURS * 3_600_000).toISOString()]);
+    await q(
+      `INSERT INTO a_people (email, added_at, added_by, last_sign_in) VALUES ($1::text, $2::timestamptz, 'allowlist', $2::timestamptz)
+       ON CONFLICT (email) DO UPDATE SET last_sign_in = EXCLUDED.last_sign_in`,
+      [email, now.toISOString()]
+    );
+    return new Response(null, {
+      status: 303,
+      headers: { location: '/admin', 'set-cookie': sessionCookie(session, SESSION_HOURS * 3600), 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }
+    });
+  });
+}
+
+export async function logout(request: Request, env: Env): Promise<Response> {
+  return guard(async () => {
+    if (request.method !== 'POST') return text('Use POST.', 405, { allow: 'POST' });
+    if (!sameOrigin(request)) return json({ ok: false, message: 'Sign out from the dashboard page.' }, 403);
+    const token = cookieValue(request, SESSION_COOKIE);
+    if (token && token.length <= 100) await db(env)(`DELETE FROM a_sessions WHERE hash = $1::text`, [keyedHash(env, 'session', token)]);
+    return json({ ok: true }, 200, { 'set-cookie': sessionCookie('', 0) });
+  });
+}
+
+export async function me(request: Request, env: Env): Promise<Response> {
+  return guard(async () => {
+    if (request.method !== 'GET') return text('Use GET.', 405, { allow: 'GET' });
+    const email = await sessionEmail(request, env);
+    return email ? json({ signedIn: true, email }) : signedOut();
+  });
+}
