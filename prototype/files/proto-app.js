@@ -7,15 +7,17 @@
     { id: 'traffic', icon: 'traffic', label: 'Traffic', kids: [['sources', 'Sources'], ['pages', 'Pages'], ['funnels', 'Funnels', 'warn'], ['audience', 'Audience']] },
     { id: 'search', icon: 'search', label: 'Search', kids: [['google', 'Google search'], ['paid', 'Paid keywords'], ['speed', 'Page speed', 'warn'], ['research', 'Keyword research']] },
     { id: 'ai', icon: 'ai', label: 'AI search', kids: [['referrals', 'AI referrals'], ['crawlers', 'AI crawlers'], ['reads', 'Pages AI reads']] },
+    // Site. Hidden pages are routable but not in the menu; their third field is the menu page they sit under (crumb and highlight).
+    { id: 'site', icon: 'site', label: 'Site', kids: [['map', 'Sitemap'], ['feedback', 'Feedback', 'acc']], hidden: [['page', 'Page', 'map']] },
     { id: 'improve', icon: 'improve', label: 'Improve', kids: [['ideas', 'Ideas', 'acc'], ['tests', 'Tests', 'good'], ['heatmaps', 'Heatmaps'], ['recordings', 'Recordings']] },
     'sep',
     { id: 'settings', icon: 'gear', label: 'Settings', kids: [['people', 'People'], ['connections', 'Connections'], ['agents', 'Agent access'], ['digest', 'Email digest'], ['data', 'Data']] }
   ];
-  // Sub pages the client never sees in the menu (spec: everything in Settings except Email digest is team only).
-  const TEAM_ONLY = ['settings/people', 'settings/connections', 'settings/agents', 'settings/data'];
+  // One access level (Isaac, 2026-10-21): everyone signed in sees every page, all the data and every action.
   const GROUPS = TREE.filter(n => n !== 'sep');
   const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
   const YDAY = '2026-10-20', PRESETS = [7, 28, 90];
+  // role is always 'team' (full access). It stays in ctx only so page modules that still read it keep their full view.
   const state = { p: 28, range: null, role: 'team', group: 'summary', page: null, missing: false };
   // Read only for pages: Proto.state.p is the period in days (custom ranges included), .range is {from, to} or null.
   P.state = state;
@@ -115,10 +117,12 @@
   }
   new ResizeObserver(() => { if (!isPhone()) closeDrawer(false); syncInert(); syncMenu(); }).observe($('#frame'));
 
+  const pagesOf = g => (g.kids || []).concat(g.hidden || []);
+  const hiddenOf = (group, page) => { const g = GROUPS.find(n => n.id === group); return g && page ? (g.hidden || []).find(x => x[0] === page) || null : null; };
   function titleOf(group, page) {
     const g = GROUPS.find(n => n.id === group); if (!g) return 'Not found';
     if (!page) return g.label;
-    const k = (g.kids || []).find(x => x[0] === page); return k ? k[1] : 'Not found';
+    const k = pagesOf(g).find(x => x[0] === page); return k ? k[1] : 'Not found';
   }
 
   // Router. The URL holds the page and the period: #/leads?p=7, #/leads?p=45 or #/leads?from=2026-09-06&to=2026-10-20.
@@ -129,7 +133,7 @@
     const parts = path ? path.split('/') : [];
     const group = parts[0] || 'summary', page = parts[1] || null;
     const g = GROUPS.find(n => n.id === group);
-    const missing = !g || parts.length > 2 || (page !== null && !(g.kids || []).some(k => k[0] === page));
+    const missing = !g || parts.length > 2 || (page !== null && !pagesOf(g).some(k => k[0] === page));
     return { group: missing ? null : group, page: missing ? null : page, missing, query };
   }
   const isoOk = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '') && !isNaN(new Date(s + 'T12:00:00')) && new Date(s + 'T12:00:00').toISOString().slice(0, 10) === s;
@@ -228,23 +232,30 @@
     tree.querySelectorAll('a[data-nav]').forEach(a => { a.href = hrefFor(a.dataset.nav); });
     const sel = navKey && tree.querySelector(`a[data-nav="${navKey}"]`);
     if (sel) { sel.setAttribute('aria-current', 'page'); sel.closest('.item').classList.add('on'); }
+    const hid = hiddenOf(group, page), under = hid && hid[2] && tree.querySelector(`a[data-nav="${group}/${hid[2]}"]`);
+    if (under) under.closest('.item').classList.add('on');
     tree.querySelectorAll('.grp.open').forEach(x => { if (x.dataset.grp !== group && !x.dataset.user) x.classList.remove('open'); });
     const g = group && tree.querySelector(`[data-grp="${group}"]`);
     if (g) { if (page) g.querySelector('.item').classList.add('parent-on'); if (g.querySelector('.kids')) g.classList.add('open'); }
-    tree.querySelectorAll('[data-kid]').forEach(li => { li.hidden = state.role === 'client' && TEAM_ONLY.includes(li.dataset.kid); });
     syncMenu();
 
     const crumb = $('#crumb');
-    if (page) crumb.outerHTML = `<a class="crumb" id="crumb" href="${hrefFor(group)}"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 6l-6 6 6 6"/></svg>${titleOf(group)}</a>`;
+    const back = hid && hid[2] ? [group + '/' + hid[2], titleOf(group, hid[2])] : [group, titleOf(group)];
+    if (page) crumb.outerHTML = `<a class="crumb" id="crumb" href="${hrefFor(back[0])}"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 6l-6 6 6 6"/></svg>${back[1]}</a>`;
     else crumb.outerHTML = `<div class="crumb" id="crumb">Ohio Video Walls</div>`;
-    $('#title').textContent = missing ? 'Not found' : group === 'summary' ? 'Summary' : titleOf(group, page);
+    // A hidden page may name itself from its query (the Site page detail shows the page's own title).
+    const modT = !missing && own(P.pages, group) ? P.pages[group] : null;
+    let pageTitle = titleOf(group, page);
+    if (hid && modT && typeof modT.title === 'function') { try { pageTitle = modT.title({ page, query: P.query || {}, d: P.data(state.p), role: state.role }) || pageTitle; } catch (err) { console.error(err); } }
+    $('#title').textContent = missing ? 'Not found' : group === 'summary' ? 'Summary' : pageTitle;
     document.title = `${$('#title').textContent}, analytics dashboard prototype`;
 
     P.periodEnd = state.range ? state.range.to : YDAY;
     const ctx = { p: state.p, d: P.data(state.p), c, role: state.role, group, page, query: P.query || {} };
     const counts = badgeCounts(ctx);
     tree.querySelectorAll('[data-badge]').forEach(b => { const v = counts[b.dataset.badge]; b.hidden = !v; b.textContent = v ? c.fmt(v) : ''; });
-    const timeless = group === 'settings' || missing;
+    // Timeless pages hide the period: Settings, Not found, and the Site pages without period numbers.
+    const timeless = group === 'settings' || missing || (group === 'site' && !['map', 'page'].includes(page));
     $('#period').hidden = timeless; $('.fresh').hidden = timeless;
     const r = periodRange(), days = `${state.p} ${state.p === 1 ? 'day' : 'days'}`;
     const when = !state.range && PRESETS.includes(state.p) ? 'Through yesterday' : r.from === r.to ? fmtDay(r.from) : `${fmtDay(r.from)} to ${fmtDay(r.to)}`;
@@ -577,13 +588,6 @@
   document.querySelectorAll('#brand button').forEach(b => b.onclick = () => { pick('#brand', b); root.style.setProperty('--h', b.dataset.h); root.style.setProperty('--accent', b.dataset.c); });
   document.querySelectorAll('#mode button').forEach(b => b.onclick = () => { pick('#mode', b); app.classList.toggle('dark', b.dataset.m === 'dark'); });
   document.querySelectorAll('#width button').forEach(b => b.onclick = () => { pick('#width', b); $('#frame').style.maxWidth = b.dataset.w; closeDrawer(false); });
-  document.querySelectorAll('#role button').forEach(b => b.onclick = () => {
-    pick('#role', b); closeSheets();
-    state.role = b.dataset.r; app.classList.toggle('role-client', state.role === 'client');
-    $('#who').innerHTML = state.role === 'client' ? '<b>Grant</b>grant@ohiovideowalls.com' : '<b>Isaac</b>isaac@4thstreetagency.com';
-    $('#avatar').textContent = state.role === 'client' ? 'GA' : 'IW';
-    render('x');
-  });
 
   syncInert();
   route();

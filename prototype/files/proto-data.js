@@ -391,9 +391,135 @@
       }
     };
     d.improve.ideas = ideas(d);
+    d.site = site(d);
     check(d);
+    checkSite(d);
     return d;
   };
+
+  // ---------- Site: the site's pages, their review status, and SAMPLE feedback ----------
+  // The page list is the real route list of the OVW site (ovw-web/src/pages: index, displays/index, displays/[slug] for the
+  // two display entries, services, about, faqs, contact, privacy-policy). Internal and utility routes (404, design-system,
+  // page-map, robots.txt, sitemap.xml) are left out. Statuses, feedback and next steps are SAMPLE.
+  // Fields: path, title, parent path, status, preview template.
+  const SITE_PAGES = [
+    ['/', 'Home', null, 'Approved', 'home'],
+    ['/displays', 'Displays', '/', 'In progress', 'list'],
+    ['/displays/8k-signature-series-p06-163', '8K Signature Series', '/displays', 'In progress', 'product'],
+    ['/displays/conference-series-p125-217', 'Conference Series', '/displays', 'Draft', 'product'],
+    ['/services', 'Services', '/', 'In progress', 'steps'],
+    ['/about', 'About', '/', 'Approved', 'about'],
+    ['/faqs', 'FAQs', '/', 'Approved', 'faq'],
+    ['/contact', 'Contact', '/', 'Approved', 'form'],
+    ['/privacy-policy', 'Privacy policy', '/', 'Approved', 'legal']
+  ];
+  const SITE_STATUSES = ['Draft', 'In progress', 'Approved'];
+  // People who leave feedback: name and where they are from. One access level, so no roles. Dana signed in with an invite link.
+  const SITE_PEOPLE = [['Grant', 'Ohio Video Walls'], ['Isaac', '4th Street'], ['Dana (designer)', 'Invite link']];
+  // Feedback threads. at is local time; pin x and y are a percentage of the page preview; el names the part pinned.
+  // Kinds: comment, question, poll (2 to 4 options, votes [voter, option]), vibe (votes [voter, 1 to 7]),
+  // ship (votes [voter, 'yes' or 'no']), walkthrough (a recording; the player is a placeholder).
+  const SITE_THREADS = [
+    { id: 'c1', path: '/', kind: 'comment', by: 'Grant', at: '2026-10-06T09:40', pin: [20, 25, 'Hero headline'], body: 'Can the headline say Columbus? Most of our calls come from central Ohio.',
+      replies: [['Isaac', '2026-10-06T13:05', 'Yes. I will draft two versions and post them here as a poll.']] },
+    { id: 'c2', path: '/', kind: 'question', by: 'Dana (designer)', at: '2026-10-14T15:22', pin: [76, 33, 'Hero video'], body: 'Does the hero video need to load on phones? It pushes the first button below the fold.',
+      replies: [['Isaac', '2026-10-15T08:50', 'No. A still image can stand in on phones. I will try it on a preview first.']] },
+    { id: 'c3', path: '/', kind: 'ship', by: 'Isaac', at: '2026-09-29T11:10', pin: [50, 58, 'Trust bar'], body: 'The trust bar now uses the new logo files. Ship it?',
+      votes: [['Grant', 'yes'], ['Dana (designer)', 'yes']], done: '2026-10-02T09:15' },
+    { id: 'c4', path: '/displays', kind: 'comment', by: 'Grant', at: '2026-10-09T16:30', pin: [27, 50, 'First display card'], body: 'Put the Conference Series first. It is the one people ask about on calls.' },
+    { id: 'c5', path: '/displays', kind: 'poll', by: 'Isaac', at: '2026-10-12T10:00', pin: [27, 70, 'Card button'], body: 'Which button text should the display cards use?',
+      options: ['Get free Consultation', 'Get a quote', 'See the specs'], votes: [['Grant', 1], ['Dana (designer)', 0]] },
+    { id: 'c6', path: '/displays', kind: 'comment', by: 'Dana (designer)', at: '2026-09-26T14:12', pin: [21, 20, 'Page heading'], body: 'The page heading is a size smaller than the one on Home.',
+      replies: [['Isaac', '2026-09-30T11:20', 'Matched to the Home size. It is live now.']], done: '2026-10-01T10:05' },
+    { id: 'c7', path: '/displays/8k-signature-series-p06-163', kind: 'comment', by: 'Grant', at: '2026-10-16T08:15', pin: [16, 64, 'Spec labels'], body: 'The spec labels have typos: RESOLTUION and THickness.',
+      replies: [['Isaac', '2026-10-16T09:02', 'Those were kept on purpose to match the old site during the move. They are on the list now.']] },
+    { id: 'c8', path: '/displays/8k-signature-series-p06-163', kind: 'vibe', by: 'Dana (designer)', at: '2026-10-17T11:30', pin: null, body: 'How premium does this page feel next to the Home page?',
+      votes: [['Grant', 6], ['Isaac', 5], ['Dana (designer)', 4]] },
+    { id: 'c9', path: '/displays/conference-series-p125-217', kind: 'walkthrough', by: 'Dana (designer)', at: '2026-10-18T17:05', pin: null, body: 'Walkthrough on a phone, from the menu to the consultation button.',
+      recording: { length: '1m 48s', events: 14 } },
+    { id: 'c10', path: '/displays/conference-series-p125-217', kind: 'question', by: 'Grant', at: '2026-10-19T10:40', pin: [15, 49, 'Price line'], body: 'Should the price line say installed or delivered?' },
+    { id: 'c11', path: '/services', kind: 'comment', by: 'Dana (designer)', at: '2026-10-08T13:20', pin: [50, 50, 'Process steps'], body: 'The three steps would scan faster with the step numbers larger than the step titles.',
+      replies: [['Grant', '2026-10-09T08:30', 'Agree. Bigger numbers.']] },
+    { id: 'c12', path: '/services', kind: 'comment', by: 'Grant', at: '2026-10-20T09:10', pin: [36, 75, 'Installation section'], body: 'Can the installation section link straight to the contact form?' },
+    { id: 'c13', path: '/about', kind: 'comment', by: 'Grant', at: '2026-09-24T12:00', pin: [28, 40, 'Story paragraph'], body: 'On my phone the story paragraph shows up twice.',
+      replies: [['Isaac', '2026-09-25T10:30', 'Found it. The old site repeated it for each screen size. It shows once now.']], done: '2026-09-27T16:40' },
+    { id: 'c14', path: '/faqs', kind: 'ship', by: 'Isaac', at: '2026-10-13T15:45', pin: [50, 34, 'First question'], body: 'Answers now open in place on the page. Ship it?',
+      votes: [['Grant', 'yes']] },
+    { id: 'c15', path: '/contact', kind: 'comment', by: 'Dana (designer)', at: '2026-10-02T10:25', pin: [13, 71, 'Send button'], body: 'The form did nothing when I pressed Send on the preview link. Is that expected?',
+      replies: [['Isaac', '2026-10-02T11:00', 'Yes, the preview never sends. The live form sends. I checked it after launch.']], done: '2026-10-13T14:30' }
+  ];
+  // Next steps: work distilled from comments, each citing the comments it came from.
+  const SITE_STEPS = [
+    { id: 'n1', title: 'Name Columbus and central Ohio in the Home headline', note: 'Draft two headline options for Grant to pick.', cites: ['c1'], at: '2026-10-15T09:00' },
+    { id: 'n2', title: 'Fix the spec label typos on the display pages', note: 'RESOLTUION, THickness and COnfiguration were kept from the old site.', cites: ['c7'], at: '2026-10-16T09:10' },
+    { id: 'n3', title: 'Keep the first button above the fold on phones', note: 'Swap the hero video for a still image on phones and check both display pages.', cites: ['c2', 'c9'], at: '2026-10-19T09:30' },
+    { id: 'n4', title: 'Show the About story once on phones', note: '', cites: ['c13'], at: '2026-09-25T10:00', done: '2026-09-27T16:40' }
+  ];
+  // Open, done and all counts, computed from threads (never typed in). Used by the data and by the Site pages,
+  // which pass in the threads with the prototype's own changes applied.
+  P.siteCounts = function (threads, pages) {
+    const by = {};
+    pages.forEach(pg => { by[pg.path] = { open: 0, done: 0, all: 0 }; });
+    threads.forEach(t => { const b = by[t.path]; if (!b) return; b.all++; if (t.status === 'done') b.done++; else b.open++; });
+    const status = {}; SITE_STATUSES.forEach(s => { status[s] = pages.filter(pg => pg.status === s).length; });
+    return { byPage: by, open: threads.filter(t => t.status !== 'done').length, done: threads.filter(t => t.status === 'done').length, all: threads.length, status };
+  };
+  function site(d) {
+    const T = d.traffic, S = d.search, A = d.ai;
+    const row = (rows, path) => rows.find(r => r[0] === path);
+    // Each page's numbers for the period, from the existing SAMPLE rows; null where the page is not in that data set.
+    const metrics = path => {
+      const tp = row(T.pages, path), sp = row(S.pages, path), sd = row(S.speed, path), ap = row(A.pages, path);
+      return { visitors: tp ? tp[2] : null, leads: tp ? tp[5] : null, clicks: sp ? sp[1] : null, speed: sd ? sd[1] : null, reads: ap ? ap[1] : null };
+    };
+    const pages = SITE_PAGES.map(([path, title, parent, status, template]) => ({ path, title, parent, status, template, metrics: metrics(path) }));
+    const threads = SITE_THREADS.map(t => ({
+      id: t.id, path: t.path, kind: t.kind, by: t.by, at: t.at, body: t.body,
+      pin: t.pin ? { x: t.pin[0], y: t.pin[1], el: t.pin[2] } : null,
+      status: t.done ? 'done' : 'open', doneAt: t.done || null, doneBy: t.done ? 'Isaac' : null,
+      replies: (t.replies || []).map(([by, at, body]) => ({ by, at, body })),
+      options: t.options ? t.options.slice() : null, votes: (t.votes || []).map(v => v.slice()), recording: t.recording ? { ...t.recording } : null
+    }));
+    const steps = SITE_STEPS.map(s => ({ ...s, cites: s.cites.slice(), done: s.done || null }));
+    const counts = P.siteCounts(threads, pages);
+    return { pages, threads, steps, counts, statuses: SITE_STATUSES.slice(), people: SITE_PEOPLE.map(x => x.slice()), window: { from: dateOf(BLOCK - 1), to: END }, domain: 'ohiovideowalls.com' };
+  }
+  function checkSite(d) {
+    const p = d.p, X = d.site, ok = (cond, what) => console.assert(cond, `Proto.data(${p}): site: ${what}`);
+    const paths = X.pages.map(pg => pg.path), ids = X.threads.map(t => t.id), who = X.people.map(x => x[0]);
+    const iso = s => new Date(s);
+    const from = new Date(X.window.from.getFullYear(), X.window.from.getMonth(), X.window.from.getDate()), to = new Date(X.window.to.getFullYear(), X.window.to.getMonth(), X.window.to.getDate(), 23, 59);
+    const inWin = s => iso(s) >= from && iso(s) <= to;
+    // The tree
+    ok(X.pages.filter(pg => pg.parent === null).length === 1, 'exactly one root page');
+    ok(X.pages.every(pg => pg.parent === null || paths.includes(pg.parent)), 'every parent is a page');
+    ok(X.pages.every(pg => pg.parent === null || pg.path.startsWith(pg.parent === '/' ? '/' : pg.parent + '/')), 'every page sits under its parent path');
+    ok(new Set(paths).size === paths.length && new Set(ids).size === ids.length, 'paths and comment ids are unique');
+    ok(X.pages.every(pg => X.statuses.includes(pg.status)), 'every status is Draft, In progress or Approved');
+    // Threads
+    ok(X.threads.every(t => paths.includes(t.path)), 'every comment is on a page of the site');
+    ok(X.threads.every(t => who.includes(t.by) && t.replies.every(r => who.includes(r.by)) && t.votes.every(v => who.includes(v[0]))), 'every author, replier and voter is a known person');
+    ok(X.threads.every(t => !t.pin || (t.pin.x >= 0 && t.pin.x <= 100 && t.pin.y >= 0 && t.pin.y <= 100 && !!t.pin.el)), 'pins are a percentage of the preview and name the part pinned');
+    ok(X.threads.every(t => inWin(t.at) && t.replies.every(r => inWin(r.at) && iso(r.at) >= iso(t.at)) && (!t.doneAt || (inWin(t.doneAt) && iso(t.doneAt) >= iso(t.at)))), 'comment, reply and done dates sit inside the period window, in order');
+    ok(X.threads.every(t => t.kind !== 'poll' || (t.options.length >= 2 && t.options.length <= 4 && t.votes.every(v => v[1] >= 0 && v[1] < t.options.length))), 'polls have 2 to 4 options and votes on them');
+    ok(X.threads.every(t => t.kind !== 'vibe' || t.votes.every(v => Number.isInteger(v[1]) && v[1] >= 1 && v[1] <= 7)), 'vibe checks are 1 to 7');
+    ok(X.threads.every(t => t.kind !== 'ship' || t.votes.every(v => v[1] === 'yes' || v[1] === 'no')), 'ship it votes are yes or no');
+    ok(X.threads.every(t => t.votes.every((v, i) => t.votes.findIndex(w => w[0] === v[0]) === i)), 'one vote per person');
+    // Counts, all from the threads
+    const C = X.counts;
+    ok(C.open + C.done === C.all && C.all === X.threads.length, `open + done = all (${C.open} + ${C.done} vs ${C.all})`);
+    ok(Object.values(C.byPage).every(b => b.open + b.done === b.all), 'each page: open + done = all');
+    ok(Object.values(C.byPage).reduce((a, b) => a + b.open, 0) === C.open, 'open by page sums to open');
+    ok(SITE_STATUSES.reduce((a, s) => a + C.status[s], 0) === X.pages.length, 'pages by status sum to pages');
+    // Next steps cite existing comments
+    ok(X.steps.every(s => s.cites.length > 0 && s.cites.every(id => ids.includes(id))), 'each next step cites existing comments');
+    ok(X.steps.every(s => inWin(s.at) && (!s.done || inWin(s.done))), 'next step dates sit inside the period window');
+    // Page numbers come from the existing rows
+    X.pages.forEach(pg => {
+      const m = pg.metrics, tp = d.traffic.pages.find(r => r[0] === pg.path), sp = d.search.pages.find(r => r[0] === pg.path), sd = d.search.speed.find(r => r[0] === pg.path), ap = d.ai.pages.find(r => r[0] === pg.path);
+      ok(m.visitors === (tp ? tp[2] : null) && m.leads === (tp ? tp[5] : null) && m.clicks === (sp ? sp[1] : null) && m.speed === (sd ? sd[1] : null) && m.reads === (ap ? ap[1] : null), `${pg.path} numbers match the traffic, search and AI rows`);
+    });
+  }
 
   // Ideas, written from this period's figures so the words match the pages they point to.
   function ideas(d) {

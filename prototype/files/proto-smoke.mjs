@@ -5,7 +5,7 @@ import fs from 'node:fs'; import path from 'node:path'; import vm from 'node:vm'
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const ctx = vm.createContext({ console, globalThis: null }); ctx.globalThis = ctx;
 for (const f of ['proto-data.js', 'proto-components.js']) vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), ctx, { filename: f });
-const SUBS = { summary: [], leads: ['all', 'forms', 'calls', 'emails'], traffic: ['sources', 'pages', 'funnels', 'audience'], search: ['google', 'paid', 'speed', 'research'], ai: ['referrals', 'crawlers', 'reads'], improve: ['ideas', 'tests', 'heatmaps', 'recordings'], settings: ['people', 'connections', 'agents', 'digest', 'data'] };
+const SUBS = { summary: [], leads: ['all', 'forms', 'calls', 'emails'], traffic: ['sources', 'pages', 'funnels', 'audience'], search: ['google', 'paid', 'speed', 'research'], ai: ['referrals', 'crawlers', 'reads'], improve: ['ideas', 'tests', 'heatmaps', 'recordings'], site: ['map', 'feedback', 'page'], settings: ['people', 'connections', 'agents', 'digest', 'data'] };
 let fail = 0;
 for (const f of process.argv.slice(2)) {
   vm.runInContext(fs.readFileSync(path.resolve(f), 'utf8'), ctx, { filename: f });

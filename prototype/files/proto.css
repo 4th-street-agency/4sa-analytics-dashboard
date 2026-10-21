@@ -253,7 +253,6 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; font-size: 13px; margin-top: 10px; }
 .kv dt { color: var(--ink-3); } .kv dd { margin: 0; }
 .notbuilt { padding: 60px 20px; text-align: center; color: var(--ink-3); font-size: 14px; }
-.role-client [data-role="team"] { display: none !important; }
 
 .scrim { position: absolute; inset: 0; z-index: 4; background: rgba(0,0,0,.28); opacity: 0; pointer-events: none; visibility: hidden; transition: opacity .3s var(--ease), visibility 0s .3s; }
 
