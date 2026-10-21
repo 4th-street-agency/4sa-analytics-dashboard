@@ -26,7 +26,7 @@
 
   const catPill = (c, cat) => `<span class="pill neutral pgi-cat">${c.icon(CAT_ICON[cat] || 'idea', '')}${c.esc(cat)}</span>`;
   const impactPill = (c, imp) => { const k = IMPACT[imp] || ['neutral', imp + ' impact']; return c.pill(k[0], k[1]); };
-  const copyBtn = (c, idea, small) => c.btn('Copy prompt', { kind: 'primary', icon: 'copy', attrs: `data-copy="${c.esc(idea.prompt)}"${small ? ' style="align-self:flex-start"' : ''}` });
+  const copyBtn = (c, idea, small) => c.btn('Copy prompt', { kind: 'primary', team: true, icon: 'copy', attrs: `data-copy="${c.esc(idea.prompt)}"${small ? ' style="align-self:flex-start"' : ''}` });
 
   // Tests
   const isReady = t => t.status === 'Running' && t.chance >= 95 && t.days >= 7 && (t.planned == null || (t.a.visitors + t.b.visitors) >= t.planned);
@@ -40,8 +40,9 @@
   }
   const stripTag = s => String(s).replace(/^[AB]:\s*/, '');
 
-  function testCard(c, t) {
+  function testCard(c, t, domain) {
     const running = t.status === 'Running', ready = isReady(t), vd = verdictOf(t);
+    const sd = s => s || { label: '', visitors: 0, rate: 0 }; t = { ...t, a: sd(t.a), b: sd(t.b) };
     const mx = Math.max(t.a.rate, t.b.rate, 0.1);
     const abRow = (key, side) => `<div class="pgi-abr ${key}"><span class="pgi-tag">${key.toUpperCase()}</span><span class="nm" title="${c.esc(stripTag(side.label))}">${c.esc(stripTag(side.label))}</span><span class="vis">${c.fmt(side.visitors)} visitors</span><b>${side.rate}%</b><div class="bar"><i style="transform:scaleX(${(side.rate / mx).toFixed(3)})"></i></div></div>`;
     const total = t.a.visitors + t.b.visitors;
@@ -50,9 +51,11 @@
         <span class="${t.days >= 7 ? 'ok' : ''}">${t.days >= 7 ? c.icon('check', '') : '<i class="pgi-open"></i>'}7 days (${t.days} so far)</span>
         ${t.planned != null ? `<span class="${total >= t.planned ? 'ok' : ''}">${total >= t.planned ? c.icon('check', '') : '<i class="pgi-open"></i>'}${c.fmt(total)} of ${c.fmt(t.planned)} planned visitors</span>` : ''}
       </div>` : '';
-    const actions = running ? `<div class="pgi-actions" data-role="team">${ready ? c.btn('Pick winner', { kind: 'primary', team: true, icon: 'check', attrs: `data-pick="${c.esc(t.name)}"` }) : ''}${c.btn('Stop test', { team: true, attrs: `data-stop="${c.esc(t.name)}"` })}</div>` : '';
+    const won = !running && /^B won/.test(t.verdict || '');
+    const actions = running ? `<div class="pgi-actions" data-role="team">${ready ? c.btn('Pick winner', { kind: 'primary', team: true, icon: 'check', attrs: `data-pick="${c.esc(t.id)}"` }) : ''}${c.btn('Stop test', { team: true, attrs: `data-stop="${c.esc(t.id)}"` })}</div>`
+      : won ? `<div class="pgi-actions">${c.btn('Copy prompt to make B the page', { kind: 'primary', team: true, icon: 'copy', attrs: `data-copy="${c.esc(pickPrompt(domain, t))}"` })}</div>` : '';
     return `<article class="card pgi-test">
-      <div class="pgi-thead"><div><h3>${c.esc(t.name)}</h3><p class="muted">On ${c.esc(t.page)} &middot; ${running ? `${t.days} ${plural(t.days, 'day')} running` : `Ran ${t.days} ${plural(t.days, 'day')}`}</p></div>${c.pill(vd[0], vd[1])}</div>
+      <div class="pgi-thead"><div><h3>${c.esc(t.name)}</h3><p class="muted">On ${c.esc(t.page)} &middot; ${running ? (t.days === 0 ? 'Started today' : `${t.days} ${plural(t.days, 'day')} running`) : (t.days === 0 ? 'Ran less than a day' : `Ran ${t.days} ${plural(t.days, 'day')}`)}</p></div>${c.pill(vd[0], vd[1])}</div>
       <div class="pgi-ab">${abRow('a', t.a)}${abRow('b', t.b)}</div>
       <div class="pgi-chance"><div class="pgi-crow"><span>Chance B beats A</span><b>${t.chance}%</b></div>
         <div class="pgi-track${t.chance >= 95 ? ' ready' : ''}"><i style="width:${Math.min(t.chance, 100)}%"></i><em style="left:95%"></em></div>
@@ -65,18 +68,26 @@
   // New tests. Variants are built in the site's code; the dashboard registers the test, plans its size and splits traffic.
   const TESTS = Proto.testStore = Proto.testStore || { added: [], over: {} };
   const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'test';
-  const buildPrompt = (domain, t) => `On ${domain}, build version B of ${t.page} for an A/B test called "${t.name}" (test id ${t.id}). Change only this: ${t.change.toLowerCase()}, ${t.desc || 'as described by the team'}. Create it at the route ${t.route} as a copy of the current page with that one change, keep everything else identical, and add the test to analytics/tests.config.ts with id "${t.id}", page "${t.page}", variant "${t.route}" and a ${t.split}% share for B, so the routing middleware can split visitors. Do not change the original page.`;
+  const GOALS = [['lead', 'Any lead'], ['form', 'Form submit'], ['call', 'Phone click'], ['contact', 'Reaches /contact']];
+  const WHO = [['all', 'Everyone', 1], ['phone', 'Phones only', 0.64], ['desktop', 'Desktop only', 0.33], ['paid', 'Paid Search only', 0.26], ['organic', 'Organic Search only', 0.5]];
+  const lab = (list, k) => (list.find(x => x[0] === k) || [])[1] || k;
+  const trimEnd = s => String(s || '').trim().replace(/[.\s]+$/, '');
+  const routeOf = page => `/_variants/${slug(page === '/' ? 'home' : page)}-b`;
+  // Tests are keyed by id. Seed tests get a stable id from their name; added tests carry their own unique id.
+  const seedId = t => t.id || 'seed-' + slug(t.name);
+  const allTests = d => TESTS.added.concat(d.improve.tests.map(t => ({ ...t, id: seedId(t) }))).map(t => TESTS.over[t.id] ? { ...t, ...TESTS.over[t.id] } : t);
+  const uniqueId = (name, d) => { const used = new Set(allTests(d).map(t => t.id)); const base = slug(name); let id = base, n = 2; while (used.has(id)) id = base + '-' + n++; return id; };
+  const buildPrompt = (domain, t) => `On ${domain}, build version B of ${t.page} for an A/B test called "${t.name}" (test id ${t.id}). Goal: ${lab(GOALS, t.goal)}. Who is in the test: ${lab(WHO, t.who)}. Split: ${t.split}% of those visitors see B and ${100 - t.split}% see A. Smallest change worth finding: ${t.lift}% better. Change only this: ${t.change.toLowerCase()}, ${trimEnd(t.desc) || 'as described by the team'}. Create it at the route ${t.route} as a copy of the current page with that one change, keep everything else identical, and add this entry to analytics/tests.config.ts so the routing middleware can split visitors: { id: "${t.id}", page: "${t.page}", variant: "${t.route}", goal: "${t.goal}", audience: "${t.who}", split: ${t.split}, minLift: ${t.lift} }. Do not change the original page.`;
+  const pickPrompt = (domain, t) => `On ${domain}, make version B the real page for ${t.page}. The A/B test "${t.name}" (test id ${t.id}) found that B won. Replace the original ${t.page} page with the B version${t.route ? ` from ${t.route}` : ' (the variant route under /_variants/ for this test)'}, keeping the same URL, then delete the variant route and remove the entry with id "${t.id}" from analytics/tests.config.ts so visitors stop being split. Change nothing else.`;
   function waitCard(c, t) {
     return `<article class="card pgi-test"><div class="pgi-thead"><div><h3>${c.esc(t.name)}</h3><p class="muted">On ${c.esc(t.page)} &middot; B at ${c.esc(t.route)}</p></div>${c.pill('neutral', 'Waiting for version B')}</div>
       <p class="pgi-verdict">It starts on its own once version B is live. Planned: about ${c.fmt(t.planned)} visitors over ${t.days_est} days.</p>
-      <div class="pgi-actions">${c.btn('Copy build prompt', { kind: 'primary', icon: 'copy', attrs: `data-copy="${c.esc(t.prompt)}"` })}${c.btn('Remove', { team: true, attrs: `data-rm-test="${c.esc(t.id)}"` })}</div></article>`;
+      <div class="pgi-actions">${c.btn('Copy build prompt', { kind: 'primary', team: true, icon: 'copy', attrs: `data-copy="${c.esc(t.prompt)}"` })}${c.btn('Remove', { team: true, attrs: `data-rm-test="${c.esc(t.id)}"` })}</div></article>`;
   }
   function newTest(ctx, opener) {
     const { d, c } = ctx, domain = d.settings.site.domain;
     const pages = d.traffic.pages;
     const t = { name: '', page: '/', change: 'Headline', desc: '', goal: 'lead', split: 50, who: 'all', lift: 20, start: 'live' };
-    const GOALS = [['lead', 'Any lead'], ['form', 'Form submit'], ['call', 'Phone click'], ['contact', 'Reaches /contact']];
-    const WHO = [['all', 'Everyone', 1], ['phone', 'Phones only', 0.64], ['desktop', 'Desktop only', 0.33], ['paid', 'Paid Search only', 0.26], ['organic', 'Organic Search only', 0.5]];
     const plan = () => {
       const row = pages.find(r => r[0] === t.page) || pages[0];
       const daily = row[2] / d.p, leadRate = row[5] / (row[2] || 1);
@@ -87,17 +98,20 @@
       const days = Math.max(7, Math.ceil(perVersion / Math.max(daily * elig * minShare, 0.01)));
       return { p, daily, perVersion, days };
     };
-    let body;
+    const recNow = () => ({ id: slug(t.name || 'new test'), name: t.name || 'New test', page: t.page, route: routeOf(t.page), change: t.change, desc: t.desc, goal: t.goal, who: t.who, split: t.split, lift: t.lift });
+    let body, saved = false;
     const sheet = Proto.sheet({ opener, title: 'New test', saveLabel: 'Save test', onSave: ({ err }) => {
+      if (saved) return true;
       read();
       if (!t.name) { err('Give the test a name.'); body.querySelector('#nt-name').focus(); return false; }
+      const taken = allTests(d).find(x => (x.status === 'Running' || x.status === 'Waiting') && x.name.trim().toLowerCase() === t.name.toLowerCase());
+      if (taken) { err(`A ${taken.status.toLowerCase()} test is already called "${taken.name}". Choose a different name.`); body.querySelector('#nt-name').focus(); return false; }
       if (!t.desc) { err('Describe what version B changes, so the build prompt is complete.'); body.querySelector('#nt-desc').focus(); return false; }
-      const pl = plan(), id = slug(t.name), route = `/_variants/${slug(t.page === '/' ? 'home' : t.page)}-b`;
-      const rec = { id, name: t.name, page: t.page, route, change: t.change, desc: t.desc, split: t.split, planned: pl.perVersion * 2, days_est: pl.days };
+      const pl = plan(), rec = { ...recNow(), id: uniqueId(t.name, d), name: t.name, desc: trimEnd(t.desc), planned: pl.perVersion * 2, days_est: pl.days };
       rec.prompt = buildPrompt(domain, rec);
-      if (t.start === 'now') Object.assign(rec, { status: 'Running', days: 0, chance: 50, verdict: 'Just started. Too early to call.', a: { label: 'A: Current page', visitors: 0, rate: 0 }, b: { label: 'B: ' + t.desc, visitors: 0, rate: 0 } });
+      if (t.start === 'now') Object.assign(rec, { status: 'Running', days: 0, chance: 50, verdict: 'Just started. Too early to call.', a: { label: 'A: Current page', visitors: 0, rate: 0 }, b: { label: 'B: ' + rec.desc, visitors: 0, rate: 0 } });
       else rec.status = 'Waiting';
-      TESTS.added.unshift(rec);
+      TESTS.added.unshift(rec); saved = true;
       return true;
     } });
     body = sheet.body;
@@ -105,38 +119,41 @@
       const v = id => body.querySelector(id);
       t.name = v('#nt-name').value.trim(); t.page = v('#nt-page').value; t.desc = v('#nt-desc').value.trim(); t.goal = v('#nt-goal').value; t.who = v('#nt-who').value; t.split = +v('#nt-split').value;
     };
-    function draw() {
+    const planHtml = () => {
       const pl = plan(), long = pl.days > 60;
-      const rec = { id: slug(t.name || 'new test'), name: t.name || 'New test', page: t.page, route: `/_variants/${slug(t.page === '/' ? 'home' : t.page)}-b`, change: t.change, desc: t.desc, split: t.split };
-      body.innerHTML = `
-        <div class="fx-sec grid2"><div><label class="fl" for="nt-name">Name</label><input id="nt-name" type="text" value="${c.esc(t.name)}" placeholder="For example, Homepage headline" maxlength="60"></div>
-          <div><label class="fl" for="nt-page">Page to test</label><select id="nt-page">${pages.map(r => `<option${r[0] === t.page ? ' selected' : ''}>${c.esc(r[0])}</option>`).join('')}</select></div></div>
-        <div class="fx-sec"><label class="fl">What changes in version B</label>${c.seg('ntchange', ['Headline', 'Button', 'Image', 'Layout', 'Offer', 'Other'], t.change)}
-          <label class="fl" for="nt-desc" style="margin-top:12px">Describe version B</label><textarea id="nt-desc" rows="2" placeholder="For example, headline reads: Ohio's LED wall rental team">${c.esc(t.desc)}</textarea>
-          <p class="muted" style="margin-top:6px">Version B is built in the site's code at <code>${c.esc(rec.route)}</code>. Copy the prompt below into your coding agent to build it.</p>
-          <div style="margin-top:8px">${c.btn('Copy build prompt', { icon: 'copy', attrs: `data-copy="${c.esc(buildPrompt(domain, rec))}"` })}</div></div>
-        <div class="fx-sec grid2"><div><label class="fl" for="nt-goal">Goal</label><select id="nt-goal">${GOALS.map(([k, l]) => `<option value="${k}"${k === t.goal ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
-          <div><label class="fl" for="nt-who">Who is in the test</label><select id="nt-who">${WHO.map(([k, l]) => `<option value="${k}"${k === t.who ? ' selected' : ''}>${l}</option>`).join('')}</select></div></div>
-        <div class="fx-sec"><label class="fl" for="nt-split">Traffic split</label><div class="nt-split"><span>A ${100 - t.split}%</span><input id="nt-split" type="range" min="10" max="90" step="5" value="${t.split}" aria-valuetext="${t.split}% see version B"><span>B ${t.split}%</span></div>
-          <p class="muted" style="margin-top:6px">Each visitor keeps the same version on every visit. The middleware picks it before the page loads, so nothing flickers.</p></div>
-        <div class="fx-sec"><label class="fl">Smallest change worth finding</label>${c.seg('ntlift', [['10', '10% better'], ['20', '20% better'], ['30', '30% better']], String(t.lift))}</div>
-        <div class="fx-sec fx-prev"><div class="lab"><span>Plan</span><span class="r">From the last ${d.label}, sample data</span></div>
-          <div class="nt-plan"><div><b>${(pl.p * 100).toFixed(1)}%</b><span>reach the goal on ${c.esc(t.page)} today</span></div><div><b>${c.fmt(pl.perVersion)}</b><span>visitors needed per version</span></div><div><b>${pl.days > 365 ? 'Over a year' : pl.days > 60 ? `${Math.round(pl.days / 30)} months` : pl.days}</b><span>${pl.days > 60 ? 'to finish, about' : 'days, about'}</span></div></div>
-          ${long ? `<p class="nt-warn">At ${c.fmt(Math.round(pl.daily))} visitors a day, this page can't show a ${t.lift}% change in under two months. A bolder change, an earlier goal like reaching /contact, or a busier page all shorten it.</p>` : ''}
-          <p class="muted" style="margin-top:10px">Ready to call at a 95% chance, the planned visitors, and at least 7 days.</p></div>
-        <div class="fx-sec"><label class="fl">Start</label>${c.seg('ntstart', [['live', 'When version B is live'], ['now', 'Now, B is already live']], t.start)}</div>`;
-      Proto.hydrate(body);
-    }
-    body.addEventListener('segchange', e => { e.stopPropagation(); read(); const k = e.detail.name, v = e.detail.value; if (k === 'ntchange') t.change = v; if (k === 'ntlift') t.lift = +v; if (k === 'ntstart') t.start = v; draw(); });
-    const refreshPrompt = () => {
-      const rec = { id: slug(t.name || 'new test'), name: t.name || 'New test', page: t.page, route: `/_variants/${slug(t.page === '/' ? 'home' : t.page)}-b`, change: t.change, desc: t.desc, split: t.split };
-      const btn = body.querySelector('[data-copy]'); if (btn) btn.dataset.copy = buildPrompt(domain, rec);
+      return `<div class="lab"><span>Plan</span><span class="r">From the last ${d.label}, sample data</span></div>
+        <div class="nt-plan"><div><b>${(pl.p * 100).toFixed(1)}%</b><span>reach the goal on ${c.esc(t.page)} today</span></div><div><b>${c.fmt(pl.perVersion)}</b><span>visitors needed per version</span></div><div><b>${pl.days > 365 ? 'Over a year' : pl.days > 60 ? `${Math.round(pl.days / 30)} months` : pl.days}</b><span>${pl.days > 60 ? 'to finish, about' : 'days, about'}</span></div></div>
+        ${long ? `<p class="nt-warn">At ${c.fmt(Math.round(pl.daily))} visitors a day, this page can't show a ${t.lift}% change in under two months. A bolder change, an earlier goal like reaching /contact, or a busier page all shorten it.</p>` : ''}
+        <p class="muted" style="margin-top:10px">Ready to call at a 95% chance, the planned visitors, and at least 7 days.</p>`;
     };
-    body.addEventListener('input', e => { if (e.target.matches('#nt-name, #nt-desc')) { read(); refreshPrompt(); } });
-    body.addEventListener('change', e => { if (e.target.matches('select')) { const id = e.target.id; read(); draw(); const el = body.querySelector('#' + id); if (el) el.focus(); } });
-    body.addEventListener('input', e => { if (e.target.id === 'nt-split') { t.split = +e.target.value; const sp = body.querySelectorAll('.nt-split span'); sp[0].textContent = `A ${100 - t.split}%`; sp[1].textContent = `B ${t.split}%`; } });
-    body.addEventListener('pointerup', e => { if (e.target.id === 'nt-split') { read(); draw(); body.querySelector('#nt-split').focus(); } });
-    draw();
+    // The form is built once. Typing, picking and dragging only refresh the parts that depend on them, so text and focus stay put.
+    body.innerHTML = `
+      <div class="fx-sec grid2"><div><label class="fl" for="nt-name">Name</label><input id="nt-name" data-k="name" type="text" value="" placeholder="For example, Homepage headline" maxlength="60"></div>
+        <div><label class="fl" for="nt-page">Page to test</label><select id="nt-page" data-k="page">${pages.map(r => `<option>${c.esc(r[0])}</option>`).join('')}</select></div></div>
+      <div class="fx-sec"><label class="fl" id="nt-change-l">What changes in version B</label>${c.seg('ntchange', ['Headline', 'Button', 'Image', 'Layout', 'Offer', 'Other'], t.change)}
+        <label class="fl" for="nt-desc" style="margin-top:12px">Describe version B</label><textarea id="nt-desc" data-k="desc" rows="2" placeholder="For example, headline reads: Ohio's LED wall rental team"></textarea>
+        <p class="muted" style="margin-top:6px">Version B is built in the site's code at <code id="nt-route"></code>. Copy the prompt below into your coding agent to build it.</p>
+        <div style="margin-top:8px">${c.btn('Copy build prompt', { icon: 'copy', attrs: 'data-copy="" id="nt-copy"' })}</div></div>
+      <div class="fx-sec grid2"><div><label class="fl" for="nt-goal">Goal</label><select id="nt-goal" data-k="goal">${GOALS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></div>
+        <div><label class="fl" for="nt-who">Who is in the test</label><select id="nt-who" data-k="who">${WHO.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></div></div>
+      <div class="fx-sec"><label class="fl" for="nt-split">Traffic split</label><div class="nt-split"><span id="nt-a"></span><input id="nt-split" data-k="split" type="range" min="10" max="90" step="5" value="${t.split}"><span id="nt-b"></span></div>
+        <p class="muted" style="margin-top:6px">Each visitor keeps the same version on every visit. The middleware picks it before the page loads, so nothing flickers.</p></div>
+      <div class="fx-sec"><label class="fl" id="nt-lift-l">Smallest change worth finding</label>${c.seg('ntlift', [['10', '10% better'], ['20', '20% better'], ['30', '30% better']], String(t.lift))}</div>
+      <div class="fx-sec fx-prev" id="nt-plan" aria-live="polite"></div>
+      <div class="fx-sec"><label class="fl" id="nt-start-l">Start</label>${c.seg('ntstart', [['live', 'When version B is live'], ['now', 'Now, B is already live']], t.start)}</div>`;
+    Proto.hydrate(body);
+    const update = () => {
+      body.querySelector('#nt-route').textContent = routeOf(t.page);
+      body.querySelector('#nt-copy').dataset.copy = buildPrompt(domain, recNow());
+      body.querySelector('#nt-a').textContent = `A ${100 - t.split}%`;
+      body.querySelector('#nt-b').textContent = `B ${t.split}%`;
+      body.querySelector('#nt-split').setAttribute('aria-valuetext', `${t.split}% see version B, ${100 - t.split}% see version A`);
+      body.querySelector('#nt-plan').innerHTML = planHtml();
+    };
+    body.addEventListener('segchange', e => { e.stopPropagation(); const k = e.detail.name, v = e.detail.value; if (k === 'ntchange') t.change = v; if (k === 'ntlift') t.lift = +v; if (k === 'ntstart') t.start = v; update(); });
+    body.addEventListener('input', e => { if (e.target.matches('[data-k]')) { read(); update(); } });
+    body.addEventListener('change', e => { if (e.target.matches('select[data-k]')) { read(); update(); } });
+    update();
   }
 
   // Ideas
@@ -144,19 +161,19 @@
     return `<div class="pgi-slot" data-cat="${c.esc(idea.cat)}" data-id="${c.esc(idea.id)}">
       <article class="card pgi-idea">
         <div class="pgi-pills">${catPill(c, idea.cat)}${impactPill(c, idea.impact)}</div>
-        <h3 class="pgi-title">${c.esc(idea.title)}</h3>
+        <h2 class="pgi-title" tabindex="-1">${c.esc(idea.title)}</h2>
         <dl class="pgi-facts">
           <div><dt>What we saw</dt><dd>${c.esc(idea.saw)}</dd></div>
           <div><dt>Why it matters</dt><dd>${c.esc(idea.why)}</dd></div>
           <div class="eff"><dt>Expected effect</dt><dd>${c.esc(idea.effect)}</dd></div>
         </dl>
-        <div class="pgi-actions">
+        <div class="pgi-actions" data-role="team">
           ${copyBtn(c, idea)}
           ${c.btn('Mark done', { team: true, icon: 'check', attrs: 'data-act="done"' })}
           ${c.btn('Dismiss', { kind: 'quiet', team: true, attrs: 'data-act="dismiss"' })}
           <button class="btn quiet pgi-toggle" data-act="prompt" aria-expanded="false">Show prompt${CHEV_DOWN}</button>
         </div>
-        <div class="pgi-prompt"><div><p>${c.esc(idea.prompt)}</p></div></div>
+        <div class="pgi-prompt" data-role="team"><div><p>${c.esc(idea.prompt)}</p></div></div>
       </article>
       <div class="pgi-undone" hidden role="status"><span>${c.icon('check', '')}<b class="pgi-undone-t">Marked done</b><span class="pgi-undone-n">${c.esc(idea.title)}</span></span><button class="btn quiet" data-act="undo">Undo</button></div>
     </div>`;
@@ -244,6 +261,10 @@
   .pgi-title { font-size: 16px; font-weight: 650; letter-spacing: -0.01em; line-height: 1.35; color: var(--ink); text-wrap: pretty; }
   .pgi-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .pgi-actions:empty { display: none; }
+  .pgi-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .pgi-flash { outline: 2px solid var(--accent); outline-offset: 3px; transition: outline-color .6s var(--ease), outline-offset .6s var(--ease); }
+  .pgi-flash.fade { outline-color: transparent; outline-offset: 8px; }
+  .pgi-title:focus { outline: none; }
 
   /* Ideas */
   .pgi-ideas { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
@@ -279,6 +300,8 @@
   .pgi-tests { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
   .pgi-test { display: flex; flex-direction: column; gap: 14px; }
   .pgi-thead { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+  .pgi-thead > div:first-child { min-width: 0; }
+  .pgi-thead h3, .pgi-thead .muted { overflow-wrap: anywhere; }
   .pgi-thead h3 { font-size: 16px; font-weight: 650; letter-spacing: -0.01em; margin-bottom: 2px; }
   .pgi-ab { display: grid; gap: 12px; }
   .pgi-abr { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto auto; gap: 6px 10px; align-items: center; font-size: 13px; }
@@ -307,9 +330,10 @@
   /* Heatmaps */
   .pgi-stage { padding: 8px; }
   .pgi-stage-h { padding: 8px 10px 10px; flex-wrap: wrap; }
-  .pgi-canvas { border-radius: 10px; overflow: hidden; display: flex; justify-content: center; background: color-mix(in oklch, var(--ink) 5%, transparent); }
+  .pgi-stagebox, .pgi-sidebox { min-width: 0; }
+  .pgi-canvas { max-width: 100%; border-radius: 10px; overflow-x: auto; overflow-y: hidden; display: flex; justify-content: center; background: color-mix(in oklch, var(--ink) 5%, transparent); }
   .pgi-wire { position: relative; width: 100%; height: 440px; display: flex; flex-direction: column; background: var(--card); overflow: hidden; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line); }
-  .pgi-wire.ph { width: 250px; border-radius: 0; }
+  .pgi-wire.ph { width: 250px; max-width: 100%; border-radius: 0; }
   .pgi-wire [data-el] { position: relative; }
   .pgi-w-head { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
   .pgi-w-logo { width: 56px; height: 14px; border-radius: 4px; background: var(--accent); }
@@ -321,7 +345,7 @@
   .pgi-w-h1 { height: 14px; width: 58%; border-radius: 4px; background: color-mix(in oklch, var(--ink) 22%, transparent); }
   .pgi-w-h1.s { width: 40%; }
   .pgi-w-p { height: 8px; width: 66%; border-radius: 3px; background: color-mix(in oklch, var(--ink) 10%, transparent); margin-top: 4px; }
-  .pgi-w-btn { margin-top: 8px; font-size: 11px; font-weight: 650; color: var(--t0); background: var(--accent); padding: 6px 12px; border-radius: 7px; }
+  .pgi-w-btn { margin-top: 8px; font-size: 11px; font-weight: 650; color: var(--t0); background: color-mix(in oklch, var(--accent) 82%, #000); padding: 6px 12px; border-radius: 7px; }
   .pgi-w-body { flex: 1; min-height: 0; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
   .pgi-w-grid { flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); grid-auto-rows: 1fr; gap: 8px; min-height: 0; }
   .pgi-w-img { border-radius: 6px; background: color-mix(in oklch, var(--ink) 8%, transparent); }
@@ -457,7 +481,7 @@
           c.card({ title: 'Heatmaps', icon: 'flame', go: 'improve/heatmaps', link: 'Heatmaps', body:
             c.list(I.heatmaps.map(h => [pageName(h.page), h.views, 'Most clicked: ' + h.top[0][0]])) + c.muted(`Page views in the last ${d.label}.`) }),
           c.card({ title: 'Recordings', icon: 'play', go: 'improve/recordings', link: 'Recordings', body:
-            `<div class="big2">${c.fmt(I.recordingCount)}<small>${plural(I.recordingCount, 'visit')} recorded</small></div>${c.pill('neutral', 'Later phase')}` +
+            `<div class="big2">${c.fmt(I.recordingCount)}<small>${plural(I.recordingCount, 'visit')} recorded</small></div>${c.pill('neutral', 'Coming later')}` +
             `<div class="pgi-recent">${recent.map(r => `<div><span>${c.esc(r.when)}</span><span>${c.esc(r.length)}</span></div>`).join('')}</div>` })
         )
       ].join(''));
@@ -475,15 +499,15 @@
       },
 
       tests({ d, c }) {
-        const T = TESTS.added.concat(d.improve.tests).map(t => TESTS.over[t.name] ? { ...t, ...TESTS.over[t.name] } : t), waiting = T.filter(t => t.status === 'Waiting'), running = T.filter(t => t.status === 'Running'), finished = T.filter(t => t.status === 'Finished');
+        const T = allTests(d), domain = d.settings.site.domain, waiting = T.filter(t => t.status === 'Waiting'), running = T.filter(t => t.status === 'Running'), finished = T.filter(t => t.status === 'Finished');
         return wrap('tests', [
-          `<div class="pgi-bar">${c.muted('Variants are built in the site’s code through the site-change workflow. The dashboard splits traffic between them and reports the results.')}${c.btn('New test', { kind: 'primary', team: true, icon: 'plus', attrs: 'data-new-test' })}</div>`,
+          `<div class="pgi-bar">${c.muted('Version B of each test is built in your site’s code by your 4th Street team. This page splits visitors between the two versions and reports the results.')}${c.btn('New test', { kind: 'primary', team: true, icon: 'plus', attrs: 'data-new-test' })}</div>`,
           c.note('A test is <strong>ready to call</strong> when B has at least a <strong>95% chance</strong> of beating A, it has reached the <strong>planned number of visitors</strong>, and it has run for <strong>at least 7 days</strong>. Until then the verdict can still change.'),
           (waiting.length ? `<h2 class="pgi-h">Waiting to start <small>${waiting.length} ${plural(waiting.length, 'test')}</small></h2><div class="pgi-tests">${waiting.map(t => waitCard(c, t)).join('')}</div>` : '') +
           `<h2 class="pgi-h">Running <small>${running.length} ${plural(running.length, 'test')}</small></h2>`,
-          running.length ? `<div class="pgi-tests">${running.map(t => testCard(c, t)).join('')}</div>` : c.card({ body: c.empty('No tests are running.') }),
+          running.length ? `<div class="pgi-tests">${running.map(t => testCard(c, t, domain)).join('')}</div>` : c.card({ body: c.empty('No tests are running.') }),
           `<h2 class="pgi-h">Finished <small>${finished.length} ${plural(finished.length, 'test')}</small></h2>`,
-          finished.length ? `<div class="pgi-tests">${finished.map(t => testCard(c, t)).join('')}</div>` : c.card({ body: c.empty('No finished tests yet.') })
+          finished.length ? `<div class="pgi-tests">${finished.map(t => testCard(c, t, domain)).join('')}</div>` : c.card({ body: c.empty('No finished tests yet.') })
         ].join(''));
       },
 
@@ -507,7 +531,7 @@
         ]);
         return wrap('recordings', [
           c.muted(`<strong>${c.fmt(I.recordingCount)}</strong> ${plural(I.recordingCount, 'visit was', 'visits were')} recorded in the last ${d.label}. Open one to watch where people clicked and scrolled. Form fields are always masked.`),
-          c.card({ title: 'Latest recordings', icon: 'play', right: c.pill('neutral', 'Later phase'), cls: 'pgi-rec', body:
+          c.card({ title: 'Latest recordings', icon: 'play', right: c.pill('neutral', 'Coming later'), cls: 'pgi-rec', body:
             `<div class="pgi-bar">${c.seg('rec', [['all', 'All'], ['lead', 'Became a lead'], ['phone', 'Phone']], 'all')}<span class="muted">${leads} of the latest ${R.length} became a lead.</span></div>` +
             c.table({ cols: [{ label: 'When', strong: true }, { label: 'Length', num: true }, { label: 'Pages', num: true }, { label: 'Device' }, { label: 'Source' }, { label: 'Became a lead' }, { label: '' }], rows, sort: 0 }) +
             `<div class="pgi-none" hidden>${c.empty('No recordings match this filter.')}</div>` })
@@ -521,20 +545,39 @@
       const reduced = () => window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
       const anim = (el, frames, ms) => reduced() || !el.animate ? null : el.animate(frames, { duration: ms, easing: SPRING });
       const view = box.dataset.view;
+      box.querySelectorAll('th:empty').forEach(th => { th.innerHTML = '<span class="pgi-sr">Open recording</span>'; });
       const nt = box.querySelector('[data-new-test]'); if (nt) nt.addEventListener('click', () => newTest(ctx, nt));
+      const byId = id => allTests(d).find(x => x.id === id);
       box.querySelectorAll('[data-stop]').forEach(b => b.addEventListener('click', () => {
-        const name = b.dataset.stop, t = TESTS.added.concat(d.improve.tests).find(x => x.name === name);
-        Proto.confirm({ opener: b, title: `Stop ${name}?`, confirmLabel: 'Stop test', text: `Every visitor goes back to version A. The results so far are kept and the test moves to Finished, with no winner called.`,
-          onConfirm: () => { TESTS.over[name] = { status: 'Finished', verdict: `Stopped on day ${t.days}. No winner called.` }; } });
+        const id = b.dataset.stop, t = byId(id); if (!t) return;
+        Proto.confirm({ opener: b, title: `Stop ${t.name}?`, confirmLabel: 'Stop test', text: `Every visitor goes back to version A. The results so far are kept and the test moves to Finished, with no winner called.`,
+          onConfirm: () => { TESTS.over[id] = { status: 'Finished', verdict: t.days === 0 ? 'Stopped the day it started. No winner called.' : `Stopped on day ${t.days}. No winner called.` }; } });
       }));
       box.querySelectorAll('[data-pick]').forEach(b => b.addEventListener('click', () => {
-        const name = b.dataset.pick;
-        Proto.confirm({ opener: b, title: `Pick B for ${name}?`, confirmLabel: 'Pick B', text: `The test ends and every visitor sees version B. Ask your coding agent to make B the real page; the build prompt is on the finished test.`,
-          onConfirm: () => { TESTS.over[name] = { status: 'Finished', verdict: 'B won. Picked today.' }; } });
+        const id = b.dataset.pick, t = byId(id); if (!t) return;
+        Proto.confirm({ opener: b, title: `Pick B for ${t.name}?`, confirmLabel: 'Pick B', text: `The test ends and every visitor sees version B. On the finished test, use Copy prompt to make B the page, and your coding agent will replace the original page with B.`,
+          onConfirm: () => { TESTS.over[id] = { status: 'Finished', verdict: 'B won. Picked today.' }; } });
       }));
-      box.querySelectorAll('[data-rm-test]').forEach(b => b.addEventListener('click', () => { TESTS.added = TESTS.added.filter(x => x.id !== b.dataset.rmTest); Proto.rerender(); }));
+      box.querySelectorAll('[data-rm-test]').forEach(b => b.addEventListener('click', () => {
+        const id = b.dataset.rmTest, t = byId(id); if (!t) return;
+        Proto.confirm({ opener: b, title: `Remove ${t.name}?`, confirmLabel: 'Remove test', text: `This test has not started. Removing it deletes the plan and its build prompt.`,
+          onConfirm: () => { TESTS.added = TESTS.added.filter(x => x.id !== id); } });
+      }));
 
       if (view === 'ideas') {
+        const wanted = (() => {
+          if (Proto.query && Proto.query.idea) return String(Proto.query.idea);
+          const m = /[?&]idea=([^&#]+)/.exec(location.hash || ''); return m ? decodeURIComponent(m[1]) : '';
+        })();
+        if (wanted) {
+          const hit = [...box.querySelectorAll('.pgi-slot')].find(x => x.dataset.id === wanted);
+          if (hit) requestAnimationFrame(() => {
+            const card = hit.querySelector('.pgi-idea'), title = hit.querySelector('.pgi-title');
+            card.scrollIntoView({ block: 'center', behavior: reduced() ? 'auto' : 'smooth' });
+            card.classList.add('pgi-flash'); if (title) title.focus({ preventScroll: true });
+            setTimeout(() => card.classList.add('fade'), 1800); setTimeout(() => card.classList.remove('pgi-flash', 'fade'), 2600);
+          });
+        }
         const slots = [...box.querySelectorAll('.pgi-slot')], none = box.querySelector('.pgi-none');
         box.addEventListener('segchange', e => {
           if (e.detail.name !== 'cat') return;
@@ -592,7 +635,7 @@
       if (view === 'recordings') {
         const R = d.improve.recordings, tbody = box.querySelector('.tbl tbody'), none = box.querySelector('.pgi-none');
         const idxOf = tr => { const s = tr.querySelector('[data-rec]'); return s ? +s.dataset.rec : -1; };
-        [...tbody.rows].forEach(tr => { const r = R[idxOf(tr)]; if (!r) return; tr.tabIndex = 0; tr.setAttribute('role', 'button'); tr.setAttribute('aria-label', `Watch the recording from ${r.when}, ${r.length}`); });
+        [...tbody.rows].forEach(tr => { const r = R[idxOf(tr)]; if (!r) return; tr.tabIndex = 0; tr.setAttribute('role', 'button'); });
         box.addEventListener('segchange', e => {
           if (e.detail.name !== 'rec') return;
           let shown = 0;

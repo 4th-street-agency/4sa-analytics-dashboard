@@ -52,4 +52,20 @@ Four testers drove the prototype in headless Chromium. Reports and screenshots a
 - W14 POLISH Jargon for owners (utm_term, Medium, Referrer, Variants, site-change workflow, Later phase); research card tells the client it "bills the client"; gray small-sample delta shows the flat glyph beside "Up 6"; 90D charts say by day but plot weeks; translucent drawer; "See the idea" lands at the top of Ideas; Isaac's digest row shown to Grant; organic leads showing a search keyword.
 
 ## Chaos
-- (pending)
+- C1 MAJOR Custom ranges: lead parts and channel totals off by one (lane B).
+- C2 MAJOR Target card 2.4% vs funnel 2.1% vs its own steps 5.0% (lane B, with O6).
+- C3 MAJOR "24%" lead change fixed; per-type changes do not sum to the total change (lane B, with W2).
+- C4 MAJOR Double click on Save test creates duplicates; removal and stop act on every same-name test (lanes A and D).
+- C5 MAJOR Double click on Create token skips the one-time view; re-created token never listed (lanes A and E).
+- C6 MINOR Sheets stay open after navigation and role change (lane A, with O12).
+- C7 MINOR AI totals drift by one between tiles, platforms, crawler table and chart (lane B).
+- C8 MINOR Odd deep links: #/leads/constructor, #/traffic/hasOwnProperty crash, unknown routes inconsistent (lane A).
+- C9 MINOR Funnel editor step row wraps its remove button (lane C).
+- C10 MINOR Long unbroken names and long deltas or pills overflow cards (lanes A, C, D, E).
+- C11 MINOR Save off screen on short viewports; sheets sized to the frame, not the viewport (lane A).
+- C12 POLISH Weekly charts titled "by day"; 2-day axis repeats a date (lane A).
+- C13 POLISH Menu badges static (lane A).
+- C14 POLISH Stacked sheet Escapes; focus lands on BODY after a delete (lane A).
+- C15 POLISH Idea copy fixed to 28 days (lane B).
+- C16 POLISH Email check accepts quotes and angle brackets (lane E).
+- Held up: no injection anywhere, no NaN or dashes on 31 routes in 7 periods, Custom range validation, rapid period and width switching, back and forward.

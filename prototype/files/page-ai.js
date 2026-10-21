@@ -26,7 +26,7 @@
     .pg-ai-def:first-child { border-top: 0; padding-top: 2px; }
     .pg-ai-def .ico { width: 28px; height: 28px; border-radius: 50%; background: var(--acc-soft); color: var(--acc-ink); display: grid; place-items: center; }
     .pg-ai-def .ico svg { width: 14px; height: 14px; }
-    .pg-ai-def h4 { font-size: 13px; font-weight: 650; color: var(--ink); margin: 0 0 2px; }
+    .pg-ai-def h2 { font-size: 13px; font-weight: 650; color: var(--ink); margin: 0 0 2px; }
     .pg-ai-def p { font-size: 12.5px; line-height: 1.45; color: var(--ink-2); margin: 0; }
     .pg-ai-foot { margin-top: 12px; }
     .pg-ai-idea { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 12px; }
@@ -54,17 +54,8 @@
     return { A, platforms, byPurpose, crawlTotal, crawlSeries, sent, readTotal, flagged, engaged: aiChannel ? aiChannel[2] : null, siteEngaged: d.traffic.engaged };
   }
 
-  // Spec: under 20 events in either period, the delta goes gray and says "Small sample".
-  function small(cur, delta) {
-    if (!delta) return delta;
-    const m = String(delta[1]).match(/^(Up|Down) ([\d,.]+)(%?)/);
-    let prev = cur;
-    if (m) {
-      const x = +m[2].replace(/,/g, ''), sign = m[1] === 'Up' ? 1 : -1;
-      prev = m[3] ? cur / (1 + sign * x / 100) : cur - sign * x;
-    }
-    return cur < 20 || prev < 20 ? ['flat', delta[1] + ', small sample'] : delta;
-  }
+  // Delta pairs come from the data as given. The shared rule (under 20 events in either period is gray
+  // with "small sample") is applied by the data, which adds a third element, and rendered by c.delta.
 
   const plural = (n, one, many) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many || one + 's'}`;
   const lc = s => s.charAt(0).toLowerCase() + s.slice(1);
@@ -81,10 +72,10 @@
       return STYLE + [
         c.hl(`<strong>${plural(A.visits, 'visit')}</strong> came from AI answers in the last ${d.label}, ${lc(A.dVisits[1])} from the ${d.label} before. AI assistants read your pages <strong>${plural(A.reads, 'time')}</strong> while answering someone. ${lead}`),
         c.tiles([
-          c.tile({ label: 'Visits from AI answers', icon: 'ai', value: A.visits, delta: small(A.visits, A.dVisits), spark: A.byDay, go: 'ai/referrals' }),
-          c.tile({ label: 'Live AI page reads', icon: 'eye', value: A.reads, delta: small(A.reads, A.dReads), spark: A.crawlByDay['Live answer'], go: 'ai/reads' }),
-          c.tile({ label: 'AI crawler visits', icon: 'bot', value: X.crawlTotal, delta: small(X.crawlTotal, A.dCrawls), spark: X.crawlSeries, go: 'ai/crawlers' }),
-          c.tile({ label: 'Leads from AI', icon: 'leads', value: A.leads, delta: small(A.leads, A.dLeads) })
+          c.tile({ label: 'Visits from AI answers', icon: 'ai', value: A.visits, delta: A.dVisits, spark: A.byDay, go: 'ai/referrals' }),
+          c.tile({ label: 'Live AI page reads', icon: 'eye', value: A.reads, delta: A.dReads, spark: A.crawlByDay['Live answer'], go: 'ai/reads' }),
+          c.tile({ label: 'AI crawler visits', icon: 'bot', value: X.crawlTotal, delta: A.dCrawls, spark: X.crawlSeries, go: 'ai/crawlers' }),
+          c.tile({ label: 'Leads from AI', icon: 'leads', value: A.leads, delta: A.dLeads })
         ]),
         c.row('21',
           c.card({ title: 'Visits from AI answers', right: d.label, body: c.bars({ series: A.byDay, unit: d.unit, noun: 'visit' }) }),
@@ -97,9 +88,9 @@
           c.card({ title: 'Pages AI reads most', icon: 'eye', go: 'ai/reads', link: 'Pages AI reads', body:
             c.list(A.pages.filter(r => r[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 4).map(r => [r[0], r[1], `${plural(r[3], 'visit')} sent back`])) }),
           c.card({ title: 'What these mean', icon: 'idea', body: `<div class="pg-ai-defs">
-            <div class="pg-ai-def"><span class="ico">${c.icon('ai', '')}</span><div><h4>Visits from AI answers</h4><p>People who clicked through to your site from ChatGPT, Perplexity, Gemini, Claude or Copilot.</p></div></div>
-            <div class="pg-ai-def"><span class="ico">${c.icon('eye', '')}</span><div><h4>Live AI page reads</h4><p>An assistant opened one of your pages while answering someone's question. This is the closest free sign that you are being quoted.</p></div></div>
-            <div class="pg-ai-def"><span class="ico">${c.icon('bot', '')}</span><div><h4>AI crawler visits</h4><p>AI companies' bots looking at your site to train their models, to build their search results, or to answer a question live.</p></div></div>
+            <div class="pg-ai-def"><span class="ico">${c.icon('ai', '')}</span><div><h2>Visits from AI answers</h2><p>People who clicked through to your site from ChatGPT, Perplexity, Gemini, Claude or Copilot.</p></div></div>
+            <div class="pg-ai-def"><span class="ico">${c.icon('eye', '')}</span><div><h2>Live AI page reads</h2><p>An assistant opened one of your pages while answering someone's question. This is the closest free sign that you are being quoted.</p></div></div>
+            <div class="pg-ai-def"><span class="ico">${c.icon('bot', '')}</span><div><h2>AI crawler visits</h2><p>AI companies' bots looking at your site to train their models, to build their search results, or to answer a question live.</p></div></div>
           </div>` })
         )
       ].join('');
@@ -116,9 +107,9 @@
         return STYLE + [
           c.hl(`${top[0]} sent <strong>${c.fmt(top[1])}</strong> of your <strong>${plural(A.visits, 'visit')}</strong> from AI answers, and AI visitors became <strong>${plural(A.leads, 'lead')}</strong>.${engLine}`),
           c.tiles([
-            c.tile({ label: 'Visits from AI answers', icon: 'ai', value: A.visits, delta: small(A.visits, A.dVisits), spark: A.byDay }),
+            c.tile({ label: 'Visits from AI answers', icon: 'ai', value: A.visits, delta: A.dVisits, spark: A.byDay }),
             c.tile({ label: 'Engaged visits', icon: 'pulse', value: X.engaged == null ? 0 : X.engaged, unit: '%' }),
-            c.tile({ label: 'Leads from AI', icon: 'leads', value: A.leads, delta: small(A.leads, A.dLeads) })
+            c.tile({ label: 'Leads from AI', icon: 'leads', value: A.leads, delta: A.dLeads })
           ]),
           c.card({ title: 'By platform', icon: 'ai', right: d.label, body:
             c.table({ sort: 1, cols: [{ label: 'Platform' }, { label: 'Visits', num: true, bar: true, strong: true }, { label: 'Engaged', num: true }, { label: 'Leads', num: true }],
@@ -146,7 +137,7 @@
         const bots = A.crawlers.slice().sort((a, b) => b[3] - a[3]);
         return STYLE + [
           c.hl(`AI crawlers visited <strong>${plural(X.crawlTotal, 'time')}</strong> in the last ${d.label}. <strong>${c.fmt(get('Live answer'))}</strong> were live reads while answering someone, ${c.fmt(get('Training'))} were for training and ${c.fmt(get('Search index'))} were for search results.${blockedLine}`),
-          c.tiles(X.byPurpose.map(([name, v], i) => c.tile({ label: name, icon: ['book', 'search', 'eye'][i], value: v, delta: name === 'Live answer' ? small(v, A.dReads) : null, spark: A.crawlByDay[name] }))),
+          c.tiles(X.byPurpose.map(([name, v], i) => c.tile({ label: name, icon: ['book', 'search', 'eye'][i], value: v, delta: name === 'Live answer' ? A.dReads : null, spark: A.crawlByDay[name] }))),
           c.card({ title: 'Crawler visits by purpose', right: d.label, body: c.bars({ unit: d.unit, noun: 'visit', stack: PURPOSES.map(name => ({ name, values: A.crawlByDay[name] })) }) }),
           c.card({ title: 'By bot', icon: 'bot', cls: 'pg-ai-bots', right: d.label, body:
             c.table({ sort: 3, cols: [{ label: 'Bot', strong: true }, { label: 'Company' }, { label: 'Purpose' }, { label: 'Visits', num: true, bar: true }, { label: 'Last seen', num: true }, { label: 'robots.txt' }],
@@ -160,7 +151,9 @@
         const X = calc(d), A = X.A;
         const rows = A.pages.slice().sort((a, b) => b[1] - a[1]);
         const most = rows[0], flags = rows.filter(X.flagged);
-        const idea = d.improve.ideas.find(i => i.cat === 'AI');
+        // The idea that matches the flagged page (looked up by category and page), else any AI idea.
+        const aiIdeas = d.improve.ideas.filter(i => i.cat === 'AI');
+        const idea = (flags.length && aiIdeas.find(i => (i.title + ' ' + i.saw).includes(flags[0][0]))) || aiIdeas[0];
         const crawls = A.pages.reduce((s, r) => s + r[2], 0);
         const flagLine = flags.length
           ? ` <strong>${c.esc(flags[0][0])}</strong> is read often but sends few visits back.`
@@ -168,15 +161,15 @@
         return STYLE + [
           c.hl(`AI assistants read <strong>${c.esc(most[0])}</strong> live <strong>${plural(most[1], 'time')}</strong>, more than any other page, and it sent ${plural(most[3], 'visit')} back.${flagLine}`),
           c.tiles([
-            c.tile({ label: 'Live AI page reads', icon: 'eye', value: X.readTotal, delta: small(X.readTotal, A.dReads), spark: A.crawlByDay['Live answer'] }),
+            c.tile({ label: 'Live AI page reads', icon: 'eye', value: X.readTotal, delta: A.dReads, spark: A.crawlByDay['Live answer'] }),
             c.tile({ label: 'Index crawls', icon: 'search', value: crawls }),
             c.tile({ label: 'Visits sent back', icon: 'ai', value: X.sent })
           ]),
           c.card({ title: 'Pages AI reads', icon: 'eye', cls: 'pg-ai-reads', right: d.label, body:
-            c.table({ sort: 1, cols: [{ label: 'Page', strong: true }, { label: 'Live reads', num: true, bar: true }, { label: 'Index crawls', num: true }, { label: 'Visits sent', num: true }, { label: '' }],
+            c.table({ sort: 1, cols: [{ label: 'Page', strong: true }, { label: 'Live reads', num: true, bar: true }, { label: 'Index crawls', num: true }, { label: 'Visits sent', num: true }, { label: 'Flag' }],
               rows: rows.map(r => [r[0], r[1], r[2], r[3], X.flagged(r) ? { html: c.pill('warn', 'Read often, few visits'), sort: 1 } : { html: '<span></span>', sort: 0 }]) }) +
             c.muted('Live reads are AI assistants opening the page while answering someone. Index crawls are AI search bots adding it to their results. A page is flagged when it gets at least 10 live reads and sends visits back at less than half your usual rate.') +
-            (flags.length && idea ? `<div class="pg-ai-idea"><span class="muted">There is an idea for this: ${c.esc(idea.title)}.</span>${c.btn('See the idea', { kind: 'quiet pg-ai-link', attrs: 'data-go="improve/ideas"' })}</div>` : '') })
+            (flags.length && idea ? `<div class="pg-ai-idea"><span class="muted">There is an idea for this: ${c.esc(idea.title)}.</span>${c.btn('See the idea', { kind: 'quiet pg-ai-link', attrs: `data-go="improve/ideas?idea=${c.esc(idea.id)}"` })}</div>` : '') })
         ].join('');
       }
     }
