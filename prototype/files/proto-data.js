@@ -5,6 +5,7 @@
    - Every count comes from a fixed daily history of 756 days (27 blocks of 28 days) that ends on Oct 20.
      A period is a window over that history, and its "previous period" is the window just before it.
      So a day keeps its figures whatever period you pick, and every change is current minus previous.
+   - Google data (clicks, impressions) runs 2 to 3 days behind: its history ends on Oct 18 and Search's lagNote is derived from that date.
    - Leads are a fixed list of individual SAMPLE lead events (type, day, hour, page, source, device, keyword).
      Every lead figure on every page is counted from that list, so the lead log, the breakdowns and the
      daily chart always agree.
@@ -19,6 +20,7 @@
   const SMALL = P.SMALL = 20;
   const BLOCK = 28, BLOCKS = 27, SPAN = BLOCK * BLOCKS; // 756 days: enough for 365 days plus the 365 before
   const END = new Date(2026, 9, 20);                   // the last full day, Oct 20, 2026 (a Tuesday)
+  const GOOGLE_LAG = 2;                                // Google data runs 2 to 3 days behind: the Google series (clicks, impressions) ends 2 days before END, on Oct 18
 
   function rng(seed) { let s = seed % 233280; return () => { s = (s * 9301 + 49297) % 233280; return s / 233280; }; }
   const sum = a => a.reduce((x, y) => x + y, 0);
@@ -192,6 +194,20 @@
   }
   P.leadHistory = () => base().leads;
 
+  // Sample recordings. Lead recordings come from the lead log rows (when, source, device are the log's own);
+  // length and pages are derived from the row so they stay the same whenever the row is shown.
+  const NON_LEAD_RECORDINGS = [[0, 11, 2, 'Phone', 'Google organic', 1, 38], [1, 9, 20, 'Desktop', 'Direct', 2, 66], [1, 19, 33, 'Phone', 'Google organic', 7, 400]]; // day, hour, minute, device, source, pages, seconds
+  const clock = s => `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`;
+  function recordings(log, p) {
+    const out = log.slice(0, 3).map(l => { const pages = 2 + l.min % 5; return { t: l.t, when: l.when, length: clock(pages * 41 + l.min * 3), pages, device: l.device, source: l.source, lead: true }; });
+    NON_LEAD_RECORDINGS.forEach(([day, hour, min, device, source, pages, secs]) => {
+      const dt = dateOf(day); dt.setHours(hour, min);
+      if (day >= p) return;
+      out.push({ t: dt.getTime(), when: whenText(dt), length: clock(secs), pages, device, source, lead: false });
+    });
+    return out.sort((a, b) => b.t - a.t);
+  }
+
   const countBy = (list, key, names) => names.map(n => list.filter(x => x[key] === n).length);
 
   P.data = function (p) {
@@ -249,6 +265,7 @@
     const rent = pageRow('/rentals')[2], rOpened = Math.min(pageRow('/contact')[2], Math.round(rent * 0.194)), rSent = Math.min(rOpened, Math.round(forms / 3));
 
     // ---- Google search ----
+    const googleEnd = dateOf(GOOGLE_LAG).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
     const clicks = win(B.clicks, p), pClicks = win(B.clicks, p, p), impressions = win(B.impressions, p), pImpr = win(B.impressions, p, p);
     const qClicks = alloc(clicks, QUERIES.map(q => q[1]).concat(QUERY_OTHER[0])), qImpr = alloc(impressions, QUERIES.map(q => q[2]).concat(QUERY_OTHER[1]));
     const spClicks = alloc(clicks, SEARCH_PAGES.map(r => r[1])), spImpr = alloc(impressions, SEARCH_PAGES.map(r => r[2]));
@@ -315,7 +332,8 @@
       search: {
         clicks, impressions, ctr, position: 14.2,
         dClicks: cmp(clicks, pClicks, 'pct'), dImpressions: cmp(impressions, pImpr, 'pct'), dCtr: pts(ctr, pCtr), dPosition: pts(14.2, 15.5, '', true),
-        lagNote: 'Google data runs 2 to 3 days behind. Latest day: Oct 18.',
+        // The Google history (B.clicks, B.impressions) has its day 0 on GOOGLE_LAG days before END, so every Google window ends on this date.
+        end: googleEnd, lagNote: `Google data runs 2 to 3 days behind. Latest day: ${googleEnd}.`,
         byDay: bucket(B.clicks, p),
         // query, clicks, impressions, position, change in clicks %
         queries: QUERIES.map((q, i) => [q[0], qClicks[i], qImpr[i], q[3], q[4]]),
@@ -356,14 +374,9 @@
           { page: '/displays', views: pageRow('/displays')[1], top: [['Gallery image 1', 26], ['Get a quote', 11], ['Phone number (header)', 8], ['Specs tab', 7]], scroll: [[25, 81], [50, 52], [75, 27], [100, 12]] },
           { page: '/contact', views: pageRow('/contact')[1], top: [['Name field', 41], ['Phone number', 18], ['Email link', 7]], scroll: [[25, 96], [50, 84], [75, 62], [100, 49]] }
         ],
-        recordings: [
-          { when: 'Oct 20, 3:14 PM', length: '4m 12s', pages: 5, device: 'Phone', source: 'Google Ads', lead: true },
-          { when: 'Oct 20, 11:02 AM', length: '0m 38s', pages: 1, device: 'Phone', source: 'Google organic', lead: false },
-          { when: 'Oct 19, 4:47 PM', length: '2m 55s', pages: 3, device: 'Desktop', source: 'ChatGPT', lead: true },
-          { when: 'Oct 19, 9:20 AM', length: '1m 06s', pages: 2, device: 'Desktop', source: 'Direct', lead: false },
-          { when: 'Oct 18, 7:33 PM', length: '6m 40s', pages: 7, device: 'Phone', source: 'Google organic', lead: false },
-          { when: 'Oct 18, 1:15 PM', length: '1m 52s', pages: 3, device: 'Tablet', source: 'Facebook', lead: false }
-        ],
+        // Lead recordings are the newest rows of the lead log (same date, time, source and device); the
+        // non-lead ones are fixed visits that did not become a lead. Newest first.
+        recordings: recordings(cur, p),
         recordingCount: n(214)
       },
       settings: {
