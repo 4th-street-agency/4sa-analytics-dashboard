@@ -1,0 +1,20 @@
+/* Site settings for the dashboard. The install step reads these from the site's own config and writes them
+   here (or sets window.AdminConfig before this script runs), so this file carries no brand data. Every field
+   has a neutral default, and a missing field never breaks the page.
+     name      the site's name. Shown in the menu, the sign-in card and the page title. Default "Your site".
+     logoUrl   URL of a square logo image, or null to show a monogram: the first letters of up to two words of
+               the name, on the accent, in white or near-black text (whichever reaches 4.5:1). Default null.
+     accent    a hex color (#RGB or #RRGGBB) that tints the whole dashboard. Default #5E6673, a neutral slate.
+     timezone  IANA zone used for "yesterday" and for the dates on every page. Default "America/Chicago".
+     domain    the site's domain, without a scheme. Default: location.hostname.
+     api       optional base path of the data API. Default "/admin/api". */
+(function (G) {
+  const defaults = {
+    name: 'Your site',
+    logoUrl: null,
+    accent: '#5E6673',
+    timezone: 'America/Chicago',
+    domain: G.location && G.location.hostname ? G.location.hostname : ''
+  };
+  G.AdminConfig = Object.assign({}, defaults, G.AdminConfig || {});
+})(globalThis);

@@ -1,0 +1,73 @@
+# MVP contract (first live release, 2026-10-21)
+
+The lead owns this file. Lanes build to it; change it only through the lead.
+
+## What ships
+A working dashboard at `/admin` on a client's site, with its own tracking and the client's own Postgres.
+Pages: Summary, Leads (summary, All leads, Forms, Calls, Emails), Traffic (summary, Sources, Pages, Audience, Funnels with the pinned funnel), AI search (summary, AI referrals), Settings (People, Connections status). Everyone signed in sees everything (no roles).
+Not in the MVP: Search (GSC, PageSpeed), AI crawlers and Pages AI reads, Improve (ideas, tests, heatmaps, recordings), the Site group, the digest, Custom saved funnels beyond the default ones.
+
+## Layout in this repo (`core/`)
+- `core/db/schema.sql`: tables below. `core/db/migrate.mjs`: applies it idempotently to `DATABASE_URL`.
+- `core/server/`: framework-free handlers, each `(request: Request, env) => Promise<Response>`, so any Astro or Vercel route can mount them:
+  - `collect.ts` POST `/api/a/collect`
+  - `auth.ts` POST `/admin/api/login`, GET `/admin/api/verify?token=`, POST `/admin/api/logout`, GET `/admin/api/me`
+  - `data.ts` GET `/admin/api/data?p=28` or `?from=YYYY-MM-DD&to=YYYY-MM-DD` (signed in only)
+  - `status.ts` GET `/admin/api/status` (signed in only): connections and last event time
+- `core/tracker/tracker.js`: the browser script, served from the site as `/a.js`.
+- `core/admin/`: the dashboard UI (the prototype, live), served at `/admin/*`.
+- `core/README.md`: how a site mounts it.
+
+## Env names (values never printed or committed)
+- `DATABASE_URL` Postgres (Neon). Required.
+- `ANALYTICS_SECRET` 32+ random bytes, base64. Signs session cookies and hashes tokens and IPs. Required.
+- `ANALYTICS_ALLOWLIST` comma list of emails and `@domain` entries that may sign in. Required.
+- `RESEND_API_KEY`, `ADMIN_EMAIL_FROM` for magic links. Optional: without them the sign-in link is written to the server log (preview and local only; production refuses to start sign-in without them and says so).
+- `ANALYTICS_TIMEZONE` IANA zone, default `America/Chicago`.
+- `VERCEL_ENV` is read to tag each event as production or preview. The dashboard counts production only unless `?env=preview`.
+
+## Tables (Postgres)
+- `a_events`: id bigserial, ts timestamptz, env text, visitor text (random id from the tracker, first-party localStorage), session text, type text (`pageview`, `engage`, `lead`), path text, title text, referrer_host text, utm_source, utm_medium, utm_campaign, utm_term, utm_content text, channel text, device text, browser text, country text, lead_kind text (`form`, `call`, `email`), lead_target text (the tel:, mailto: or form id), engaged_ms int, is_test bool default false.
+- `a_people`: email text primary key (lower case), added_at, added_by, last_sign_in.
+- `a_tokens`: hash text primary key (sha256 of the token), email, expires_at, used_at. Single use, 15 minutes.
+- `a_sessions`: hash text primary key, email, created_at, expires_at (12 hours).
+- `a_rate`: key text, window_start timestamptz, count int, primary key (key, window_start). Sign-in: 5 per 15 minutes per IP and per email.
+- `a_funnels`: id, name, steps jsonb, target numeric, pinned bool. Seeded with one default funnel per site from config.
+Indexes on `a_events (env, ts)`, `(env, type, ts)`, `(env, session)`.
+
+## Collect rules
+- Accepts small JSON beacons (`navigator.sendBeacon` or fetch keepalive), max 4 KB, `content-type` text/plain or application/json.
+- Drops known bots (user agent list including AI crawlers, headless browsers) and requests without a visitor id.
+- Country from the `x-vercel-ip-country` header. Device and browser from the user agent (small built-in parser, no dependency).
+- Channel from referrer and UTMs, following GA4's default groups plus "AI answers" (chatgpt.com, chat.openai.com, perplexity.ai, claude.ai, gemini.google.com, copilot.microsoft.com, or utm_source=chatgpt.com).
+- Rate limit per IP hash: 120 events per minute. Never stores the raw IP.
+- `is_test` events (sent with `"test": true`) are stored but excluded from every figure; they prove the pipeline without a fake lead.
+
+## Tracker rules
+- One small script (under 3 KB gzip), no cookies, no third parties. Visitor id in localStorage, session id in sessionStorage (new after 30 minutes idle).
+- Sends: pageview on load and on client-side navigation (Astro view transitions `astro:page-load`); engage (focused time) on hide; lead on a click of any `a[href^="tel:"]` or `a[href^="mailto:"]` (kind call or email); lead of kind form when the page dispatches `window.dispatchEvent(new CustomEvent('analytics:lead', { detail: { kind: 'form', target: '<form id>' } }))` after the server confirms the submit. Sites call that event; the tracker never guesses a submit.
+- Captures UTMs and the referrer host on the first pageview of a session and sends them with every event of that session.
+- Respects `navigator.globalPrivacyControl` by not storing the visitor id (events still counted per session).
+- Never runs under `/admin`.
+
+## Data endpoint shape
+`/admin/api/data` returns exactly the shape of `Proto.data(p)` in `prototype/files/proto-data.js` for the MVP groups (`leads`, `traffic`, `ai` without crawlers and reads, `settings.site`), plus `meta: { live: true, env, from, to, prevFrom, prevTo, lastEventAt, unit, buckets }`. Every count is computed from `a_events` for the window; previous-period figures for deltas use the same window length just before. Delta pairs follow the prototype's form `[dir, text, 'small'?]` with the same small-sample rule (under 20 in either period). Fields the MVP cannot compute yet are omitted, and the UI hides what is missing.
+
+## Admin UI rules
+- Loads `/admin/api/me`; signed out shows the sign-in card (email field, "Email me a sign-in link", same answer for allowed and unknown addresses).
+- Replaces the SAMPLE data with `/admin/api/data`, keeps the period in the URL, shows "Live" instead of "Sample data", and a loading state per card while fetching.
+- Hides every group and page not in the MVP. Hides the prototype's control bar.
+- Empty states say what is missing in plain words ("No visits recorded yet. Tracking started Oct 21.").
+
+## As built (backend, 2026-10-21)
+
+- Beacon: one JSON object per request (an array is refused). Keys: type, visitor, session, path, title; referrer_host and utm_* when present; engaged_ms on engage (a delta, summed per session and path); lead_kind and lead_target on lead; `test: true` maps to is_test. Under Global Privacy Control, visitor equals session.
+- `GET /admin/api/me`: 200 `{ signedIn, email, people: [{ email, lastSignIn }] }`, or 401.
+- `GET /admin/api/status`: `{ tracking: { ok, lastEventAt, lastTestEventAt }, database: { ok, detail? }, email: { ok, detail? } }`.
+- `GET /admin/api/verify`: 303 to `/admin/`, or to `/admin/?signin=expired` on failure.
+- `POST /admin/api/login`: the same 200 body for any well-formed address, 429 for the rate limit, and a minimum response time of 700ms.
+- Collect and the POST admin routes refuse a cross-site Origin (403).
+- Attribution: a visitor counts once, under the source of their first event in the window, and their leads in that window go to the same source.
+- Engaged session: 2 or more pageviews, 10 seconds or more engaged, or a lead.
+- Optional env `ANALYTICS_DEFAULT_FUNNEL` (JSON) seeds the default funnel into an empty database.
+- Not tracked in the MVP: form starts, so the Forms "started" figures stay hidden.
