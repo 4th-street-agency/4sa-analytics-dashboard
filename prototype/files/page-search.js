@@ -40,7 +40,6 @@
     .pg-search-ringrow { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 13px; }
     .pg-search-ringrow:first-child { border-top: 0; padding-top: 2px; }
     .pg-search-page { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .pg-search .pill.bad { color: color-mix(in srgb, var(--bad), var(--ink) 35%); }
     .pg-search .locked h2 { font-size: 16px; margin: 0 0 6px; }
     .pg-search-off { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
     .pg-search-fix { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 10px 0; border-top: 1px solid var(--line); }
@@ -60,8 +59,6 @@
       .pg-search-status { flex-direction: column; }
     }
   </style>`;
-  // Same look as c.locked, but the title is an h2 so the heading order under the page title stays clean.
-  const lockedBox = (c, { title, body, action }) => `<div class="locked"><div class="lk">${c.icon('lock', '')}</div><h2>${c.esc(title)}</h2><p>${body}</p>${action || ''}</div>`;
   const wrap = html => `${STYLE}<div class="pg-search" style="display:flex;flex-direction:column;gap:12px">${html}</div>`;
 
   const queryRows = (c, S) => S.queries.map(([q, cl, im, pos, ch]) => [q, cl, im, { html: pctTxt(rate(cl, im)), sort: rate(cl, im) }, { html: pos.toFixed(1), sort: pos }, change(ch, cl), flags(cl, im, ch)]);
@@ -88,7 +85,7 @@
           c.tile({ label: 'Average position', icon: 'rank', value: S.position.toFixed(1), delta: S.dPosition })
         ]),
         c.row('21',
-          c.card({ title: 'Google clicks by day', right: d.label, body: c.bars({ series: S.byDay, unit: d.unit, noun: 'click' }) }),
+          c.card({ title: `Google clicks ${c.byUnit(d.unit)}`, right: d.label, body: c.bars({ series: S.byDay, unit: d.unit, noun: 'click' }) }),
           c.card({ title: 'Page speed', icon: 'bolt', go: 'search/speed', link: 'Page speed', body:
             `<div class="big2">${slow.length}<small>of ${S.speed.length} pages need work on phones</small></div>` +
             `<div style="margin-top:8px">${S.speed.slice(0, 4).map(r => ringRow(c, r)).join('')}</div>` })
@@ -167,10 +164,11 @@
         const S = d.search;
         if (S.dataforseo) return wrap(c.card({ title: 'Keyword ideas', icon: 'idea', body: c.empty('Keyword ideas show up here after the first run.') }));
         return wrap([
-          c.card({ body: lockedBox(c, {
+          c.card({ body: c.locked({
             title: 'Keyword research is off',
             body: 'Turning it on adds search volume (how many people search each phrase each month), difficulty (how hard it is to rank for it), and the keywords your competitors rank for that you do not. It uses your own DataForSEO account, billed per lookup, so each run costs a small fee.' +
               (role === 'client' ? ' Ask your 4th Street team if you want it turned on.' : ''),
+            level: 2,
             action: c.btn('Add a key in Settings', { team: true, kind: 'primary', icon: 'gear', attrs: 'data-go="settings/connections"' })
           }) }),
           c.row('111',

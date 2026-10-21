@@ -67,6 +67,11 @@
 
   // New tests. Variants are built in the site's code; the dashboard registers the test, plans its size and splits traffic.
   const TESTS = Proto.testStore = Proto.testStore || { added: [], over: {} };
+  // Ideas marked done or dismissed, kept for the session so a re-render and the menu badge agree with the page.
+  const IDEAS = Proto.ideaStore = Proto.ideaStore || { gone: {} };
+  const waitingIdeas = d => d.improve.ideas.filter(i => !IDEAS.gone[i.id]);
+  Proto.ideasWaiting = d => waitingIdeas(d).length;
+  const setBadge = d => { const b = document.querySelector('[data-badge="improve/ideas"]'); if (!b) return; const n = waitingIdeas(d).length; b.hidden = !n; b.textContent = n ? n.toLocaleString('en-US') : ''; };
   const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'test';
   const GOALS = [['lead', 'Any lead'], ['form', 'Form submit'], ['call', 'Phone click'], ['contact', 'Reaches /contact']];
   const WHO = [['all', 'Everyone', 1], ['phone', 'Phones only', 0.64], ['desktop', 'Desktop only', 0.33], ['paid', 'Paid Search only', 0.26], ['organic', 'Organic Search only', 0.5]];
@@ -158,8 +163,9 @@
 
   // Ideas
   function ideaCard(c, idea) {
+    const gone = IDEAS.gone[idea.id];
     return `<div class="pgi-slot" data-cat="${c.esc(idea.cat)}" data-id="${c.esc(idea.id)}">
-      <article class="card pgi-idea">
+      <article class="card pgi-idea"${gone ? ' hidden' : ''}>
         <div class="pgi-pills">${catPill(c, idea.cat)}${impactPill(c, idea.impact)}</div>
         <h2 class="pgi-title" tabindex="-1">${c.esc(idea.title)}</h2>
         <dl class="pgi-facts">
@@ -175,7 +181,7 @@
         </div>
         <div class="pgi-prompt" data-role="team"><div><p>${c.esc(idea.prompt)}</p></div></div>
       </article>
-      <div class="pgi-undone" hidden role="status"><span>${c.icon('check', '')}<b class="pgi-undone-t">Marked done</b><span class="pgi-undone-n">${c.esc(idea.title)}</span></span><button class="btn quiet" data-act="undo">Undo</button></div>
+      <div class="pgi-undone"${gone ? '' : ' hidden'} role="status"><span>${c.icon('check', '')}<b class="pgi-undone-t">${gone === 'dismiss' ? 'Dismissed' : 'Marked done'}</b><span class="pgi-undone-n">${c.esc(idea.title)}</span></span><button class="btn quiet" data-act="undo">Undo</button></div>
     </div>`;
   }
   function miniIdea(c, idea) {
@@ -454,10 +460,10 @@
 
   Proto.register('improve', {
     summary({ d, c }) {
-      const I = d.improve, top = ranked(I.ideas), best = top[0];
+      const I = d.improve, top = ranked(waitingIdeas(d)), best = top[0];
       const running = I.tests.filter(t => t.status === 'Running');
       const leaning = running.filter(t => /^Leaning/.test(t.verdict)).sort((a, b) => b.chance - a.chance)[0];
-      const n = I.ideas.length, bestLeads = best ? leadsOf(best) : 0;
+      const n = top.length, bestLeads = best ? leadsOf(best) : 0;
       let hl = `<strong>${n} ${plural(n, 'idea')}</strong> ${n === 1 ? 'is' : 'are'} waiting.`;
       if (best && bestLeads) hl += ` Ranked by the leads they could add, the top one could add <strong>about ${bestLeads} ${plural(bestLeads, 'lead')} a month</strong>: ${c.esc(lowerFirst(best.title))}.`;
       else if (best) hl += ` The top one: ${c.esc(lowerFirst(best.title))}.`;
@@ -539,6 +545,11 @@
       }
     },
 
+    // Menu badges: ideas still waiting (not done or dismissed) and tests running now, the same counts the pages show.
+    badges({ d }) {
+      return { ideas: waitingIdeas(d).length, tests: allTests(d).filter(t => t.status === 'Running').length };
+    },
+
     hydrate(root, ctx) {
       const box = root.querySelector('.pg-improve'); if (!box) return;
       const { c, d } = ctx;
@@ -599,6 +610,7 @@
             return;
           }
           if (act === 'done' || act === 'dismiss') {
+            IDEAS.gone[slot.dataset.id] = act; setBadge(d);
             line.querySelector('.pgi-undone-t').textContent = act === 'done' ? 'Marked done' : 'Dismissed';
             const cs = getComputedStyle(card), h = card.offsetHeight;
             const finish = () => { card.hidden = true; card.style.overflow = ''; line.hidden = false; anim(line, [{ opacity: 0, transform: 'translateY(-4px)' }, { opacity: 1, transform: 'none' }], 300); line.querySelector('[data-act="undo"]').focus({ preventScroll: true }); };
@@ -608,6 +620,7 @@
             return;
           }
           if (act === 'undo') {
+            delete IDEAS.gone[slot.dataset.id]; setBadge(d);
             line.hidden = true; card.hidden = false;
             const cs = getComputedStyle(card), h = card.offsetHeight;
             card.style.overflow = 'hidden';

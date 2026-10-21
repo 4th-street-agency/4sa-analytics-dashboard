@@ -241,7 +241,7 @@
           <button class="mini" data-del data-k="s${i}-del" ${f.steps.length > 2 ? '' : 'disabled'} aria-label="Remove step ${i + 1}">${X}</button>
         </div>`;
       }).join('');
-      body.innerHTML = `
+      Proto.redraw(body, `
         <div class="fx-sec"><label class="fl" for="fx-name">Name</label><input id="fx-name" data-k="name" type="text" value="${c.esc(f.name)}" placeholder="For example, Rentals to quote" maxlength="60"></div>
         <div class="fx-sec"><h3>Steps</h3><p>2 to 6 steps, from the first page to the last action. Each later step's target is the share who continue from the step before. Suggested targets come from this site's own traffic and multiply to the overall target. They are saved with the funnel.</p>
           <div class="fx-steps">${stepRows}</div>
@@ -259,8 +259,7 @@
           <div class="chips">${TRACK.map(([k, l]) => `<button class="chip" data-track="${k}" data-k="trk-${k}" aria-pressed="${f.track.includes(k)}">${l}</button>`).join('')}</div></div>
         <div class="fx-sec"><div class="switch"><span>Show on the Target card<small>Pins this funnel to Summary and Leads. Only one funnel can be pinned.</small></span><button class="tog" role="switch" data-pin data-k="pin" aria-checked="${f.pinned}" aria-label="Show on the Target card"></button></div></div>
         ${existing ? `<div class="fx-sec"><button class="btn danger" data-role="team" data-delete data-k="delete">Delete this funnel</button></div>` : ''}
-        <div class="fx-sec fx-prev"><div class="lab"><span>Preview</span><span class="r" data-pvlab>Last ${d.label}, sample data</span></div><div data-pv>${c.funnelShape(rows)}</div></div>`;
-      Proto.hydrate(body);
+        <div class="fx-sec fx-prev"><div class="lab"><span>Preview</span><span class="r" data-pvlab>Last ${d.label}, sample data</span></div><div data-pv>${c.funnelShape(rows)}</div></div>`);
       body.scrollTop = scroll;
       let back = keep && q(`[data-k="${keep}"]`);
       if (back && back.disabled) back = q('[data-add]:not([disabled])');
@@ -373,7 +372,7 @@
           c.tile({ label: 'Average time', icon: 'clock', value: T.avgTime, delta: T.dAvgTime })
         ]),
         c.row('21',
-          c.card({ title: 'Visitors by day', icon: 'users', right: d.label, body: c.bars({ series: T.byDay, unit: d.unit, noun: 'visitor' }) }),
+          c.card({ title: `Visitors ${c.byUnit(d.unit)}`, icon: 'users', right: d.label, body: c.bars({ series: T.byDay, unit: d.unit, noun: 'visitor' }) }),
           c.card({ title: 'Pinned funnel', icon: 'cursor', go: 'traffic/funnels', link: 'Funnels', body: `<div class="fname">${c.esc(f.name)}</div>${c.funnelShape(f.steps)}` })
         ),
         c.row('111',
@@ -487,6 +486,11 @@
           `<details class="more"><summary>More ${c.icon('chevR', '')}</summary>${c.row('11', c.card({ title: 'Browsers', icon: 'eye', right: d.label, body: share(c, T.browsers.map(([n, p]) => [n, p, `About ${count(p)} visitors`])) }))}</details>`
         ]);
       }
+    },
+
+    // Menu badge: saved funnels under their target, new and edited ones included (the same rule as the Funnels page).
+    badges({ d }) {
+      return { funnels: store.list.filter(f => { const r = stepsOf(d, f); return rate(r[r.length - 1][1], r[0][1]) < f.target; }).length };
     },
 
     hydrate(root, ctx) {

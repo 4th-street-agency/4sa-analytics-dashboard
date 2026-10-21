@@ -11,24 +11,11 @@ function pinned(d) {
   const f = d.traffic.funnels.find(x => x.pinned) || d.traffic.funnels[0];
   return { name: f.name, target: f.target, steps: f.steps };
 }
-// Target card body: the pinned funnel's completion (first step to last, the same figure as Funnels) against
-// that funnel's own target, then every step (2 to 6) with the share that continued, against each step target.
-function targetBody(c, f) {
+// Target card body: the pinned funnel's completion (first step to last, the same figure as Funnels) against its own target.
+function targetCard(c, f) {
   const steps = f.steps, first = steps[0][1], last = steps[steps.length - 1][1];
-  const rate = first ? Math.round(last / first * 1000) / 10 : 0, ok = rate >= f.target;
-  const scale = Math.max(f.target * 1.33, rate * 1.05, 0.1);
-  const w = Math.min(rate / scale * 100, 100), t = Math.min(f.target / scale * 100, 100);
-  const ladder = steps.map(([name, count, tgt], i) => {
-    const row = `<div class="tg-step"><b>${c.fmt(count)}</b><span>${c.esc(name)}</span></div>`;
-    if (!i) return row;
-    const r = Math.round(count / (steps[i - 1][1] || 1) * 100), under = tgt && r < tgt;
-    return `<div class="tg-link${under ? ' under' : ''}"><i></i><span>${r}% continued${tgt ? (under ? `, under the ${tgt}% target` : `, target ${tgt}%`) : ''}</span></div>${row}`;
-  }).join('');
-  return `<p style="font-size:13px;font-weight:600;margin-top:2px">${c.esc(f.name)}</p>
-    <div class="tg-head"><div class="big2">${rate}<small>%</small></div><div class="tg-meta">${ok ? c.pill('good', '✓ On target') : c.pill('warn', '▼ Under target')}<span class="muted">Target ${f.target}%</span></div></div>
-    <p class="muted tg-sub">${c.fmt(last)} of ${c.fmt(first)} finished all ${steps.length} steps</p>
-    <div class="tg-bar"><b style="width:${w.toFixed(1)}%"></b><em style="left:${t.toFixed(1)}%"></em></div>
-    <div class="tg-funnel">${ladder}</div>`;
+  const rate = first ? Math.round(last / first * 1000) / 10 : 0;
+  return c.target({ rate, target: f.target, name: f.name, sub: `${c.fmt(last)} of ${c.fmt(first)} finished all ${steps.length} steps`, steps });
 }
 
 // "up 8 from the 28 days before", or the plain counts when either period is a small sample.
@@ -40,9 +27,10 @@ function change(cur, prev, pair, label) {
 Proto.register('summary', {
   summary({ d, c }) {
     const L = d.leads, T = d.traffic, S = d.search, A = d.ai, I = d.improve;
+    const ideasN = Proto.ideasWaiting ? Proto.ideasWaiting(d) : I.ideas.length;
     const topSource = T.sources.slice().sort((a, b) => b[1] - a[1])[0];
     return [
-      c.hl(`You got <strong>${plural(L.total, 'lead')}</strong> in the last ${d.label}, ${change(L.total, L.prev.total, L.dTotal, d.label)}. ${topSource[0]} brought the most visitors, and <strong>${plural(A.visits, 'visit')}</strong> came from AI answers. ${plural(I.ideas.length, 'idea is', 'ideas are')} waiting.`, 'Highlights', c.btn(`Review ${I.ideas.length} ideas`, { kind: 'primary', attrs: 'data-go="improve/ideas"' })),
+      c.hl(`You got <strong>${plural(L.total, 'lead')}</strong> in the last ${d.label}, ${change(L.total, L.prev.total, L.dTotal, d.label)}. ${topSource[0]} brought the most visitors, and <strong>${plural(A.visits, 'visit')}</strong> came from AI answers. ${plural(ideasN, 'idea is', 'ideas are')} waiting.`, 'Highlights', c.btn(`Review ${ideasN} ideas`, { kind: 'primary', attrs: 'data-go="improve/ideas"' })),
       c.tiles([
         c.tile({ label: 'Leads', icon: 'leads', value: L.total, delta: L.dTotal, spark: L.byDay, go: 'leads' }),
         c.tile({ label: 'Visitors', icon: 'users', value: T.visitors, delta: T.dVisitors, spark: T.byDay, go: 'traffic' }),
@@ -50,8 +38,8 @@ Proto.register('summary', {
         c.tile({ label: 'Visits from AI', icon: 'ai', value: A.visits, delta: A.dVisits, spark: A.byDay, go: 'ai' })
       ]),
       c.row('21',
-        c.card({ title: 'Leads ' + (d.unit === 'week' ? 'by week' : 'by day'), right: d.label, body: c.bars({ series: L.byDay, unit: d.unit, noun: 'lead' }) }),
-        c.card({ title: 'Target', go: 'traffic/funnels', link: 'Funnels', body: targetBody(c, pinned(d)) })
+        c.card({ title: `Leads ${c.byUnit(d.unit)}`, right: d.label, body: c.bars({ series: L.byDay, unit: d.unit, noun: 'lead' }) }),
+        c.card({ title: 'Target', go: 'traffic/funnels', link: 'Funnels', body: targetCard(c, pinned(d)) })
       ),
       c.row('111',
         c.card({ title: 'What to change next', icon: 'idea', go: 'improve', link: 'Improve', body:
