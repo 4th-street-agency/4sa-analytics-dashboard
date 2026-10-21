@@ -1,5 +1,5 @@
 /* Settings: one page of grouped panels, like macOS System Settings inside Health cards.
-   Team sees every section. Client sees only Email digest and can change their own row.
+   One access level (Isaac, 2026-10-21): everyone signed in sees every section and can change every setting.
    Local helpers: contrast(hex) for the brand color check, sw() toggle switch, tbl() plain table
    (no sort, since settings tables are short and some columns hold buttons). All figures SAMPLE. */
 (function () {
@@ -90,17 +90,15 @@
   // Digest settings live in a store so they survive navigation. Rows are [address, on, day], seeded once from the data.
   const DIGEST = Proto.digestStore = Proto.digestStore || { rows: null };
   const digestRows = S => DIGEST.rows || (DIGEST.rows = S.digest.map(r => r.slice()));
-  const clientMe = S => (S.people.find(p => p[1] === 'Client' && !p[0].startsWith('@')) || [''])[0];
 
-  function digestCard(S, c, role) {
-    const me = role === 'client' ? clientMe(S) : null;
-    const items = digestRows(S).map(([addr, on, day], i) => [addr, on, day, i]).filter(r => role === 'team' || r[0] === me).map(([addr, on, day, i]) => {
-      const editable = role === 'team' || addr === me;
+  function digestCard(S, c) {
+    const items = digestRows(S).map(([addr, on, day], i) => [addr, on, day, i]).map(([addr, on, day, i]) => {
+      const editable = true;
       const who = c.esc(addr);
       return `<div class="pgs-item" data-digest="${i}">
-        <div class="name">${who}${addr === me ? '<span class="pgs-you">You</span>' : ''}</div>
+        <div class="name">${who}</div>
         <div class="pgs-side"><span class="pgs-saved" data-saved role="status"></span><span class="pgs-state" aria-hidden="true">${on ? 'On' : 'Off'}</span>${sw(on, `Weekly email for ${who}`, editable)}</div>
-        <div class="sub">Sends every ${daySel(day, `Day of week for ${who}`, editable && on)}${editable ? '' : '<span>Only this person or 4th Street Agency can change it.</span>'}</div>
+        <div class="sub">Sends every ${daySel(day, `Day of week for ${who}`, editable && on)}</div>
       </div>`;
     }).join('');
     return c.card({ title: 'Email digest', icon: 'mail', body:
@@ -189,13 +187,49 @@
     s.body.addEventListener('segchange', e => { e.stopPropagation(); access = e.detail.value; });
   }
 
+  // Invite links: Margin's outside reviewer link, kept only as a sign-in invite with an expiry. It gives full access,
+  // like everyone else. Seeded invites come from the Site data; their last use is their latest feedback.
+  const seededInvites = d => {
+    const X = d.site; if (!X) return [];
+    return X.people.filter(x => x[1] === 'Invite link').map(([name]) => {
+      const ats = X.threads.filter(t => t.by === name).map(t => t.at).concat(...X.threads.map(t => t.replies.filter(r => r.by === name).map(r => r.at))).sort();
+      const last = ats.length ? new Date(ats[ats.length - 1]).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
+      return [name, '', `Signed in with an invite link${last ? `, last used ${last}` : ''}`, true];
+    });
+  };
+  function inviteLink(ctx, opener) {
+    const { d, c } = ctx, site = d.settings.site;
+    let made = null, madeAt = 0;
+    const watchClose = () => { const mo = new MutationObserver(() => { if (!document.contains(s.host)) { mo.disconnect(); const b = document.querySelector('[data-invite-link]'); if (b) b.focus(); } }); mo.observe(document.body, { childList: true, subtree: true }); };
+    const s = Proto.sheet({ opener, title: 'Create an invite link', saveLabel: 'Create link', onSave: ({ err }) => {
+      if (made) return Date.now() - madeAt < 180 ? false : true; // a double click must not close the one-time view
+      const f = s.body.querySelector('#rl-name'), name = f.value.trim();
+      if (!name) { err('Name the person the link is for, like "Dana (designer)".', f); return false; }
+      const taken = d.settings.people.concat(seededInvites(d), PEOPLE.added).some(p => p[0].toLowerCase() === name.toLowerCase());
+      if (taken) { err('Someone with that name already has access.', f); return false; }
+      madeAt = Date.now();
+      made = `https://${site.domain}/admin/invite?code=inv_sample_` + Array.from({ length: 20 }, () => 'abcdefghjkmnpqrstuvwxyz23456789'[Math.floor(Math.random() * 31)]).join('');
+      PEOPLE.added.push([name, '', 'Invite link created today, works until Nov 20', true]);
+      Proto.rerender(); watchClose();
+      s.body.innerHTML = `<div class="fx-sec"><p style="font-size:14px;line-height:1.5">Send this link to <strong>${c.esc(name)}</strong>. It is shown once and stored hashed, so copy it now. It signs them in for 30 days, on any device, with the same access as everyone else.</p></div>
+        <div class="pgs-url"><span class="pgs-code">${c.esc(made)}</span>${c.btn('Copy', { icon: 'copy', attrs: `data-copy="${c.esc(made)}"` })}</div><p class="muted" style="margin-top:8px">Sample link for the prototype. It does not open anything.</p>`;
+      Proto.hydrate(s.body);
+      s.host.querySelector('[data-save]').textContent = 'Done';
+      s.host.querySelectorAll('.btn.quiet[data-close]').forEach(b => { b.hidden = true; });
+      return false;
+    } });
+    s.host.querySelector('.fx').classList.add('fx-small');
+    s.body.innerHTML = `<div class="fx-sec"><label class="fl" for="rl-name">Who it is for</label><input id="rl-name" type="text" maxlength="60" placeholder="For example, Dana (designer)" autocomplete="off"></div>
+      <p class="muted">For someone outside the company, like a designer, who has no address at the company domain. The link works for 30 days and gives the same access as everyone else.</p>`;
+  }
+
   const FREEMAIL = ['gmail.com', 'googlemail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'icloud.com', 'aol.com', 'proton.me', 'protonmail.com', 'live.com', 'msn.com', 'gmx.com', 'yandex.com', 'mail.com', 'zoho.com', 'fastmail.com', 'hey.com'];
   const greet = who => { const f = (who.split('@')[0] || '').split('.')[0]; return f ? f.charAt(0).toUpperCase() + f.slice(1).toLowerCase() : 'there'; };
 
-  // Add person: one address or a whole company domain, a role, and the invite email it will send.
+  // Add person: one address or a whole company domain, and the invite email it will send. Everyone gets the same access.
   function addPerson(ctx, opener) {
     const { d, c } = ctx, S = d.settings, site = S.site;
-    const p = { kind: 'one', who: '', role: 'Client', send: true, digest: false, day: 'Monday' };
+    const p = { kind: 'one', who: '', send: true, digest: false, day: 'Monday' };
     const keep = () => { // remember which control has focus (and the caret) so a redraw can give it back
       const a = document.activeElement; if (!a || !body.contains(a)) return null;
       const seg = a.closest('[data-seg]');
@@ -208,17 +242,18 @@
       read();
       const all = S.people.concat(PEOPLE.added).map(x => x[0].toLowerCase());
       if (p.kind === 'one') {
-        const who = p.who.toLowerCase();
-        if (!/^[^\s@"'<>]+@[^\s@"'<>]+\.[a-z]{2,}$/.test(who)) { err('Enter a full email address, like name@company.com. No spaces, quote marks or angle brackets.'); return false; }
+        // Apostrophes are allowed before the @ (sean.o'brien@company.com). A curly one typed on a phone is stored as a straight one.
+        const who = p.who.replace(/\u2019/g, "'").toLowerCase();
+        if (!/^[^\s@"<>\u201c\u201d]+@[^\s@"'<>]+\.[a-z]{2,}$/.test(who)) { err('Enter a full email address, like name@company.com. No spaces, double quotes or angle brackets.'); return false; }
         if (all.includes(who)) { err('That address can already sign in.'); return false; }
-        PEOPLE.added.push([who, p.role, p.send ? 'Invited today, not signed in yet' : 'Not invited yet, not signed in', true]);
+        PEOPLE.added.push([who, '', p.send ? 'Invited today, not signed in yet' : 'Not invited yet, not signed in', true]);
         if (p.digest && !digestRows(S).some(r => r[0] === who)) digestRows(S).push([who, true, p.day]);
       } else {
         const dom = '@' + p.who.replace(/^@/, '').toLowerCase();
         if (!/^@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(dom)) { err('Enter a domain, like ohiovideowalls.com.'); return false; }
         if (FREEMAIL.includes(dom.slice(1))) { err(`Pick a company domain. Allowing everyone at ${dom.slice(1)} would let anyone in.`); return false; }
         if (all.includes(dom)) { err('That domain already has a rule.'); return false; }
-        PEOPLE.added.push([dom, p.role, 'Domain rule']);
+        PEOPLE.added.push([dom, '', 'Domain rule']);
       }
       return true;
     } });
@@ -232,8 +267,6 @@
         <div class="fx-sec"><label class="fl" for="ap-who">${one ? 'Email address' : 'Company domain'}</label>
           <input id="ap-who" type="text" value="${c.esc(p.who)}" placeholder="${one ? 'name@' + site.domain : site.domain}" autocomplete="off" spellcheck="false">
           <p class="muted" style="margin-top:6px">${one ? 'They sign in with a link sent to this address. No password.' : 'Anyone with an address at this domain can request a sign-in link. Each person signs in on their own.'}</p></div>
-        <div class="fx-sec"><label class="fl">Role</label>${c.seg('aprole', [['Client', 'Client'], ['Team', 'Team']], p.role)}
-          <p class="muted" style="margin-top:6px">${p.role === 'Client' ? `Sees every page. Can change their own email digest. Settings, funnels, tests and ideas stay with 4th Street.` : 'Everything a client sees, plus funnels, tests, ideas and every setting.'}</p></div>
         ${one ? `<div class="fx-sec" style="display:flex;flex-direction:column;gap:8px">${tog('send', 'Email a sign-in link now', 'The link works once and expires in 15 minutes.')}${tog('digest', 'Weekly email digest', 'The Highlights and the four lead numbers, once a week.')}
           ${p.digest ? `<div class="grid2"><div><label class="fl" for="ap-day">Send on</label><select id="ap-day">${DAYS.map(x => `<option${x === p.day ? ' selected' : ''}>${x}</option>`).join('')}</select></div></div>` : ''}</div>` : ''}
         ${one && p.send ? `<div class="fx-sec fx-prev"><div class="lab"><span>The email they get</span><span class="r">Sent through ${c.esc(site.name)}'s own Resend account</span></div>
@@ -244,7 +277,7 @@
       Proto.hydrate(body);
     }
     const redraw = () => { const k = keep(); draw(); restore(k); };
-    body.addEventListener('segchange', e => { e.stopPropagation(); read(); if (e.detail.name === 'apkind') p.kind = e.detail.value; if (e.detail.name === 'aprole') p.role = e.detail.value; redraw(); });
+    body.addEventListener('segchange', e => { e.stopPropagation(); read(); if (e.detail.name === 'apkind') p.kind = e.detail.value; redraw(); });
     body.addEventListener('click', e => { const b = e.target.closest('[data-tog]'); if (!b) return; read(); p[b.dataset.tog] = !p[b.dataset.tog]; redraw(); });
     body.addEventListener('change', e => { if (e.target.id === 'ap-day') p.day = e.target.value; });
     body.addEventListener('input', e => { if (e.target.id === 'ap-who') { p.who = e.target.value.trim(); const n = body.querySelector('[data-greet]'); if (n) n.textContent = `Hi ${greet(p.who)},`; } });
@@ -254,20 +287,15 @@
   Proto.register('settings', {
     summary: ctx => build(ctx, 'general'),
     pages: { people: x => build(x, 'people'), connections: x => build(x, 'connections'), agents: x => build(x, 'agents'), digest: x => build(x, 'digest'), data: x => build(x, 'data') },
-    _build({ d, c, role }, view) {
+    _build({ d, c }, view) {
       const S = d.settings, site = S.site, g = S.goals;
-
-      if (role === 'client') {
-        if (view === 'general' || view === 'digest') return `${STYLE}<div class="pg-settings">${digestCard(S, c, role)}${c.note('To change anything else, ask 4th Street Agency.')}</div>`;
-        return `${STYLE}<div class="pg-settings">${c.note('This page is for the 4th Street Agency team. <a href="#/settings" data-go="settings">Back to Settings</a>')}</div>`;
-      }
 
       const ct = contrast(site.color);
       const siteCard = c.card({ title: 'Site', icon: 'device', body: `<div class="pgs-rows">
         ${row('Name', `<strong>${c.esc(site.name)}</strong>`)}
         ${row('Domain', c.esc(site.domain))}
         ${row('Time zone', `${c.esc(TZ[site.timezone] || site.timezone)} <code>${c.esc(site.timezone)}</code>`, 'Days and weeks on every page start and end in this time zone.')}
-        ${row('Logo', `<span class="pgs-logo">Logo</span>${c.btn('Refresh from site', { kind: 'quiet', team: true, attrs: 'data-logo' })}`, `Taken from ${c.esc(site.domain)} at setup, from the site's own logo file. Refresh after the site's logo changes.`)}
+        ${row('Logo', `<span class="pgs-logo">Logo</span>${c.btn('Refresh from site', { kind: 'quiet', attrs: 'data-logo' })}`, `Taken from ${c.esc(site.domain)} at setup, from the site's own logo file. Refresh after the site's logo changes.`)}
         ${row('Brand color', `<span class="pgs-swatch"></span><span class="pgs-hex" data-pgs-hex>${c.esc(site.color.toUpperCase())}</span>${c.pill(ct.kind, ct.text)}`,
           `<span data-pgs-ratio>${c.esc(ct.detail)}</span>. Charts and labels use this color, so it needs at least 3:1 against both card colors.`)}
         ${row('Tinted scale', `<div class="pgs-scale" role="img" aria-label="Twelve step scale tinted with the brand color">${Array.from({ length: 12 }, (_, i) => `<i style="background:var(--t${i})"></i>`).join('')}</div><div class="pgs-scale-lab" aria-hidden="true">${Array.from({ length: 12 }, (_, i) => `<span>${i}</span>`).join('')}</div>`,
@@ -281,37 +309,37 @@
         g.leadEvents.map(([label, name, lead]) => [c.esc(label), `<code>${c.esc(name)}</code>`, lead ? c.pill('good', 'Yes') : c.pill('neutral', 'No')]))}
       ${c.muted('Only events marked Yes add to your lead count and conversion rate.')}` });
 
-      const peopleCard = c.card({ title: 'People', icon: 'users', body: `<div class="pgs-list">${S.people.concat(PEOPLE.added).map(([who, r, last, fresh]) => {
+      const peopleCard = c.card({ title: 'People', icon: 'users', body: `<div class="pgs-list">${S.people.concat(seededInvites(d), PEOPLE.added).map(([who, , last, fresh]) => {
         const isDomain = who.startsWith('@');
         return `<div class="pgs-item"><div class="name">${isDomain ? `Anyone with an <code>${c.esc(who)}</code> address` : c.esc(who)}</div>
-          <div class="pgs-side">${c.pill(r === 'Team' ? 'acc' : 'neutral', r)}</div>
           <div class="sub">${isDomain ? 'Domain rule. Each person signs in on their own.' : fresh ? c.esc(last) : `Last sign-in ${c.esc(last)}`}</div></div>`;
       }).join('')}</div>
-      <div class="pgs-foot">${c.muted('People sign in with a link sent to their email. The sign-in page gives the same response whether or not an address is allowed, so it never reveals who has access.')}${c.btn('Add person', { icon: 'plus', team: true, attrs: 'data-add-person' })}</div>` });
+      <div class="pgs-foot">${c.muted('People sign in with a link sent to their email. The sign-in page gives the same response whether or not an address is allowed, so it never reveals who has access. Everyone listed here sees every page and can use every action.')}<span style="display:flex;gap:8px;flex-wrap:wrap">${c.btn('Create invite link', { kind: 'quiet', icon: 'plus', attrs: 'data-invite-link' })}${c.btn('Add person', { icon: 'plus', attrs: 'data-add-person' })}</span></div>` });
 
       const connCard = c.card({ title: 'Connections', icon: 'pulse', body: `${c.note(`Every account below is in the name of <strong>${c.esc(site.name)}</strong>. 4th Street Agency is only invited, so you keep every account and its history if you ever part ways.`)}
       <div class="pgs-list">${S.connections.map(x => CONN.over[x[0]] ? [x[0], ...CONN.over[x[0]], x[3]] : x).map(r => [r[0], r[1], String(r[2]), r[3]]).map(([name, status, detail, env]) =>
-        `<div class="pgs-item"><div class="name">${c.esc(name)}</div><div class="pgs-side">${c.pill(STATUS[status] || 'neutral', status)}${ACTIONS[name] ? c.btn(ACTIONS[name](status), { kind: 'quiet', team: true, attrs: `data-conn="${c.esc(name)}"` }) : ''}</div>
+        `<div class="pgs-item"><div class="name">${c.esc(name)}</div><div class="pgs-side">${c.pill(STATUS[status] || 'neutral', status)}${ACTIONS[name] ? c.btn(ACTIONS[name](status), { kind: 'quiet', attrs: `data-conn="${c.esc(name)}"` }) : ''}</div>
           <div class="sub"><span>${c.esc(detail)}</span><span>Needs <code>${c.esc(env)}</code></span></div></div>`).join('')}</div>
       ${c.muted('Keys are kept in your hosting settings. This page shows only the name of each setting, never its value.')}` });
 
       const agentCard = c.card({ title: 'Agent access', icon: 'bot', body: `${c.muted('AI agents like Claude can read this dashboard through this address, using a token below.')}
       <div class="pgs-url"><span class="pgs-code">${c.esc(S.mcpUrl)}</span>${c.btn('Copy', { icon: 'copy', attrs: `data-copy="${c.esc(S.mcpUrl)}" aria-label="Copy the agent address"` })}</div>
       ${tbl([{ label: 'Name' }, { label: 'Access' }, { label: 'Created' }, { label: 'Last used' }, { label: '', num: true }],
-        activeTokens(S).map(([name, access, created, used, id]) => [`<strong>${c.esc(name)}</strong>`, c.pill(access === 'Read only' ? 'neutral' : 'acc', access), c.esc(created), c.esc(used), c.btn('Revoke', { kind: 'quiet', team: true, attrs: `data-revoke="${c.esc(name)}" data-id="${c.esc(id)}" data-name="${c.esc(name)}" aria-label="Revoke ${c.esc(name)}"` })]))}
-      <div class="pgs-foot">${c.muted('Tokens are stored hashed in your own database, so nobody can read them back. A new token is shown once, when you create it.')}${c.btn('Create token', { icon: 'plus', team: true, attrs: 'data-token' })}</div>` });
+        activeTokens(S).map(([name, access, created, used, id]) => [`<strong>${c.esc(name)}</strong>`, c.pill(access === 'Read only' ? 'neutral' : 'acc', access), c.esc(created), c.esc(used), c.btn('Revoke', { kind: 'quiet', attrs: `data-revoke="${c.esc(name)}" data-id="${c.esc(id)}" data-name="${c.esc(name)}" aria-label="Revoke ${c.esc(name)}"` })]))}
+      <div class="pgs-foot">${c.muted('Tokens are stored hashed in your own database, so nobody can read them back. A new token is shown once, when you create it.')}${c.btn('Create token', { icon: 'plus', attrs: 'data-token' })}</div>` });
 
       const dataCard = c.card({ title: 'Data', icon: 'clock', body: `<div class="pgs-rows">
         ${row('How long data is kept', c.esc(S.retention.charAt(0).toUpperCase() + S.retention.slice(1)), 'Stored in your own database.')}
         ${row('Export', `${c.pill('neutral', 'Later')}`, 'Download everything as a file. Coming in a later version.')}
       </div>` });
 
-      const V = { general: siteCard + goalsCard, people: peopleCard, connections: connCard, agents: agentCard, digest: digestCard(S, c, role), data: dataCard };
+      const V = { general: siteCard + goalsCard, people: peopleCard, connections: connCard, agents: agentCard, digest: digestCard(S, c), data: dataCard };
       return `${STYLE}<div class="pg-settings">${V[view]}</div>`;
     },
     hydrate(root, ctx) {
       const ap = root.querySelector('[data-add-person]'); if (ap) ap.addEventListener('click', () => addPerson(ctx, ap));
       const tk = root.querySelector('[data-token]'); if (tk) tk.addEventListener('click', () => createToken(ctx, tk));
+      const rl = root.querySelector('[data-invite-link]'); if (rl) rl.addEventListener('click', () => inviteLink(ctx, rl));
       root.querySelectorAll('[data-revoke]').forEach(b => b.addEventListener('click', () => Proto.confirm({ opener: b, title: `Revoke ${b.dataset.name}?`, confirmLabel: 'Revoke token', text: 'The agent using it loses access at once. Anything it already pulled stays where it is.', onConfirm: () => TOKENS.revoked.push(b.dataset.id) })));
       const lg = root.querySelector('[data-logo]'); if (lg) lg.addEventListener('click', () => { lg.textContent = 'Checking the site'; lg.disabled = true; setTimeout(() => { lg.textContent = 'Up to date'; }, 700); });
       root.querySelectorAll('[data-conn]').forEach(b => b.addEventListener('click', () => {

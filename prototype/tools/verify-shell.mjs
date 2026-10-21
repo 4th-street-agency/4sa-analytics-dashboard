@@ -10,7 +10,7 @@ const URL = 'file://' + path.join(here, '..', 'index.html');
 const OUT = process.argv[2] || null;
 const ROUTES = ['summary', 'leads', 'leads/all', 'leads/forms', 'leads/calls', 'leads/emails', 'traffic', 'traffic/sources', 'traffic/pages', 'traffic/funnels', 'traffic/audience',
   'search', 'search/google', 'search/paid', 'search/speed', 'search/research', 'ai', 'ai/referrals', 'ai/crawlers', 'ai/reads',
-  'improve', 'improve/ideas', 'improve/tests', 'improve/heatmaps', 'improve/recordings', 'settings', 'settings/people', 'settings/connections', 'settings/agents', 'settings/digest', 'settings/data'];
+  'improve', 'improve/ideas', 'improve/tests', 'improve/heatmaps', 'improve/recordings', 'site', 'site/map', 'site/feedback', 'site/feedback?tab=next', 'site/page?path=/displays', 'settings', 'settings/people', 'settings/connections', 'settings/agents', 'settings/digest', 'settings/data'];
 const results = []; const errors = [];
 const ok = (name, pass, info = '') => { results.push([pass ? 'PASS' : 'FAIL', name, info]); };
 const shot = async (page, name, sel) => { if (!OUT) return; fs.mkdirSync(OUT, { recursive: true }); const p = path.join(OUT, name); if (sel) await page.locator(sel).first().screenshot({ path: p }); else await page.screenshot({ path: p }); };
@@ -33,7 +33,7 @@ const active = page => page.evaluate(() => { const a = document.activeElement; r
     }
   }
   const n = Object.values(agg).reduce((a, b) => a + b.length, 0);
-  ok('axe: 31 routes x light and dark', n === 0, n ? '\n    ' + Object.entries(agg).map(([k, v]) => `${k} (${v.length}):\n      ${v.join('\n      ')}`).join('\n    ') : '0 violations');
+  ok(`axe: ${ROUTES.length} routes x light and dark`, n === 0, n ? '\n    ' + Object.entries(agg).map(([k, v]) => `${k} (${v.length}):\n      ${v.join('\n      ')}`).join('\n    ') : '0 violations');
   // stacked chart colors against the card, every brand, both modes
   const cr = await page.evaluate(() => {
     const lum = c => { const m = c.match(/[\d.]+/g).map(Number).slice(0, 3).map(v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]; };
@@ -82,7 +82,7 @@ const active = page => page.evaluate(() => { const a = document.activeElement; r
     // Tab forward from the current focus until the link is reached
     let found = false;
     await page.evaluate(() => document.querySelector('#tree a[data-nav="summary"]').focus());
-    for (let i = 0; i < 40; i++) { const a = await active(page); if (a.nav === nav) { found = true; break; } await page.keyboard.press('Tab'); }
+    for (let i = 0; i < 60; i++) { const a = await active(page); if (a.nav === nav) { found = true; break; } await page.keyboard.press('Tab'); }
     if (found) { await page.keyboard.press('Enter'); await page.waitForTimeout(250); const h = await page.evaluate(() => location.hash); if (h.startsWith('#/' + nav + '?')) reached.add(nav); }
   }
   ok('Keyboard reaches every menu page (chevron opens group, Enter navigates)', reached.size === navs.length, `${reached.size} of ${navs.length}`);
@@ -91,11 +91,10 @@ const active = page => page.evaluate(() => { const a = document.activeElement; r
   // menu semantics
   const sem = await page.evaluate(() => ({ cur: document.querySelectorAll('#tree [aria-current="page"]').length, chev: [...document.querySelectorAll('[data-chev]')].every(b => b.tagName === 'BUTTON' && b.hasAttribute('aria-expanded') && b.getAttribute('aria-label')), closedInert: [...document.querySelectorAll('.grp:not(.open) .kids')].every(k => k.inert) }));
   ok('Menu: one aria-current, chevrons are named buttons with aria-expanded, closed groups inert', sem.cur === 1 && sem.chev && sem.closedInert, JSON.stringify(sem));
-  // Client hides team-only settings pages
-  await page.click('#role button[data-r="client"]'); await page.waitForTimeout(200);
+  // One access level: no Viewing as control, and every Settings page is in the menu for everyone
   const kids = await page.evaluate(() => [...document.querySelectorAll('[data-grp="settings"] li')].filter(li => !li.hidden).map(li => li.dataset.kid));
-  ok('Client sees only Email digest under Settings', JSON.stringify(kids) === '["settings/digest"]', JSON.stringify(kids));
-  await page.click('#role button[data-r="team"]');
+  const roleCtl = await page.locator('#role').count();
+  ok('One access level: no Viewing as control, every Settings page in the menu', roleCtl === 0 && kids.length === 5, JSON.stringify({ roleCtl, kids }));
   await page.close();
 }
 
@@ -148,9 +147,7 @@ for (const [w, h] of [[1440, 1000], [1024, 768], [390, 844], [1440, 500]]) {
   // route change and role change close a sheet
   await page.click('[data-fx="new"]'); await page.waitForTimeout(400); await page.evaluate(() => { location.hash = '#/summary'; }); await page.waitForTimeout(400);
   ok('Route change closes an open sheet', (await page.locator('.fx-host').count()) === 0);
-  await go(page, 'traffic/funnels'); await page.click('[data-fx="new"]'); await page.waitForTimeout(400); await page.click('#role button[data-r="client"]'); await page.waitForTimeout(400);
-  ok('Viewing as Client closes an open sheet', (await page.locator('.fx-host').count()) === 0);
-  await page.click('#role button[data-r="team"]');
+  await go(page, 'traffic/funnels');
   // err(message, field)
   await page.click('#period button[data-p="c"]'); await page.waitForTimeout(500);
   await page.fill('#cr-a', '2026-10-20'); await page.fill('#cr-z', '2026-10-01'); await page.click('.fx [data-save]'); await page.waitForTimeout(100);
@@ -247,6 +244,83 @@ for (const [w, h] of [[1440, 1000], [1024, 768], [390, 844], [1440, 500]]) {
   const t2 = await page.evaluate(() => { const hit = el => { const r = el.getBoundingClientRect(); const b = getComputedStyle(el, '::before'); return Math.max(r.height, b.content !== 'none' ? parseFloat(b.height) || 0 : 0); }; const seg = [...document.querySelectorAll('#content .lseg button')].filter(e => e.getClientRects().length); const cr = document.querySelector('a.crumb'); return { seg: seg.length ? Math.min(...seg.map(hit)) : 44, crumb: cr ? hit(cr) : 44 }; });
   const all = { ...t, ...t2 };
   ok('Phone targets 44px (menu items, chevrons, menu button, period, segmented, crumb)', Object.values(all).every(v => v >= 44), JSON.stringify(all));
+  await page.close();
+}
+
+// 7. Site: the Sitemap canvas by keyboard, zoom, pan and fit, the list at phone width, one access level, People invites
+{
+  const page = await newPage(1440, 1000);
+  await page.goto(URL + '#/site/map?p=28'); await page.waitForTimeout(500);
+  const cam = () => page.evaluate(() => { const m = /translate\(([-\d.]+)px, ([-\d.]+)px\) scale\(([\d.]+)\)/.exec(document.querySelector('.st-world').style.transform) || []; return { x: +m[1], y: +m[2], k: +m[3], z: document.querySelector('[data-zoomv]').textContent }; });
+  const stops = await page.evaluate(() => [...document.querySelectorAll('.st-card')].map(a => a.tabIndex));
+  ok('Sitemap: cards are one tab stop (roving tabindex)', stops.filter(t => t === 0).length === 1 && stops.length === 9, JSON.stringify(stops));
+  // Tab from the View switch reaches the canvas, arrows move between cards, Enter opens one
+  await page.evaluate(() => document.querySelector('[data-seg="stview"] button.on').focus());
+  let onCard = null; for (let i = 0; i < 12; i++) { await page.keyboard.press('Tab'); onCard = await page.evaluate(() => document.activeElement.classList.contains('st-card') ? document.activeElement.dataset.path : null); if (onCard) break; }
+  await page.keyboard.press('ArrowDown'); const down = await page.evaluate(() => document.activeElement.dataset.path);
+  await page.keyboard.press('ArrowDown'); const down2 = await page.evaluate(() => document.activeElement.dataset.path);
+  await page.keyboard.press('ArrowRight'); const right = await page.evaluate(() => document.activeElement.dataset.path);
+  await page.keyboard.press('ArrowUp'); const up = await page.evaluate(() => document.activeElement.dataset.path);
+  const ring = await page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle + ' ' + getComputedStyle(document.activeElement).outlineWidth);
+  ok('Sitemap keyboard: Tab reaches a card, arrows move by the tree', onCard === '/' && down === '/displays' && down2 === '/displays/8k-signature-series-p06-163' && right === '/displays/conference-series-p125-217' && up === '/displays' && /solid 2px/.test(ring), JSON.stringify({ onCard, down, down2, right, up, ring }));
+  await shot(page, 'sitemap-keyboard-focus.png', '.st-map');
+  await page.keyboard.press('Enter'); await page.waitForTimeout(450);
+  const opened = await page.evaluate(() => ({ hash: location.hash, title: document.querySelector('#title').textContent, crumb: document.querySelector('#crumb').textContent }));
+  ok('Sitemap keyboard: Enter opens the page detail', /^#\/site\/page\?path=%2Fdisplays&p=28$/.test(opened.hash) && opened.title === 'Displays' && opened.crumb === 'Sitemap', JSON.stringify(opened));
+  // zoom buttons, + and - keys, wheel, drag, fit
+  await page.goto(URL + '#/site/map?p=28'); await page.waitForTimeout(500);
+  const c0 = await cam();
+  await page.click('[data-zoom="in"]'); const c1 = await cam();
+  await page.click('[data-zoom="out"]'); await page.click('[data-zoom="out"]'); const c2 = await cam();
+  const vb = await page.locator('.st-view').boundingBox();
+  await page.mouse.move(vb.x + 200, vb.y + 200); await page.mouse.wheel(0, -300); await page.waitForTimeout(100); const c3 = await cam();
+  await page.mouse.move(vb.x + 60, vb.y + 60); await page.mouse.down(); await page.mouse.move(vb.x + 160, vb.y + 120, { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(100); const c4 = await cam();
+  const stillHere = await page.evaluate(() => location.hash.startsWith('#/site/map'));
+  // a drag that starts on a card must not open it
+  const cb = await page.locator('.st-card').first().boundingBox();
+  await page.mouse.move(cb.x + cb.width / 2, cb.y + cb.height / 2); await page.mouse.down(); await page.mouse.move(cb.x + cb.width / 2 + 80, cb.y + cb.height / 2 + 30, { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(300);
+  const dragOnCard = await page.evaluate(() => location.hash.startsWith('#/site/map'));
+  await page.click('[data-zoom="fit"]'); const c5 = await cam();
+  ok('Sitemap: + and - buttons, wheel zoom, drag to pan, Fit to screen', c1.k > c0.k && c2.k < c1.k && c3.k > c2.k && (c4.x - c3.x) > 90 && (c4.y - c3.y) > 50 && stillHere && dragOnCard && Math.abs(c5.k - c0.k) < 0.001, JSON.stringify({ c0, c1, c2, c3, c4, c5, stillHere, dragOnCard }));
+  await page.evaluate(() => document.querySelector('.st-card').focus()); await page.keyboard.press('='); const k1 = await cam(); await page.keyboard.press('-'); await page.keyboard.press('-'); const k2 = await cam();
+  ok('Sitemap: + and - keys zoom from a focused card', k1.k > c5.k && k2.k < k1.k, JSON.stringify({ k1, k2 }));
+  // overlay: legend shown and a value printed on every card, so color is never the only cue
+  await page.click('[data-seg="stov"] button[data-val="visitors"]'); await page.waitForTimeout(150);
+  const ov = await page.evaluate(() => ({ legend: !!document.querySelector('.st-legend'), values: [...document.querySelectorAll('.st-card .st-ov')].map(s => s.textContent.trim()), tinted: document.querySelectorAll('.st-card .sp-prev.tint').length }));
+  ok('Sitemap overlay: legend, value text on every card, tint on cards with data', ov.legend && ov.values.length === 9 && ov.values.every(Boolean) && ov.tinted >= 5, JSON.stringify(ov));
+  await page.click('[data-seg="stov"] button[data-val="none"]');
+  // List view is the same pages and statuses
+  await page.click('[data-seg="stview"] button[data-val="list"]'); await page.waitForTimeout(150);
+  const lv = await page.evaluate(() => ({ rows: document.querySelectorAll('.st-li').length, pills: document.querySelectorAll('.st-li .pill').length, canvasHidden: document.querySelector('[data-pane="stview:canvas"]').hidden }));
+  ok('Sitemap List view lists every page with its status', lv.rows === 9 && lv.pills === 9 && lv.canvasHidden, JSON.stringify(lv));
+  await page.close();
+}
+{
+  const page = await newPage(390, 844);
+  await page.goto(URL + '#/summary'); await page.waitForTimeout(300); await page.click('#width button[data-w="390px"]'); await page.waitForTimeout(500);
+  await page.evaluate(() => { Proto.siteStore.view = null; location.hash = '#/site/map'; }); await page.waitForTimeout(600);
+  const ph = await page.evaluate(() => ({ list: !document.querySelector('[data-pane="stview:list"]').hidden, on: document.querySelector('[data-seg="stview"] button.on').dataset.val, scroll: document.querySelector('#main').scrollWidth - document.querySelector('#main').clientWidth }));
+  ok('Sitemap at phone width: List is the default, no sideways scroll', ph.list && ph.on === 'list' && ph.scroll <= 1, JSON.stringify(ph));
+  await shot(page, 'sitemap-list-390.png', '#frame');
+  await page.close();
+}
+{
+  const page = await newPage(1440, 1000);
+  // One access level: the page detail shows its numbers, status control, resolve and add for everyone; People has no role choice
+  await page.goto(URL + '#/site/page?path=/displays'); await page.waitForTimeout(500);
+  const det = await page.evaluate(() => ({ nums: document.querySelectorAll('#content .sd-nums div').length, add: !!document.querySelector('[data-add-fb]'), resolve: [...document.querySelectorAll('[data-resolve]')].filter(b => b.offsetParent).length, status: !!document.querySelector('[data-seg="pgstatus"]'), roleAttr: document.querySelectorAll('#content [data-role]').length }));
+  ok('Site page detail: numbers, status, add and resolve shown with no role gating', det.nums === 5 && det.add && det.resolve > 0 && det.status && det.roleAttr === 0, JSON.stringify(det));
+  await page.evaluate(() => { location.hash = '#/settings/people'; }); await page.waitForTimeout(400);
+  const pills = await page.locator('#content .pgs-item .pill').count();
+  await page.click('[data-add-person]'); await page.waitForTimeout(400);
+  const roleSeg = await page.locator('.fx [data-seg="aprole"]').count();
+  await page.keyboard.press('Escape'); await page.waitForTimeout(350);
+  await page.click('[data-invite-link]'); await page.waitForTimeout(400);
+  await page.fill('#rl-name', 'Sam (photographer)'); await page.click('.fx [data-save]'); await page.waitForTimeout(300);
+  const link = await page.evaluate(() => (document.querySelector('.fx-open .pgs-code') || {}).textContent || '');
+  await page.click('.fx [data-save]'); await page.waitForTimeout(450);
+  const listed = await page.locator('#content .pgs-item', { hasText: 'Sam (photographer)' }).count();
+  ok('People: no roles or role choice; invite link is shown once and lists the person', pills === 0 && roleSeg === 0 && /\/admin\/invite\?code=inv_sample_/.test(link) && listed === 1, JSON.stringify({ pills, roleSeg, link, listed }));
   await page.close();
 }
 
