@@ -1,8 +1,9 @@
 // Magic link sign-in for /admin.
 //   POST /admin/api/login        { "email": "..." }  always the same answer for allowed and unknown addresses
-//   GET  /admin/api/verify?token= single use, 15 minutes; sets the session cookie and redirects to /admin
+//   GET  /admin/api/verify?token= single use, 15 minutes; sets the session cookie and redirects to /admin/,
+//                                or to /admin/?signin=expired when the link is expired, used or unknown
 //   POST /admin/api/logout       ends the session and clears the cookie
-//   GET  /admin/api/me           { signedIn: true, email } or 401 { signedIn: false }
+//   GET  /admin/api/me           { signedIn: true, email, people: [{ email, lastSignIn }] } or 401 { signedIn: false }
 // Tokens and sessions are stored only as keyed hashes (HMAC with ANALYTICS_SECRET).
 import {
   allowed, clientIp, cookieValue, db, guard, hit, isProduction, json, keyedHash, normalEmail, nowOf, randomToken,
@@ -90,18 +91,17 @@ export async function login(request: Request, env: Env): Promise<Response> {
   return res;
 }
 
-const failPage = (msg: string, status: number) => new Response(
-  `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Sign-in link</title>` +
-  `<body style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;line-height:1.5">` +
-  `<p>${msg}</p><p><a href="/admin">Back to the sign-in page</a></p></body>`,
-  { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } }
-);
+const redirect = (location: string, headers: Record<string, string> = {}) => new Response(null, {
+  status: 303, headers: { location, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', ...headers }
+});
+// The sign-in card reads ?signin=expired and says the link expired or was already used.
+const failed = () => redirect('/admin/?signin=expired');
 
 export async function verify(request: Request, env: Env): Promise<Response> {
   return guard(async () => {
     if (request.method !== 'GET') return text('Use GET.', 405, { allow: 'GET' });
     const token = new URL(request.url).searchParams.get('token') || '';
-    if (!token || token.length > 100) return failPage('This sign-in link is not valid. Ask for a new one.', 400);
+    if (!token || token.length > 100) return failed();
     const q = db(env), now = nowOf(env);
     // One statement marks the token used, so two clicks at once cannot both sign in.
     const rows = await q(
@@ -111,9 +111,7 @@ export async function verify(request: Request, env: Env): Promise<Response> {
       [keyedHash(env, 'token', token), now.toISOString()]
     );
     const email = rows[0]?.email;
-    if (typeof email !== 'string' || !allowed(env, email)) {
-      return failPage('This sign-in link has expired or was already used. Ask for a new one.', 400);
-    }
+    if (typeof email !== 'string' || !allowed(env, email)) return failed();
     const session = randomToken();
     await q(`INSERT INTO a_sessions (hash, email, created_at, expires_at) VALUES ($1::text, $2::text, $3::timestamptz, $4::timestamptz)`,
       [keyedHash(env, 'session', session), email, now.toISOString(), new Date(now.getTime() + SESSION_HOURS * 3_600_000).toISOString()]);
@@ -122,11 +120,25 @@ export async function verify(request: Request, env: Env): Promise<Response> {
        ON CONFLICT (email) DO UPDATE SET last_sign_in = EXCLUDED.last_sign_in`,
       [email, now.toISOString()]
     );
-    return new Response(null, {
-      status: 303,
-      headers: { location: '/admin', 'set-cookie': sessionCookie(session, SESSION_HOURS * 3600), 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }
-    });
+    return redirect('/admin/', { 'set-cookie': sessionCookie(session, SESSION_HOURS * 3600) });
   });
+}
+
+/** Who can sign in: each allowlist entry, then people who signed in through a domain rule, with their last sign-in. */
+export async function people(env: Env): Promise<Array<{ email: string; lastSignIn: string }>> {
+  const entries = [...new Set(String(env.ANALYTICS_ALLOWLIST || '').split(/[,;\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean))];
+  const rows = await db(env)(`SELECT email, last_sign_in FROM a_people WHERE last_sign_in IS NOT NULL ORDER BY last_sign_in DESC`, []);
+  const tz = env.ANALYTICS_TIMEZONE || 'America/Chicago';
+  const last = new Map<string, string>();
+  for (const r of rows) {
+    if (typeof r.email !== 'string' || !allowed(env, r.email) || !r.last_sign_in) continue;
+    let when = '';
+    try { when = new Date(r.last_sign_in as string).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: tz }); } catch { /* left blank */ }
+    last.set(r.email, when);
+  }
+  const out = entries.map(e => ({ email: e, lastSignIn: e.startsWith('@') ? '' : last.get(e) || '' }));
+  for (const [email, when] of last) if (!entries.includes(email)) out.push({ email, lastSignIn: when });
+  return out;
 }
 
 export async function logout(request: Request, env: Env): Promise<Response> {
@@ -143,6 +155,6 @@ export async function me(request: Request, env: Env): Promise<Response> {
   return guard(async () => {
     if (request.method !== 'GET') return text('Use GET.', 405, { allow: 'GET' });
     const email = await sessionEmail(request, env);
-    return email ? json({ signedIn: true, email }) : signedOut();
+    return email ? json({ signedIn: true, email, people: await people(env) }) : signedOut();
   });
 }

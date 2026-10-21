@@ -46,7 +46,7 @@ test('auth end to end: request a link, verify once, the session works, a second 
 
   const v1 = await verify(new Request(link), env);
   assert.equal(v1.status, 303);
-  assert.equal(v1.headers.get('location'), '/admin');
+  assert.equal(v1.headers.get('location'), '/admin/');
   const setCookie = v1.headers.get('set-cookie')!;
   for (const part of ['a_session=', 'Path=/admin', 'HttpOnly', 'Secure', 'SameSite=Lax', 'Max-Age=43200']) assert.ok(setCookie.includes(part), part);
   const cookie = setCookie.split(';')[0]!;
@@ -54,12 +54,21 @@ test('auth end to end: request a link, verify once, the session works, a second 
   assert.ok((await q('SELECT t::text AS s FROM a_sessions t')).every(r => !String(r.s).includes(sessionToken)), 'raw session token is not stored');
 
   const v2 = await verify(new Request(link), env);
-  assert.equal(v2.status, 400, 'a second verify fails');
+  assert.equal(v2.status, 303, 'a second verify fails');
+  assert.equal(v2.headers.get('location'), '/admin/?signin=expired');
   assert.equal(v2.headers.get('set-cookie'), null);
 
   const meRes = await me(get('/admin/api/me', cookie), env);
   assert.equal(meRes.status, 200);
-  assert.deepEqual(await meRes.json(), { signedIn: true, email: 'owner@bloomcreativ.example' });
+  const meBody = await meRes.json();
+  assert.equal(meBody.signedIn, true);
+  assert.equal(meBody.email, 'owner@bloomcreativ.example');
+  assert.deepEqual(meBody.people.map((x: any) => x.email), ['owner@bloomcreativ.example', '@4thstreet.example']);
+  assert.match(meBody.people[0].lastSignIn, /^Oct 21, 12:00 PM$/);
+  assert.equal(meBody.people[1].lastSignIn, '');
+  const st = await (await status(get('/admin/api/status', cookie), env)).json();
+  assert.deepEqual([st.tracking.ok, st.tracking.lastEventAt, st.database.ok, st.email.ok], [false, null, true, true]);
+  assert.equal(st.connections, undefined);
   assert.equal((await data(get('/admin/api/data?p=28', cookie), env)).status, 200);
   assert.equal((await status(get('/admin/api/status', cookie), env)).status, 200);
   const people = await q('SELECT email, last_sign_in FROM a_people');
@@ -86,7 +95,9 @@ test('an expired token fails, and a session ends after 12 hours or on logout', a
 
   await login(loginReq('owner@bloomcreativ.example'), env);
   clock.now = new Date(NOW.getTime() + 16 * 60_000);
-  assert.equal((await verify(new Request(linkIn(sent[0]!.body.text)), env)).status, 400, 'a token older than 15 minutes fails');
+  const old = await verify(new Request(linkIn(sent[0]!.body.text)), env);
+  assert.equal(old.headers.get('location'), '/admin/?signin=expired', 'a token older than 15 minutes fails');
+  assert.equal(old.headers.get('set-cookie'), null);
 
   await login(loginReq('owner@bloomcreativ.example'), env);
   clock.now = new Date(clock.now.getTime() + 14 * 60_000);
