@@ -16,4 +16,4 @@ A theme cannot override any of these. A theme supplies only brand color, logo, f
 
 ## Status
 
-Only the allowlist is real. Every other module here is a placeholder that exports a TODO marker. The Phase 2 extraction source is the existing OVW build, which is NOT copied in this scaffold.
+Only the allowlist is real. Every other module here is a placeholder that exports a TODO marker. Superseded by `core/` in 0.2.0.
