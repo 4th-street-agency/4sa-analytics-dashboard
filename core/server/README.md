@@ -22,49 +22,52 @@ The `env` object can also carry `site: { name, domain }` for `settings.site`. Wi
 
 ## Database
 
-`node core/db/migrate.mjs` (after `cd core && npm install`) applies `core/db/schema.sql` to `DATABASE_URL` and seeds the pinned default funnel when there are no funnels: "Visit to form" (any page, then /contact, then a form lead, target 3%), or the funnel in `ANALYTICS_DEFAULT_FUNNEL`. It is safe to run again.
+`node core/db/migrate.mjs` (after `cd core && npm install`) applies `core/db/schema.sql` to `DATABASE_URL` and seeds the pinned default funnel when there are no funnels: "Visit to form" (any page, then /contact, then a form lead, target 3%), or the funnel in `ANALYTICS_DEFAULT_FUNNEL`. It is safe to run again. In an installed site the file is `analytics/db/migrate.mjs` and the driver comes from the site's own `node_modules`.
 
 The client is `@neondatabase/serverless` over HTTP (`neon(url).query(text, params)`): one stateless HTTPS request per query, so a Vercel function never holds or exhausts a Postgres connection, and no pooled URL is needed. Every statement is parameterized. The handlers use single statements only (no transactions), and the steps that must be atomic are one statement each: the rate limit upsert and the single-use token update.
 
 ## Mounting in Astro
 
-The site installs the driver (`npm install @neondatabase/serverless`) and adds one file per route. Each route must be on demand, so each file starts with `export const prerender = false`. Example paths assume the core is reachable at `../../core` from `src/pages`; adjust them to where the integration puts it.
+`INSTALL.md` copies `core/` into the site as `analytics/`, so the handlers live at `analytics/server/`. The site installs the driver (`npm install @neondatabase/serverless`) and adds one file per route, as in the table in `INSTALL.md` step 4. Each route must be on demand, so each file has `export const prerender = false`.
+
+The export names are `collect`, `login`, `verify`, `logout`, `me`, `data` and `status`. Pass `process.env` as `env`; `site: { name, domain }` is optional (without it `settings.site` uses the request host).
 
 `src/pages/api/a/collect.ts`
 
 ```ts
-export const prerender = false;
 import type { APIRoute } from 'astro';
-import { collect } from '../../../../core/server/collect.ts';
-
-const env = { ...process.env, site: { name: 'Sample Co', domain: 'sample.test' } };
-export const POST: APIRoute = ({ request }) => collect(request, env);
+import { collect } from '../../../../analytics/server/collect.ts';
+export const prerender = false;
+export const POST: APIRoute = ({ request }) => collect(request, process.env);
 ```
 
-`src/pages/admin/api/[action].ts` (one file for the six admin routes)
+`src/pages/admin/api/login.ts` (logout is the same with `logout`)
 
 ```ts
-export const prerender = false;
 import type { APIRoute } from 'astro';
-import { login, verify, logout, me } from '../../../../core/server/auth.ts';
-import { data } from '../../../../core/server/data.ts';
-import { status } from '../../../../core/server/status.ts';
-
-const env = { ...process.env, site: { name: 'Sample Co', domain: 'sample.test' } };
-const get = { verify, me, data, status } as const;
-const post = { login, logout } as const;
-
-export const GET: APIRoute = ({ params, request }) => {
-  const h = get[params.action as keyof typeof get];
-  return h ? h(request, env) : new Response('Not found', { status: 404 });
-};
-export const POST: APIRoute = ({ params, request }) => {
-  const h = post[params.action as keyof typeof post];
-  return h ? h(request, env) : new Response('Not found', { status: 404 });
-};
+import { login } from '../../../../analytics/server/auth.ts';
+export const prerender = false;
+export const POST: APIRoute = ({ request }) => login(request, process.env);
 ```
 
-Separate files work the same way: `export const GET: APIRoute = ({ request }) => data(request, env)` in `src/pages/admin/api/data.ts`, and so on.
+`src/pages/admin/api/data.ts` (verify and me come from `auth.ts`, status from `status.ts`, all `GET`)
+
+```ts
+import type { APIRoute } from 'astro';
+import { data } from '../../../../analytics/server/data.ts';
+export const prerender = false;
+export const GET: APIRoute = ({ request }) => data(request, process.env);
+```
+
+| Route | Method | Import |
+|---|---|---|
+| `/api/a/collect` | `POST` | `collect` from `analytics/server/collect.ts` |
+| `/admin/api/login` | `POST` | `login` from `analytics/server/auth.ts` |
+| `/admin/api/verify` | `GET` | `verify` from `analytics/server/auth.ts` |
+| `/admin/api/logout` | `POST` | `logout` from `analytics/server/auth.ts` |
+| `/admin/api/me` | `GET` | `me` from `analytics/server/auth.ts` |
+| `/admin/api/data` | `GET` | `data` from `analytics/server/data.ts` |
+| `/admin/api/status` | `GET` | `status` from `analytics/server/status.ts` |
 
 Notes for the mount:
 - Read `process.env` at request time on Vercel (Node runtime), not `import.meta.env`, so secrets are not inlined at build time.
