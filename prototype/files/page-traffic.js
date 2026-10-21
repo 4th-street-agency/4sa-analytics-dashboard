@@ -15,7 +15,8 @@
 .pg-traffic .fpick:hover { background: color-mix(in oklch, var(--ink) 5%, transparent); }
 .pg-traffic .fpick:active { transform: scale(.985); }
 .pg-traffic .fpick.on { background: var(--raised); }
-.pg-traffic .fpick b { font-size: 13.5px; font-weight: 600; }
+.pg-traffic .fpick b { font-size: 13.5px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.pg-traffic .fpick { grid-template-columns: minmax(0, 1fr) auto; }
 .pg-traffic .fpick .meta { grid-column: 1 / -1; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; color: var(--ink-3); font-size: 12px; }
 .pg-traffic .fpick .rate { font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .pg-traffic .share .sub { margin-top: 0; }
@@ -31,6 +32,19 @@
 .pg-traffic details.more > summary svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 2.2; transition: transform .3s var(--spring); }
 .pg-traffic details.more[open] > summary svg { transform: rotate(90deg); }
 .pg-traffic details.more > .row { margin-top: 10px; }
+.fx .tgw { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.fx .tgw .lnk { border: 0; background: none; padding: 0; font: inherit; font-size: 11.5px; color: var(--acc-ink); cursor: pointer; text-decoration: underline; }
+.fx .tg input[type=text] { width: 52px; }
+.fx [aria-invalid="true"] { border-color: var(--bad); }
+@container (min-width: 721px) { .fx-step { grid-template-columns: 28px 112px minmax(0, 1fr) 110px 104px 30px 30px; } }
+@container (max-width: 720px) {
+  .fx-step { grid-template-columns: 28px minmax(0, 1fr) 30px 30px; }
+  .fx-step > span:empty { display: none; }
+  .fx-step .kind { grid-column: 2; grid-row: 1; }
+  .fx-step .mv { grid-column: 3; grid-row: 1; flex-direction: row; }
+  .fx-step [data-del] { grid-column: 4; grid-row: 1; }
+  .fx-step .val, .fx-step .match, .fx-step .tgw, .fx-step .first { grid-column: 2 / -1; }
+}
 @container (max-width: 720px) {
   .pg-traffic .flist { margin: 10px -6px 0; }
   .pg-traffic .fpick { padding: 10px 8px; border-radius: 8px; }
@@ -93,12 +107,13 @@
       return [stepName(st), count, i ? st.tgt : undefined];
     });
   }
+  // Step rows [name, count, targetPct]. A step with no saved target is judged against the suggestion, so every step has one.
   const stepsOf = (d, f) => {
-    if (f.sample !== undefined && !f.edited) {
-      const src = d.traffic.funnels[f.sample];
-      return src.steps.map((s, i) => [s[0], s[1], i ? (f.steps[i] && f.steps[i].tgt) : undefined]);
-    }
-    return estimate(d, f);
+    let rows;
+    if (f.sample !== undefined && !f.edited) rows = d.traffic.funnels[f.sample].steps.map(s => [s[0], s[1]]);
+    else rows = estimate(d, f);
+    const sug = rows.length > 1 ? suggest(rows, f.target) : [];
+    return rows.map((r, i) => [r[0], r[1], i ? ((f.steps[i] && f.steps[i].tgt) || sug[i - 1]) : undefined]);
   };
   // The pinned funnel, for the Target cards on Summary and Leads.
   Proto.pinnedFunnel = d => { const f = store.list.find(x => x.pinned) || store.list[0]; return { name: f.name, target: f.target, steps: stepsOf(d, f) }; };
@@ -117,107 +132,231 @@
   const I = (p) => `<svg viewBox="0 0 24 24">${p}</svg>`;
   const UP = I('<path d="M6 15l6-6 6 6"/>'), DOWN = I('<path d="M6 9l6 6 6-6"/>'), X = I('<path d="M6 6l12 12M18 6L6 18"/>');
 
+  // The period currently selected in the shell. The sheet reads it at draw time, so a period change while it is open shows up.
+  function curP(ctx) {
+    if (Proto.state && +Proto.state.p) return +Proto.state.p;
+    const b = document.querySelector('#period button.on');
+    if (b && b.dataset.p !== 'c' && +b.dataset.p) return +b.dataset.p;
+    const m = /(\d+)\s*days?/.exec((document.querySelector('.fresh') || {}).textContent || '');
+    return m ? +m[1] : ctx.p;
+  }
+  const stepSig = s => JSON.stringify(s.map(x => [x.kind, x.value, x.kind === 'page' && x.value !== '*' ? x.match : '']));
+  const scopeSig = x => [x.by, x.from, x.order, x.campaign || ''].join('|');
+  const stepKey = x => [x.kind, x.value, x.kind === 'page' && x.value !== '*' ? x.match : ''].join('|');
+  const whole = t => /^\d+$/.test(t) ? +t : NaN;
+
   function openEditor(ctx, existing, opener) {
-    const { d, c } = ctx;
+    const { c } = ctx;
+    const dd = () => Proto.data(curP(ctx));
     const f = existing ? JSON.parse(JSON.stringify(existing)) : { id: 'n' + Date.now(), name: '', target: 3, pinned: false, by: 'visitors', within: '7d', order: 'strict', from: 'all', campaign: '', track: ['utm_source', 'utm_campaign', 'channel'],
       steps: [{ kind: 'page', value: '*', match: 'is' }, { kind: 'page', value: '/contact', match: 'is' }, { kind: 'event', value: 'lead_form_submitted' }] };
-    const pages = [['*', 'Any page (visited the site)']].concat(d.traffic.pages.map(r => [r[0], r[0]]));
+    // Saved suggestions come back as suggestions: they are recomputed here, and only a number the user typed counts as "set".
+    f.steps.forEach(st => { if (st.sugg) { delete st.tgt; delete st.sugg; } });
+    const sig0 = stepSig(f.steps), scope0 = scopeSig(f);
+    // Only a change to which steps are counted, or who is counted, moves a sample funnel off its real figures.
+    const isEdited = () => !existing || !!existing.edited || stepSig(f.steps) !== sig0 || scopeSig(f) !== scope0;
+    const pages = [['*', 'Any page (visited the site)']].concat(dd().traffic.pages.map(r => [r[0], r[0]]));
     const opt = (list, v) => list.map(([k, l]) => `<option value="${c.esc(k)}"${k === v ? ' selected' : ''}>${c.esc(l)}</option>`).join('');
+    const q = sel => body.querySelector(sel);
+    const rowsNow = () => {
+      const d = dd(), rows = stepsOf(d, { ...f, edited: isEdited() });
+      const sug = rows.length > 1 ? suggest(rows, f.target) : [];
+      return { d, rows: rows.map((r, i) => i ? [r[0], r[1], f.steps[i].tgt || sug[i - 1]] : r), sug };
+    };
+    const say = m => { const e = sheet.host.querySelector('.err'); if (e) e.textContent = m || ''; };
 
     let body;
     const sheet = Proto.sheet({ opener, title: existing ? 'Edit funnel' : 'New funnel', saveLabel: existing ? 'Save changes' : 'Save funnel', onSave: ({ err }) => {
-      sync();
-      if (!f.name.trim()) { err('Give the funnel a name.'); body.querySelector('#fx-name').focus(); return false; }
-      if (f.steps.length < 2) { err('A funnel needs at least 2 steps.'); return false; }
-      f.name = f.name.trim(); f.edited = true;
-      if (f.pinned) store.list.forEach(x => { x.pinned = false; });
-      const at = store.list.findIndex(x => x.id === f.id);
-      if (at >= 0) store.list[at] = f; else store.list.push(f);
-      if (!store.list.some(x => x.pinned)) store.list[0].pinned = true;
-      store.selected = f.id;
+      const fail = (m, k) => { err(m); const el = k && q(`[data-k="${k}"]`); if (el) el.focus(); return false; };
+      if (!f.name.trim()) return fail('Give the funnel a name.', 'name');
+      if (f.steps.length < 2) return fail('A funnel needs at least 2 steps.', 'add');
+      const tv = f.targetRaw !== undefined ? Number(String(f.targetRaw).trim() === '' ? NaN : f.targetRaw) : f.target;
+      if (!(tv > 0 && tv <= 100)) return fail('The conversion target must be more than 0% and at most 100%.', 'target');
+      for (let i = 1; i < f.steps.length; i++) if (f.steps[i].kind === 'page' && f.steps[i].value === '*') return fail(`Step ${i + 1} is "Visited the site". That can only be the first step.`, `s${i}-val`);
+      const seen = {};
+      for (let i = 0; i < f.steps.length; i++) { const k = stepKey(f.steps[i]); if (k in seen) return fail(`Steps ${seen[k] + 1} and ${i + 1} are the same. Each step must be different.`, `s${i}-val`); seen[k] = i; }
+      for (let i = 1; i < f.steps.length; i++) {
+        const st = f.steps[i]; if (st.raw === undefined) continue;
+        const t = st.raw.trim();
+        if (t === '' || Number(t) === 0) { delete st.tgt; delete st.raw; continue; } // back to the suggestion
+        const n = whole(t);
+        if (Number.isNaN(n)) return fail(`Step ${i + 1} target must be a whole number from 1 to 100. Clear the box to use the suggestion.`, `s${i}-tgt`);
+        if (n > 100) return fail(`Step ${i + 1} target can be 100% at most. Clear the box to use the suggestion.`, `s${i}-tgt`);
+        st.tgt = n; delete st.raw;
+      }
+      f.target = tv; delete f.targetRaw;
+      if (existing && existing.pinned && !f.pinned) {
+        const others = store.list.filter(x => x.id !== f.id);
+        if (!others.length) {
+          f.pinned = true; const p = q('[data-pin]'); if (p) p.setAttribute('aria-checked', 'true');
+          return fail('This is your only funnel, so it stays on the Target card. Make a second funnel first if you want to move the Target card.', 'pin');
+        }
+        const pick = Proto.sheet({ opener: sheet.host.querySelector('[data-save]'), title: 'Which funnel for the Target card?', saveLabel: 'Save', onSave: () => {
+          const v = pick.body.querySelector('#fx-pinpick').value;
+          if (v === 'keep') { f.pinned = true; commit(); } else commit(v);
+          sheet.close(); return true;
+        } });
+        pick.host.querySelector('.fx').classList.add('fx-small');
+        pick.body.innerHTML = `<p style="font-size:14px;line-height:1.5;margin-bottom:12px">${c.esc(f.name.trim())} is on the Target card now. Choose what the Target card on Summary and Leads should show instead.</p>
+          <label class="fl" for="fx-pinpick">Target card shows</label><select id="fx-pinpick">${others.map(x => `<option value="${c.esc(x.id)}">${c.esc(x.name)}</option>`).join('')}<option value="keep">Keep ${c.esc(f.name.trim())} (leave it pinned)</option></select>`;
+        return false;
+      }
+      commit();
       return true;
     } });
     body = sheet.body;
 
-    function draw() {
-      const rows = estimate(d, f);
-      const sug = rows.length > 1 ? suggest(rows, f.target) : [];
-      rows.forEach((r, i) => { if (i) r[2] = f.steps[i].tgt || sug[i - 1]; });
-      const stepRows = f.steps.map((st, i) => `<div class="fx-step" data-i="${i}">
+    // Writes the funnel to the store. Steps without a target of their own are saved with the suggested one, marked as suggested.
+    function commit(pinTo) {
+      const g = JSON.parse(JSON.stringify(f));
+      g.name = g.name.trim(); g.edited = isEdited();
+      g.steps.forEach(st => { delete st.raw; });
+      const rows = stepsOf(dd(), g);
+      g.steps.forEach((st, i) => {
+        if (!i) { delete st.tgt; delete st.sugg; return; }
+        if (st.tgt) delete st.sugg; else { st.tgt = rows[i][2]; st.sugg = true; }
+      });
+      if (pinTo) g.pinned = false;
+      const at = store.list.findIndex(x => x.id === g.id);
+      if (at >= 0) store.list[at] = g; else store.list.push(g);
+      store.list.forEach(x => { x.pinned = pinTo ? x.id === pinTo : g.pinned ? x.id === g.id : x.pinned; });
+      if (!store.list.some(x => x.pinned)) store.list[0].pinned = true;
+      store.selected = g.id;
+    }
+
+    // Structural redraw (steps added, removed, moved or changed). Focus goes back to the same control by its data-k.
+    function build(focusKey) {
+      const keep = focusKey || (document.activeElement && body.contains(document.activeElement) ? document.activeElement.dataset.k : null);
+      const scroll = body.scrollTop;
+      const { d, rows, sug } = rowsNow();
+      const stepRows = f.steps.map((st, i) => {
+        const shown = st.raw !== undefined ? st.raw : (st.tgt || sug[i - 1]);
+        return `<div class="fx-step" data-i="${i}">
           <span class="no">${i + 1}</span>
-          <select class="kind" aria-label="Step ${i + 1} kind">${opt([['page', 'Page'], ['event', 'Event']], st.kind)}</select>
-          <select class="val" aria-label="Step ${i + 1} ${st.kind}">${st.kind === 'page' ? opt(pages, st.value) : opt(EVENTS, st.value)}</select>
-          ${st.kind === 'page' && st.value !== '*' ? `<select class="match" aria-label="Step ${i + 1} match">${opt([['is', 'This page'], ['starts', 'Starts with']], st.match)}</select>` : '<span></span>'}
-          ${i ? `<label class="tg${st.tgt ? ' set' : ''}" title="${st.tgt ? 'Set by you' : 'Suggested from your traffic'}"><input type="number" min="1" max="100" step="1" value="${st.tgt || sug[i - 1]}" aria-label="Step ${i + 1} target, percent who continue">% ${st.tgt ? 'set' : 'sugg.'}</label>` : '<span class="first">Starts here</span>'}
-          <span class="mv"><button class="mini" data-up ${i ? '' : 'disabled'} aria-label="Move step ${i + 1} up">${UP}</button><button class="mini" data-down ${i < f.steps.length - 1 ? '' : 'disabled'} aria-label="Move step ${i + 1} down">${DOWN}</button></span>
-          <button class="mini" data-del ${f.steps.length > 2 ? '' : 'disabled'} aria-label="Remove step ${i + 1}">${X}</button>
-        </div>`).join('');
+          <select class="kind" data-k="s${i}-kind" aria-label="Step ${i + 1} kind">${opt([['page', 'Page'], ['event', 'Event']], st.kind)}</select>
+          <select class="val" data-k="s${i}-val" aria-label="Step ${i + 1} ${st.kind}">${st.kind === 'page' ? opt(pages, st.value) : opt(EVENTS, st.value)}</select>
+          ${st.kind === 'page' && st.value !== '*' ? `<select class="match" data-k="s${i}-match" aria-label="Step ${i + 1} match">${opt([['is', 'This page'], ['starts', 'Starts with']], st.match)}</select>` : '<span></span>'}
+          ${i ? `<span class="tgw"><label class="tg${st.tgt ? ' set' : ''}" title="${st.tgt ? 'Set by you' : 'Suggested from your traffic'}"><input type="text" inputmode="numeric" data-k="s${i}-tgt" value="${c.esc(String(shown))}" aria-label="Step ${i + 1} target, percent who continue"><span class="tl">% ${st.tgt ? 'set' : 'sugg.'}</span></label><button class="lnk" data-use data-k="s${i}-use" ${st.tgt || st.raw !== undefined ? '' : 'hidden'}>Use suggestion</button></span>` : '<span class="first">Starts here</span>'}
+          <span class="mv"><button class="mini" data-up data-k="s${i}-up" ${i ? '' : 'disabled'} aria-label="Move step ${i + 1} up">${UP}</button><button class="mini" data-down data-k="s${i}-down" ${i < f.steps.length - 1 ? '' : 'disabled'} aria-label="Move step ${i + 1} down">${DOWN}</button></span>
+          <button class="mini" data-del data-k="s${i}-del" ${f.steps.length > 2 ? '' : 'disabled'} aria-label="Remove step ${i + 1}">${X}</button>
+        </div>`;
+      }).join('');
       body.innerHTML = `
-        <div class="fx-sec"><label class="fl" for="fx-name">Name</label><input id="fx-name" type="text" value="${c.esc(f.name)}" placeholder="For example, Rentals to quote" maxlength="60"></div>
-        <div class="fx-sec"><h3>Steps</h3><p>2 to 6 steps, from the first page to the last action. Each later step's target is the share who continue from the step before. Suggested targets come from this site's own traffic and multiply to the overall target.</p>
+        <div class="fx-sec"><label class="fl" for="fx-name">Name</label><input id="fx-name" data-k="name" type="text" value="${c.esc(f.name)}" placeholder="For example, Rentals to quote" maxlength="60"></div>
+        <div class="fx-sec"><h3>Steps</h3><p>2 to 6 steps, from the first page to the last action. Each later step's target is the share who continue from the step before. Suggested targets come from this site's own traffic and multiply to the overall target. They are saved with the funnel.</p>
           <div class="fx-steps">${stepRows}</div>
-          <div style="margin-top:10px">${c.btn(f.steps.length < 6 ? 'Add step' : 'Six steps is the most', { icon: 'plus', kind: 'quiet', attrs: `data-add ${f.steps.length < 6 ? '' : 'disabled'}` })}</div></div>
+          <div style="margin-top:10px">${c.btn(f.steps.length < 6 ? 'Add step' : 'Six steps is the most', { icon: 'plus', kind: 'quiet', attrs: `data-add data-k="add" ${f.steps.length < 6 ? '' : 'disabled'}` })}</div></div>
         <div class="fx-sec grid2">
-          <div><label class="fl" for="fx-target">Conversion target, first step to last</label><input id="fx-target" type="number" min="0.1" max="100" step="0.1" value="${f.target}"></div>
-          <div><label class="fl" for="fx-within">Must finish within</label><select id="fx-within">${opt(Object.entries(WITHIN), f.within)}</select></div>
+          <div><label class="fl" for="fx-target">Conversion target, first step to last</label><input id="fx-target" data-k="target" type="text" inputmode="decimal" value="${c.esc(String(f.targetRaw !== undefined ? f.targetRaw : f.target))}"></div>
+          <div><label class="fl" for="fx-within">Must finish within</label><select id="fx-within" data-k="within">${opt(Object.entries(WITHIN), f.within)}</select></div>
           <div><label class="fl">Count</label>${c.seg('fxby', [['visitors', 'Visitors'], ['sessions', 'Sessions']], f.by)}</div>
           <div><label class="fl">Step order</label>${c.seg('fxorder', [['strict', 'In order'], ['any', 'Any order']], f.order)}</div>
         </div>
         <div class="fx-sec"><h3>Who to count</h3><p>Leave on every visitor, or narrow the funnel to one channel or campaign.</p>
-          <div class="grid2"><div><label class="fl" for="fx-from">Visitors from</label><select id="fx-from">${opt([['all', 'Every channel'], ['organic', 'Organic Search'], ['paid', 'Paid Search'], ['direct', 'Direct'], ['ai', 'AI answers'], ['social', 'Organic Social']], f.from)}</select></div>
-          <div><label class="fl" for="fx-camp">UTM campaign contains</label><input id="fx-camp" type="text" value="${c.esc(f.campaign)}" placeholder="Optional, for example fall-rentals"></div></div></div>
-        <div class="fx-sec"><h3>Also track</h3><p>Each one adds a breakdown under the funnel, so you can see which source, campaign or keyword finishes it.</p>
-          <div class="chips">${TRACK.map(([k, l]) => `<button class="chip" data-track="${k}" aria-pressed="${f.track.includes(k)}">${l}</button>`).join('')}</div></div>
-        <div class="fx-sec"><div class="switch"><span>Show on the Target card<small>Pins this funnel to Summary and Leads. Only one funnel can be pinned.</small></span><button class="tog" role="switch" data-pin aria-checked="${f.pinned}" aria-label="Show on the Target card"></button></div></div>
-        ${existing ? `<div class="fx-sec"><button class="btn danger" data-role="team" data-delete>Delete this funnel</button></div>` : ''}
-        <div class="fx-sec fx-prev"><div class="lab"><span>Preview</span><span class="r">Last ${d.label}, sample data</span></div>${c.funnelShape(rows)}</div>`;
+          <div class="grid2"><div><label class="fl" for="fx-from">Visitors from</label><select id="fx-from" data-k="from">${opt([['all', 'Every channel'], ['organic', 'Organic Search'], ['paid', 'Paid Search'], ['direct', 'Direct'], ['ai', 'AI answers'], ['social', 'Organic Social']], f.from)}</select></div>
+          <div><label class="fl" for="fx-camp">UTM campaign contains</label><input id="fx-camp" data-k="camp" type="text" value="${c.esc(f.campaign)}" placeholder="Optional, for example fall-rentals"></div></div></div>
+        <div class="fx-sec"><h3>Also track</h3><p>Each one adds a breakdown under the funnel, so you can see which source, campaign or keyword finishes it. A UTM tag is a short label added to a link, like utm_source=google, that tells us which ad, email or post a visit came from. UTM keyword is the search words the person typed, passed by Google Ads.</p>
+          <div class="chips">${TRACK.map(([k, l]) => `<button class="chip" data-track="${k}" data-k="trk-${k}" aria-pressed="${f.track.includes(k)}">${l}</button>`).join('')}</div></div>
+        <div class="fx-sec"><div class="switch"><span>Show on the Target card<small>Pins this funnel to Summary and Leads. Only one funnel can be pinned.</small></span><button class="tog" role="switch" data-pin data-k="pin" aria-checked="${f.pinned}" aria-label="Show on the Target card"></button></div></div>
+        ${existing ? `<div class="fx-sec"><button class="btn danger" data-role="team" data-delete data-k="delete">Delete this funnel</button></div>` : ''}
+        <div class="fx-sec fx-prev"><div class="lab"><span>Preview</span><span class="r" data-pvlab>Last ${d.label}, sample data</span></div><div data-pv>${c.funnelShape(rows)}</div></div>`;
       Proto.hydrate(body);
-    }
-    draw();
-
-    const sync = () => {
-      const name = body.querySelector('#fx-name'); if (name) f.name = name.value;
-      const t = body.querySelector('#fx-target'); if (t) f.target = Math.max(0.1, Math.min(100, parseFloat(t.value) || f.target));
-      f.within = body.querySelector('#fx-within').value; f.from = body.querySelector('#fx-from').value; f.campaign = body.querySelector('#fx-camp').value.trim();
-    };
-    body.addEventListener('input', e => { if (e.target.matches('#fx-name, #fx-camp')) sync(); });
-    body.addEventListener('change', e => {
-      if (e.target.matches('#fx-name, #fx-camp')) { sync(); return; } // text fields never redraw, so typing is never lost
-      const id = e.target.id, row = e.target.closest('.fx-step'), ri = row ? row.dataset.i : null, cls = e.target.className;
-      if (row) {
-        const st = f.steps[+row.dataset.i];
-        if (e.target.matches('.kind')) { st.kind = e.target.value; st.value = st.kind === 'page' ? '/contact' : 'lead_form_submitted'; st.match = 'is'; }
-        if (e.target.matches('.val')) st.value = e.target.value;
-        if (e.target.matches('.match')) st.match = e.target.value;
-        if (e.target.matches('.tg input')) st.tgt = Math.max(1, Math.min(100, parseInt(e.target.value, 10) || 0)) || undefined;
-      }
-      sync(); draw();
-      const back = id ? body.querySelector('#' + id) : ri !== null ? body.querySelector(`.fx-step[data-i="${ri}"] .${cls.split(' ')[0]}`) : null;
+      body.scrollTop = scroll;
+      let back = keep && q(`[data-k="${keep}"]`);
+      if (back && back.disabled) back = q('[data-add]:not([disabled])');
       if (back) back.focus();
+    }
+    // In-place update: the preview, the suggested numbers and the set/suggested labels. No control is replaced.
+    function refresh() {
+      const { d, rows, sug } = rowsNow();
+      const pv = q('[data-pv]'); if (pv) pv.innerHTML = c.funnelShape(rows);
+      const lab = q('[data-pvlab]'); if (lab) lab.textContent = `Last ${d.label}, sample data`;
+      f.steps.forEach((st, i) => {
+        if (!i) return;
+        const row = q(`.fx-step[data-i="${i}"]`); if (!row) return;
+        const inp = row.querySelector('.tg input'), lb = row.querySelector('.tg'), use = row.querySelector('[data-use]');
+        lb.classList.toggle('set', !!st.tgt); lb.title = st.tgt ? 'Set by you' : 'Suggested from your traffic';
+        row.querySelector('.tl').textContent = `% ${st.tgt ? 'set' : 'sugg.'}`;
+        use.hidden = !(st.tgt || st.raw !== undefined);
+        if (!st.tgt && st.raw === undefined && document.activeElement !== inp) inp.value = sug[i - 1];
+      });
+    }
+    build();
+
+    body.addEventListener('input', e => {
+      const t = e.target, row = t.closest('.fx-step');
+      if (t.matches('#fx-name')) f.name = t.value;
+      else if (t.matches('#fx-camp')) { f.campaign = t.value.trim(); refresh(); }
+      else if (t.matches('#fx-target')) {
+        f.targetRaw = t.value; const v = t.value.trim() === '' ? NaN : Number(t.value);
+        t.setAttribute('aria-invalid', String(!(v > 0 && v <= 100)));
+        if (v > 0 && v <= 100) { f.target = v; refresh(); }
+      } else if (row && t.matches('.tg input')) {
+        const st = f.steps[+row.dataset.i], s = t.value.trim(), n = whole(s);
+        st.raw = t.value;
+        if (n >= 1 && n <= 100) { st.tgt = n; t.removeAttribute('aria-invalid'); }
+        else { if (s === '' || n === 0) delete st.tgt; t.setAttribute('aria-invalid', String(s !== '' && n !== 0)); }
+        refresh();
+      }
     });
-    body.addEventListener('segchange', e => { e.stopPropagation(); if (e.detail.name === 'fxby') f.by = e.detail.value; if (e.detail.name === 'fxorder') f.order = e.detail.value; sync(); draw(); });
+    body.addEventListener('change', e => {
+      const t = e.target, row = t.closest('.fx-step');
+      if (t.matches('#fx-name, #fx-camp')) return;
+      if (t.matches('#fx-target')) {
+        const v = t.value.trim() === '' ? NaN : Number(t.value);
+        if (!(v > 0 && v <= 100)) say('The conversion target must be more than 0% and at most 100%.'); else { say(''); f.target = v; delete f.targetRaw; t.value = String(v); refresh(); }
+        return;
+      }
+      if (t.matches('#fx-within')) { f.within = t.value; return; }
+      if (t.matches('#fx-from')) { f.from = t.value; refresh(); return; }
+      if (!row) return;
+      const st = f.steps[+row.dataset.i];
+      if (t.matches('.tg input')) {
+        const s = t.value.trim(), n = whole(s);
+        if (s === '' || n === 0) { delete st.tgt; delete st.raw; t.removeAttribute('aria-invalid'); say(''); refresh(); t.value = rowsNow().sug[+row.dataset.i - 1]; }
+        else if (n >= 1 && n <= 100) { st.tgt = n; delete st.raw; t.value = String(n); say(''); refresh(); }
+        else say(n > 100 ? `Step ${+row.dataset.i + 1} target can be 100% at most. Clear the box to use the suggestion.` : `Step ${+row.dataset.i + 1} target must be a whole number from 1 to 100.`);
+        return;
+      }
+      if (t.matches('.kind')) { st.kind = t.value; st.value = st.kind === 'page' ? '/contact' : 'lead_form_submitted'; st.match = 'is'; }
+      else if (t.matches('.val')) st.value = t.value;
+      else if (t.matches('.match')) st.match = t.value;
+      else return;
+      say(''); build();
+    });
+    body.addEventListener('segchange', e => { e.stopPropagation(); if (e.detail.name === 'fxby') f.by = e.detail.value; if (e.detail.name === 'fxorder') f.order = e.detail.value; refresh(); });
     body.addEventListener('click', e => {
-      const b = e.target.closest('button'); if (!b || b.disabled) return;
+      const b = e.target.closest('button'); if (!b || b.disabled || b.closest('.lseg')) return;
       const row = b.closest('.fx-step'), i = row ? +row.dataset.i : -1;
-      if (b.matches('[data-up]')) [f.steps[i - 1], f.steps[i]] = [f.steps[i], f.steps[i - 1]];
-      else if (b.matches('[data-down]')) [f.steps[i + 1], f.steps[i]] = [f.steps[i], f.steps[i + 1]];
-      else if (b.matches('[data-del]')) f.steps.splice(i, 1);
-      else if (b.matches('[data-add]')) f.steps.push({ kind: 'event', value: 'any_lead' });
-      else if (b.matches('[data-track]')) { const k = b.dataset.track; f.track = f.track.includes(k) ? f.track.filter(x => x !== k) : f.track.concat(k); }
-      else if (b.matches('[data-pin]')) f.pinned = !f.pinned;
-      else if (b.matches('[data-delete]')) {
-        if (store.list.length < 2) { sheet.host.querySelector('.err').textContent = 'Keep at least one funnel. Make a new one before deleting this one.'; return; }
+      let key = b.dataset.k;
+      if (b.matches('[data-track]')) { const k = b.dataset.track; f.track = f.track.includes(k) ? f.track.filter(x => x !== k) : f.track.concat(k); b.setAttribute('aria-pressed', String(f.track.includes(k))); return; }
+      if (b.matches('[data-pin]')) { f.pinned = !f.pinned; b.setAttribute('aria-checked', String(f.pinned)); return; }
+      if (b.matches('[data-use]')) { delete f.steps[i].tgt; delete f.steps[i].raw; say(''); const inp = row.querySelector('.tg input'); inp.removeAttribute('aria-invalid'); refresh(); inp.value = rowsNow().sug[i - 1]; inp.focus(); return; }
+      if (b.matches('[data-delete]')) {
+        if (store.list.length < 2) { say('Keep at least one funnel. Make a new one before deleting this one.'); return; }
         Proto.confirm({ opener: b, title: `Delete ${f.name}?`, confirmLabel: 'Delete funnel', text: 'It disappears from the dashboard. The visits it counted stay in your data, so a new funnel with the same steps shows the same numbers.',
           onConfirm: () => { store.list = store.list.filter(x => x.id !== f.id); if (!store.list.some(x => x.pinned)) store.list[0].pinned = true; store.selected = null; sheet.close(); } });
         return;
       }
-      else return;
-      f.steps.forEach((st, k) => { if (!k) delete st.tgt; });
-      sync(); draw();
-      const again = b.matches('[data-track]') ? body.querySelector(`[data-track="${b.dataset.track}"]`) : b.matches('[data-pin]') ? body.querySelector('[data-pin]') : null;
-      if (again) again.focus();
+      if (b.matches('[data-up]')) { [f.steps[i - 1], f.steps[i]] = [f.steps[i], f.steps[i - 1]]; key = i - 1 ? `s${i - 1}-up` : `s${i - 1}-down`; }
+      else if (b.matches('[data-down]')) { [f.steps[i + 1], f.steps[i]] = [f.steps[i], f.steps[i + 1]]; key = i + 1 < f.steps.length - 1 ? `s${i + 1}-down` : `s${i + 1}-up`; }
+      else if (b.matches('[data-del]')) { f.steps.splice(i, 1); key = `s${Math.min(i, f.steps.length - 1)}-del`; }
+      else if (b.matches('[data-add]')) {
+        const used = new Set(f.steps.map(stepKey));
+        const ev = EVENTS.find(x => !used.has(stepKey({ kind: 'event', value: x[0] })));
+        const pg = pages.slice(1).find(x => !used.has(stepKey({ kind: 'page', value: x[0], match: 'is' })));
+        f.steps.push(ev ? { kind: 'event', value: ev[0] } : { kind: 'page', value: pg ? pg[0] : '/contact', match: 'is' });
+        key = 'add';
+      } else return;
+      delete f.steps[0].tgt; delete f.steps[0].raw;
+      say(''); build(key);
     });
-
+    // The period can change while the sheet is open. Redraw the preview from the new period.
+    const fresh = document.querySelector('.fresh');
+    if (fresh && window.MutationObserver) {
+      const obs = new MutationObserver(() => { if (!sheet.host.isConnected) { obs.disconnect(); return; } refresh(); });
+      obs.observe(fresh, { childList: true, characterData: true, subtree: true });
+    }
   }
 
   Proto.register('traffic', {
@@ -307,17 +446,17 @@
         const pinned = F.find(x => x.pinned) || F[0];
         const sel = F.find(x => x.id === store.selected) || pinned;
         const done = f => rate(f.rows[f.rows.length - 1][1], f.rows[0][1]);
-        const w = worstStep({ steps: sel.rows });
+        const w = worstStep({ steps: sel.rows }), rateSel = done(sel);
         const list = `<div class="flist">${F.map(f => {
           const r = done(f);
-          return `<button class="fpick${f.id === sel.id ? ' on' : ''}" data-funnel-pick="${f.id}"><b>${c.esc(f.name)}</b><span class="rate">${r}%</span><span class="meta">${f.rows.length} steps, target ${f.target}% ${r >= f.target ? c.pill('good', 'On target') : c.pill('warn', 'Under target')}${f.pinned ? c.pill('acc', 'Pinned') : ''}</span></button>`;
+          return `<button class="fpick${f.id === sel.id ? ' on' : ''}" data-funnel-pick="${f.id}"><b title="${c.esc(f.name)}">${c.esc(f.name)}</b><span class="rate">${r}%</span><span class="meta">${f.rows.length} steps, target ${f.target}% ${r >= f.target ? c.pill('good', 'On target') : c.pill('warn', 'Under target')}${f.pinned ? c.pill('acc', 'Pinned') : ''}</span></button>`;
         }).join('')}</div>`;
         const tracked = sel.track.length ? `Broken down by ${sel.track.map(t => (TRACK.find(x => x[0] === t) || [, t])[1]).join(', ')}.` : '';
         const scope = { all: 'every visitor', organic: 'Organic Search visitors', paid: 'Paid Search visitors', direct: 'Direct visitors', ai: 'visitors from AI answers', social: 'social visitors' }[sel.from];
         const pane = `<div class="fname">${c.esc(sel.name)}${sel.pinned ? c.pill('acc', 'Pinned to Target card') : ''}</div>${goal(c, { steps: sel.rows, target: sel.target })}${c.funnelShape(sel.rows)}
           <p class="muted fmeta">Counts ${sel.by}, ${scope}${sel.campaign ? ` in campaigns containing "${c.esc(sel.campaign)}"` : ''}, steps ${sel.order === 'strict' ? 'in order' : 'in any order'} within ${WITHIN[sel.within]}. ${tracked}</p>`;
         return wrap([
-          c.hl(`<strong>${c.esc(sel.name)}</strong> finished at <strong>${done(sel)}%</strong> against a ${sel.target}% target.` + (w ? ` The biggest drop is from <strong>${c.esc(w.from.toLowerCase())}</strong> to <strong>${c.esc(w.to.toLowerCase())}</strong>: ${w.r}% continued, target ${w.t}%.` : ' Every step is on target.')),
+          c.hl(`<strong>${c.esc(sel.name)}</strong> finished at <strong>${done(sel)}%</strong> against a ${sel.target}% target.` + (w ? ` The biggest drop is from <strong>${c.esc(w.from.toLowerCase())}</strong> to <strong>${c.esc(w.to.toLowerCase())}</strong>: ${w.r}% continued, target ${w.t}%.` : rateSel >= sel.target ? ' Every step is on target.' : ` No single step is under its own target, but the funnel as a whole is under its ${sel.target}% target.`)),
           c.card({ title: 'Saved funnels', icon: 'cursor', right: c.btn('New funnel', { team: true, icon: 'plus', kind: 'quiet', attrs: 'data-fx="new"' }), body: list.replace('class="flist"', 'class="flist h"') }),
           c.row('1',
             c.card({ title: 'Steps', icon: 'pulse', right: c.btn('Edit', { team: true, kind: 'quiet', attrs: `data-fx="edit" data-fid="${sel.id}"` }), body: pane +
