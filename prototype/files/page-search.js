@@ -4,7 +4,8 @@
   const rate = (a, b) => b ? Math.round(a / b * 1000) / 10 : 0;            // percent, 1 decimal
   const pctTxt = x => (Math.round(x * 10) / 10).toFixed(1) + '%';
   const SMALL = 20;                                                        // shared rule: under 20 events in either period, gray with "small sample"
-  // Clicks in the earlier period, worked back from the percent change.
+  // The data gives only a percent change per query and page, not the earlier click counts, so the earlier
+  // period is worked back from the percent here. Tiles and the summary use the data's own small flag instead.
   const before = (count, pct) => pct <= -100 ? 0 : count / (1 + pct / 100);
   const isSmall = (count, pct) => count < SMALL || before(count, pct) < SMALL;
   const ARROW = { up: '&#9650;', down: '&#9660;', flat: '&#9644;' };
