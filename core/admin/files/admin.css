@@ -1,0 +1,55 @@
+/* Live dashboard additions on top of proto.css: the Live chip, loading and error states, the sign-in card, the sidebar footer. */
+
+/* Live chip, replaces the prototype's "Sample data" chip */
+.livechip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 6px; background: var(--raised); color: var(--ink-2); border: 1px solid var(--line); align-self: center; }
+.livechip i { width: 7px; height: 7px; border-radius: 50%; background: var(--good); display: inline-block; }
+.livechip.off i { background: var(--ink-3); }
+
+/* Sidebar footer */
+.foot { flex-wrap: wrap; }
+.who { flex: 1; min-width: 0; }
+.who b { overflow: hidden; text-overflow: ellipsis; }
+.signout { border: 0; background: transparent; font: inherit; font-size: 12px; font-weight: 600; color: var(--acc-ink); cursor: pointer; padding: 4px 6px; border-radius: 7px; flex: none; }
+.signout:hover { background: var(--raised); }
+.rail .signout { display: none; }
+.logo img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; display: block; }
+.logo.has-img { background: var(--raised); }
+
+/* Leaving the signed-out layout must not animate the page in from the card's padding. */
+.app.notrans .main, .app.notrans .side { transition: none !important; }
+
+/* Signed out: the sign-in card alone in the frame */
+.app.signedout .side, .app.signedout .scrim, .app.signedout .top { display: none; }
+.app.signedout .main, .app.signedout.rail .main { padding: 24px 16px; display: grid; place-items: center; }
+.app.signedout #content { margin-top: 0; width: 100%; max-width: 420px; }
+.signin { padding: 28px 26px 24px; gap: 0; }
+.signin .si-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+.signin .si-brand .logo { width: 36px; height: 36px; }
+.signin .si-brand b { font-size: 15px; font-weight: 650; }
+.signin h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; margin-bottom: 6px; }
+.signin h1:focus { outline: none; }
+.signin .si-sub { color: var(--ink-2); font-size: 14px; line-height: 1.45; margin-bottom: 16px; }
+.signin label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 6px; }
+.signin input[type=email] { width: 100%; font: inherit; font-size: 15px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--card); color: var(--ink); }
+.signin input[type=email]:focus { border-color: var(--accent); }
+.signin .btn { width: 100%; justify-content: center; margin-top: 12px; padding: 10px 14px; font-size: 14px; }
+.signin .btn[aria-disabled="true"] { opacity: .6; pointer-events: none; }
+.signin .si-msg { margin-top: 14px; font-size: 13.5px; line-height: 1.45; color: var(--ink); background: var(--raised); border-radius: 12px; padding: 10px 12px; }
+.signin .si-msg:empty { display: none; }
+.signin .si-msg.warn { background: var(--warn-soft); color: var(--warn-ink); }
+
+/* Loading: a flat gray bar the size of the value. No shimmer. */
+.skbar { display: block; border-radius: 6px; background: var(--raised); height: 14px; }
+.skbar.val { height: 30px; width: 84px; margin: 10px 0 4px; }
+.skbar.line { height: 14px; margin: 6px 0; }
+.skbar.chart { height: 180px; border-radius: 10px; }
+.skbar.hl { height: 20px; width: 68%; margin: 4px 0; }
+.skbar.hl + .skbar.hl { width: 44%; }
+.card.skel .lab > span { color: var(--ink-3); }
+
+/* Error: the same card, with the message and a Retry button */
+.card.err .errmsg { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; font-size: 13.5px; color: var(--ink-2); padding: 10px 0 4px; }
+.card.err .btn { padding: 5px 10px; }
+
+/* Three tiles on a phone: two across, the last one full width. */
+@container (max-width: 720px) { .tiles.n3 { grid-template-columns: 1fr 1fr; } .tiles.n3 > :last-child { grid-column: 1 / -1; } }

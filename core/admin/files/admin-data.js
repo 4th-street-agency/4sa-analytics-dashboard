@@ -1,0 +1,116 @@
+/* The live data layer. Replaces the prototype's SAMPLE Proto.data(p).
+
+   Proto.load(p, range, { force })   fetches /admin/api/data?p=N (or ?from=&to=), caches the answer per period, resolves to it.
+   Proto.data(p)                     synchronous getter: the loaded object for that period (null until it has loaded).
+   Proto.me()  Proto.status()        /admin/api/me and /admin/api/status.
+   Proto.login(email)  Proto.logout()
+   Failures reject with an HttpError: status 401 means signed out, 0 means the network failed.
+
+   Endpoint shapes follow docs/mvp-contract.md. Where the contract is open, this file accepts the likely forms and
+   turns them into one shape (see me() and status() below). */
+(function (G) {
+  const P = G.Proto = G.Proto || {};
+  const API = (G.AdminConfig && G.AdminConfig.api) || '/admin/api';
+  const TTL = 60 * 1000; // a cached period is reused for a minute, then fetched again
+  const cache = new Map();
+  let current = null;
+
+  class HttpError extends Error { constructor(status) { super('HTTP ' + status); this.status = status; } }
+  P.HttpError = HttpError;
+
+  async function getJson(url) {
+    let r;
+    try { r = await fetch(url, { credentials: 'same-origin', headers: { accept: 'application/json' } }); }
+    catch (err) { throw new HttpError(0); }
+    if (!r.ok) throw new HttpError(r.status);
+    try { return await r.json(); } catch (err) { throw new HttpError(502); }
+  }
+
+  const keyOf = P.keyOf = (p, range) => range ? `from=${range.from}&to=${range.to}` : `p=${p}`;
+  const day = s => String(s || '').slice(0, 10);
+  const daysBetween = (a, z) => Math.round((new Date(z + 'T12:00:00Z') - new Date(a + 'T12:00:00Z')) / 864e5) + 1;
+  const MONTH = { month: 'short', day: 'numeric' };
+
+  // Fill in the small fields every page module reads, from meta, so the server only has to send meta.
+  function normalize(d, p, range) {
+    const m = d.meta = d.meta || {};
+    const from = day(m.from), to = day(m.to);
+    const n = from && to ? daysBetween(from, to) : (range ? daysBetween(range.from, range.to) : p);
+    d.p = d.p || n;
+    d.label = d.label || `${d.p} ${d.p === 1 ? 'day' : 'days'}`;
+    d.unit = d.unit || m.unit || (d.p > 60 ? 'week' : 'day');
+    d.buckets = d.buckets || m.buckets || (d.unit === 'week' ? Math.ceil(d.p / 7) : d.p);
+    d.end = d.end || to || (range ? range.to : '');
+    // The lead log carries a printable time when the server sends only a timestamp.
+    const L = d.leads;
+    if (L && Array.isArray(L.log)) L.log.forEach(r => {
+      if (!r.when && r.t) {
+        try { r.when = new Date(r.t).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: (G.AdminConfig || {}).timezone }); } catch (err) { r.when = String(r.t); }
+      }
+      r.when = r.when || '';
+    });
+    return d;
+  }
+
+  P.normalize = normalize;
+  P.cached = (p, range) => { const e = cache.get(keyOf(p, range)); return e && Date.now() - e.at < TTL ? e.d : null; };
+  P.load = async (p, range, { force = false } = {}) => {
+    const key = keyOf(p, range);
+    if (!force) { const hit = P.cached(p, range); if (hit) { current = hit; return hit; } }
+    const d = normalize(await getJson(`${API}/data?${key}`), p, range);
+    cache.set(key, { d, at: Date.now() });
+    current = d;
+    return d;
+  };
+  P.data = p => {
+    const e = typeof p === 'number' ? [...cache.entries()].reverse().find(([k]) => k === `p=${p}`) : null;
+    return e ? e[1].d : current;
+  };
+  P.dropCache = () => { cache.clear(); current = null; statusCache = null; };
+
+  // /admin/api/me: signed in when the answer is ok and carries an email. Accepts { email }, { signedIn, email } and { user: { email } }.
+  // People who can sign in may come back as me.people (strings or [email, ...] rows).
+  P.me = async () => {
+    let b;
+    try { b = await getJson(`${API}/me`); }
+    catch (err) { if (err.status === 401 || err.status === 403) return { signedIn: false }; throw err; }
+    b = b || {};
+    const email = b.email || (b.user && b.user.email) || '';
+    const signedIn = b.signedIn !== undefined ? !!b.signedIn : !!email;
+    return { signedIn, email, people: Array.isArray(b.people) ? b.people : null };
+  };
+
+  // /admin/api/status: tracking with the last event time, the database, email. Accepted forms:
+  //   { tracking: { ok|connected|status, lastEventAt }, database: {...}, email: {...}, people?: [...] }
+  //   { lastEventAt, database: true, email: true }   or   { connections: [{ name, status, detail }] }
+  let statusCache = null;
+  const okOf = v => v === true || /^(ok|connected|up|ready|configured|on|live)$/i.test(String((v && typeof v === 'object') ? (v.status || (v.ok === false ? '' : v.ok === true || v.connected === true ? 'ok' : '')) : v));
+  const detailOf = v => v && typeof v === 'object' ? (v.detail || v.note || v.message || '') : '';
+  function normStatus(b) {
+    b = b || {};
+    const rows = [];
+    if (Array.isArray(b.connections)) b.connections.forEach(x => { const r = Array.isArray(x) ? { name: x[0], status: x[1], detail: x[2] } : x; rows.push({ key: String(r.name || '').toLowerCase(), name: r.name, ok: okOf(r.status), state: r.status, detail: r.detail || '' }); });
+    else {
+      const t = b.tracking, last = (t && typeof t === 'object' && (t.lastEventAt || t.lastEvent)) || b.lastEventAt || null;
+      rows.push({ key: 'tracking', name: 'Tracking', ok: t === undefined ? !!last : okOf(t), lastEventAt: last, detail: detailOf(t) });
+      rows.push({ key: 'database', name: 'Database', ok: okOf(b.database), detail: detailOf(b.database) });
+      rows.push({ key: 'email', name: 'Email', ok: okOf(b.email), detail: detailOf(b.email) });
+    }
+    return { connections: rows, people: Array.isArray(b.people) ? b.people : null };
+  }
+  P.status = async ({ force = false } = {}) => {
+    if (!force && statusCache && Date.now() - statusCache.at < 30000) return statusCache.s;
+    const s = normStatus(await getJson(`${API}/status`));
+    statusCache = { s, at: Date.now() };
+    return s;
+  };
+  P.statusNow = () => statusCache ? statusCache.s : null;
+
+  async function post(path, body) {
+    try { const r = await fetch(`${API}/${path}`, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }); return { ok: r.ok, status: r.status }; }
+    catch (err) { return { ok: false, status: 0 }; }
+  }
+  P.login = email => post('login', { email });
+  P.logout = async () => { const r = await post('logout'); P.dropCache(); return r; };
+  P.fmtDay = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', MONTH);
+})(globalThis);
