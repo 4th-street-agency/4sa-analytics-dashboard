@@ -95,11 +95,19 @@ Serve the static parts:
 
 ## 5. Brand the dashboard (Agent)
 
-Edit `analytics/admin/config.js` (the only file inside `analytics/` you change) with the values from step 1:
+Edit the `defaults` object in `analytics/admin/config.js` (the only file inside `analytics/` you change) with the values from step 1:
 
 ```js
-export default { name: '<Site name>', logoUrl: '/images/brand/<icon>.png', accent: '#<hex>', timezone: 'America/Chicago', domain: '<domain>' };
+const defaults = {
+  name: '<Site name>',
+  logoUrl: '/images/brand/<icon>.png', // or null for a monogram from the name
+  accent: '#<hex>',
+  timezone: 'America/Chicago',
+  domain: G.location && G.location.hostname ? G.location.hostname : ''
+};
 ```
+
+The header comment in that file describes each field.
 
 Set `ANALYTICS_TIMEZONE` to the same zone in step 7.
 

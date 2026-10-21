@@ -59,4 +59,4 @@ A JSON object per request (`text/plain`, under 4 KB) by `navigator.sendBeacon`, 
 node core/tracker/test.mjs
 ```
 
-Runs the script in Chromium against a local test page (Playwright from `~/Projects/ovw-web-analytics/node_modules`), intercepts the collect requests, and prints the gzip size.
+Runs the script in Chromium against a local test page (Playwright from the folder in `ANALYTICS_TEST_MODULES`, else this repo), intercepts the collect requests, and prints the gzip size.

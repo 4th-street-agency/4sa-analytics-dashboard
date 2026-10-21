@@ -1,9 +1,9 @@
-# MVP contract (Bloom Creativ, 2026-10-21)
+# MVP contract (first live release, 2026-10-21)
 
 The lead owns this file. Lanes build to it; change it only through the lead.
 
 ## What ships
-A working dashboard at `/admin` on bloomcreativ.com, with its own tracking and the client's own Postgres.
+A working dashboard at `/admin` on a client's site, with its own tracking and the client's own Postgres.
 Pages: Summary, Leads (summary, All leads, Forms, Calls, Emails), Traffic (summary, Sources, Pages, Audience, Funnels with the pinned funnel), AI search (summary, AI referrals), Settings (People, Connections status). Everyone signed in sees everything (no roles).
 Not in the MVP: Search (GSC, PageSpeed), AI crawlers and Pages AI reads, Improve (ideas, tests, heatmaps, recordings), the Site group, the digest, Custom saved funnels beyond the default ones.
 

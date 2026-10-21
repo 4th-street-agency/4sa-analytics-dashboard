@@ -7,7 +7,8 @@ import { gzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
-const require = createRequire('/Users/isaacwinters/Projects/ovw-web-analytics/package.json');
+// Playwright comes from ANALYTICS_TEST_MODULES (a node_modules folder) when set, else from this repo.
+const require = createRequire(process.env.ANALYTICS_TEST_MODULES ? process.env.ANALYTICS_TEST_MODULES.replace(/\/?$/, '/') + '../package.json' : import.meta.url);
 const { chromium } = require('playwright');
 
 const here = dirname(fileURLToPath(import.meta.url));
