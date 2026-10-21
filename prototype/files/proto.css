@@ -308,23 +308,18 @@ body.bare { padding: 0; }
 .tg-link { display: grid; grid-template-columns: 52px 1fr; gap: 12px; align-items: center; min-height: 30px; font-size: 12px; color: var(--ink-3); }
 .tg-link i { justify-self: end; margin-right: 8px; width: 1.5px; height: 22px; background: var(--line-2); border-radius: 1px; }
 .tg-link.under { color: var(--warn-ink); font-weight: 600; } .tg-link.under i { background: var(--warn-ink); }
-/* Funnel shape */
-.fshape { margin-top: 16px; }
-.fs-plot, .fs-labels { display: grid; align-items: stretch; }
-.fs-plot { height: 168px; }
-.fs-bar { display: flex; align-items: center; }
-.fs-bar i { display: block; width: 100%; background: var(--accent); border-radius: 6px; min-height: 4px; }
-.fs-band { background: color-mix(in oklch, var(--accent) 16%, transparent); }
-.fs-band.under { background: color-mix(in oklch, var(--warn-ink) 18%, transparent); }
-.fs-labels { margin-top: 12px; align-items: start; }
-.fs-lab { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.fs-lab b { font-size: 18px; font-weight: 650; letter-spacing: -0.015em; font-variant-numeric: tabular-nums; line-height: 1.15; }
-.fs-lab span { font-size: 12px; color: var(--ink-2); line-height: 1.3; }
-.fs-rate { display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; padding: 2px 4px 0; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.fs-rate b { font-size: 13px; font-weight: 650; color: var(--ink-2); }
-.fs-rate.under, .fs-rate.under b { color: var(--warn-ink); }
-.fs-list { display: none; }
-@container (max-width: 720px) { .fshape { display: none; } .fs-list { display: block; } }
+/* Funnel, vertical */
+.fvert { display: grid; grid-template-columns: minmax(96px, 46%) 1fr; column-gap: 16px; margin-top: 16px; }
+.fv-shape { display: flex; justify-content: center; align-items: center; min-height: 28px; }
+.fv-shape i { display: block; height: 24px; background: var(--accent); border-radius: 6px; min-width: 16px; }
+.fv-band { min-height: 22px; background: color-mix(in oklch, var(--accent) 16%, transparent); }
+.fv-band.under { background: color-mix(in oklch, var(--warn-ink) 20%, transparent); }
+.fv-text { display: flex; align-items: baseline; gap: 8px; min-width: 0; align-self: center; }
+.fv-text b { font-size: 17px; font-weight: 650; letter-spacing: -0.015em; flex: none; }
+.fv-text span { font-size: 13px; color: var(--ink); line-height: 1.3; min-width: 0; }
+.fv-rate { align-self: center; font-size: 12px; color: var(--ink-3); line-height: 1.3; }
+.fv-rate.under { color: var(--warn-ink); font-weight: 600; }
+@container (max-width: 720px) { .fvert { grid-template-columns: 42% 1fr; column-gap: 12px; } .fv-text { flex-direction: column; gap: 0; } }
 /* Sheet: the shared modal for New funnel, New test and Add person */
 .fx-scrim { position: absolute; inset: 0; z-index: 30; background: rgba(0,0,0,.32); opacity: 0; transition: opacity .25s var(--ease); }
 .fx-wrap { position: absolute; inset: 0; z-index: 31; display: grid; place-items: center; padding: 20px; pointer-events: none; }

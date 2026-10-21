@@ -137,27 +137,21 @@
       }).join('');
       return `${head}<div class="tg-funnel">${rows}</div>`;
     },
-    // A real funnel: one bar per step, height true to its count (a 3% floor keeps tiny steps visible),
-    // and a band between steps whose taper is the drop-off. Rates sit on the bands; a band under its
-    // step target turns amber and says so. Below 720px it falls back to the step list (c.funnel).
+    // A real funnel, read top to bottom: one bar per step, width true to its count (a 4% floor keeps tiny steps visible),
+    // and a band between steps whose taper is the drop-off. The words sit beside the shape, never under it.
+    // A step under its target says so in amber, in words.
     funnelShape: steps => {
-      const first = steps[0][1] || 1, n = steps.length;
-      const h = v => Math.max(v / first * 100, 3);
-      const cols = steps.map((_, i) => i ? '0.7fr 1fr' : '1fr').join(' ');
-      const shape = steps.map(([, count], i) => {
-        const bar = `<div class="fs-bar"><i style="height:${h(count).toFixed(1)}%"></i></div>`;
+      const first = steps[0][1] || 1;
+      const w = v => Math.max(v / first * 100, 4);
+      const rows = steps.map(([name, count, tgt], i) => {
+        const bar = `<div class="fv-shape"><i style="width:${w(count).toFixed(1)}%"></i></div><div class="fv-text"><b>${fmt(count)}</b><span>${esc(name)}</span></div>`;
         if (!i) return bar;
-        const a = h(steps[i - 1][1]), b = h(count), t1 = (100 - a) / 2, t2 = (100 - b) / 2;
-        const r = Math.round(count / (steps[i - 1][1] || 1) * 100), tgt = steps[i][2], under = tgt && r < tgt;
-        return `<div class="fs-band${under ? ' under' : ''}" style="clip-path:polygon(0 ${t1.toFixed(1)}%,100% ${t2.toFixed(1)}%,100% ${(100 - t2).toFixed(1)}%,0 ${(100 - t1).toFixed(1)}%)"></div>${bar}`;
-      }).join('');
-      const labels = steps.map(([name, count, tgt], i) => {
-        const lab = `<div class="fs-lab"><b>${fmt(count)}</b><span>${esc(name)}</span></div>`;
-        if (!i) return lab;
+        const a = w(steps[i - 1][1]), b = w(count), l1 = (100 - a) / 2, l2 = (100 - b) / 2;
         const r = Math.round(count / (steps[i - 1][1] || 1) * 100), under = tgt && r < tgt;
-        return `<div class="fs-rate${under ? ' under' : ''}"><b>${r}%</b>${tgt ? `<span>${under ? 'under ' : ''}${tgt}% target</span>` : ''}</div>${lab}`;
+        const band = `<div class="fv-band${under ? ' under' : ''}" style="clip-path:polygon(${l1.toFixed(1)}% 0,${(100 - l1).toFixed(1)}% 0,${(100 - l2).toFixed(1)}% 100%,${l2.toFixed(1)}% 100%)"></div><div class="fv-rate${under ? ' under' : ''}">${r}% continued${tgt ? (under ? `, under the ${tgt}% target` : `, target ${tgt}%`) : ''}</div>`;
+        return band + bar;
       }).join('');
-      return `<div class="fshape" role="img" aria-label="${esc(steps.map(s => `${s[0]} ${s[1]}`).join(', then '))}"><div class="fs-plot" style="grid-template-columns:${cols}">${shape}</div><div class="fs-labels" style="grid-template-columns:${cols}">${labels}</div></div><div class="fs-list">${c.funnel(steps)}</div>`;
+      return `<div class="fvert" role="img" aria-label="${esc(steps.map((s, i) => `${s[0]} ${s[1]}` + (i ? ` (${Math.round(s[1] / (steps[i - 1][1] || 1) * 100)}% continued)` : '')).join(', then '))}">${rows}</div>`;
     },
     funnel: steps => {
       const first = steps[0][1] || 1;
