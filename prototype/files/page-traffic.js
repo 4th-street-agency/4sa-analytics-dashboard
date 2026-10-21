@@ -125,7 +125,7 @@
     return rates.map(r => Math.min(99, Math.max(1, Math.round(r * k * 100))));
   }
 
-  const deviceRows = (T, label) => T.devices.map(([name, pct, delta]) => [name, pct, `About ${Math.round(T.visitors * pct / 100).toLocaleString('en-US')} visitors`, [delta[0], `${delta[1]} vs the ${label} before`]]);
+  const deviceRows = (T, label) => T.devices.map(([name, pct, delta]) => [name, pct, `About ${(T.deviceVisitors.find(x => x[0] === name) || [0, 0])[1].toLocaleString('en-US')} visitors`, [delta[0], `${delta[1]} vs the ${label} before`]]);
 
 
   const WITHIN = { '1h': '1 hour', '1d': '1 day', '7d': '7 days', '30d': '30 days' };

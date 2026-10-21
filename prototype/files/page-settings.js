@@ -290,7 +290,7 @@
       <div class="pgs-foot">${c.muted('People sign in with a link sent to their email. The sign-in page gives the same response whether or not an address is allowed, so it never reveals who has access.')}${c.btn('Add person', { icon: 'plus', team: true, attrs: 'data-add-person' })}</div>` });
 
       const connCard = c.card({ title: 'Connections', icon: 'pulse', body: `${c.note(`Every account below is in the name of <strong>${c.esc(site.name)}</strong>. 4th Street Agency is only invited, so you keep every account and its history if you ever part ways.`)}
-      <div class="pgs-list">${S.connections.map(x => CONN.over[x[0]] ? [x[0], ...CONN.over[x[0]], x[3]] : x).map(r => [r[0], r[1], String(r[2]).replace('Bills the client per use', 'Uses your own DataForSEO account, billed per lookup'), r[3]]).map(([name, status, detail, env]) =>
+      <div class="pgs-list">${S.connections.map(x => CONN.over[x[0]] ? [x[0], ...CONN.over[x[0]], x[3]] : x).map(r => [r[0], r[1], String(r[2]), r[3]]).map(([name, status, detail, env]) =>
         `<div class="pgs-item"><div class="name">${c.esc(name)}</div><div class="pgs-side">${c.pill(STATUS[status] || 'neutral', status)}${ACTIONS[name] ? c.btn(ACTIONS[name](status), { kind: 'quiet', team: true, attrs: `data-conn="${c.esc(name)}"` }) : ''}</div>
           <div class="sub"><span>${c.esc(detail)}</span><span>Needs <code>${c.esc(env)}</code></span></div></div>`).join('')}</div>
       ${c.muted('Keys are kept in your hosting settings. This page shows only the name of each setting, never its value.')}` });
