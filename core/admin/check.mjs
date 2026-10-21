@@ -1,14 +1,15 @@
 // Browser check for the live dashboard. Usage: node core/admin/check.mjs [screenshot dir]
 // Serves core/admin with a tiny static server, mocks /admin/api/* with page.route (shapes from docs/mvp-contract.md,
 // numbers from fixtures/sample-data.js), and checks sign-in, Summary, period refetch, error and empty states, page errors,
-// and axe on Summary, Leads and Traffic in light and dark. Playwright and axe-core come from ovw-web-analytics.
-import { createRequire } from 'node:module'; import fs from 'node:fs'; import path from 'node:path'; import http from 'node:http'; import { fileURLToPath } from 'node:url';
+// and axe on Summary, Leads and Traffic in light and dark. Playwright and axe-core load from ANALYTICS_TEST_MODULES (a node_modules folder), else from this repo's own node_modules.
+import { createRequire } from 'node:module'; import fs from 'node:fs'; import path from 'node:path'; import http from 'node:http'; import os from 'node:os'; import { fileURLToPath } from 'node:url';
 import { loadSample, mvp, zero, metaFor } from './tests/variants.mjs';
-const require = createRequire('/Users/isaacwinters/Projects/ovw-web-analytics/package.json');
+const MODULES = process.env.ANALYTICS_TEST_MODULES || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'node_modules');
+const require = createRequire(path.join(MODULES, 'x.js'));
 const { chromium } = require('playwright');
-const AXE = fs.readFileSync('/Users/isaacwinters/Projects/ovw-web-analytics/node_modules/axe-core/axe.min.js', 'utf8');
+const AXE = fs.readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
 const here = path.dirname(fileURLToPath(import.meta.url));
-const OUT = process.argv[2] || '/private/tmp/claude-501/-Users-isaacwinters/ce78c996-f990-4fd2-9549-db3ef70004b0/scratchpad/mvp-admin';
+const OUT = process.argv[2] || path.join(os.tmpdir(), 'admin-check');
 fs.mkdirSync(OUT, { recursive: true });
 
 // ---- static server for core/admin ----
@@ -36,7 +37,7 @@ function mockApi(page, s) {
   return page.route('**/admin/api/**', async route => {
     const req = route.request(), url = new URL(req.url()), ep = url.pathname.replace(/^.*\/admin\/api\//, '');
     s.hits.push(`${req.method()} ${ep}${url.search}`);
-    if (ep === 'me') return s.signedIn ? json(route, 200, { signedIn: true, email: 'owner@bloomcreativ.com' }) : json(route, 401, { signedIn: false });
+    if (ep === 'me') return s.signedIn ? json(route, 200, { signedIn: true, email: 'owner@sample.test' }) : json(route, 401, { signedIn: false });
     if (ep === 'login') { s.logins.push(req.postDataJSON()); return json(route, 200, { ok: true }); }
     if (ep === 'logout') { s.logouts++; s.signedIn = false; return json(route, 200, { ok: true }); }
     if (ep === 'status') return json(route, 200, { tracking: { ok: true, lastEventAt: new Date(Date.now() - 4 * 60000).toISOString() }, database: { ok: true }, email: { ok: false } });
@@ -79,17 +80,21 @@ try {
     const s = { signedIn: false }; const { ctx, page } = await open(1440, 900, s);
     await page.waitForSelector('#signin');
     const t = await text(page);
-    ok('signed out shows the sign-in card', t.includes('Sign in to your analytics') && t.includes('Bloom Creativ') && await page.getByRole('button', { name: 'Email me a sign-in link' }).count() === 1 && await page.getByLabel('Email address').count() === 1);
+    ok('signed out shows the sign-in card', t.includes('Sign in to your analytics') && t.includes('Your site') && await page.getByRole('button', { name: 'Email me a sign-in link' }).count() === 1 && await page.getByLabel('Email address').count() === 1);
+    const mono = await page.evaluate(() => { const l = document.querySelector('.si-brand .logo'), cs = getComputedStyle(l);
+      const lum = c => { const v = c.match(/[\d.]+/g).slice(0, 3).map(x => { x /= 255; return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+      const a = lum(cs.backgroundColor), b = lum(cs.color); return { text: l.textContent, bg: cs.backgroundColor, radius: cs.borderRadius, ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) }; });
+    ok('with no logoUrl the mark is a monogram on the accent, 12px radius, 4.5:1 text', mono.text === 'YS' && mono.bg === 'rgb(94, 102, 115)' && mono.radius === '12px' && mono.ratio >= 4.5, JSON.stringify(mono));
     ok('signed out hides the menu and the period control', !(await page.locator('#side').isVisible()) && !(await page.locator('#period').isVisible()));
     await page.screenshot({ path: path.join(OUT, 'signin-1440.png') });
     const msgs = [];
-    for (const addr of ['owner@bloomcreativ.com', 'nobody@example.org']) {
+    for (const addr of ['owner@sample.test', 'nobody@example.org']) {
       await page.getByLabel('Email address').fill(addr);
       await page.getByRole('button', { name: 'Email me a sign-in link' }).click();
       await page.waitForFunction(m => document.querySelector('#si-msg').textContent === m, SENT);
       msgs.push(await page.locator('#si-msg').innerText());
     }
-    ok('a login POST sends { email } and shows the same message for any address', s.logins.length === 2 && s.logins[0].email === 'owner@bloomcreativ.com' && s.logins[1].email === 'nobody@example.org' && msgs[0] === SENT && msgs[1] === SENT, JSON.stringify(msgs));
+    ok('a login POST sends { email } and shows the same message for any address', s.logins.length === 2 && s.logins[0].email === 'owner@sample.test' && s.logins[1].email === 'nobody@example.org' && msgs[0] === SENT && msgs[1] === SENT, JSON.stringify(msgs));
     await ctx.close();
     const sm = { signedIn: false }; const m = await open(390, 844, sm);
     await m.page.waitForSelector('#signin'); await m.page.screenshot({ path: path.join(OUT, 'signin-390.png') });
@@ -107,9 +112,9 @@ try {
     await page.waitForSelector('.tiles .v');
     const t = await text(page);
     ok('signed in renders Summary with the mocked numbers', t.includes(fmt(L28)) && t.includes(fmt(live(28).traffic.visitors)) && /Summary/.test(await page.locator('#title').innerText()), `leads ${L28}`);
-    ok('Live dot replaces the sample chip, and no "Sample data" anywhere', (await page.locator('#live').innerText()).includes('Live') && !/sample/i.test(t));
+    ok('Live dot replaces the sample chip, and no "Sample data" anywhere', (await page.locator('#live').innerText()).includes('Live') && !/sample data/i.test(t));
     ok('freshness line names the window and the last visit', /Through yesterday\. Changes are against the 28 days before\. Last visit recorded 4 minutes ago\./.test(await page.locator('#fresh').innerText()), await page.locator('#fresh').innerText());
-    ok('client name and signed-in email show in the menu', (await page.locator('#brandname').innerText()) === 'Bloom Creativ' && (await page.locator('#who').innerText()).includes('owner@bloomcreativ.com') && await page.getByRole('button', { name: 'Sign out' }).count() === 1);
+    ok('client name and signed-in email show in the menu', (await page.locator('#brandname').innerText()) === 'Your site' && (await page.locator('#who').innerText()).includes('owner@sample.test') && await page.getByRole('button', { name: 'Sign out' }).count() === 1);
     const groups = await page.locator('#tree .item .lbl').allInnerTexts();
     ok('menu lists only MVP pages', ['Summary', 'Leads', 'Traffic', 'AI search', 'Settings'].every(g => groups.includes(g)) && !groups.some(g => /Search$/.test(g) && g !== 'AI search') && !groups.includes('Improve'), groups.join(', '));
     ok('no prototype control bar', await page.locator('.controls').count() === 0 && await page.locator('#role').count() === 0);

@@ -100,7 +100,7 @@
     hl: (html, label = 'Highlights', action) => `<div class="card hl"><div><small>${esc(label)}</small><p>${html}</p></div>${action ? `<div class="hl-act">${action}</div>` : ''}</div>`,
     tiles: arr => `<div class="tiles${arr.length === 3 ? ' n3' : arr.length === 2 ? ' n2' : ''}">${arr.join('')}</div>`,
     tile: ({ label, icon, value, unit, delta, spark, go }) => {
-      // Isaac keeps sparklines on KPI tiles (2026-10-21), overriding tasteskill's no-sparkline rule for app screens.
+      // KPI tiles keep sparklines, overriding the no-sparkline rule for app screens.
       const sp = spark && spark.length ? (() => { const s = spark.slice(-14), m = Math.max(...s, 1); return `<div class="spark">${s.map(v => `<i style="transform:scaleY(${Math.max(v / m, 0.08).toFixed(3)})"></i>`).join('')}</div>`; })() : '';
       return c.card({ title: label, icon, go, link: go ? '' : null, body: `<div class="v">${fmt(value)}${unit ? `<small>${esc(unit)}</small>` : ''}</div><div class="tfoot">${c.delta(delta)}${sp}</div>`, bodyRaw: true });
     },
@@ -172,8 +172,8 @@
     },
     // A real funnel, read top to bottom, drawn as one continuous shape: each slice is as wide as its count
     // (a 6% floor keeps the last steps visible), and the outline curves smoothly from one slice into the next.
-    // The fill fades from the accent at the top to a lighter tint at the bottom, slice by slice (Isaac asked for
-    // the fade, 2026-10-21, so this chart is the one place a gradient is used). Rows have fixed heights so the
+    // The fill fades from the accent at the top to a lighter tint at the bottom, slice by slice (requested,
+    // so this chart is the one place a gradient is used). Rows have fixed heights so the
     // shape and the words beside it line up without measuring. A step under its target says so in amber, in words.
     funnelShape: steps => {
       const id = 'fv' + (c._fv = (c._fv || 0) + 1);
