@@ -452,7 +452,7 @@
     if (!sr) { sr = document.createElement('div'); sr.className = 'chart-sr sr-only'; el.appendChild(sr); }
     const n0 = ++uid, head = unit === 'hour' ? 'Hour' : unit === 'week' ? 'Week of' : 'Day';
     const rowName = i => unit === 'hour' ? hourLabel(i) : bucketDate(end, unit, i, n).toLocaleDateString('en-US', MONTH);
-    sr.innerHTML = `<table class="sr-only"><caption>${c.esc(title)}</caption><thead><tr><th scope="col">${head}</th>${stack.map(s => `<th scope="col">${c.esc(cap(stack.length > 1 ? s.name : plural(2, s.name)))}</th>`).join('')}${stack.length > 1 ? '<th scope="col">Total</th>' : ''}</tr></thead><tbody>${totals.map((t, i) => `<tr><th scope="row">${rowName(i)}</th>${stack.map(s => `<td>${c.fmt(s.values[i] || 0)}</td>`).join('')}${stack.length > 1 ? `<td>${c.fmt(t)}</td>` : ''}</tr>`).join('')}</tbody></table>` +
+    sr.innerHTML = `<table class="sr-only"><caption>${c.esc(title)}</caption><thead><tr><th scope="col">${head}</th>${stack.map(s => `<th scope="col">${c.esc(cap(stack.length > 1 ? s.name : plural(2, s.name)))}</th>`).join('')}${stack.length > 1 ? '<th scope="col">Total</th>' : ''}</tr></thead><tbody>${totals.map((t, i) => `<tr><th scope="row">${rowName(i)}</th>${stack.map(s => `<td class="num">${c.fmt(s.values[i] || 0)}</td>`).join('')}${stack.length > 1 ? `<td class="num">${c.fmt(t)}</td>` : ''}</tr>`).join('')}</tbody></table>` +
       `<span class="sr-only" id="chart-hint-${n0}">Use the Left and Right arrow keys to read each bar.</span><span class="sr-only chart-live" aria-live="polite"></span>`;
     el.setAttribute('aria-describedby', `chart-hint-${n0}`);
     const live = sr.querySelector('.chart-live'), tip = el.querySelector('.tip');

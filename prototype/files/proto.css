@@ -80,14 +80,14 @@ p.sub { color: #71717a; font-size: 13.5px; margin-top: 4px; max-width: 860px; li
 /* Tree menu, 4px between items at every level */
 /* Padding with a matching negative margin leaves room for the focus ring inside the scroller without moving anything. */
 .tree { flex: 1; overflow: auto; overflow-x: hidden; padding: 4px; margin: -2px -4px 0; scrollbar-width: none; display: flex; flex-direction: column; gap: 4px; }
-.item { position: relative; display: flex; align-items: center; gap: 11px; height: 36px; padding: 0 6px 0 10px; border-radius: 14px; font-size: 13.5px; color: var(--ink-2); cursor: pointer; user-select: none; white-space: nowrap; text-decoration: none; outline: none;
+.item { position: relative; display: flex; align-items: center; gap: 11px; height: 36px; padding: 0 6px 0 10px; border-radius: 14px; border: 1px solid transparent; font-size: 13.5px; color: var(--ink-2); cursor: pointer; user-select: none; white-space: nowrap; text-decoration: none; outline: none;
   transition: background-color .18s var(--ease), color .18s, box-shadow .2s, transform .1s; }
 .item:hover { background: color-mix(in oklch, var(--ink) 5%, transparent); color: var(--ink); }
 .item:active { transform: scale(.975); }
 .item svg.ic { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; transition: transform .25s var(--spring); }
 .item:hover svg.ic { transform: scale(1.08); }
 .item.parent-on { color: var(--ink); font-weight: 600; }
-.item.on { background: var(--pill); color: var(--ink); font-weight: 600; box-shadow: var(--pill-shadow); }
+.item.on { background: var(--pill); color: var(--ink); font-weight: 600; border-color: var(--line); }
 .item.on svg.ic { color: var(--acc-ink); }
 .lbl { transition: opacity .2s; }
 .chevbtn { position: relative; z-index: 1; margin-left: auto; width: 24px; height: 24px; border: 0; padding: 0; background: transparent; color: inherit; cursor: pointer; border-radius: 7px; display: grid; place-items: center; flex: none; transition: background-color .15s, opacity .2s; }
@@ -458,6 +458,7 @@ body.bare { padding: 0; }
   .chevbtn { width: 44px; height: 44px; margin-right: -6px; }
   .pseg button, .lseg button, a.crumb { position: relative; }
   .pseg button::before, .lseg button::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 44px; transform: translateY(-50%); }
-  a.crumb::before { content: ""; position: absolute; left: -8px; right: -8px; top: 50%; height: 44px; transform: translateY(-50%); }
+  a.crumb::before { content: ""; position: absolute; left: -8px; right: -8px; bottom: 0; height: 44px; }
   .fx .mini { width: 44px; height: 44px; margin: -8px -8px -8px 0; }
 }
+td.num, th.num { text-align: right; } /* every table, including the charts' hidden data tables */
