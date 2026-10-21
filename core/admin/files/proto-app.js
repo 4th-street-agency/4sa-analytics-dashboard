@@ -639,9 +639,19 @@
   }
   const hue = hueOf(CFG.accent);
   if (hue !== null) { root.style.setProperty('--accent', CFG.accent); root.style.setProperty('--h', String(Math.round(hue))); }
-  const initials = CFG.name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() || 'A';
-  const logoInner = CFG.logo ? `<img src="${c.esc(CFG.logo)}" alt="">` : c.esc(initials);
-  $('#logo').innerHTML = logoInner; if (CFG.logo) $('#logo').classList.add('has-img');
+  const initials = String(CFG.name || '').split(/\s+/).filter(Boolean).slice(0, 2).map(w => Array.from(w)[0]).join('').toUpperCase() || 'A';
+  // Monogram text: white or near-black, whichever has the higher contrast on the accent (4.5:1 or better for any accent).
+  function lum(hex) {
+    const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(hex).trim()); if (!m) return null;
+    const h = m[1].length === 3 ? m[1].split('').map(x => x + x).join('') : m[1];
+    const f = i => { const v = parseInt(h.slice(i, i + 2), 16) / 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(0) + 0.7152 * f(2) + 0.0722 * f(4);
+  }
+  const accLum = lum(CFG.accent), NEAR_BLACK = '#111418', blackLum = lum(NEAR_BLACK);
+  const logoInk = accLum === null || (1.05 / (accLum + 0.05)) >= ((accLum + 0.05) / (blackLum + 0.05)) ? '#ffffff' : NEAR_BLACK;
+  root.style.setProperty('--logo-ink', logoInk);
+  const logoInner = CFG.logoUrl ? `<img src="${c.esc(CFG.logoUrl)}" alt="">` : c.esc(initials);
+  $('#logo').innerHTML = logoInner; if (CFG.logoUrl) $('#logo').classList.add('has-img');
   $('#brandname').textContent = CFG.name;
   // Light or dark follows the visitor's system setting.
   const dark = matchMedia('(prefers-color-scheme: dark)');
@@ -672,7 +682,7 @@
     content.className = ''; content.removeAttribute('aria-busy');
     const note = expiredNote ? EXPIRED : ''; expiredNote = false;
     content.innerHTML = `<form class="card signin" id="signin" novalidate>
-      <div class="si-brand"><div class="logo${CFG.logo ? ' has-img' : ''}" aria-hidden="true">${logoInner}</div><b>${c.esc(CFG.name)}</b></div>
+      <div class="si-brand"><div class="logo${CFG.logoUrl ? ' has-img' : ''}" aria-hidden="true">${logoInner}</div><b>${c.esc(CFG.name)}</b></div>
       <h1 id="si-h" tabindex="-1">Sign in to your analytics</h1>
       <p class="si-sub">We email you a link. No password to remember.</p>
       <label for="si-email">Email address</label>

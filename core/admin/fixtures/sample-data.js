@@ -104,38 +104,38 @@
     ['Perplexity', 'AI answers', 'referral', 'perplexity.ai', 8, 3],
     ['Bing', 'Organic Search', 'organic', null, 36, 35],
     ['Gemini', 'AI answers', 'referral', 'gemini.google.com', 4, 2],
-    ['ohioeventplanners.org', 'Referral', 'referral', 'ohioeventplanners.org', 14, 9]
+    ['partner.sample.test', 'Referral', 'referral', 'partner.sample.test', 14, 9]
   ];
   const CHANNELS = [['Organic Search', 61], ['Paid Search', 54], ['Direct', 49], ['AI answers', 72], ['Organic Social', 38], ['Referral', 66]]; // name, engaged rate %
   const MEDIUMS = ['organic', 'cpc', '(none)', 'referral', 'social'];
-  const REFERRERS = ['chatgpt.com', 'facebook.com', 'perplexity.ai', 'ohioeventplanners.org', 'gemini.google.com'];
+  const REFERRERS = ['chatgpt.com', 'facebook.com', 'perplexity.ai', 'partner.sample.test', 'gemini.google.com'];
   const AI_SOURCES = [['ChatGPT', 74], ['Perplexity', 69], ['Gemini', 61], ['Claude', 0], ['Copilot', 0]]; // platform, engaged rate %
   // Google Ads campaigns and the keywords (utm_term) inside each, as visitor weights.
-  const CAMPAIGNS = [['fall-rentals', 212, [['led wall rental', 128], ['video wall rental near me', 84]]], ['brand', 96, [['ohio video walls', 96]]], ['events-columbus', 33, [['led screen hire', 33]]]];
+  const CAMPAIGNS = [['seasonal-offer', 212, [['service near me', 128], ['local service pricing', 84]]], ['brand', 96, [['sample co', 96]]], ['local-quotes', 33, [['book a service', 33]]]];
   // Pages: page, views, visitors, average time, entries, exits (28-day weights).
-  const PAGES = [['/', 2210, 980, '0m 52s', 760, 540], ['/displays', 1240, 540, '2m 10s', 310, 390], ['/contact', 388, 201, '1m 31s', 48, 150], ['/rentals', 301, 160, '1m 44s', 80, 96], ['/about', 190, 120, '0m 58s', 22, 70], ['/faqs', 160, 98, '1m 12s', 41, 66]];
+  const PAGES = [['/', 2210, 980, '0m 52s', 760, 540], ['/services', 1240, 540, '2m 10s', 310, 390], ['/contact', 388, 201, '1m 31s', 48, 150], ['/work', 301, 160, '1m 44s', 80, 96], ['/about', 190, 120, '0m 58s', 22, 70]];
   // AI crawlers: bot, company, purpose, visits in the last 28 days, the 28 days before, last seen, allowed.
   const BOTS = [['GPTBot', 'OpenAI', 'Training', 402, 380, 'Oct 20', true], ['OAI-SearchBot', 'OpenAI', 'Search index', 288, 250, 'Oct 20', true], ['ChatGPT-User', 'OpenAI', 'Live answer', 211, 150, 'Oct 20', true], ['ClaudeBot', 'Anthropic', 'Training', 164, 150, 'Oct 19', true], ['PerplexityBot', 'Perplexity', 'Search index', 89, 85, 'Oct 20', true], ['Claude-User', 'Anthropic', 'Live answer', 50, 40, 'Oct 18', true], ['Perplexity-User', 'Perplexity', 'Live answer', 57, 42, 'Oct 20', true], ['CCBot', 'Common Crawl', 'Training', 0, 0, 'Sep 30', false]];
   const PURPOSES = ['Training', 'Search index', 'Live answer'];
   // AI pages: page, live read weight, index crawl weight, visits sent weight.
-  const AI_PAGES = [['/displays', 142, 260, 12], ['/faqs', 88, 140, 2], ['/rentals', 51, 118, 9], ['/about', 37, 90, 3], ['/', 0, 150, 15]];
+  const AI_PAGES = [['/services', 142, 260, 12], ['/work', 51, 118, 9], ['/about', 37, 90, 3], ['/', 0, 150, 15]];
   // Google search: query, click weight, impression weight, position, change in clicks %. The last row is every other query.
-  const QUERIES = [['led video wall rental', 96, 1840, 6.1, 14], ['video wall ohio', 71, 960, 3.2, -8], ['ohio video walls', 64, 120, 1.0, 2], ['led screen rental columbus', 38, 1420, 9.8, 31], ['outdoor led screen', 22, 3100, 18.4, -22], ['video wall rental near me', 19, 870, 11.2, 5], ['jumbotron rental ohio', 12, 410, 7.7, 40]];
+  const QUERIES = [['service company near me', 96, 1840, 6.1, 14], ['local service company', 71, 960, 3.2, -8], ['sample co', 64, 120, 1.0, 2], ['service quote nearby', 38, 1420, 9.8, 31], ['emergency service', 22, 3100, 18.4, -22], ['local service pricing', 19, 870, 11.2, 5], ['service for small business', 12, 410, 7.7, 40]];
   const QUERY_OTHER = [164, 12680];
-  const SEARCH_PAGES = [['/displays', 211, 9400, 12.1, -22], ['/', 142, 3100, 4.4, 9], ['/rentals', 88, 5200, 15.6, 18], ['/faqs', 31, 2600, 21.0, 3], ['/about', 14, 1100, 8.3, 0]];
+  const SEARCH_PAGES = [['/services', 211, 9400, 12.1, -22], ['/', 142, 3100, 4.4, 9], ['/work', 88, 5200, 15.6, 18], ['/about', 14, 1100, 8.3, 0]];
 
   // Leads. Block 0 (last 28 days) and block 1 (the 28 days before) are fixed; older blocks follow the curve.
   const LEAD_TYPES = ['Form', 'Call', 'Email'];
   const LEAD_BLOCKS = [[27, 11, 4], [24, 5, 5]];
-  const LEAD_PAGE = { Form: [['/contact', 19], ['/displays', 8]], Call: [['/contact', 5], ['/displays', 3], ['/', 2], ['/rentals', 1]], Email: [['/contact', 2], ['/about', 1], ['/faqs', 1]] };
+  const LEAD_PAGE = { Form: [['/contact', 19], ['/services', 8]], Call: [['/contact', 5], ['/services', 3], ['/', 2], ['/work', 1]], Email: [['/contact', 2], ['/about', 2]] };
   const LEAD_DEVICE = { Form: [['Phone', 13], ['Desktop', 12], ['Tablet', 2]], Call: [['Phone', 9], ['Desktop', 2]], Email: [['Phone', 2], ['Desktop', 2]] };
   const H = (from, ws) => Array.from({ length: 24 }, (_, h) => [h, h >= from && h < from + ws.length ? ws[h - from] : 0]);
   const LEAD_HOUR = { Form: H(6, [1, 2, 3, 4, 4, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 3, 2, 1]), Call: H(7, [1, 2, 3, 2, 2, 1, 2, 3, 2, 1, 1]), Email: H(8, [1, 2, 2, 2, 1, 2, 2, 2, 1, 1, 1, 1, 1]) };
-  const LEAD_SOURCE = [['Google organic', 18], ['Google Ads', 12], ['Direct', 8], ['ohioeventplanners.org', 1], ['ChatGPT', 2], ['Perplexity', 1]];
-  const LEAD_KEYWORD = [['led wall rental', 4], ['video wall rental near me', 3], ['ohio video walls', 4], ['led screen hire', 1]];
-  const LEAD_LANDING = [['/displays', 16], ['/', 5], ['/rentals', 7], ['/faqs', 2], ['/about', 1], ['/contact', 11]];
-  const LEAD_ADDRESS = [['info@ohiovideowalls.com', 3], ['grant@ohiovideowalls.com', 1]];
-  const FORMS = [['Contact form', '/contact', 64 / 19, 60], ['Quote request', '/displays', 29 / 8, 0]]; // name, page, starts per submit, starts per failed submit (0 = none)
+  const LEAD_SOURCE = [['Google organic', 18], ['Google Ads', 12], ['Direct', 8], ['partner.sample.test', 1], ['ChatGPT', 2], ['Perplexity', 1]];
+  const LEAD_KEYWORD = [['service near me', 4], ['local service pricing', 3], ['sample co', 4], ['book a service', 1]];
+  const LEAD_LANDING = [['/services', 16], ['/', 5], ['/work', 7], ['/about', 3], ['/contact', 11]];
+  const LEAD_ADDRESS = [['person@sample.test', 3], ['owner@sample.test', 1]];
+  const FORMS = [['Contact form', '/contact', 64 / 19, 60], ['Quote request', '/services', 29 / 8, 0]]; // name, page, starts per submit, starts per failed submit (0 = none)
 
   const srcOf = name => SOURCES.find(s => s[0] === name);
   const campOf = kw => CAMPAIGNS.find(c => c[2].some(k => k[0] === kw))[0];
@@ -244,7 +244,7 @@
       const kl = c[2].map(k => cur.filter(l => l.keyword === k[0]).length);
       allocFloor(campVis[ci], c[2].map(k => k[1]), kl).forEach((v, ki) => paid.push([c[2][ki][0], c[0], v, kl[ki]]));
     });
-    const PAID_ORDER = ['led wall rental', 'video wall rental near me', 'ohio video walls', 'led screen hire'];
+    const PAID_ORDER = ['service near me', 'local service pricing', 'sample co', 'book a service'];
     paid.sort((a, b) => PAID_ORDER.indexOf(a[0]) - PAID_ORDER.indexOf(b[0]));
 
     // Pages: views split the site's views, entries and exits each split sessions, leads are counted.
@@ -261,8 +261,8 @@
     const countriesAll = alloc(visitors, [1241, 22, 14, 9, 16]);
 
     // Funnels, from the same pages and leads.
-    const disp = pageRow('/displays')[2], opened = Math.min(pageRow('/contact')[2], Math.round(disp * 0.18)), sent = Math.min(opened, forms);
-    const rent = pageRow('/rentals')[2], rOpened = Math.min(pageRow('/contact')[2], Math.round(rent * 0.194)), rSent = Math.min(rOpened, Math.round(forms / 3));
+    const disp = pageRow('/services')[2], opened = Math.min(pageRow('/contact')[2], Math.round(disp * 0.18)), sent = Math.min(opened, forms);
+    const rent = pageRow('/work')[2], rOpened = Math.min(pageRow('/contact')[2], Math.round(rent * 0.194)), rSent = Math.min(rOpened, Math.round(forms / 3));
 
     // ---- Google search ----
     const googleEnd = dateOf(GOOGLE_LAG).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
@@ -325,8 +325,8 @@
         newVsReturning: [['New', 81], ['Returning', 19]],
         browsers: [['Safari', 48], ['Chrome', 41], ['Edge', 6], ['Other', 5]],
         funnels: [
-          { name: 'Display to lead', pinned: true, target: 3, steps: [['Visited the site', visitors], ['Viewed a display page', disp, 45], ['Opened contact', opened, 30], ['Sent the form', sent, 30]] },
-          { name: 'Services to contact', pinned: false, target: 5, steps: [['Viewed /rentals', rent], ['Opened contact', rOpened, 25], ['Sent the form', rSent, 35]] }
+          { name: 'Service to lead', pinned: true, target: 3, steps: [['Visited the site', visitors], ['Viewed a service page', disp, 45], ['Opened contact', opened, 30], ['Sent the form', sent, 30]] },
+          { name: 'Services to contact', pinned: false, target: 5, steps: [['Viewed /work', rent], ['Opened contact', rOpened, 25], ['Sent the form', rSent, 35]] }
         ]
       },
       search: {
@@ -343,7 +343,7 @@
         paid,
         adsConversions: true,
         // page, mobile, desktop, LCP s, INP ms, CLS
-        speed: [['/displays', 48, 81, 5.8, 310, 0.21], ['/rentals', 61, 88, 4.1, 220, 0.08], ['/', 72, 93, 3.2, 180, 0.04], ['/about', 89, 98, 2.1, 120, 0.01], ['/contact', 94, 99, 1.8, 90, 0.0]],
+        speed: [['/services', 48, 81, 5.8, 310, 0.21], ['/work', 61, 88, 4.1, 220, 0.08], ['/', 72, 93, 3.2, 180, 0.04], ['/about', 89, 98, 2.1, 120, 0.01], ['/contact', 94, 99, 1.8, 90, 0.0]],
         speedLastRun: 'Mon, Oct 20',
         fixes: [['Hero video is 9.1 MB', 'Compress it or load a poster image first', '2.9s'], ['Images are not sized for phones', 'Serve smaller images below 800px wide', '1.1s'], ['Layout shifts when the gallery loads', 'Reserve space for gallery images', 'CLS 0.21']],
         dataforseo: !!(P.flags && P.flags.dataforseo)
@@ -365,13 +365,13 @@
         doneThisPeriod: n(2),
         ideas: null,
         tests: [
-          { name: 'Homepage headline', page: '/', status: 'Running', days: 12, a: { label: 'A: LED video walls for any event', visitors: n(612), rate: 2.1 }, b: { label: 'B: Ohio’s LED wall rental team', visitors: n(598), rate: 3.0 }, chance: 87, verdict: 'Leaning B. About 9 more days to be sure.' },
-          { name: 'Contact button text', page: '/displays', status: 'Running', days: 6, a: { label: 'A: Contact us', visitors: n(270), rate: 1.8 }, b: { label: 'B: Get a quote', visitors: n(264), rate: 1.9 }, chance: 54, verdict: 'Too close to call.' },
-          { name: 'Rentals hero photo', page: '/rentals', status: 'Finished', days: 21, a: { label: 'A: Stage photo', visitors: 1180, rate: 1.6 }, b: { label: 'B: Outdoor festival photo', visitors: 1164, rate: 2.4 }, chance: 97, verdict: 'B won. Shipped Oct 2.' }
+          { name: 'Homepage headline', page: '/', status: 'Running', days: 12, a: { label: 'A: Local service you can count on', visitors: n(612), rate: 2.1 }, b: { label: 'B: Fast, friendly service in your area', visitors: n(598), rate: 3.0 }, chance: 87, verdict: 'Leaning B. About 9 more days to be sure.' },
+          { name: 'Contact button text', page: '/services', status: 'Running', days: 6, a: { label: 'A: Contact us', visitors: n(270), rate: 1.8 }, b: { label: 'B: Get a quote', visitors: n(264), rate: 1.9 }, chance: 54, verdict: 'Too close to call.' },
+          { name: 'Work hero photo', page: '/work', status: 'Finished', days: 21, a: { label: 'A: Team photo', visitors: 1180, rate: 1.6 }, b: { label: 'B: Finished job photo', visitors: 1164, rate: 2.4 }, chance: 97, verdict: 'B won. Shipped Oct 2.' }
         ],
         heatmaps: [
-          { page: '/', views: pageRow('/')[1], top: [['Rentals (nav)', 22], ['Get a quote (hero)', 17], ['Displays (nav)', 14], ['Phone number (header)', 9]], scroll: [[25, 88], [50, 61], [75, 38], [100, 19]] },
-          { page: '/displays', views: pageRow('/displays')[1], top: [['Gallery image 1', 26], ['Get a quote', 11], ['Phone number (header)', 8], ['Specs tab', 7]], scroll: [[25, 81], [50, 52], [75, 27], [100, 12]] },
+          { page: '/', views: pageRow('/')[1], top: [['Work (nav)', 22], ['Get a quote (hero)', 17], ['Services (nav)', 14], ['Phone number (header)', 9]], scroll: [[25, 88], [50, 61], [75, 38], [100, 19]] },
+          { page: '/services', views: pageRow('/services')[1], top: [['Gallery image 1', 26], ['Get a quote', 11], ['Phone number (header)', 8], ['Pricing tab', 7]], scroll: [[25, 81], [50, 52], [75, 27], [100, 12]] },
           { page: '/contact', views: pageRow('/contact')[1], top: [['Name field', 41], ['Phone number', 18], ['Email link', 7]], scroll: [[25, 96], [50, 84], [75, 62], [100, 49]] }
         ],
         // Lead recordings are the newest rows of the lead log (same date, time, source and device); the
@@ -380,13 +380,13 @@
         recordingCount: n(214)
       },
       settings: {
-        site: { name: 'Ohio Video Walls', domain: 'ohiovideowalls.com', timezone: 'America/New_York', color: '#E5264A' },
+        site: { name: 'Sample Co', domain: 'sample.test', timezone: 'America/Chicago', color: '#5E6673' },
         goals: { target: 3, leadEvents: [['Form submit', 'lead_form_submitted', true], ['Phone click', 'lead_phone_clicked', true], ['Email click', 'lead_email_clicked', true], ['Quote button click', 'cta_clicked', false]] },
-        people: [['grant@ohiovideowalls.com', 'Client', 'Oct 20'], ['@ohiovideowalls.com', 'Client', 'Domain rule'], ['isaac@4thstreetagency.com', 'Team', 'Oct 21']],
+        people: [['owner@sample.test', 'Client', 'Oct 20'], ['@sample.test', 'Client', 'Domain rule'], ['person@sample.test', 'Team', 'Oct 21']],
         connections: [['Tracking', 'Connected', 'Last event 2 min ago', 'ANALYTICS_INGEST_KEY'], ['Google Search Console', 'Connected', 'Synced Oct 21, 6:00 AM', 'GSC_SERVICE_ACCOUNT_JSON'], ['PageSpeed Insights', 'Connected', 'Last run Oct 20', 'PAGESPEED_API_KEY'], ['Resend (email)', 'Waiting on DNS', 'Domain not verified yet', 'RESEND_API_KEY'], ['Google Tag Manager', 'Connected', 'Lead events sent to Google Ads', 'PUBLIC_GTM_ID'], ['DataForSEO', 'Off', 'Optional. Uses your own DataForSEO account, billed per lookup', 'DATAFORSEO_LOGIN'], ['Database (Neon)', 'Connected', '41 MB of 512 MB used', 'DATABASE_URL']],
-        tokens: [['Claude Code (Isaac)', 'Read and write', 'Oct 14', 'Today'], ['Weekly report agent', 'Read only', 'Oct 2', 'Oct 20']],
-        mcpUrl: 'https://ohiovideowalls.com/admin/api/mcp',
-        digest: [['grant@ohiovideowalls.com', true, 'Monday'], ['isaac@4thstreetagency.com', true, 'Monday']],
+        tokens: [['Assistant (owner)', 'Read and write', 'Oct 14', 'Today'], ['Weekly report agent', 'Read only', 'Oct 2', 'Oct 20']],
+        mcpUrl: 'https://sample.test/admin/api/mcp',
+        digest: [['owner@sample.test', true, 'Monday'], ['person@sample.test', true, 'Monday']],
         retention: '25 months of raw events, then daily totals only'
       }
     };
@@ -399,42 +399,42 @@
   function ideas(d) {
     const S = d.search, T = d.traffic, A = d.ai, label = d.label;
     const q = name => S.queries.find(x => x[0] === name), sp = name => S.pages.find(x => x[0] === name);
-    const outdoor = q('outdoor led screen'), ohio = q('video wall ohio'), displays = sp('/displays');
+    const emergency = q('emergency service'), localQ = q('local service company'), servicesPage = sp('/services');
     const topClicks = S.pages.slice().sort((a, b) => b[1] - a[1])[0];
     const f = T.funnels[0].steps, stepRate = f[1][1] ? Math.round(f[2][1] / f[1][1] * 100) : 0, stepTgt = f[2][2];
-    // Leads a month if the /displays to /contact step reached its target, at this period's later step rates.
+    // Leads a month if the /services to /contact step reached its target, at this period's later step rates.
     const perMonth = 28 / d.p, later = f[2][1] ? f[3][1] / f[2][1] : 0;
     const gain = Math.max(0, Math.round(f[1][1] * Math.max(0, stepTgt - stepRate) / 100 * later * perMonth));
-    const faqs = A.pages.find(r => r[0] === '/faqs');
+    const about = A.pages.find(r => r[0] === '/about');
     const phone = T.devices.find(x => x[0] === 'Phone')[1];
     const ctrOf = r => r[2] ? Math.round(r[1] / r[2] * 100) : 0;
-    const fall = Math.abs(displays[4]);
+    const fall = Math.abs(servicesPage[4]);
     return [
-      { id: 'i1', cat: 'Search', impact: 'High', title: `/displays lost ${fall}% of its Google clicks`,
-        saw: `It showed up ${fmt(outdoor[2])} times for "outdoor led screen" at position ${Math.round(outdoor[3])} in the last ${label}, but the page never mentions outdoor screens.`,
-        why: `${topClicks[0] === '/displays' ? 'This page gets the most Google clicks on the site' : 'This page is one of your main Google pages'}, so winning its clicks back is the fastest way to add leads.`,
+      { id: 'i1', cat: 'Search', impact: 'High', title: `/services lost ${fall}% of its Google clicks`,
+        saw: `It showed up ${fmt(emergency[2])} times for "emergency service" at position ${Math.round(emergency[3])} in the last ${label}, but the page never mentions emergency visits.`,
+        why: `${topClicks[0] === '/services' ? 'This page gets the most Google clicks on the site' : 'This page is one of your main Google pages'}, so winning its clicks back is the fastest way to add leads.`,
         effect: 'About 4 more leads a month if clicks recover.',
-        prompt: `On the /displays page of ohiovideowalls.com, Google clicks fell ${fall}% in the last ${label}. The page ranks at position ${Math.round(outdoor[3])} for "outdoor led screen" (${fmt(outdoor[2])} impressions) but never mentions outdoor screens. Add a short section about outdoor LED screens (sizes, brightness for daylight, weather rating, rental options) and add the phrase to the page title and one heading. Keep the existing layout and tone.` },
-      { id: 'i2', cat: 'Speed', impact: 'High', title: '/displays is slow on phones',
+        prompt: `On the /services page of sample.test, Google clicks fell ${fall}% in the last ${label}. The page ranks at position ${Math.round(emergency[3])} for "emergency service" (${fmt(emergency[2])} impressions) but never mentions emergency visits. Add a short section about emergency service (response time, hours, service area, how to book) and add the phrase to the page title and one heading. Keep the existing layout and tone.` },
+      { id: 'i2', cat: 'Speed', impact: 'High', title: '/services is slow on phones',
         saw: 'Mobile score 48. The page takes 5.8s to show its main content. The hero video is 9.1 MB.',
         why: `${phone}% of visitors are on phones, and slow pages lose them before the contact button.`,
         effect: 'Mobile score above 80 is realistic.',
-        prompt: 'The /displays page has a PageSpeed mobile score of 48 and a 5.8s LCP. The hero video is 9.1 MB. Replace it with a poster image that loads first and lazy-load a compressed video (under 2 MB), serve responsive images below 800px wide, and reserve space for gallery images to fix a 0.21 layout shift.' },
-      { id: 'i3', cat: 'Conversion', impact: 'Medium', title: `Only ${stepRate}% go from /displays to /contact`,
+        prompt: 'The /services page has a PageSpeed mobile score of 48 and a 5.8s LCP. The hero video is 9.1 MB. Replace it with a poster image that loads first and lazy-load a compressed video (under 2 MB), serve responsive images below 800px wide, and reserve space for gallery images to fix a 0.21 layout shift.' },
+      { id: 'i3', cat: 'Conversion', impact: 'Medium', title: `Only ${stepRate}% go from /services to /contact`,
         saw: `Your target for this step is ${stepTgt}%. On phones the contact button sits below three screens of photos.`,
         why: 'This is the biggest drop in the pinned funnel.',
         effect: gain ? `Reaching the target would add about ${gain} ${gain === 1 ? 'lead' : 'leads'} a month.` : 'Reaching the target would add a few leads a month.',
-        prompt: `On /displays, only ${stepRate}% of visitors continue to /contact (target ${stepTgt}%). On phones the contact button is below three screens of photos. Add a sticky "Get a quote" button on phones and a second call to action after the first gallery row.` },
-      { id: 'i4', cat: 'AI', impact: 'Medium', title: 'AI assistants read /faqs often but send few visits',
-        saw: `ChatGPT and Perplexity read /faqs live ${fmt(faqs[1])} times in the last ${label} while answering people, and ${faqs[3] === 1 ? 'only 1 visit came' : `only ${fmt(faqs[3])} visits came`} back.`,
+        prompt: `On /services, only ${stepRate}% of visitors continue to /contact (target ${stepTgt}%). On phones the contact button is below three screens of photos. Add a sticky "Get a quote" button on phones and a second call to action after the first gallery row.` },
+      { id: 'i4', cat: 'AI', impact: 'Medium', title: 'AI assistants read /about often but send few visits',
+        saw: `ChatGPT and Perplexity read /about live ${fmt(about[1])} times in the last ${label} while answering people, and ${about[3] === 1 ? 'only 1 visit came' : `only ${fmt(about[3])} visits came`} back.`,
         why: 'AI answers use the page but do not give a reason to click through.',
         effect: 'More AI referral visits from questions you already answer.',
-        prompt: `AI assistants read /faqs ${fmt(faqs[1])} times in the last ${label} but sent ${faqs[3] === 1 ? '1 visit' : fmt(faqs[3]) + ' visits'}. Add a short, quotable answer at the top of each FAQ that names the service area (Columbus and central Ohio), and link each answer to the matching rental page.` },
-      { id: 'i5', cat: 'Search', impact: 'Low', title: `"video wall ohio" gets few clicks for position ${Math.round(ohio[3])}`,
-        saw: `Position ${ohio[3].toFixed(1)} with ${fmt(ohio[2])} impressions but a ${ctrOf(ohio)}% click rate in the last ${label}. The home page title does not include Ohio.`,
+        prompt: `AI assistants read /about ${fmt(about[1])} times in the last ${label} but sent ${about[3] === 1 ? '1 visit' : fmt(about[3]) + ' visits'}. Add a short, quotable answer at the top of the page that names the service area (the metro area and nearby towns), and link it to the matching service page.` },
+      { id: 'i5', cat: 'Search', impact: 'Low', title: `"local service company" gets few clicks for position ${Math.round(localQ[3])}`,
+        saw: `Position ${localQ[3].toFixed(1)} with ${fmt(localQ[2])} impressions but a ${ctrOf(localQ)}% click rate in the last ${label}. The home page title does not include the service area.`,
         why: 'A better title can lift clicks without any ranking change.',
         effect: 'A few more clicks a week.',
-        prompt: `The home page ranks at position ${ohio[3].toFixed(1)} for "video wall ohio" with a ${ctrOf(ohio)}% click rate. Rewrite the page title and meta description to include "Ohio" and a clear benefit, under 60 and 155 characters.` }
+        prompt: `The home page ranks at position ${localQ[3].toFixed(1)} for "local service company" with a ${ctrOf(localQ)}% click rate. Rewrite the page title and meta description to include the service area and a clear benefit, under 60 and 155 characters.` }
     ];
   }
 
@@ -484,7 +484,7 @@
     eq(sumOf(T.byDay), T.visitors, 'visitor bars sum to visitors'); eq(sumOf(T.sessionsByDay), T.sessions, 'session bars sum to sessions');
     ok(T.sessions >= T.visitors, 'sessions >= visitors');
     T.funnels.forEach(f => ok(f.steps.every((s, i) => !i || s[1] <= f.steps[i - 1][1]), `funnel ${f.name} never grows step to step`));
-    eq(T.funnels[0].steps[0][1], T.visitors, 'pinned funnel starts with visitors'); eq(T.funnels[0].steps[1][1], T.pages.find(r => r[0] === '/displays')[2], 'funnel display step = /displays visitors');
+    eq(T.funnels[0].steps[0][1], T.visitors, 'pinned funnel starts with visitors'); eq(T.funnels[0].steps[1][1], T.pages.find(r => r[0] === '/services')[2], 'funnel service step = /services visitors');
     ok(T.funnels[0].steps[3][1] <= L.forms && T.funnels[1].steps[2][1] <= L.forms, 'funnel form steps <= form submits');
     // Search
     eq(sumOf(S.byDay), S.clicks, 'click bars sum to clicks');
