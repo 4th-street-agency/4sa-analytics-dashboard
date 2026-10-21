@@ -1,0 +1,196 @@
+// Shared pieces for the handlers: env, the database client, keyed hashing, responses, rate limits and sessions.
+// Handlers are framework free: (request: Request, env: Env) => Promise<Response>.
+import { createHmac, randomBytes } from 'node:crypto';
+import { neon } from '@neondatabase/serverless';
+
+export type Row = Record<string, unknown>;
+/** Runs one parameterized statement and resolves to its rows. */
+export type Query = (text: string, params?: unknown[]) => Promise<Row[]>;
+
+export interface SiteConfig {
+  name?: string;
+  domain?: string;
+  timezone?: string;
+  color?: string;
+}
+
+/** Env names come from docs/mvp-contract.md. The lower-case keys are optional injections for tests and mounts. */
+export interface Env {
+  DATABASE_URL?: string;
+  ANALYTICS_SECRET?: string;
+  ANALYTICS_ALLOWLIST?: string;
+  RESEND_API_KEY?: string;
+  ADMIN_EMAIL_FROM?: string;
+  ANALYTICS_TIMEZONE?: string;
+  VERCEL_ENV?: string;
+  /** Site name and domain for settings.site. The domain falls back to the request host. */
+  site?: SiteConfig;
+  /** A query function to use instead of connecting to DATABASE_URL (tests use PGlite). */
+  db?: Query;
+  /** fetch used for the Resend call. Defaults to the global fetch. */
+  fetch?: typeof fetch;
+  /** Clock. Defaults to the real time. */
+  now?: () => Date;
+  /** Where the sign-in link goes when email is not set up outside production. Defaults to console.log. */
+  log?: (message: string) => void;
+  /** Minimum time a sign-in request takes, so allowed and unknown addresses answer alike. Default 700 ms. */
+  loginMinMs?: number;
+  [key: string]: unknown;
+}
+
+export class ConfigError extends Error {}
+
+const clients = new Map<string, Query>();
+export function db(env: Env): Query {
+  if (env.db) return env.db;
+  const url = env.DATABASE_URL;
+  if (!url) throw new ConfigError('DATABASE_URL is not set.');
+  let q = clients.get(url);
+  if (!q) {
+    const sql = neon(url);
+    q = async (text, params = []) => (await sql.query(text, params)) as Row[];
+    clients.set(url, q);
+  }
+  return q;
+}
+
+export const nowOf = (env: Env): Date => (env.now ? env.now() : new Date());
+
+let keyCache: { raw: string; key: Buffer } | null = null;
+export function secretKey(env: Env): Buffer {
+  const raw = env.ANALYTICS_SECRET;
+  if (!raw) throw new ConfigError('ANALYTICS_SECRET is not set.');
+  if (keyCache && keyCache.raw === raw) return keyCache.key;
+  const key = Buffer.from(raw, 'base64');
+  if (key.length < 32) throw new ConfigError('ANALYTICS_SECRET must be at least 32 random bytes, base64 encoded.');
+  keyCache = { raw, key };
+  return key;
+}
+
+/** Keyed hash (HMAC-SHA256, hex) with a purpose prefix, so a token hash can never match an IP hash. */
+export function keyedHash(env: Env, purpose: string, value: string): string {
+  return createHmac('sha256', secretKey(env)).update(`${purpose}:${value}`).digest('hex');
+}
+
+export const randomToken = (): string => randomBytes(32).toString('base64url');
+
+export function eventEnv(env: Env): string {
+  const v = env.VERCEL_ENV;
+  return v === 'production' || v === 'preview' ? v : 'development';
+}
+export const isProduction = (env: Env): boolean => env.VERCEL_ENV === 'production';
+
+const BASE_HEADERS = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
+export function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', ...BASE_HEADERS, ...headers } });
+}
+export function text(body: string, status = 200, headers: Record<string, string> = {}): Response {
+  return new Response(body, { status, headers: { 'content-type': 'text/plain; charset=utf-8', ...BASE_HEADERS, ...headers } });
+}
+export function empty(status = 204, headers: Record<string, string> = {}): Response {
+  return new Response(null, { status, headers: { ...BASE_HEADERS, ...headers } });
+}
+
+/** Turns a missing or broken setting into a plain 500 that names the setting, never its value. */
+export async function guard(fn: () => Promise<Response>): Promise<Response> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof ConfigError) return text(`The analytics server is not set up: ${err.message}`, 500);
+    console.error(`analytics: ${err instanceof Error ? err.name + ': ' + err.message : 'unknown error'}`);
+    return text('Something went wrong on the analytics server.', 500);
+  }
+}
+
+/** The client IP from the platform headers. Used only to build a keyed hash, never stored. */
+export function clientIp(request: Request): string {
+  const h = request.headers;
+  const fwd = h.get('x-forwarded-for') || h.get('x-vercel-forwarded-for') || '';
+  return fwd.split(',')[0]!.trim() || h.get('x-real-ip') || 'unknown';
+}
+
+/** Hosts this request may come from: the URL host and the forwarded host, without www. */
+export function requestHosts(request: Request): Set<string> {
+  const out = new Set<string>();
+  const add = (v: string | null) => { if (v) out.add(v.split(',')[0]!.trim().toLowerCase().replace(/^www\./, '')); };
+  try { add(new URL(request.url).host); } catch { /* ignore */ }
+  add(request.headers.get('host'));
+  add(request.headers.get('x-forwarded-host'));
+  return out;
+}
+/** False only when the browser says the request came from another site. */
+export function sameOrigin(request: Request): boolean {
+  const origin = request.headers.get('origin');
+  if (!origin || origin === 'null') return true;
+  try {
+    return requestHosts(request).has(new URL(origin).host.toLowerCase().replace(/^www\./, ''));
+  } catch {
+    return false;
+  }
+}
+
+/** Fixed-window counter. Returns the count after this hit; the caller compares it with its limit. */
+export async function hit(q: Query, key: string, windowMs: number, now: Date): Promise<number> {
+  const start = new Date(Math.floor(now.getTime() / windowMs) * windowMs);
+  const rows = await q(
+    `INSERT INTO a_rate (key, window_start, count) VALUES ($1::text, $2::timestamptz, 1)
+     ON CONFLICT (key, window_start) DO UPDATE SET count = a_rate.count + 1
+     RETURNING count`,
+    [key, start.toISOString()]
+  );
+  return Number(rows[0]?.count ?? 0);
+}
+
+export const SESSION_COOKIE = 'a_session';
+export const SESSION_HOURS = 12;
+
+export function cookieValue(request: Request, name: string): string | null {
+  const raw = request.headers.get('cookie');
+  if (!raw) return null;
+  for (const part of raw.split(';')) {
+    const i = part.indexOf('=');
+    if (i < 0) continue;
+    if (part.slice(0, i).trim() === name) return part.slice(i + 1).trim() || null;
+  }
+  return null;
+}
+
+// Allowlist rule, the same as src/core/allowlist.ts (copied so core/ has no build step).
+const HOST_LABEL = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
+const LOCAL_PART = /^[a-z0-9._%+'-]+$/;
+function validHost(host: string): boolean {
+  const labels = host.split('.');
+  return labels.length >= 2 && labels.every(l => HOST_LABEL.test(l)) && /^[a-z]{2,}$/.test(labels[labels.length - 1] ?? '');
+}
+export function normalEmail(raw: unknown): string | null {
+  if (typeof raw !== 'string' || raw.length > 254) return null;
+  const email = raw.trim().toLowerCase();
+  const parts = email.split('@');
+  if (parts.length !== 2) return null;
+  const [local, domain] = parts as [string, string];
+  if (!LOCAL_PART.test(local) || local.startsWith('.') || local.endsWith('.') || local.includes('..')) return null;
+  return validHost(domain) ? email : null;
+}
+export function allowed(env: Env, email: string): boolean {
+  const domain = email.split('@')[1];
+  for (const token of String(env.ANALYTICS_ALLOWLIST || '').split(/[,;\s]+/)) {
+    const entry = token.trim().toLowerCase();
+    if (!entry) continue;
+    if (entry.startsWith('@') ? entry.slice(1) === domain : entry === email) return true;
+  }
+  return false;
+}
+
+/** The signed-in email for this request, or null. Expired sessions and people removed from the allowlist get null. */
+export async function sessionEmail(request: Request, env: Env): Promise<string | null> {
+  const token = cookieValue(request, SESSION_COOKIE);
+  if (!token || token.length > 100) return null;
+  const rows = await db(env)(
+    `SELECT email FROM a_sessions WHERE hash = $1::text AND expires_at > $2::timestamptz`,
+    [keyedHash(env, 'session', token), nowOf(env).toISOString()]
+  );
+  const email = rows[0]?.email;
+  return typeof email === 'string' && allowed(env, email) ? email : null;
+}
+
+export const signedOut = (): Response => json({ signedIn: false, error: 'Sign in to see this.' }, 401);
