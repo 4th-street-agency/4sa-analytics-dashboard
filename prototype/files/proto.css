@@ -162,8 +162,8 @@ a.crumb:hover { text-decoration: underline; }
 .hl small { display: block; color: var(--ink-3); font-size: 12px; margin-bottom: 3px; font-weight: 650; }
 .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
 .tiles.n3 { grid-template-columns: repeat(3, 1fr); } .tiles.n2 { grid-template-columns: repeat(2, 1fr); }
-.v { font-size: 30px; font-weight: 700; letter-spacing: -0.03em; margin: 10px 0 4px; font-variant-numeric: tabular-nums; line-height: 1; white-space: nowrap; }
-.v small { font-size: 14px; color: var(--ink-3); font-weight: 600; margin-left: 4px; letter-spacing: 0; }
+.v { font-size: 30px; font-weight: 700; letter-spacing: -0.03em; margin: 10px 0 4px; font-variant-numeric: tabular-nums; line-height: 1; white-space: normal; overflow-wrap: anywhere; }
+.v small { font-size: 14px; color: var(--ink-3); font-weight: 600; margin-left: 4px; letter-spacing: 0; white-space: normal; display: inline-block; line-height: 1.25; }
 .tfoot { display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; min-height: 28px; }
 .delta { font-size: 12px; font-weight: 650; display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
 .delta.up { color: var(--good); } .delta.down { color: var(--bad); } .delta.flat, .delta.small { color: var(--ink-3); }
@@ -309,6 +309,7 @@ body.bare { padding: 0; }
 .tg-head .big2 { margin: 0; line-height: 1; }
 .tg-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .tg-sub { margin-top: 6px; }
+.tg-name { font-size: 13px; font-weight: 600; margin-top: 2px; }
 .tg-bar { position: relative; height: 8px; border-radius: 4px; background: var(--raised); margin: 16px 0 0; }
 .tg-bar b { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: var(--accent); }
 .tg-bar em { position: absolute; top: -5px; bottom: -5px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--ink); }
@@ -428,7 +429,8 @@ body.bare { padding: 0; }
 .card { overflow-wrap: break-word; }
 .row > *, .tiles > *, .tfoot > *, .lab > span:first-child, .rows .r > span, .hl > div { min-width: 0; }
 .lab > span:first-child, .rows .r > span, .tbl td.strong, .tbl td.k-id, .fv-text span, .tg-step span, .fstep > span { overflow-wrap: anywhere; }
-.delta { white-space: normal; flex-wrap: wrap; min-width: 0; }
+.delta { white-space: normal; min-width: 0; }
+.tfoot > .delta { flex: 0 0 auto; max-width: 100%; } .tfoot > .spark { flex: 0 1 46%; }
 .pill { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; line-height: 1.35; }
 .notbuilt p + p { margin-top: 10px; }
 /* Tables become two-line rows below a 640px frame: identity and key number on line 1, every other field with its label on line 2. */

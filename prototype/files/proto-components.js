@@ -42,7 +42,8 @@
      c.pill(kind, text)                           kind = good|warn|bad|neutral|acc
      c.ring(score)                                0 to 100 score ring, colored by Google thresholds
      c.delta(pair)                                inline delta; a third element 'small' renders it gray with its arrow
-     c.target({rate, target, note})               target bullet body
+     c.target({rate, target, steps, name, sub})   target bullet body; steps = [[name, count, targetPct?]] draws the ladder
+                                                  from 2 steps; name = a line above the rate; sub replaces "of visits became a lead"
      c.funnel(steps)                              steps = [[name, count, targetPct?]]
      c.note(text) c.muted(text) c.empty(text)
      c.locked({title, body, action, level})       locked or not-configured state; level = heading level, default 3
@@ -151,11 +152,12 @@
     ring: score => `<span class="ring ${score >= 90 ? '' : score >= 50 ? 'warn' : 'bad'}" style="--s:${score}" title="Score ${score} of 100">${score}</span>`,
     // Target card body: the rate against its target, then the funnel as one strip of steps with the rate between each.
     // steps = [[name, count, targetPct?], ...]; the step furthest under its target is named in the closing line.
-    target: ({ rate, target, steps }) => {
-      const ok = rate >= target, scaleMax = target * 1.33;
+    // Optional name (a line above the rate, such as the pinned funnel's name) and sub (replaces the line under the rate).
+    target: ({ rate, target, steps, name, sub }) => {
+      const ok = rate >= target, scaleMax = Math.max(target * 1.33, rate * 1.05, 0.1);
       const w = Math.min(rate / scaleMax * 100, 100), t = Math.min(target / scaleMax * 100, 100);
-      const head = `<div class="tg-head"><div class="big2">${rate}<small>%</small></div><div class="tg-meta">${ok ? c.pill('good', '\u2713 On target') : c.pill('warn', '\u25BC Under target')}<span class="muted">Target ${target}%</span></div></div>
-        <p class="muted tg-sub">of visits became a lead</p>
+      const head = `${name ? `<p class="tg-name">${esc(name)}</p>` : ''}<div class="tg-head"><div class="big2">${rate}<small>%</small></div><div class="tg-meta">${ok ? c.pill('good', '\u2713 On target') : c.pill('warn', '\u25BC Under target')}<span class="muted">Target ${target}%</span></div></div>
+        <p class="muted tg-sub">${esc(sub == null ? 'of visits became a lead' : sub)}</p>
         <div class="tg-bar"><b style="width:${w.toFixed(1)}%"></b><em style="left:${t.toFixed(1)}%"></em></div>`;
       if (!steps || steps.length < 2) return head;
       // The funnel as a vertical ladder: each count with its step, and between steps how many continued, against its target.
