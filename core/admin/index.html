@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Analytics</title>
+<link rel="stylesheet" href="files/proto.css">
+<link rel="stylesheet" href="files/admin.css">
+</head>
+<body class="bare">
+<div class="wrap">
+  <div class="frame" id="frame">
+    <div class="scope app signedout" id="app">
+      <div class="scrim" id="scrim"></div>
+      <aside class="side" id="side" aria-label="Sections">
+        <div class="brandrow">
+          <div class="logo" id="logo" aria-hidden="true"></div><div class="brandname" id="brandname"></div>
+          <button type="button" class="iconbtn collapse" id="collapse" aria-label="Collapse sidebar"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="M9.5 4v16"/></svg></button>
+        </div>
+        <nav class="tree" id="tree" aria-label="Pages"></nav>
+        <div class="foot"><div class="avatar" id="avatar" aria-hidden="true"></div><div class="who" id="who"></div><button type="button" class="signout" id="signout">Sign out</button></div>
+      </aside>
+      <main class="main" id="main">
+        <div class="top" id="top">
+          <button type="button" class="iconbtn menu" id="menu" aria-label="Menu" aria-expanded="false" aria-controls="side"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h10"/></svg></button>
+          <div><div class="crumb" id="crumb"></div><h1 class="title" id="title" tabindex="-1">Summary</h1></div>
+          <span class="livechip" id="live"><i aria-hidden="true"></i>Live</span>
+          <div class="spacer"></div>
+          <div class="pseg" id="period" role="group" aria-label="Period"><span class="thumb" aria-hidden="true"></span><button type="button" data-p="7" aria-pressed="false" tabindex="-1">7D</button><button type="button" data-p="28" class="on" aria-pressed="true">28D</button><button type="button" data-p="90" aria-pressed="false" tabindex="-1">90D</button><button type="button" data-p="c" aria-pressed="false" tabindex="-1">Custom</button></div>
+          <div class="fresh" id="fresh"></div>
+        </div>
+        <div id="content"></div>
+      </main>
+    </div>
+  </div>
+</div>
+<script src="config.js"></script>
+<script src="files/admin-data.js"></script>
+<script src="files/proto-components.js"></script>
+<script src="files/page-summary.js"></script>
+<script src="files/page-leads.js"></script>
+<script src="files/page-traffic.js"></script>
+<script src="files/page-ai.js"></script>
+<script src="files/page-settings.js"></script>
+<script src="files/proto-app.js"></script>
+</body>
+</html>
