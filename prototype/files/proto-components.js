@@ -8,28 +8,44 @@
        hydrate(root, ctx) { }                        // optional, local interactivity after render
      });
 
-   ctx = { p: 7|28|90, d: Proto.data(p), c: Proto.c, role: 'team'|'client', group, page }
+   ctx = { p: days (7, 28, 90 or a custom 1 to 365), d: Proto.data(p), c: Proto.c, role: 'team'|'client', group, page, query }
+   ctx.query (also Proto.query) is the URL query as an object, for example #/improve/ideas?idea=i4&p=28 gives { idea: 'i4', p: '28' }.
 
    Navigation: give any element data-go="group" or data-go="group/page" and the app navigates on click.
+   data-go may carry its own query (data-go="improve/ideas?idea=i4"); the app keeps it and adds the current period.
    A card is clickable ONLY when it opens a sub page or a modal. Pass go to card() and it gets the hover.
+
+   Shell helpers in proto-app.js:
+     Proto.sheet({opener, title, saveLabel, onSave})   onSave({err}) returns true to close. err(message) shows the message;
+                                                    err(message, field) also marks that field invalid and focuses it.
+     Proto.confirm({opener, title, text, confirmLabel, onConfirm})
+     Proto.redraw(container, html)                  sets innerHTML, hydrates, and puts focus back on the element with the
+                                                    same id or data-k it had before (use instead of innerHTML + hydrate)
+     Proto.hydrate(root)  Proto.rerender()  Proto.query
+     Optional module hook badges(ctx) returns { pageId: count } for the menu badges of that group.
 
    Components (all return HTML strings):
      c.hl(html)                                   Highlights card, html may contain <strong>
      c.tiles([tile,...])                          grid of up to 4 tiles (3 or 2 also fine)
-     c.tile({label, icon, value, unit, delta, spark, go})   delta = ['up'|'down'|'flat', 'Up 8']
+     c.tile({label, icon, value, unit, delta, spark, go})   delta = ['up'|'down'|'flat', 'Up 8'] or ['up', 'Up 6, small sample', 'small']
      c.card({title, icon, go, link, body, cls, right})      generic card; link = text before the chevron
      c.row('21'|'12'|'11'|'111'|'1', ...cards)    layout row
-     c.bars({series, unit:'day'|'week'|'hour', noun:'lead', short, stack:[{name, values}]})  bar chart body
+     c.bars({series, unit:'day'|'week'|'hour', noun:'lead', short, stack:[{name, values}]})  bar chart body; says "Each bar is one week" for week
+     c.byUnit(unit)                               'by day' | 'by week' | 'by hour', for card titles such as `Leads ${c.byUnit(d.unit)}`
      c.list(rows, {max})                          rows = [[name, value, sub?]] ranked list with inline bars
-     c.table({cols, rows, max, sort})             cols = [{label, num, bar, strong}], rows = [[...]] (raw values; strings or numbers)
+     c.table({cols, rows, max, sort})             cols = [{label, num, bar, strong, srOnly}], rows = [[...]] (raw values; strings or numbers)
+                                                  srOnly: the header label is read by screen readers but not shown.
+                                                  Below a 640px frame each row becomes two lines: the first text column and
+                                                  the key number (bar column, else sort column, else first number) on line 1,
+                                                  every other field with its label on line 2.
      c.seg(name, options, active)                 segmented control; panes are elements with data-pane="name:value"
      c.pill(kind, text)                           kind = good|warn|bad|neutral|acc
      c.ring(score)                                0 to 100 score ring, colored by Google thresholds
-     c.delta(pair)                                inline delta
+     c.delta(pair)                                inline delta; a third element 'small' renders it gray with its arrow
      c.target({rate, target, note})               target bullet body
      c.funnel(steps)                              steps = [[name, count, targetPct?]]
      c.note(text) c.muted(text) c.empty(text)
-     c.locked({title, body, action})              locked or not-configured state
+     c.locked({title, body, action, level})       locked or not-configured state; level = heading level, default 3
      c.btn(text, {kind, team, icon, attrs})       kind = primary|quiet; team = true hides it for Client
      c.icon(name)                                 names in Proto.ICONS
      c.fmt(n)                                     1,302
@@ -76,8 +92,10 @@
 
   const c = P.c = {
     esc, fmt,
-    icon: (name, cls = 'ic2') => `<svg class="${cls}" viewBox="0 0 24 24">${ICONS[name] || ''}</svg>`,
-    delta: pair => pair ? `<span class="delta ${pair[0]}">${arrow(pair[0])} ${esc(pair[1])}</span>` : '',
+    icon: (name, cls = 'ic2') => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${ICONS[name] || ''}</svg>`,
+    // pair = [dir, text] or [dir, text, 'small']; the small form is gray but keeps the direction's arrow.
+    delta: pair => pair ? `<span class="delta ${pair[0]}${pair[2] === 'small' ? ' small' : ''}"><span aria-hidden="true">${arrow(pair[0])}</span> ${esc(pair[1])}</span>` : '',
+    byUnit: unit => unit === 'week' ? 'by week' : unit === 'hour' ? 'by hour' : 'by day',
     hl: (html, label = 'Highlights', action) => `<div class="card hl"><div><small>${esc(label)}</small><p>${html}</p></div>${action ? `<div class="hl-act">${action}</div>` : ''}</div>`,
     tiles: arr => `<div class="tiles${arr.length === 3 ? ' n3' : arr.length === 2 ? ' n2' : ''}">${arr.join('')}</div>`,
     tile: ({ label, icon, value, unit, delta, spark, go }) => {
@@ -95,7 +113,9 @@
       const data = stack ? { stack } : { series };
       const dense = (stack ? stack[0].values.length : series.length) > 40;
       const legend = stack ? `<div class="legend">${stack.map((s, i) => `<span><i class="s${i}"></i>${esc(s.name)}</span>`).join('')}</div>` : '';
-      return `<div class="chart${short ? ' short' : ''}${dense ? ' dense' : ''}" data-chart='${esc(JSON.stringify(data))}' data-unit="${unit}" data-noun="${esc(noun)}" data-end="${end}"><div class="gl"></div><div class="bars"></div><div class="xl"></div><div class="tip"></div></div>${legend}`;
+      const note = unit === 'week' ? '<p class="cunit">Each bar is one week</p>' : '';
+      // The drawn parts are aria-hidden; the app adds a visually hidden data table and a live region when it draws.
+      return `<div class="chart${short ? ' short' : ''}${dense ? ' dense' : ''}" data-chart='${esc(JSON.stringify(data))}' data-unit="${unit}" data-noun="${esc(noun)}" data-end="${end}"><div class="gl" aria-hidden="true"></div><div class="bars" aria-hidden="true"></div><div class="xl" aria-hidden="true"></div><div class="tip" aria-hidden="true"></div></div>${note}${legend}`;
     },
     list: (rows, { max } = {}) => {
       const top = max ? rows.slice(0, max) : rows, m = Math.max(...top.map(r => +String(r[1]).replace(/[^0-9.]/g, '') || 0), 1);
@@ -104,18 +124,29 @@
     table: ({ cols, rows, max, sort }) => {
       const barCol = cols.findIndex(col => col.bar);
       const bm = barCol >= 0 ? Math.max(...rows.map(r => +r[barCol] || 0), 1) : 1;
+      // Two-line rows on narrow frames: identity is the first text column, the key number is the bar column,
+      // else the sorted column when it is a number, else the first number column.
+      const idCol = Math.max(0, cols.findIndex(col => !col.num));
+      let keyCol = barCol >= 0 ? barCol : (typeof sort === 'number' && cols[sort] && cols[sort].num ? sort : cols.findIndex(col => col.num));
+      if (keyCol === idCol) keyCol = -1;
       const body = rows.map((r, ri) => `<tr${max && ri >= max ? ' hidden data-more' : ''}>${r.map((v, i) => {
-        const col = cols[i] || {}; const cls = [col.num ? 'num' : '', i === barCol ? 'barcell' : '', col.strong ? 'strong' : ''].filter(Boolean).join(' ');
+        const col = cols[i] || {};
+        const cls = [col.num ? 'num' : '', i === barCol ? 'barcell' : '', col.strong ? 'strong' : '', i === idCol ? 'k-id' : i === keyCol ? 'k-key' : ''].filter(Boolean).join(' ');
         const style = i === barCol ? ` style="--w:${((+v || 0) / bm * 100).toFixed(1)}%"` : '';
         const raw = v && typeof v === 'object' && 'html' in v ? v.html : esc(fmt(v));
         const sortv = typeof v === 'object' && v && 'sort' in v ? v.sort : v;
-        return `<td${cls ? ` class="${cls}"` : ''}${style} data-v="${esc(sortv)}">${raw}</td>`;
+        const lab = i !== idCol && i !== keyCol && col.label && !col.srOnly ? ` data-label="${esc(col.label)}"` : '';
+        return `<td${cls ? ` class="${cls}"` : ''}${style}${lab} data-v="${esc(sortv)}">${raw}</td>`;
       }).join('')}</tr>`).join('');
-      const head = cols.map((col, i) => `<th${col.num ? ' class="num"' : ''}${sort === i ? ' aria-sort="descending"' : ''} data-col="${i}">${esc(col.label)}</th>`).join('');
+      const head = cols.map((col, i) => {
+        const inner = !col.label ? '' : col.srOnly ? `<span class="sr-only">${esc(col.label)}</span>` : `<button type="button" class="thb">${esc(col.label)}</button>`;
+        return `<th scope="col"${col.num ? ' class="num"' : ''}${sort === i ? ' aria-sort="descending"' : ''} data-col="${i}">${inner}</th>`;
+      }).join('');
       const more = max && rows.length > max ? `<button class="more" data-showmore>Show all ${rows.length}</button>` : '';
-      return `<div class="tblwrap"><table class="tbl" data-sortable><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${more}`;
+      return `<div class="tblwrap"><table class="tbl tl" data-sortable><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${more}`;
     },
-    seg: (name, options, active) => `<div class="lseg" data-seg="${esc(name)}"><span class="thumb"></span>${options.map(o => { const [val, lab] = Array.isArray(o) ? o : [o, o]; return `<button data-val="${esc(val)}"${val === active ? ' class="on"' : ''}>${esc(lab)}</button>`; }).join('')}</div>`,
+    // Segmented control: a group of toggle buttons (aria-pressed). One tab stop; Left and Right move between options.
+    seg: (name, options, active) => `<div class="lseg" data-seg="${esc(name)}" role="group"><span class="thumb" aria-hidden="true"></span>${options.map(o => { const [val, lab] = Array.isArray(o) ? o : [o, o]; const on = String(val) === String(active); return `<button type="button" data-val="${esc(val)}"${on ? ' class="on"' : ''} aria-pressed="${on}" tabindex="${on ? 0 : -1}">${esc(lab)}</button>`; }).join('')}</div>`,
     pill: (kind, text) => `<span class="pill ${kind}">${esc(text)}</span>`,
     ring: score => `<span class="ring ${score >= 90 ? '' : score >= 50 ? 'warn' : 'bad'}" style="--s:${score}" title="Score ${score} of 100">${score}</span>`,
     // Target card body: the rate against its target, then the funnel as one strip of steps with the rate between each.
@@ -164,7 +195,7 @@
     note: t => `<div class="note">${t}</div>`,
     muted: t => `<p class="muted">${t}</p>`,
     empty: t => `<div class="empty">${esc(t)}</div>`,
-    locked: ({ title, body, action }) => `<div class="locked"><div class="lk">${c.icon('lock', '')}</div><h3>${esc(title)}</h3><p>${body}</p>${action || ''}</div>`,
+    locked: ({ title, body, action, level = 3 }) => { const h = 'h' + Math.min(6, Math.max(2, +level || 3)); return `<div class="locked"><div class="lk">${c.icon('lock', '')}</div><${h} class="lk-h">${esc(title)}</${h}><p>${body}</p>${action || ''}</div>`; },
     btn: (text, { kind = '', team, icon, attrs = '' } = {}) => `<button class="btn ${kind}"${team ? ' data-role="team"' : ''} ${attrs}>${icon ? c.icon(icon, '') : ''}${esc(text)}</button>`
   };
 })(globalThis);
