@@ -170,21 +170,46 @@
       }).join('');
       return `${head}<div class="tg-funnel">${rows}</div>`;
     },
-    // A real funnel, read top to bottom: one bar per step, width true to its count (a 4% floor keeps tiny steps visible),
-    // and a band between steps whose taper is the drop-off. The words sit beside the shape, never under it.
-    // A step under its target says so in amber, in words.
+    // A real funnel, read top to bottom, drawn as one continuous shape: each slice is as wide as its count
+    // (a 6% floor keeps the last steps visible), and the outline curves smoothly from one slice into the next.
+    // The fill fades from the accent at the top to a lighter tint at the bottom, slice by slice (Isaac asked for
+    // the fade, 2026-10-21, so this chart is the one place a gradient is used). Rows have fixed heights so the
+    // shape and the words beside it line up without measuring. A step under its target says so in amber, in words.
     funnelShape: steps => {
-      const first = steps[0][1] || 1;
-      const w = v => Math.max(v / first * 100, 4);
-      const rows = steps.map(([name, count, tgt], i) => {
-        const bar = `<div class="fv-shape"><i style="width:${w(count).toFixed(1)}%"></i></div><div class="fv-text"><b>${fmt(count)}</b><span>${esc(name)}</span></div>`;
-        if (!i) return bar;
-        const a = w(steps[i - 1][1]), b = w(count), l1 = (100 - a) / 2, l2 = (100 - b) / 2;
+      const id = 'fv' + (c._fv = (c._fv || 0) + 1);
+      const first = steps[0][1] || 1, n = steps.length;
+      const STEP = 44, LINK = 36, H = n * STEP + (n - 1) * LINK;
+      const w = v => Math.max(v / first * 100, 6);
+      const top = i => i * (STEP + LINK);
+      // Outline: down the left edge, across the bottom, back up the right edge. Each link is an S-curve.
+      let left = `M ${(50 - w(steps[0][1]) / 2).toFixed(2)} 0`, right = '';
+      steps.forEach(([, count], i) => {
+        const x = 50 - w(count) / 2, y0 = top(i), y1 = y0 + STEP;
+        left += ` L ${x.toFixed(2)} ${y1}`;
+        if (i < n - 1) {
+          const nx = 50 - w(steps[i + 1][1]) / 2, y2 = top(i + 1), mid = (y1 + y2) / 2;
+          left += ` C ${x.toFixed(2)} ${mid} ${nx.toFixed(2)} ${mid} ${nx.toFixed(2)} ${y2}`;
+        }
+      });
+      for (let i = n - 1; i >= 0; i--) {
+        const x = 50 + w(steps[i][1]) / 2, y0 = top(i), y1 = y0 + STEP;
+        right += ` L ${x.toFixed(2)} ${y1} L ${x.toFixed(2)} ${y0}`;
+        if (i > 0) {
+          const px = 50 + w(steps[i - 1][1]) / 2, yp = top(i - 1) + STEP, mid = (yp + y0) / 2;
+          right += ` C ${x.toFixed(2)} ${mid} ${px.toFixed(2)} ${mid} ${px.toFixed(2)} ${yp}`;
+        }
+      }
+      // Fill: solid within each slice, fading across each link into the next slice's tint.
+      const alpha = i => (1 - 0.5 * (n > 1 ? i / (n - 1) : 0)).toFixed(3);
+      const stops = steps.map((_, i) => `<stop offset="${(top(i) / H).toFixed(4)}" stop-color="var(--accent)" stop-opacity="${alpha(i)}"/><stop offset="${((top(i) + STEP) / H).toFixed(4)}" stop-color="var(--accent)" stop-opacity="${alpha(i)}"/>`).join('');
+      const svg = `<svg class="fv-svg" viewBox="0 0 100 ${H}" preserveAspectRatio="none" aria-hidden="true" style="height:${H}px"><defs><linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="${H}">${stops}</linearGradient></defs><path d="${left}${right} Z" fill="url(#${id})"/></svg>`;
+      const text = steps.map(([name, count, tgt], i) => {
+        const row = `<div class="fv-text"><b>${fmt(count)}</b><span>${esc(name)}</span></div>`;
+        if (!i) return row;
         const r = Math.round(count / (steps[i - 1][1] || 1) * 100), under = tgt && r < tgt;
-        const band = `<div class="fv-band${under ? ' under' : ''}" style="clip-path:polygon(${l1.toFixed(1)}% 0,${(100 - l1).toFixed(1)}% 0,${(100 - l2).toFixed(1)}% 100%,${l2.toFixed(1)}% 100%)"></div><div class="fv-rate${under ? ' under' : ''}">${r}% continued${tgt ? (under ? `, under the ${tgt}% target` : `, target ${tgt}%`) : ''}</div>`;
-        return band + bar;
+        return `<div class="fv-rate${under ? ' under' : ''}">${r}% continued${tgt ? (under ? `, under the ${tgt}% target` : `, target ${tgt}%`) : ''}</div>${row}`;
       }).join('');
-      return `<div class="fvert" role="img" aria-label="${esc(steps.map((s, i) => `${s[0]} ${s[1]}` + (i ? ` (${Math.round(s[1] / (steps[i - 1][1] || 1) * 100)}% continued)` : '')).join(', then '))}">${rows}</div>`;
+      return `<div class="fvert" role="img" aria-label="${esc(steps.map((s, i) => `${s[0]} ${s[1]}` + (i ? ` (${Math.round(s[1] / (steps[i - 1][1] || 1) * 100)}% continued)` : '')).join(', then '))}"><div class="fv-shape">${svg}</div><div class="fv-words">${text}</div></div>`;
     },
     funnel: steps => {
       const first = steps[0][1] || 1;
