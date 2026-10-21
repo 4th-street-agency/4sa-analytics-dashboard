@@ -3,20 +3,23 @@
   // Local helpers (candidates for proto-components.js, see report)
   const rate = (a, b) => b ? Math.round(a / b * 1000) / 10 : 0;            // percent, 1 decimal
   const pctTxt = x => (Math.round(x * 10) / 10).toFixed(1) + '%';
-  const SMALL = 20;                                                        // under 20 events: small sample
+  const SMALL = 20;                                                        // shared rule: under 20 events in either period, gray with "small sample"
+  // Clicks in the earlier period, worked back from the percent change.
+  const before = (count, pct) => pct <= -100 ? 0 : count / (1 + pct / 100);
+  const isSmall = (count, pct) => count < SMALL || before(count, pct) < SMALL;
   const ARROW = { up: '&#9650;', down: '&#9660;', flat: '&#9644;' };
-  // Change in clicks (percent), gray with "Small sample" when the count is under 20.
+  // Change in clicks (percent), gray with "small sample" when either period is under 20.
   const change = (pct, count) => {
     const dir = pct > 0 ? 'up' : pct < 0 ? 'down' : 'flat';
     const txt = pct === 0 ? 'Flat' : (pct > 0 ? 'Up ' : 'Down ') + Math.abs(pct) + '%';
-    if (count < SMALL) return { html: `<span class="delta flat">${ARROW[dir]} ${txt}</span><span class="pg-search-small">Small sample</span>`, sort: pct };
+    if (isSmall(count, pct)) return { html: `<span class="delta flat">${ARROW[dir]} ${txt}</span><span class="pg-search-small">small sample</span>`, sort: pct };
     return { html: `<span class="delta ${dir}">${ARROW[dir]} ${txt}</span>`, sort: pct };
   };
-  // Flags in words. Rising and Falling need 20 or more clicks so small numbers do not raise alarms.
+  // Flags in words. Rising and Falling need 20 or more clicks in both periods so small numbers do not raise alarms.
   const flags = (clicks, impressions, pct) => {
     const out = [];
-    if (clicks >= SMALL && pct >= 10) out.push(['good', 'Rising']);
-    if (clicks >= SMALL && pct <= -10) out.push(['bad', 'Falling']);
+    if (!isSmall(clicks, pct) && pct >= 10) out.push(['good', 'Rising']);
+    if (!isSmall(clicks, pct) && pct <= -10) out.push(['bad', 'Falling']);
     if (impressions >= 1000 && rate(clicks, impressions) < 2) out.push(['warn', 'High impressions, low clicks']);
     return out.length ? { html: `<span class="pg-search-flags">${out.map(([k, t]) => `<span class="pill ${k}">${t}</span>`).join('')}</span>`, sort: out.map(f => f[1]).join(' ') } : '';
   };
@@ -36,6 +39,8 @@
     .pg-search-ringrow { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 13px; }
     .pg-search-ringrow:first-child { border-top: 0; padding-top: 2px; }
     .pg-search-page { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .pg-search .pill.bad { color: color-mix(in srgb, var(--bad), var(--ink) 35%); }
+    .pg-search .locked h2 { font-size: 16px; margin: 0 0 6px; }
     .pg-search-off { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
     .pg-search-fix { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 10px 0; border-top: 1px solid var(--line); }
     .pg-search-fix:first-child { border-top: 0; padding-top: 2px; }
@@ -54,6 +59,8 @@
       .pg-search-status { flex-direction: column; }
     }
   </style>`;
+  // Same look as c.locked, but the title is an h2 so the heading order under the page title stays clean.
+  const lockedBox = (c, { title, body, action }) => `<div class="locked"><div class="lk">${c.icon('lock', '')}</div><h2>${c.esc(title)}</h2><p>${body}</p>${action || ''}</div>`;
   const wrap = html => `${STYLE}<div class="pg-search" style="display:flex;flex-direction:column;gap:12px">${html}</div>`;
 
   const queryRows = (c, S) => S.queries.map(([q, cl, im, pos, ch]) => [q, cl, im, { html: pctTxt(rate(cl, im)), sort: rate(cl, im) }, { html: pos.toFixed(1), sort: pos }, change(ch, cl), flags(cl, im, ch)]);
@@ -61,8 +68,9 @@
   const baseCols = first => [{ label: first, strong: true }, { label: 'Clicks', num: true, bar: true }, { label: 'Impressions', num: true }, { label: 'Click rate', num: true }, { label: 'Position', num: true }, { label: 'Change in clicks', num: true }];
 
   Proto.register('search', {
-    summary({ d, c }) {
+    summary({ d, c, role }) {
       const S = d.search;
+      const keyGo = !S.dataforseo && role !== 'client';
       const top = S.queries.slice().sort((a, b) => b[1] - a[1])[0];
       const slow = S.speed.filter(r => r[1] < 90);
       const worstPage = S.speed.slice().sort((a, b) => a[1] - b[1])[0];
@@ -89,7 +97,7 @@
             c.list(S.queries.slice().sort((a, b) => b[1] - a[1]).slice(0, 4).map(q => [q[0], q[1], `${pctTxt(rate(q[1], q[2]))} click rate, position ${q[3].toFixed(1)}`])) }),
           c.card({ title: 'Paid keywords that brought leads', icon: 'leads', go: 'search/paid', link: 'Paid keywords', body:
             paidLeads.length ? c.list(paidLeads.slice(0, 4).map(k => [k[0], k[3], `${c.fmt(k[2])} visitors from ${k[1]}`])) : c.empty(`No paid keyword brought a lead in the last ${d.label}.`) }),
-          c.card({ title: 'Keyword research', icon: 'idea', go: 'search/research', link: S.dataforseo ? 'Open' : 'Learn more', body:
+          c.card({ title: 'Keyword research', icon: 'idea', go: keyGo ? 'settings/connections' : 'search/research', link: S.dataforseo ? 'Open' : keyGo ? 'Add a key in Settings' : 'Learn more', body:
             S.dataforseo ? `<div class="pg-search-off">${c.pill('good', 'On')}</div>${c.muted('Search volume and difficulty for your keywords are ready.')}` :
             `<div class="pg-search-off">${c.pill('neutral', 'Off')}<span class="muted">Not turned on</span></div>` +
             `<p class="muted" style="margin-top:10px">Adds how many people search each phrase, how hard it is to rank, and the keywords competitors rank for that you do not.</p>` })
@@ -120,7 +128,7 @@
         return wrap([
           c.row('21',
             c.card({ title: `Paid keywords, last ${d.label}`, icon: 'leads', body:
-              `<p class="muted pg-search-src">Google Ads passes the keyword someone searched into the link they click (utm_term), so we can match each visit and lead to it.</p>` +
+              `<p class="muted pg-search-src">Google Ads passes the search words the person typed into the link they click (a tag called utm_term), so we can match each visit and lead to it.</p>` +
               c.table({ cols: [{ label: 'Keyword', strong: true }, { label: 'Campaign' }, { label: 'Visitors', num: true, bar: true }, { label: 'Leads', num: true }, { label: 'Conversion rate', num: true }], rows, sort: 2 }) +
               `<p class="muted" style="margin-top:10px">${c.fmt(vis)} visitors from these keywords, ${c.fmt(leads)} ${leads === 1 ? 'lead' : 'leads'}, a ${pctTxt(rate(leads, vis))} conversion rate.</p>` }),
             c.card({ title: 'Google Ads conversions', icon: 'pulse', body:
@@ -141,14 +149,14 @@
         return wrap([
           `<div class="pg-search-bar">${c.note(`Last run ${c.esc(S.speedLastRun)}. Google PageSpeed checks each page once a week, on a phone and on a computer.`)}${c.btn('Run again', { team: true, icon: 'bolt', attrs: 'data-run-speed' })}</div>`,
           c.card({ title: 'Scores by page', icon: 'bolt', body:
-            c.table({ cols: [{ label: 'Page', strong: true }, { label: 'Phone score', num: true }, { label: 'Computer score', num: true }, { label: 'LCP (s)', num: true }, { label: 'INP (ms)', num: true }, { label: 'CLS', num: true }, { label: 'Status' }], rows, sort: 1 }) }),
+            c.table({ cols: [{ label: 'Page', strong: true }, { label: 'Phone score', num: true }, { label: 'Computer score', num: true }, { label: 'Content loads, LCP (s)', num: true }, { label: 'Tap response, INP (ms)', num: true }, { label: 'Layout jumps, CLS', num: true }, { label: 'Status' }], rows, sort: 1 }) }),
           c.row('11',
             c.card({ title: `Top fixes for ${worstPage[0]}`, icon: 'idea', body: S.fixes.map(fix).join('') }),
             c.card({ title: 'What the numbers mean', icon: 'book', body:
               `<dl class="kv"><dt>Score</dt><dd>0 to 100. 90 or more is good, under 50 is poor.</dd>` +
-              `<dt>LCP</dt><dd>How long the main content takes to show. Good is 2.5s or less, poor is over 4s.</dd>` +
-              `<dt>INP</dt><dd>How fast the page reacts to a tap. Good is 200ms or less, poor is over 500ms.</dd>` +
-              `<dt>CLS</dt><dd>How much the layout jumps while loading. Good is 0.1 or less, poor is over 0.25.</dd></dl>` +
+              `<dt>LCP (main content)</dt><dd>How long the main content takes to show. Good is 2.5s or less, poor is over 4s.</dd>` +
+              `<dt>INP (tap response)</dt><dd>How fast the page reacts to a tap. Good is 200ms or less, poor is over 500ms.</dd>` +
+              `<dt>CLS (layout jumps)</dt><dd>How much the layout jumps while loading. Good is 0.1 or less, poor is over 0.25.</dd></dl>` +
               c.muted('Status shows the worst of the four, the same way Google grades a page.') })
           )
         ].join(''));
@@ -158,11 +166,11 @@
         const S = d.search;
         if (S.dataforseo) return wrap(c.card({ title: 'Keyword ideas', icon: 'idea', body: c.empty('Keyword ideas show up here after the first run.') }));
         return wrap([
-          c.card({ body: c.locked({
+          c.card({ body: lockedBox(c, {
             title: 'Keyword research is off',
-            body: 'Turning it on adds search volume (how many people search each phrase each month), difficulty (how hard it is to rank for it), and the keywords your competitors rank for that you do not. It uses DataForSEO, which bills the client a small fee each time it runs.' +
+            body: 'Turning it on adds search volume (how many people search each phrase each month), difficulty (how hard it is to rank for it), and the keywords your competitors rank for that you do not. It uses your own DataForSEO account, billed per lookup, so each run costs a small fee.' +
               (role === 'client' ? ' Ask your 4th Street team if you want it turned on.' : ''),
-            action: c.btn('Add a key in Settings', { team: true, kind: 'primary', icon: 'gear', attrs: 'data-go="settings"' })
+            action: c.btn('Add a key in Settings', { team: true, kind: 'primary', icon: 'gear', attrs: 'data-go="settings/connections"' })
           }) }),
           c.row('111',
             c.card({ title: 'Search volume', icon: 'users', body: c.muted('See which phrases people actually search, so pages target the ones worth winning.') }),
