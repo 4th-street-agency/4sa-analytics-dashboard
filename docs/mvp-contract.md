@@ -58,3 +58,16 @@ Indexes on `a_events (env, ts)`, `(env, type, ts)`, `(env, session)`.
 - Replaces the SAMPLE data with `/admin/api/data`, keeps the period in the URL, shows "Live" instead of "Sample data", and a loading state per card while fetching.
 - Hides every group and page not in the MVP. Hides the prototype's control bar.
 - Empty states say what is missing in plain words ("No visits recorded yet. Tracking started Oct 21.").
+
+## As built (backend, 2026-10-21)
+
+- Beacon: one JSON object per request (an array is refused). Keys: type, visitor, session, path, title; referrer_host and utm_* when present; engaged_ms on engage (a delta, summed per session and path); lead_kind and lead_target on lead; `test: true` maps to is_test. Under Global Privacy Control, visitor equals session.
+- `GET /admin/api/me`: 200 `{ signedIn, email, people: [{ email, lastSignIn }] }`, or 401.
+- `GET /admin/api/status`: `{ tracking: { ok, lastEventAt, lastTestEventAt }, database: { ok, detail? }, email: { ok, detail? } }`.
+- `GET /admin/api/verify`: 303 to `/admin/`, or to `/admin/?signin=expired` on failure.
+- `POST /admin/api/login`: the same 200 body for any well-formed address, 429 for the rate limit, and a minimum response time of 700ms.
+- Collect and the POST admin routes refuse a cross-site Origin (403).
+- Attribution: a visitor counts once, under the source of their first event in the window, and their leads in that window go to the same source.
+- Engaged session: 2 or more pageviews, 10 seconds or more engaged, or a lead.
+- Optional env `ANALYTICS_DEFAULT_FUNNEL` (JSON) seeds the default funnel into an empty database.
+- Not tracked in the MVP: form starts, so the Forms "started" figures stay hidden.

@@ -39,11 +39,19 @@ echo "<tag or commit sha>" > analytics/VERSION
 ```
 
 - Do not edit files inside `analytics/` except `analytics/admin/config.js`. Updates replace the folder; site-specific code lives outside it.
-- Add the package's runtime dependency to the site (see `analytics/server/README.md` for the exact package, for example the Postgres client), with the site's package manager.
+- Add the package's one runtime dependency to the site: `@neondatabase/serverless` (the version in `analytics/package.json`), with the site's package manager. The handlers are TypeScript; Astro compiles them, so no build step is added.
 
 ## 3. Database (Owner, then Agent)
 
 **Owner:** in Vercel, open the client's team, go to Marketplace, install **Neon** (Postgres), and connect it to this project for **Production and Preview**. This adds `DATABASE_URL`. Only a team Owner can install marketplace integrations.
+
+**Agent**, before migrating, decide the site's default funnel. The generic seed is Visited the site, then Viewed `/contact`, then Sent the form. If the site's main form lives on another page (for example `/get-started` or `/quote`), the Owner adds `ANALYTICS_DEFAULT_FUNNEL` for Production and Preview, as JSON, for example:
+
+```json
+{"name":"Visit to lead","target":3,"steps":[{"kind":"page","value":"*"},{"kind":"page","value":"/get-started"},{"kind":"event","value":"lead_form_submitted"}]}
+```
+
+The funnel is seeded only into an empty database, so set it before the first migration. Ask the Owner for the target conversion rate; 3 is a placeholder.
 
 **Agent**, after the Owner confirms:
 
@@ -122,6 +130,7 @@ Set `ANALYTICS_TIMEZONE` to the same zone in step 7.
 | `ANALYTICS_SECRET` | A random value: run `openssl rand -base64 32` and paste the output |
 | `ANALYTICS_ALLOWLIST` | Who can sign in, comma separated: full emails and `@domain` entries, for example `owner@client.com,@4thstreetagency.com` |
 | `ANALYTICS_TIMEZONE` | The zone from step 1, for example `America/Chicago` |
+| `ANALYTICS_DEFAULT_FUNNEL` | Optional, see step 3. Only when the main form is not on `/contact` |
 | `RESEND_API_KEY` | From the client's Resend account (see below) |
 | `ADMIN_EMAIL_FROM` | For example `<Site name> Analytics <analytics@mail.<domain>>` |
 
@@ -155,6 +164,8 @@ Ask the Owner for an explicit yes to go live on the production domain. Then:
 5. Report the production build marker (deploy id or commit sha) and the time tracking started, so the first days of data read correctly.
 
 ## 10. After launch
+
+Known limit: some email security scanners open links to check them, which can use up a single-use sign-in link before the person clicks it. If someone reports that a fresh link says it has expired, ask them to request a new one; a confirm-button step is planned.
 
 - Tell the client the dashboard address and who is on the allowlist.
 - The privacy policy may need a line about first-party analytics (no cookies, no third parties, a random visitor id in the browser's storage). That is the client's wording; raise it, do not write it yourself.
