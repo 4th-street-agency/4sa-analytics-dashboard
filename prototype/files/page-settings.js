@@ -28,7 +28,7 @@
   const daySel = (day, label, enabled) =>
     `<select class="pgs-sel" aria-label="${label}"${enabled ? '' : ' disabled'}>${DAYS.map(d => `<option${d === day ? ' selected' : ''}>${d}</option>`).join('')}</select>`;
   const tbl = (cols, rows) =>
-    `<div class="tblwrap"><table class="tbl pgs-tbl"><thead><tr>${cols.map(col => `<th${col.num ? ' class="num"' : ''}>${col.label}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((v, i) => `<td${cols[i].num ? ' class="num"' : ''}>${v}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    `<div class="tblwrap"><table class="tbl pgs-tbl"><thead><tr>${cols.map(col => `<th${col.num ? ' class="num"' : ''}>${col.label || '<span class="pgs-vh">Actions</span>'}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((v, i) => `<td${cols[i].num ? ' class="num"' : ''}>${v}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   const row = (label, value, sub) =>
     `<div class="pgs-row"><div class="k">${label}</div><div class="val">${value}${sub ? `<div class="muted">${sub}</div>` : ''}</div></div>`;
 
@@ -39,6 +39,8 @@
 .pg-settings .pgs-row:last-child { border-bottom: 0; padding-bottom: 2px; }
 .pg-settings .pgs-row .k { color: var(--ink-2); }
 .pg-settings .pgs-row .val { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.pg-settings .pgs-row, .pg-settings .pgs-row > * { min-width: 0; }
+.pg-settings .pgs-row .val .pill { white-space: normal; max-width: 100%; }
 .pg-settings .pgs-row .val > .muted { flex-basis: 100%; }
 .pg-settings code, .pg-settings .pgs-code { font: 500 12px/1.3 ui-monospace, "SF Mono", Menlo, monospace; background: var(--raised); color: var(--ink); padding: 2px 6px; border-radius: 5px; overflow-wrap: anywhere; }
 .pg-settings .pgs-swatch { width: 22px; height: 22px; border-radius: 50%; background: var(--accent); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--ink) 14%, transparent); flex: none; }
@@ -69,6 +71,9 @@
 .pg-settings .pgs-sw:disabled { cursor: default; opacity: .5; }
 .pg-settings .pgs-sel { font: inherit; font-size: 13px; font-weight: 600; color: var(--ink); background: var(--raised); border: 0; border-radius: 9px; padding: 6px 10px; cursor: pointer; }
 .pg-settings .pgs-sel:disabled { cursor: default; color: var(--ink-3); }
+.pg-settings .pgs-vh { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.pg-settings .pgs-saved { font-size: 12px; color: var(--ink-3); min-width: 38px; opacity: 0; transition: opacity .3s var(--spring); }
+.pg-settings .pgs-saved.on { opacity: 1; }
 .pg-settings .pgs-state { font-size: 12.5px; color: var(--ink-3); min-width: 24px; }
 .pg-settings .pgs-you { font-size: 11px; font-weight: 650; color: var(--acc-ink); background: var(--acc-soft); padding: 2px 6px; border-radius: 5px; margin-left: 6px; }
 .pg-settings .pgs-sw:focus-visible, .pg-settings .pgs-sel:focus-visible, .pg-settings .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -82,25 +87,32 @@
 }
 </style>`;
 
+  // Digest settings live in a store so they survive navigation. Rows are [address, on, day], seeded once from the data.
+  const DIGEST = Proto.digestStore = Proto.digestStore || { rows: null };
+  const digestRows = S => DIGEST.rows || (DIGEST.rows = S.digest.map(r => r.slice()));
+  const clientMe = S => (S.people.find(p => p[1] === 'Client' && !p[0].startsWith('@')) || [''])[0];
+
   function digestCard(S, c, role) {
-    const me = role === 'client' ? (S.people.find(p => p[1] === 'Client' && !p[0].startsWith('@')) || [''])[0] : null;
-    const items = S.digest.map(([addr, on, day]) => {
+    const me = role === 'client' ? clientMe(S) : null;
+    const items = digestRows(S).map(([addr, on, day], i) => [addr, on, day, i]).filter(r => role === 'team' || r[0] === me).map(([addr, on, day, i]) => {
       const editable = role === 'team' || addr === me;
       const who = c.esc(addr);
-      return `<div class="pgs-item" data-digest>
+      return `<div class="pgs-item" data-digest="${i}">
         <div class="name">${who}${addr === me ? '<span class="pgs-you">You</span>' : ''}</div>
-        <div class="pgs-side"><span class="pgs-state" aria-hidden="true">${on ? 'On' : 'Off'}</span>${sw(on, `Weekly email for ${who}`, editable)}</div>
+        <div class="pgs-side"><span class="pgs-saved" data-saved role="status"></span><span class="pgs-state" aria-hidden="true">${on ? 'On' : 'Off'}</span>${sw(on, `Weekly email for ${who}`, editable)}</div>
         <div class="sub">Sends every ${daySel(day, `Day of week for ${who}`, editable && on)}${editable ? '' : '<span>Only this person or 4th Street Agency can change it.</span>'}</div>
       </div>`;
     }).join('');
     return c.card({ title: 'Email digest', icon: 'mail', body:
-      `${c.muted('A short weekly email with leads, visitors and anything that needs attention.')}<div class="pgs-list">${items}</div>` });
+      `${c.muted('A short weekly email with leads, visitors and anything that needs attention.')}<div class="pgs-list">${items || c.muted('Your weekly email is not set up yet.')}</div>` });
   }
 
   const build = (ctx, view) => Proto.pages.settings._build(ctx, view);
   const PEOPLE = Proto.peopleStore = Proto.peopleStore || { added: [] };
   const CONN = Proto.connStore = Proto.connStore || { over: {} };
-  const TOKENS = Proto.tokenStore = Proto.tokenStore || { added: [], revoked: [] };
+  const TOKENS = Proto.tokenStore = Proto.tokenStore || { added: [], revoked: [], n: 0 };
+  // Tokens are tracked by id, never by name: seeded ones get s0, s1, ... and new ones t1, t2, ...
+  const activeTokens = S => S.tokens.map((t, i) => [t[0], t[1], t[2], t[3], 's' + i]).concat(TOKENS.added).filter(t => !TOKENS.revoked.includes(t[4]));
   const ACTIONS = {
     'Tracking': () => 'Send a test event',
     'Google Search Console': s => s === 'Connected' ? 'Change account' : 'Connect Google',
@@ -139,25 +151,31 @@
     const s = Proto.sheet({ opener, title: 'Add a DataForSEO key', saveLabel: 'Save and turn on', onSave: ({ err }) => {
       const login = s.body.querySelector('#dfs-login').value.trim(), pass = s.body.querySelector('#dfs-pass').value, cap = +s.body.querySelector('#dfs-cap').value;
       if (!login || !pass) { err('Enter the API login and password from the DataForSEO account.'); return false; }
-      if (!(cap >= 5)) { err('Set a monthly cap of at least $5.'); return false; }
-      CONN.over['DataForSEO'] = ['Connected', `On. Capped at $${cap} a month. Billed to the client's DataForSEO account.`];
+      if (!Number.isInteger(cap) || cap < 5) { err('Set a monthly cap in whole dollars, at least $5.'); return false; }
+      CONN.over['DataForSEO'] = ['Connected', `On. Capped at $${cap} a month. Billed per lookup to your own DataForSEO account.`];
       Proto.flags = Object.assign(Proto.flags || {}, { dataforseo: true });
       return true;
     } });
     s.body.innerHTML = `<div class="fx-sec"><p style="font-size:14px;line-height:1.5">Keyword research uses the client's own DataForSEO account, which bills per lookup. It adds search volume, difficulty and the keywords competitors rank for.</p></div>
       <div class="fx-sec grid2"><div><label class="fl" for="dfs-login">API login</label><input id="dfs-login" type="text" autocomplete="off"></div><div><label class="fl" for="dfs-pass">API password</label><input id="dfs-pass" type="password" autocomplete="new-password"></div></div>
-      <div class="fx-sec"><label class="fl" for="dfs-cap">Monthly cap, in dollars</label><input id="dfs-cap" type="number" min="5" step="5" value="25"><p class="muted" style="margin-top:6px">Lookups stop for the month once the cap is reached. The key is saved in the hosting settings as DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD and never shown again.</p></div>`;
+      <div class="fx-sec"><label class="fl" for="dfs-cap">Monthly cap, in dollars</label><input id="dfs-cap" type="number" min="5" step="1" value="25"><p class="muted" style="margin-top:6px">Lookups stop for the month once the cap is reached. The key is saved in the hosting settings as DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD and never shown again.</p></div>`;
   }
   function createToken(ctx, opener) {
     const { c } = ctx;
-    let made = null, access = 'Read only';
+    let made = null, madeAt = 0, access = 'Read only';
+    // The table behind the sheet is redrawn at once, so Escape, the scrim and Done all leave the new token visible.
+    // When the sheet goes away, put focus on the fresh Create token button, since the old one was replaced.
+    const watchClose = () => { const mo = new MutationObserver(() => { if (!document.contains(s.host)) { mo.disconnect(); const b = document.querySelector('[data-token]'); if (b) b.focus(); } }); mo.observe(document.body, { childList: true, subtree: true }); };
     const s = Proto.sheet({ opener, title: 'Create an agent token', saveLabel: 'Create token', onSave: ({ err }) => {
-      if (made) return true;
+      if (made) return Date.now() - madeAt < 180 ? false : true; // a double click must not close the one-time view
       const name = s.body.querySelector('#tk-name').value.trim();
       if (!name) { err('Name the token after the agent that will use it.'); return false; }
-      if (ctx.d.settings.tokens.concat(TOKENS.added).some(t => t[0].toLowerCase() === name.toLowerCase() && !TOKENS.revoked.includes(t[0]))) { err('A token with that name already exists.'); return false; }
+      if (activeTokens(ctx.d.settings).some(t => t[0].toLowerCase() === name.toLowerCase())) { err('A token with that name already exists.'); return false; }
+      madeAt = Date.now();
       made = 'mcp_sample_' + Array.from({ length: 24 }, () => 'abcdefghjkmnpqrstuvwxyz23456789'[Math.floor(Math.random() * 31)]).join('');
-      TOKENS.added.push([name, access, 'Today', 'Never']);
+      TOKENS.added.push([name, access, 'Today', 'Never', 't' + (++TOKENS.n)]);
+      Proto.rerender();
+      watchClose();
       s.body.innerHTML = `<div class="fx-sec"><p style="font-size:14px;line-height:1.5">Copy it now. It is stored hashed, so it can't be shown again. Paste it into the agent's MCP settings with the address on this page.</p></div>
         <div class="pgs-url"><span class="pgs-code">${c.esc(made)}</span>${c.btn('Copy', { icon: 'copy', attrs: `data-copy="${c.esc(made)}"` })}</div><p class="muted" style="margin-top:8px">Sample token for the prototype. It does not open anything.</p>`;
       Proto.hydrate(s.body);
@@ -171,20 +189,30 @@
     s.body.addEventListener('segchange', e => { e.stopPropagation(); access = e.detail.value; });
   }
 
-  const FREEMAIL = ['gmail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'icloud.com', 'aol.com', 'proton.me', 'live.com', 'msn.com'];
+  const FREEMAIL = ['gmail.com', 'googlemail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'icloud.com', 'aol.com', 'proton.me', 'protonmail.com', 'live.com', 'msn.com', 'gmx.com', 'yandex.com', 'mail.com', 'zoho.com', 'fastmail.com', 'hey.com'];
+  const greet = who => { const f = (who.split('@')[0] || '').split('.')[0]; return f ? f.charAt(0).toUpperCase() + f.slice(1).toLowerCase() : 'there'; };
 
   // Add person: one address or a whole company domain, a role, and the invite email it will send.
   function addPerson(ctx, opener) {
     const { d, c } = ctx, S = d.settings, site = S.site;
     const p = { kind: 'one', who: '', role: 'Client', send: true, digest: false, day: 'Monday' };
+    const keep = () => { // remember which control has focus (and the caret) so a redraw can give it back
+      const a = document.activeElement; if (!a || !body.contains(a)) return null;
+      const seg = a.closest('[data-seg]');
+      const sel = a.id ? '#' + a.id : a.dataset.tog ? `[data-tog="${a.dataset.tog}"]` : seg && a.dataset.val != null ? `[data-seg="${seg.dataset.seg}"] [data-val="${a.dataset.val}"]` : null;
+      return sel && { sel, s: a.selectionStart, e: a.selectionEnd };
+    };
+    const restore = k => { if (!k) return; const el = body.querySelector(k.sel); if (!el) return; el.focus(); try { if (k.s != null) el.setSelectionRange(k.s, k.e); } catch (x) { /* not a text field */ } };
     let body;
     const sheet = Proto.sheet({ opener, title: 'Add person', saveLabel: 'Add person', onSave: ({ err }) => {
       read();
       const all = S.people.concat(PEOPLE.added).map(x => x[0].toLowerCase());
       if (p.kind === 'one') {
-        if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(p.who)) { err('Enter a full email address, like name@company.com.'); return false; }
-        if (all.includes(p.who.toLowerCase())) { err('That address can already sign in.'); return false; }
-        PEOPLE.added.push([p.who, p.role, p.send ? 'Invite sent today' : 'Not signed in yet']);
+        const who = p.who.toLowerCase();
+        if (!/^[^\s@"'<>]+@[^\s@"'<>]+\.[a-z]{2,}$/.test(who)) { err('Enter a full email address, like name@company.com. No spaces, quote marks or angle brackets.'); return false; }
+        if (all.includes(who)) { err('That address can already sign in.'); return false; }
+        PEOPLE.added.push([who, p.role, p.send ? 'Invited today, not signed in yet' : 'Not invited yet, not signed in', true]);
+        if (p.digest && !digestRows(S).some(r => r[0] === who)) digestRows(S).push([who, true, p.day]);
       } else {
         const dom = '@' + p.who.replace(/^@/, '').toLowerCase();
         if (!/^@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(dom)) { err('Enter a domain, like ohiovideowalls.com.'); return false; }
@@ -198,7 +226,7 @@
     const read = () => { const w = body.querySelector('#ap-who'); if (w) p.who = w.value.trim(); const dy = body.querySelector('#ap-day'); if (dy) p.day = dy.value; };
     const tog = (key, label, sub) => `<div class="switch"><span>${label}<small>${sub}</small></span><button class="tog" role="switch" data-tog="${key}" aria-checked="${p[key]}" aria-label="${label}"></button></div>`;
     function draw() {
-      const one = p.kind === 'one', name = p.who.split('@')[0] || 'there';
+      const one = p.kind === 'one', name = greet(p.who);
       body.innerHTML = `
         <div class="fx-sec"><label class="fl">Who</label>${c.seg('apkind', [['one', 'One person'], ['domain', 'Everyone at a domain']], p.kind)}</div>
         <div class="fx-sec"><label class="fl" for="ap-who">${one ? 'Email address' : 'Company domain'}</label>
@@ -207,17 +235,19 @@
         <div class="fx-sec"><label class="fl">Role</label>${c.seg('aprole', [['Client', 'Client'], ['Team', 'Team']], p.role)}
           <p class="muted" style="margin-top:6px">${p.role === 'Client' ? `Sees every page. Can change their own email digest. Settings, funnels, tests and ideas stay with 4th Street.` : 'Everything a client sees, plus funnels, tests, ideas and every setting.'}</p></div>
         ${one ? `<div class="fx-sec" style="display:flex;flex-direction:column;gap:8px">${tog('send', 'Email a sign-in link now', 'The link works once and expires in 15 minutes.')}${tog('digest', 'Weekly email digest', 'The Highlights and the four lead numbers, once a week.')}
-          ${p.digest ? `<div class="grid2"><div><label class="fl" for="ap-day">Send on</label><select id="ap-day">${['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'].map(x => `<option${x === p.day ? ' selected' : ''}>${x}</option>`).join('')}</select></div></div>` : ''}</div>` : ''}
+          ${p.digest ? `<div class="grid2"><div><label class="fl" for="ap-day">Send on</label><select id="ap-day">${DAYS.map(x => `<option${x === p.day ? ' selected' : ''}>${x}</option>`).join('')}</select></div></div>` : ''}</div>` : ''}
         ${one && p.send ? `<div class="fx-sec fx-prev"><div class="lab"><span>The email they get</span><span class="r">Sent through ${c.esc(site.name)}'s own Resend account</span></div>
           <div class="ap-mail"><div class="ap-from"><b>${c.esc(site.name)} Analytics</b> &lt;analytics@mail.${c.esc(site.domain)}&gt;</div>
           <div class="ap-subj">Your sign-in link for ${c.esc(site.name)} analytics</div>
-          <p>Hi ${c.esc(name)},</p><p>You can now see how ${c.esc(site.domain)} is doing: leads, visitors and what to change next.</p>
+          <p data-greet>Hi ${c.esc(name)},</p><p>You can now see how ${c.esc(site.domain)} is doing: leads, visitors and what to change next.</p>
           <span class="ap-btn">Sign in</span><p class="muted">This link works once and expires in 15 minutes. If it expires, ask for a new one at ${c.esc(site.domain)}/admin.</p></div></div>` : ''}`;
       Proto.hydrate(body);
     }
-    body.addEventListener('segchange', e => { e.stopPropagation(); read(); if (e.detail.name === 'apkind') p.kind = e.detail.value; if (e.detail.name === 'aprole') p.role = e.detail.value; draw(); });
-    body.addEventListener('click', e => { const b = e.target.closest('[data-tog]'); if (!b) return; read(); p[b.dataset.tog] = !p[b.dataset.tog]; draw(); body.querySelector(`[data-tog="${b.dataset.tog}"]`).focus(); });
-    body.addEventListener('input', e => { if (e.target.id === 'ap-who') { p.who = e.target.value.trim(); const n = body.querySelector('.ap-mail p'); if (n) n.textContent = `Hi ${p.who.split('@')[0] || 'there'},`; } });
+    const redraw = () => { const k = keep(); draw(); restore(k); };
+    body.addEventListener('segchange', e => { e.stopPropagation(); read(); if (e.detail.name === 'apkind') p.kind = e.detail.value; if (e.detail.name === 'aprole') p.role = e.detail.value; redraw(); });
+    body.addEventListener('click', e => { const b = e.target.closest('[data-tog]'); if (!b) return; read(); p[b.dataset.tog] = !p[b.dataset.tog]; redraw(); });
+    body.addEventListener('change', e => { if (e.target.id === 'ap-day') p.day = e.target.value; });
+    body.addEventListener('input', e => { if (e.target.id === 'ap-who') { p.who = e.target.value.trim(); const n = body.querySelector('[data-greet]'); if (n) n.textContent = `Hi ${greet(p.who)},`; } });
     draw();
   }
 
@@ -228,7 +258,8 @@
       const S = d.settings, site = S.site, g = S.goals;
 
       if (role === 'client') {
-        return `${STYLE}<div class="pg-settings">${view === 'general' || view === 'digest' ? digestCard(S, c, role) : ''}${c.note('To change anything else, ask 4th Street Agency.')}</div>`;
+        if (view === 'general' || view === 'digest') return `${STYLE}<div class="pg-settings">${digestCard(S, c, role)}${c.note('To change anything else, ask 4th Street Agency.')}</div>`;
+        return `${STYLE}<div class="pg-settings">${c.note('This page is for the 4th Street Agency team. <a href="#/settings" data-go="settings">Back to Settings</a>')}</div>`;
       }
 
       const ct = contrast(site.color);
@@ -239,7 +270,7 @@
         ${row('Logo', `<span class="pgs-logo">Logo</span>${c.btn('Refresh from site', { kind: 'quiet', team: true, attrs: 'data-logo' })}`, `Taken from ${c.esc(site.domain)} at setup, from the site's own logo file. Refresh after the site's logo changes.`)}
         ${row('Brand color', `<span class="pgs-swatch"></span><span class="pgs-hex" data-pgs-hex>${c.esc(site.color.toUpperCase())}</span>${c.pill(ct.kind, ct.text)}`,
           `<span data-pgs-ratio>${c.esc(ct.detail)}</span>. Charts and labels use this color, so it needs at least 3:1 against both card colors.`)}
-        ${row('Tinted scale', `<div class="pgs-scale" aria-label="Twelve step scale tinted with the brand color">${Array.from({ length: 12 }, (_, i) => `<i style="background:var(--t${i})"></i>`).join('')}</div><div class="pgs-scale-lab" aria-hidden="true">${Array.from({ length: 12 }, (_, i) => `<span>${i}</span>`).join('')}</div>`,
+        ${row('Tinted scale', `<div class="pgs-scale" role="img" aria-label="Twelve step scale tinted with the brand color">${Array.from({ length: 12 }, (_, i) => `<i style="background:var(--t${i})"></i>`).join('')}</div><div class="pgs-scale-lab" aria-hidden="true">${Array.from({ length: 12 }, (_, i) => `<span>${i}</span>`).join('')}</div>`,
           'Backgrounds, cards and text are all built from these 12 steps, so the whole dashboard leans toward your color.')}
       </div>` });
 
@@ -250,16 +281,16 @@
         g.leadEvents.map(([label, name, lead]) => [c.esc(label), `<code>${c.esc(name)}</code>`, lead ? c.pill('good', 'Yes') : c.pill('neutral', 'No')]))}
       ${c.muted('Only events marked Yes add to your lead count and conversion rate.')}` });
 
-      const peopleCard = c.card({ title: 'People', icon: 'users', body: `<div class="pgs-list">${S.people.concat(PEOPLE.added).map(([who, r, last]) => {
+      const peopleCard = c.card({ title: 'People', icon: 'users', body: `<div class="pgs-list">${S.people.concat(PEOPLE.added).map(([who, r, last, fresh]) => {
         const isDomain = who.startsWith('@');
         return `<div class="pgs-item"><div class="name">${isDomain ? `Anyone with an <code>${c.esc(who)}</code> address` : c.esc(who)}</div>
           <div class="pgs-side">${c.pill(r === 'Team' ? 'acc' : 'neutral', r)}</div>
-          <div class="sub">${isDomain ? 'Domain rule. Each person signs in on their own.' : `Last sign-in ${c.esc(last)}`}</div></div>`;
+          <div class="sub">${isDomain ? 'Domain rule. Each person signs in on their own.' : fresh ? c.esc(last) : `Last sign-in ${c.esc(last)}`}</div></div>`;
       }).join('')}</div>
       <div class="pgs-foot">${c.muted('People sign in with a link sent to their email. The sign-in page gives the same response whether or not an address is allowed, so it never reveals who has access.')}${c.btn('Add person', { icon: 'plus', team: true, attrs: 'data-add-person' })}</div>` });
 
       const connCard = c.card({ title: 'Connections', icon: 'pulse', body: `${c.note(`Every account below is in the name of <strong>${c.esc(site.name)}</strong>. 4th Street Agency is only invited, so you keep every account and its history if you ever part ways.`)}
-      <div class="pgs-list">${S.connections.map(x => CONN.over[x[0]] ? [x[0], ...CONN.over[x[0]], x[3]] : x).map(([name, status, detail, env]) =>
+      <div class="pgs-list">${S.connections.map(x => CONN.over[x[0]] ? [x[0], ...CONN.over[x[0]], x[3]] : x).map(r => [r[0], r[1], String(r[2]).replace('Bills the client per use', 'Uses your own DataForSEO account, billed per lookup'), r[3]]).map(([name, status, detail, env]) =>
         `<div class="pgs-item"><div class="name">${c.esc(name)}</div><div class="pgs-side">${c.pill(STATUS[status] || 'neutral', status)}${ACTIONS[name] ? c.btn(ACTIONS[name](status), { kind: 'quiet', team: true, attrs: `data-conn="${c.esc(name)}"` }) : ''}</div>
           <div class="sub"><span>${c.esc(detail)}</span><span>Needs <code>${c.esc(env)}</code></span></div></div>`).join('')}</div>
       ${c.muted('Keys are kept in your hosting settings. This page shows only the name of each setting, never its value.')}` });
@@ -267,7 +298,7 @@
       const agentCard = c.card({ title: 'Agent access', icon: 'bot', body: `${c.muted('AI agents like Claude can read this dashboard through this address, using a token below.')}
       <div class="pgs-url"><span class="pgs-code">${c.esc(S.mcpUrl)}</span>${c.btn('Copy', { icon: 'copy', attrs: `data-copy="${c.esc(S.mcpUrl)}" aria-label="Copy the agent address"` })}</div>
       ${tbl([{ label: 'Name' }, { label: 'Access' }, { label: 'Created' }, { label: 'Last used' }, { label: '', num: true }],
-        S.tokens.concat(TOKENS.added).filter(t => !TOKENS.revoked.includes(t[0])).map(([name, access, created, used]) => [`<strong>${c.esc(name)}</strong>`, c.pill(access === 'Read only' ? 'neutral' : 'acc', access), c.esc(created), c.esc(used), c.btn('Revoke', { kind: 'quiet', team: true, attrs: `data-revoke="${c.esc(name)}"` })]))}
+        activeTokens(S).map(([name, access, created, used, id]) => [`<strong>${c.esc(name)}</strong>`, c.pill(access === 'Read only' ? 'neutral' : 'acc', access), c.esc(created), c.esc(used), c.btn('Revoke', { kind: 'quiet', team: true, attrs: `data-revoke="${c.esc(name)}" data-id="${c.esc(id)}" data-name="${c.esc(name)}" aria-label="Revoke ${c.esc(name)}"` })]))}
       <div class="pgs-foot">${c.muted('Tokens are stored hashed in your own database, so nobody can read them back. A new token is shown once, when you create it.')}${c.btn('Create token', { icon: 'plus', team: true, attrs: 'data-token' })}</div>` });
 
       const dataCard = c.card({ title: 'Data', icon: 'clock', body: `<div class="pgs-rows">
@@ -281,13 +312,13 @@
     hydrate(root, ctx) {
       const ap = root.querySelector('[data-add-person]'); if (ap) ap.addEventListener('click', () => addPerson(ctx, ap));
       const tk = root.querySelector('[data-token]'); if (tk) tk.addEventListener('click', () => createToken(ctx, tk));
-      root.querySelectorAll('[data-revoke]').forEach(b => b.addEventListener('click', () => Proto.confirm({ opener: b, title: `Revoke ${b.dataset.revoke}?`, confirmLabel: 'Revoke token', text: 'The agent using it loses access at once. Anything it already pulled stays where it is.', onConfirm: () => TOKENS.revoked.push(b.dataset.revoke) })));
+      root.querySelectorAll('[data-revoke]').forEach(b => b.addEventListener('click', () => Proto.confirm({ opener: b, title: `Revoke ${b.dataset.name}?`, confirmLabel: 'Revoke token', text: 'The agent using it loses access at once. Anything it already pulled stays where it is.', onConfirm: () => TOKENS.revoked.push(b.dataset.id) })));
       const lg = root.querySelector('[data-logo]'); if (lg) lg.addEventListener('click', () => { lg.textContent = 'Checking the site'; lg.disabled = true; setTimeout(() => { lg.textContent = 'Up to date'; }, 700); });
       root.querySelectorAll('[data-conn]').forEach(b => b.addEventListener('click', () => {
         const n = b.dataset.conn, cur = (CONN.over[n] || ctx.d.settings.connections.find(x => x[0] === n).slice(1))[0];
         const flash = (status, detail) => { CONN.over[n] = [status, detail]; Proto.rerender(); };
         if (n === 'Google Search Console') return connectGoogle(ctx, b);
-        if (n === 'DataForSEO') return cur === 'Connected' ? Proto.confirm({ opener: b, title: 'Turn off keyword research?', confirmLabel: 'Turn off', text: 'Lookups stop and nothing more is billed. Saved keyword ideas stay.', onConfirm: () => { CONN.over[n] = ['Off', 'Optional. Bills the client per use']; Proto.flags = Object.assign(Proto.flags || {}, { dataforseo: false }); } }) : dataForSeoKey(ctx, b);
+        if (n === 'DataForSEO') return cur === 'Connected' ? Proto.confirm({ opener: b, title: 'Turn off keyword research?', confirmLabel: 'Turn off', text: 'Lookups stop and nothing more is billed. Saved keyword ideas stay.', onConfirm: () => { CONN.over[n] = ['Off', 'Optional. Uses your own DataForSEO account, billed per lookup']; Proto.flags = Object.assign(Proto.flags || {}, { dataforseo: false }); } }) : dataForSeoKey(ctx, b);
         b.disabled = true; b.textContent = 'Checking';
         setTimeout(() => {
           if (n === 'Tracking') flash('Connected', 'Test event received 1 second ago.');
@@ -295,16 +326,20 @@
           if (n === 'Resend (email)') flash(cur, cur === 'Connected' ? 'Test email sent to isaac@4thstreetagency.com.' : 'Checked just now. The DNS records are not live yet. Changes can take up to a day.');
         }, 800);
       }));
-      // Toggle switches: flip aria-checked, update the On/Off label, enable the day picker only when on.
+      // Digest switches and day pickers write to Proto.digestStore, so they persist, and flash a quiet Saved stamp.
       root.querySelectorAll('.pg-settings [data-digest]').forEach(item => {
-        const sw = item.querySelector('.pgs-sw'), state = item.querySelector('.pgs-state'), sel = item.querySelector('.pgs-sel');
-        if (!sw || sw.disabled) return;
-        sw.addEventListener('click', () => {
+        const sw = item.querySelector('.pgs-sw'), state = item.querySelector('.pgs-state'), sel = item.querySelector('.pgs-sel'), stamp = item.querySelector('[data-saved]');
+        const row = digestRows(ctx.d.settings)[+item.dataset.digest];
+        let t;
+        const saved = () => { if (!stamp) return; stamp.textContent = 'Saved'; stamp.classList.add('on'); clearTimeout(t); t = setTimeout(() => stamp.classList.remove('on'), 2500); };
+        if (sw && !sw.disabled) sw.addEventListener('click', () => {
           const on = sw.getAttribute('aria-checked') !== 'true';
-          sw.setAttribute('aria-checked', String(on));
+          row[1] = on; sw.setAttribute('aria-checked', String(on));
           if (state) state.textContent = on ? 'On' : 'Off';
           if (sel) sel.disabled = !on;
+          saved();
         });
+        if (sel && !sel.hasAttribute('data-ro')) sel.addEventListener('change', () => { row[2] = sel.value; saved(); });
       });
       // Brand color: the prototype can switch the accent without a re-render, so keep the hex and contrast check in sync.
       const hexEl = root.querySelector('[data-pgs-hex]');
