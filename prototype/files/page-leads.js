@@ -64,7 +64,8 @@
   const STYLE = `<style>
     .pg-leads-log .lseg { margin-top: 10px; max-width: 100%; overflow-x: auto; }
     .pg-leads-count { margin-top: 10px; }
-    .pg-leads .tile-wrap .v, .pg-leads .card .v { overflow-wrap: anywhere; }
+    .pg-leads .tiles .v { overflow-wrap: break-word; }
+    @container (max-width: 480px) { .pg-leads .tiles.n3 .v { font-size: 18px; } }
     .pg-leads .rows .r > span { min-width: 0; overflow-wrap: anywhere; }
   </style>`;
   const wrap = parts => `${STYLE}<div class="pg-leads" style="display:flex;flex-direction:column;gap:12px;min-width:0">${parts.join('')}</div>`;
@@ -135,7 +136,7 @@
         : change < 0 ? `, down ${(-change).toLocaleString('en-US')} from the ${d.label} before.${down[1] < 0 ? ` ${down[0]} fell the most, down ${(-down[1]).toLocaleString('en-US')}.` : ''}`
         : `, the same as the ${d.label} before.`;
       const srcLeads = T.sources.filter(s => s[2] > 0).sort((a, b) => b[2] - a[2]);
-      const pageLeads = T.pages.filter(r => r[5] > 0).sort((a, b) => b[5] - a[5]).map(r => [r[0], r[5], r[2] >= SMALL ? `${pct(r[5], r[2])}% of its ${plural(r[2], 'visitor')} became a lead` : `${plural(r[2], 'visitor')}`]);
+      const pageLeads = T.pages.filter(r => r[5] > 0).sort((a, b) => b[5] - a[5]).map(r => [r[0], r[5], r[2] >= SMALL ? `${Math.round(r[5] / r[2] * 1000) / 10}% of its ${plural(r[2], 'visitor')} became a lead` : `${plural(r[2], 'visitor')}`]);
       const phone = (L.byDevice.find(r => r[0] === 'Phone') || ['Phone', 0])[1];
       const deviceHead = L.total >= SMALL
         ? `<div class="big2">${pct(phone, L.total)}%<small>of leads came from phones</small></div>`
