@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Analytics dashboard prototype</title>
+<link rel="stylesheet" href="files/proto.css">
+</head>
+<body>
+<div class="wrap">
+  <p class="q">Health direction, round 3: every page</p>
+  <p class="sub">Each group has its own summary, and its sub pages open from there or from the menu. Only cards with a chevron are clickable. Switch Team and Client to see what the client sees. All figures are SAMPLE.</p>
+  <div class="controls">
+    <span>Client</span>
+    <div class="seg" id="brand">
+      <button class="on" data-h="15" data-c="#E5264A"><i class="sw" style="background:#E5264A"></i>OVW red</button>
+      <button data-h="255" data-c="#1D5FAD"><i class="sw" style="background:#1D5FAD"></i>Blue</button>
+      <button data-h="58" data-c="#ED8008"><i class="sw" style="background:#ED8008"></i>Amber</button>
+      <button data-h="160" data-c="#0F8A6A"><i class="sw" style="background:#0F8A6A"></i>Green</button>
+    </div>
+    <span>Mode</span>
+    <div class="seg" id="mode"><button class="on" data-m="light">Light</button><button data-m="dark">Dark</button></div>
+    <span>Width</span>
+    <div class="seg" id="width"><button class="on" data-w="1360px">Desktop</button><button data-w="1024px">1024</button><button data-w="390px">Phone</button></div>
+    <span>Viewing as</span>
+    <div class="seg" id="role"><button class="on" data-r="team">Team</button><button data-r="client">Client</button></div>
+  </div>
+
+  <div class="frame" id="frame">
+    <div class="scope app" id="app">
+      <div class="scrim" id="scrim"></div>
+      <aside class="side" aria-label="Sections">
+        <div class="brandrow">
+          <div class="logo">OVW</div><div class="brandname">Ohio Video Walls</div>
+          <button class="iconbtn collapse" id="collapse" aria-label="Collapse sidebar"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="M9.5 4v16"/></svg></button>
+        </div>
+        <nav class="tree" id="tree"></nav>
+        <div class="foot"><div class="avatar" id="avatar">IW</div><div class="who" id="who"><b>Isaac</b>isaac@4thstreetagency.com</div></div>
+      </aside>
+      <main class="main" id="main">
+        <div class="top">
+          <button class="iconbtn menu" id="menu" aria-label="Open menu"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg></button>
+          <div><div class="crumb" id="crumb">Ohio Video Walls</div><h1 class="title" id="title">Summary</h1></div>
+          <span class="sample">Sample data</span>
+          <div class="spacer"></div>
+          <div class="pseg" id="period"><span class="thumb"></span><button data-p="7">7D</button><button data-p="28" class="on">28D</button><button data-p="90">90D</button><button data-p="c">Custom</button></div>
+          <div class="fresh">Through yesterday. Updated 4 min ago.</div>
+        </div>
+        <div id="content"></div>
+      </main>
+    </div>
+  </div>
+</div>
+<script src="files/proto-data.js"></script>
+<script src="files/proto-components.js"></script>
+<script src="files/page-summary.js"></script>
+<script src="files/page-leads.js"></script>
+<script src="files/page-traffic.js"></script>
+<script src="files/page-search.js"></script>
+<script src="files/page-ai.js"></script>
+<script src="files/page-improve.js"></script>
+<script src="files/page-settings.js"></script>
+<script src="files/proto-app.js"></script>
+</body>
+</html>
