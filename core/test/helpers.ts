@@ -31,10 +31,10 @@ export interface Clock { now: Date }
 export function makeEnv(q: Query, over: Partial<Env> = {}, clock: Clock = { now: new Date(NOW) }): Env {
   return {
     ANALYTICS_SECRET: SECRET,
-    ANALYTICS_ALLOWLIST: 'owner@bloomcreativ.example, @4thstreet.example',
+    ANALYTICS_ALLOWLIST: 'person@sample.test, @team.sample.test',
     ANALYTICS_TIMEZONE: 'America/Chicago',
     VERCEL_ENV: 'production',
-    site: { name: 'Bloom Creativ', domain: 'bloomcreativ.com' },
+    site: { name: 'Sample Co', domain: 'sample.test' },
     db: q,
     now: () => clock.now,
     loginMinMs: 0,
@@ -43,7 +43,7 @@ export function makeEnv(q: Query, over: Partial<Env> = {}, clock: Clock = { now:
   };
 }
 
-export const SITE = 'https://bloomcreativ.com';
+export const SITE = 'https://sample.test';
 export function beacon(body: unknown, opts: { ua?: string; ip?: string; type?: string; origin?: string; country?: string } = {}): Request {
   const headers: Record<string, string> = {
     'content-type': opts.type ?? 'text/plain;charset=UTF-8',
@@ -66,11 +66,11 @@ export interface SeedEvent {
 
 function rng(seed: number) { let s = seed % 233280; return () => { s = (s * 9301 + 49297) % 233280; return s / 233280; }; }
 
-// Sources a Bloom visitor might come from (weights are made up for the test only).
+// Sources a visitor might come from (weights are made up for the test only).
 const SOURCES: Array<[number, Partial<SeedEvent>]> = [
   [34, { referrer_host: 'google.com' }],
-  [16, { utm_source: 'google', utm_medium: 'cpc', utm_campaign: 'video-production', utm_term: 'corporate video production' }],
-  [6, { utm_source: 'google', utm_medium: 'cpc', utm_campaign: 'brand', utm_term: 'bloom creativ' }],
+  [16, { utm_source: 'google', utm_medium: 'cpc', utm_campaign: 'spring-promo', utm_term: 'sample service near me' }],
+  [6, { utm_source: 'google', utm_medium: 'cpc', utm_campaign: 'brand', utm_term: 'sample co' }],
   [20, {}],
   [5, { referrer_host: 'chatgpt.com', utm_source: 'chatgpt.com' }],
   [2, { referrer_host: 'perplexity.ai' }],
@@ -78,9 +78,9 @@ const SOURCES: Array<[number, Partial<SeedEvent>]> = [
   [6, { referrer_host: 'instagram.com' }],
   [4, { referrer_host: 'bing.com' }],
   [3, { referrer_host: 'linkedin.com' }],
-  [3, { referrer_host: 'mnfilmmakers.example' }]
+  [3, { referrer_host: 'partner.sample.test' }]
 ];
-const PAGES = ['/', '/commercial-videos', '/corporate-videos', '/events-videos', '/portfolio', '/process', '/about-us', '/faq', '/studio'];
+const PAGES = ['/', '/services', '/services/design', '/work', '/pricing', '/about', '/faq', '/blog'];
 const DEVICES: Array<[number, string]> = [[50, UA.iphone], [12, UA.android], [20, UA.mac], [12, UA.win], [3, UA.edge], [3, UA.ipad]];
 const COUNTRIES: Array<[number, string | undefined]> = [[90, 'US'], [4, 'CA'], [2, 'GB'], [2, 'IN'], [2, undefined]];
 
@@ -110,23 +110,23 @@ export function history(days = 70, seed = 7): SeedEvent[] {
       // dayStart is noon Chicago time; spread visits from 7 AM to 10 PM Chicago time.
       let t = dayStart - 12 * 3_600_000 + Math.floor((7 + r() * 15) * 3_600_000);
       const ev = (e: Partial<SeedEvent>) => out.push({ ts: new Date(t), env: 'production', visitor: who.visitor, session, ua: who.ua, country: who.country, path: '/', ...src, ...e } as SeedEvent);
-      const landing = src.utm_medium === 'cpc' ? (r() < 0.6 ? '/corporate-videos' : '/') : PAGES[Math.floor(r() * PAGES.length)]!;
+      const landing = src.utm_medium === 'cpc' ? (r() < 0.6 ? '/services' : '/') : PAGES[Math.floor(r() * PAGES.length)]!;
       const pages = [landing];
       const depth = r() < 0.45 ? 1 : 1 + Math.floor(r() * 4);
       for (let k = 1; k < depth; k++) pages.push(PAGES[Math.floor(r() * PAGES.length)]!);
       const toForm = r() < 0.12;
-      if (toForm) pages.push('/get-started');
+      if (toForm) pages.push('/contact');
       for (const pg of pages) {
-        ev({ type: 'pageview', path: pg, title: 'Bloom Creativ' });
+        ev({ type: 'pageview', path: pg, title: 'Sample Co' });
         const ms = Math.floor(2000 + r() * 90_000);
         t += ms;
         ev({ type: 'engage', path: pg, engaged_ms: ms });
         t += 1000;
       }
       const last = pages[pages.length - 1]!;
-      if (toForm && r() < 0.45) ev({ type: 'lead', path: '/get-started', lead_kind: 'form', lead_target: 'get-started-form' });
-      else if (r() < 0.025) ev({ type: 'lead', path: last, lead_kind: 'call', lead_target: '+16125550142' });
-      else if (r() < 0.015) ev({ type: 'lead', path: last, lead_kind: 'email', lead_target: r() < 0.5 ? 'hello@bloomcreativ.example?subject=Project' : 'hello@bloomcreativ.example' });
+      if (toForm && r() < 0.45) ev({ type: 'lead', path: '/contact', lead_kind: 'form', lead_target: 'contact-form' });
+      else if (r() < 0.025) ev({ type: 'lead', path: last, lead_kind: 'call', lead_target: '+15555550100' });
+      else if (r() < 0.015) ev({ type: 'lead', path: last, lead_kind: 'email', lead_target: r() < 0.5 ? 'hello@sample.test?subject=Project' : 'hello@sample.test' });
     }
   }
   return out;
@@ -150,7 +150,7 @@ export async function insertAll(q: Query, events: SeedEvent[]): Promise<void> {
 }
 
 /** Signs in through the real handlers and returns the cookie header value. */
-export async function signIn(env: Env, email = 'owner@bloomcreativ.example'): Promise<string> {
+export async function signIn(env: Env, email = 'person@sample.test'): Promise<string> {
   const { login, verify } = await import('../server/auth.ts');
   let link = '';
   const e2 = { ...env, RESEND_API_KEY: undefined, VERCEL_ENV: 'preview', log: (m: string) => { link = m.slice(m.indexOf('http')); } };

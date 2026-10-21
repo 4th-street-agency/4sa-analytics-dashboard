@@ -16,13 +16,13 @@ Framework-free handlers for the analytics MVP. Each one is `(request: Request, e
 
 ## Env
 
-Read by name, values never logged: `DATABASE_URL`, `ANALYTICS_SECRET`, `ANALYTICS_ALLOWLIST`, `RESEND_API_KEY`, `ADMIN_EMAIL_FROM`, `ANALYTICS_TIMEZONE` (default `America/Chicago`), `VERCEL_ENV`.
+Read by name, values never logged: `DATABASE_URL`, `ANALYTICS_SECRET`, `ANALYTICS_ALLOWLIST`, `RESEND_API_KEY`, `ADMIN_EMAIL_FROM`, `ANALYTICS_TIMEZONE` (default `America/Chicago`), `VERCEL_ENV`. `migrate.mjs` also reads the optional `ANALYTICS_DEFAULT_FUNNEL` (JSON, see the comment in that file).
 
 The `env` object can also carry `site: { name, domain }` for `settings.site`. Without it the domain comes from the request host. The other lower-case keys on `Env` (`db`, `fetch`, `now`, `log`, `loginMinMs`) exist for tests; a site leaves them out.
 
 ## Database
 
-`node core/db/migrate.mjs` (after `cd core && npm install`) applies `core/db/schema.sql` to `DATABASE_URL` and seeds the pinned default funnel when there are no funnels. It is safe to run again.
+`node core/db/migrate.mjs` (after `cd core && npm install`) applies `core/db/schema.sql` to `DATABASE_URL` and seeds the pinned default funnel when there are no funnels: "Visit to form" (any page, then /contact, then a form lead, target 3%), or the funnel in `ANALYTICS_DEFAULT_FUNNEL`. It is safe to run again.
 
 The client is `@neondatabase/serverless` over HTTP (`neon(url).query(text, params)`): one stateless HTTPS request per query, so a Vercel function never holds or exhausts a Postgres connection, and no pooled URL is needed. Every statement is parameterized. The handlers use single statements only (no transactions), and the steps that must be atomic are one statement each: the rate limit upsert and the single-use token update.
 
@@ -37,7 +37,7 @@ export const prerender = false;
 import type { APIRoute } from 'astro';
 import { collect } from '../../../../core/server/collect.ts';
 
-const env = { ...process.env, site: { name: 'Bloom Creativ', domain: 'bloomcreativ.com' } };
+const env = { ...process.env, site: { name: 'Sample Co', domain: 'sample.test' } };
 export const POST: APIRoute = ({ request }) => collect(request, env);
 ```
 
@@ -50,7 +50,7 @@ import { login, verify, logout, me } from '../../../../core/server/auth.ts';
 import { data } from '../../../../core/server/data.ts';
 import { status } from '../../../../core/server/status.ts';
 
-const env = { ...process.env, site: { name: 'Bloom Creativ', domain: 'bloomcreativ.com' } };
+const env = { ...process.env, site: { name: 'Sample Co', domain: 'sample.test' } };
 const get = { verify, me, data, status } as const;
 const post = { login, logout } as const;
 

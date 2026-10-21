@@ -19,7 +19,7 @@ function withMail(env: Env) {
     sent.push({ url: String(url), auth: new Headers(init?.headers).get('authorization'), body: JSON.parse(String(init?.body)) });
     return new Response('{"id":"x"}', { status: 200 });
   }) as typeof fetch;
-  return { env: { ...env, RESEND_API_KEY: 'test-key-not-real', ADMIN_EMAIL_FROM: 'Dashboard <signin@bloomcreativ.example>', fetch: fake }, sent };
+  return { env: { ...env, RESEND_API_KEY: 'test-key-not-real', ADMIN_EMAIL_FROM: 'Dashboard <signin@sample.test>', fetch: fake }, sent };
 }
 const linkIn = (t: string) => t.match(/https?:\/\/\S+/)![0];
 
@@ -27,14 +27,14 @@ test('auth end to end: request a link, verify once, the session works, a second 
   const { q } = await newDb();
   const { env, sent } = withMail(makeEnv(q));
 
-  const res = await login(loginReq('Owner@BloomCreativ.example'), env);
+  const res = await login(loginReq('Person@Sample.test'), env);
   assert.equal(res.status, 200);
   const body = await res.json();
   assert.equal(body.ok, true);
   assert.equal(sent.length, 1);
   assert.equal(sent[0]!.url, 'https://api.resend.com/emails');
   assert.equal(sent[0]!.auth, 'Bearer test-key-not-real');
-  assert.deepEqual(sent[0]!.body.to, ['owner@bloomcreativ.example']);
+  assert.deepEqual(sent[0]!.body.to, ['person@sample.test']);
   const link = linkIn(sent[0]!.body.text);
   assert.ok(link.startsWith(`${SITE}/admin/api/verify?token=`));
 
@@ -62,8 +62,8 @@ test('auth end to end: request a link, verify once, the session works, a second 
   assert.equal(meRes.status, 200);
   const meBody = await meRes.json();
   assert.equal(meBody.signedIn, true);
-  assert.equal(meBody.email, 'owner@bloomcreativ.example');
-  assert.deepEqual(meBody.people.map((x: any) => x.email), ['owner@bloomcreativ.example', '@4thstreet.example']);
+  assert.equal(meBody.email, 'person@sample.test');
+  assert.deepEqual(meBody.people.map((x: any) => x.email), ['person@sample.test', '@team.sample.test']);
   assert.match(meBody.people[0].lastSignIn, /^Oct 21, 12:00 PM$/);
   assert.equal(meBody.people[1].lastSignIn, '');
   const st = await (await status(get('/admin/api/status', cookie), env)).json();
@@ -72,7 +72,7 @@ test('auth end to end: request a link, verify once, the session works, a second 
   assert.equal((await data(get('/admin/api/data?p=28', cookie), env)).status, 200);
   assert.equal((await status(get('/admin/api/status', cookie), env)).status, 200);
   const people = await q('SELECT email, last_sign_in FROM a_people');
-  assert.equal(people[0]!.email, 'owner@bloomcreativ.example');
+  assert.equal(people[0]!.email, 'person@sample.test');
   assert.ok(people[0]!.last_sign_in);
 });
 
@@ -93,13 +93,13 @@ test('an expired token fails, and a session ends after 12 hours or on logout', a
   const clock: Clock = { now: new Date(NOW) };
   const { env, sent } = withMail(makeEnv(q, {}, clock));
 
-  await login(loginReq('owner@bloomcreativ.example'), env);
+  await login(loginReq('person@sample.test'), env);
   clock.now = new Date(NOW.getTime() + 16 * 60_000);
   const old = await verify(new Request(linkIn(sent[0]!.body.text)), env);
   assert.equal(old.headers.get('location'), '/admin/?signin=expired', 'a token older than 15 minutes fails');
   assert.equal(old.headers.get('set-cookie'), null);
 
-  await login(loginReq('owner@bloomcreativ.example'), env);
+  await login(loginReq('person@sample.test'), env);
   clock.now = new Date(clock.now.getTime() + 14 * 60_000);
   const v = await verify(new Request(linkIn(sent[1]!.body.text)), env);
   assert.equal(v.status, 303, 'a token inside 15 minutes works');
@@ -109,7 +109,7 @@ test('an expired token fails, and a session ends after 12 hours or on logout', a
   assert.equal((await me(get('/admin/api/me', cookie), env)).status, 401, 'the session ends after 12 hours');
 
   clock.now = new Date(NOW);
-  await login(loginReq('owner@bloomcreativ.example'), env);
+  await login(loginReq('person@sample.test'), env);
   const v3 = await verify(new Request(linkIn(sent[2]!.body.text)), env);
   const c3 = v3.headers.get('set-cookie')!.split(';')[0]!;
   const out = await logout(new Request(`${SITE}/admin/api/logout`, { method: 'POST', headers: { cookie: c3, origin: SITE } }), env);
@@ -121,13 +121,13 @@ test('an expired token fails, and a session ends after 12 hours or on logout', a
 test('unknown emails get the same response as allowed ones, and no email is sent', async () => {
   const { q } = await newDb();
   const { env, sent } = withMail(makeEnv(q));
-  const a = await login(loginReq('owner@bloomcreativ.example'), env);
+  const a = await login(loginReq('person@sample.test'), env);
   const b = await login(loginReq('stranger@elsewhere.example'), env);
-  const c = await login(loginReq('someone@4thstreet.example'), env); // domain rule
+  const c = await login(loginReq('someone@team.sample.test'), env); // domain rule
   assert.equal(a.status, b.status);
   assert.equal(await a.text(), await b.text());
   assert.equal(c.status, 200);
-  assert.deepEqual(sent.map(s => s.body.to[0]), ['owner@bloomcreativ.example', 'someone@4thstreet.example']);
+  assert.deepEqual(sent.map(s => s.body.to[0]), ['person@sample.test', 'someone@team.sample.test']);
   assert.equal((await q(`SELECT count(*)::int AS n FROM a_tokens WHERE email = 'stranger@elsewhere.example'`))[0]!.n, 0);
 });
 
@@ -135,7 +135,7 @@ test('sign-in rate limit trips after 5 per 15 minutes, for an address and for an
   const { q } = await newDb();
   const clock: Clock = { now: new Date(NOW) };
   const { env } = withMail(makeEnv(q, {}, clock));
-  for (const email of ['owner@bloomcreativ.example', 'stranger@elsewhere.example']) {
+  for (const email of ['person@sample.test', 'stranger@elsewhere.example']) {
     for (let i = 0; i < LOGIN_LIMIT; i++) assert.equal((await login(loginReq(email), env)).status, 200);
     const res = await login(loginReq(email), env);
     assert.equal(res.status, 429, `per address limit for ${email}`);
@@ -152,12 +152,12 @@ test('without Resend: preview logs the link, production answers 503', async () =
   const { q } = await newDb();
   const logged: string[] = [];
   const preview = makeEnv(q, { VERCEL_ENV: 'preview', log: m => logged.push(m) });
-  assert.equal((await login(loginReq('owner@bloomcreativ.example'), preview)).status, 200);
+  assert.equal((await login(loginReq('person@sample.test'), preview)).status, 200);
   assert.equal(logged.length, 1);
   assert.equal((await verify(new Request(linkIn(logged[0]!)), preview)).status, 303);
 
   const prod = makeEnv(q, { VERCEL_ENV: 'production' });
-  const res = await login(loginReq('owner@bloomcreativ.example'), prod);
+  const res = await login(loginReq('person@sample.test'), prod);
   assert.equal(res.status, 503);
   assert.match(await res.text(), /RESEND_API_KEY/);
 });
@@ -165,12 +165,12 @@ test('without Resend: preview logs the link, production answers 503', async () =
 test('removing someone from the allowlist ends their session; bad input is refused', async () => {
   const { q } = await newDb();
   const { env, sent } = withMail(makeEnv(q));
-  await login(loginReq('owner@bloomcreativ.example'), env);
+  await login(loginReq('person@sample.test'), env);
   const v = await verify(new Request(linkIn(sent[0]!.body.text)), env);
   const cookie = v.headers.get('set-cookie')!.split(';')[0]!;
-  assert.equal((await me(get('/admin/api/me', cookie), { ...env, ANALYTICS_ALLOWLIST: '@4thstreet.example' })).status, 401);
+  assert.equal((await me(get('/admin/api/me', cookie), { ...env, ANALYTICS_ALLOWLIST: '@team.sample.test' })).status, 401);
   assert.equal((await login(loginReq('not an email'), env)).status, 400);
-  const cross = new Request(`${SITE}/admin/api/login`, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://evil.example' }, body: '{"email":"owner@bloomcreativ.example"}' });
+  const cross = new Request(`${SITE}/admin/api/login`, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://evil.example' }, body: '{"email":"person@sample.test"}' });
   assert.equal((await login(cross, env)).status, 403);
-  assert.equal((await login(loginReq('owner@bloomcreativ.example'), { ...env, ANALYTICS_SECRET: 'c2hvcnQ=' })).status, 500, 'a short secret is refused');
+  assert.equal((await login(loginReq('person@sample.test'), { ...env, ANALYTICS_SECRET: 'c2hvcnQ=' })).status, 500, 'a short secret is refused');
 });

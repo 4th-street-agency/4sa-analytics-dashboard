@@ -77,7 +77,7 @@ test('core/admin sees a signed-out answer as signed out, and login answers alike
   const ctx = loadAdmin(env, 'a_session=not-a-session');
   assert.equal((await ctx.Proto.me()).signedIn, false);
   await assert.rejects(ctx.Proto.load(28, null, { force: true }), (e: any) => e.status === 401);
-  const a = await ctx.Proto.login('owner@bloomcreativ.example'), b = await ctx.Proto.login('nobody@else.example');
+  const a = await ctx.Proto.login('person@sample.test'), b = await ctx.Proto.login('nobody@else.example');
   assert.deepEqual(plain(a), plain(b));
   assert.deepEqual(plain(a), { ok: true, status: 200 });
 });

@@ -25,7 +25,7 @@ before(async () => {
   // Noise that must never count: test events, preview events.
   const t = new Date(NOW.getTime() - 2 * 86_400_000);
   seed.push({ ts: t, env: 'production', visitor: id(1, 'tv'), session: id(1, 'ts'), type: 'pageview', path: '/', ua: UA.iphone, is_test: true });
-  seed.push({ ts: t, env: 'production', visitor: id(1, 'tv'), session: id(1, 'ts'), type: 'lead', path: '/get-started', lead_kind: 'form', lead_target: 'x', ua: UA.iphone, is_test: true });
+  seed.push({ ts: t, env: 'production', visitor: id(1, 'tv'), session: id(1, 'ts'), type: 'lead', path: '/contact', lead_kind: 'form', lead_target: 'x', ua: UA.iphone, is_test: true });
   seed.push({ ts: t, env: 'preview', visitor: id(2, 'pv'), session: id(2, 'ps'), type: 'pageview', path: '/', ua: UA.mac });
   await insertAll(q, seed);
   cookie = await signIn(env);
@@ -83,7 +83,7 @@ for (const p of [7, 28]) {
     // Funnel: starts with visitors and never grows.
     const f = T.funnels[0];
     assert.equal(f.pinned, true);
-    assert.deepEqual(f.steps.map((s: any) => s[0]), ['Visited the site', 'Viewed /get-started', 'Sent the form']);
+    assert.deepEqual(f.steps.map((s: any) => s[0]), ['Visited the site', 'Viewed /contact', 'Sent the form']);
     assert.equal(f.steps[0][1], T.visitors);
     assert.ok(f.steps.every((s: any, i: number) => !i || s[1] <= f.steps[i - 1][1]));
     assert.ok(f.steps[2][1] <= L.forms);
@@ -97,7 +97,7 @@ for (const p of [7, 28]) {
     assert.equal(d.search, undefined); assert.equal(d.improve, undefined);
     assert.equal(A.crawlers, undefined); assert.equal(A.reads, undefined);
     assert.deepEqual(Object.keys(d.settings), ['site']);
-    assert.equal(d.settings.site.name, 'Bloom Creativ');
+    assert.equal(d.settings.site.name, 'Sample Co');
     if (p === 28 && process.env.SAMPLE_OUT) {
       mkdirSync(dirname(process.env.SAMPLE_OUT), { recursive: true });
       writeFileSync(process.env.SAMPLE_OUT, JSON.stringify(d, null, 2));
@@ -135,7 +135,7 @@ test('test events and preview events are excluded from every figure', async () =
   // Add more test events inside the window, including leads, through the real collect handler.
   const e2 = { ...env, now: () => new Date(NOW.getTime() - 86_400_000) };
   for (const [type, extra] of [['pageview', {}], ['lead', { lead_kind: 'call', lead_target: '+15550000' }], ['lead', { lead_kind: 'form', lead_target: 'f' }]] as const) {
-    const res = await collect(beacon({ type, visitor: id(77, 'tv'), session: id(77, 'ts'), path: '/get-started', title: 'T', test: true, ...extra }), e2);
+    const res = await collect(beacon({ type, visitor: id(77, 'tv'), session: id(77, 'ts'), path: '/contact', title: 'T', test: true, ...extra }), e2);
     assert.equal(res.status, 204);
   }
   const after = await get('?p=28');
@@ -151,34 +151,34 @@ test('leads per kind, from lead events sent through collect', async () => {
   const { q: q2 } = await newDb();
   const clock = { now: new Date('2026-10-20T20:30:00Z') }; // 3:30 PM Chicago, yesterday
   const e2 = makeEnv(q2, {}, clock);
-  const send = (body: Record<string, unknown>, ua = UA.iphone) => collect(beacon({ visitor: id(5, 'v'), session: id(5, 's'), path: '/get-started', title: 'Get started', ...body }, { ua }), e2);
+  const send = (body: Record<string, unknown>, ua = UA.iphone) => collect(beacon({ visitor: id(5, 'v'), session: id(5, 's'), path: '/contact', title: 'Contact', ...body }, { ua }), e2);
   await send({ type: 'pageview', referrer_host: 'chatgpt.com', utm_source: 'chatgpt.com' });
-  await send({ type: 'lead', lead_kind: 'form', lead_target: 'get-started-form', referrer_host: 'chatgpt.com', utm_source: 'chatgpt.com' });
-  await send({ type: 'lead', lead_kind: 'form', lead_target: 'get-started-form', visitor: id(6, 'v'), session: id(6, 's') }, UA.mac);
+  await send({ type: 'lead', lead_kind: 'form', lead_target: 'contact-form', referrer_host: 'chatgpt.com', utm_source: 'chatgpt.com' });
+  await send({ type: 'lead', lead_kind: 'form', lead_target: 'contact-form', visitor: id(6, 'v'), session: id(6, 's') }, UA.mac);
   for (const [n, ua] of [[7, UA.iphone], [8, UA.android], [9, UA.mac]] as const) {
-    await send({ type: 'pageview', path: '/process', visitor: id(n, 'v'), session: id(n, 's') }, ua);
-    await send({ type: 'lead', path: '/process', lead_kind: 'call', lead_target: '+16125550142', visitor: id(n, 'v'), session: id(n, 's') }, ua);
+    await send({ type: 'pageview', path: '/pricing', visitor: id(n, 'v'), session: id(n, 's') }, ua);
+    await send({ type: 'lead', path: '/pricing', lead_kind: 'call', lead_target: '+15555550100', visitor: id(n, 'v'), session: id(n, 's') }, ua);
   }
-  await send({ type: 'lead', path: '/faq', lead_kind: 'email', lead_target: 'Hello@bloom.example?subject=Quote', visitor: id(10, 'v'), session: id(10, 's') });
-  await send({ type: 'lead', path: '/faq', lead_kind: 'email', lead_target: 'hello@bloom.example', visitor: id(10, 'v'), session: id(10, 's') });
+  await send({ type: 'lead', path: '/faq', lead_kind: 'email', lead_target: 'hello@sample.test?subject=Quote', visitor: id(10, 'v'), session: id(10, 's') });
+  await send({ type: 'lead', path: '/faq', lead_kind: 'email', lead_target: 'hello@sample.test', visitor: id(10, 'v'), session: id(10, 's') });
   clock.now = new Date(NOW);
   const c2 = await signIn(e2);
   const d = await get('?p=7', c2, e2), L = d.leads;
   assert.deepEqual([L.total, L.forms, L.calls, L.emails], [7, 2, 3, 2]);
   assert.deepEqual([L.callsPhone, L.callsFromPhones], [2, 67]);
   assert.equal(L.callsByHour[15], 3);
-  assert.deepEqual(L.callPages, [['/process', 3]]);
+  assert.deepEqual(L.callPages, [['/pricing', 3]]);
   assert.deepEqual(L.emailPages, [['/faq', 2]]);
-  assert.deepEqual(L.emailAddresses, [['hello@bloom.example', 2]]);
+  assert.deepEqual(L.emailAddresses, [['hello@sample.test', 2]]);
   assert.deepEqual(L.byDevice, [['Phone', 5], ['Desktop', 2], ['Tablet', 0]]);
   assert.equal(L.formsByDay[6], 2);
   assert.deepEqual(L.dTotal, ['up', 'Up 7', 'small']);
   const chat = L.log.find((l: any) => l.source === 'ChatGPT');
-  assert.equal(chat.type, 'Form'); assert.equal(chat.channel, 'AI answers'); assert.equal(chat.landing, '/get-started');
+  assert.equal(chat.type, 'Form'); assert.equal(chat.channel, 'AI answers'); assert.equal(chat.landing, '/contact');
   assert.match(chat.when, /^Oct 20, 3:30 PM$/);
   assert.equal(d.ai.leads, 1);
   assert.equal(d.ai.visits, 1);
-  assert.deepEqual(d.traffic.funnels[0].steps.map((s: any) => s[1]), [6, 1, 1], 'the form without a page view of /get-started does not count');
+  assert.deepEqual(d.traffic.funnels[0].steps.map((s: any) => s[1]), [6, 1, 1], 'the form without a page view of /contact does not count');
 });
 
 test('custom from and to, weekly buckets past 60 days, and refused periods', async () => {
@@ -195,9 +195,20 @@ test('custom from and to, weekly buckets past 60 days, and refused periods', asy
 
 test('the migration is idempotent and seeds the default funnel once', async () => {
   // @ts-ignore: plain JS module without types
-  const { migrate } = await import('../db/migrate.mjs');
+  const { migrate, defaultFunnel, DEFAULT_FUNNEL } = await import('../db/migrate.mjs');
   const r1 = await migrate(q), r2 = await migrate(q);
   assert.equal(r1.seededFunnels, 0, 'already seeded by newDb');
   assert.equal(r2.seededFunnels, 0);
   assert.equal((await q('SELECT count(*)::int AS n FROM a_funnels'))[0]!.n, 1);
+  // ANALYTICS_DEFAULT_FUNNEL: optional, checked, with the generic default when unset.
+  assert.equal(defaultFunnel(undefined), DEFAULT_FUNNEL);
+  const custom = defaultFunnel('{"name":"Visit to quote","target":5,"steps":[{"kind":"page","value":"*"},{"kind":"page","value":"/quote","match":"starts"},{"kind":"event","value":"any_lead"}]}');
+  assert.deepEqual([custom.name, custom.target, custom.steps.length, custom.steps[1].match], ['Visit to quote', 5, 3, 'starts']);
+  for (const bad of ['{', '[]', '{"steps":[{"kind":"page","value":"*"}]}', '{"steps":[{"kind":"page","value":"/a"},{"kind":"page","value":"*"}]}', '{"steps":[{"kind":"page","value":"*"},{"kind":"event","value":"drop table"}]}', '{"target":0}']) {
+    assert.throws(() => defaultFunnel(bad), /ANALYTICS_DEFAULT_FUNNEL/, bad);
+  }
+  const fresh = await newDb();
+  await fresh.q('DELETE FROM a_funnels');
+  assert.equal((await migrate(fresh.q, { funnel: custom })).seededFunnels, 1);
+  assert.equal((await fresh.q('SELECT name FROM a_funnels'))[0]!.name, 'Visit to quote');
 });

@@ -28,7 +28,7 @@ test('channel classification follows GA4 default groups plus AI answers', () => 
     [{ utm_source: 'newsletter', utm_medium: 'email' }, 'Email', 'newsletter'],
     [{ referrer_host: 'mail.google.com' }, 'Email', 'mail.google.com'],
     [{ utm_source: 'partner', utm_medium: 'display' }, 'Display', 'partner'],
-    [{ referrer_host: 'mnfilmmakers.example' }, 'Referral', 'mnfilmmakers.example'],
+    [{ referrer_host: 'partner.sample.test' }, 'Referral', 'partner.sample.test'],
     [{ utm_source: 'flyer' }, 'Unassigned', 'flyer']
   ];
   for (const [f, channel, source] of cases) {

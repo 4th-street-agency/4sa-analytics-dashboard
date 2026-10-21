@@ -7,9 +7,9 @@ import { fileURLToPath } from 'node:url';
 
 const SCHEMA = fileURLToPath(new URL('./schema.sql', import.meta.url));
 
-// The pinned default funnel for Bloom Creativ. Bloom has no /contact page; its contact form lives on
-// /get-started (with /api/lead behind it and /thank-you after it), so the middle step is /get-started.
-// The 3% target is a placeholder until the client agrees a real one.
+// The generic pinned default funnel: any page, then /contact, then a form lead. A site changes it after install,
+// or sets ANALYTICS_DEFAULT_FUNNEL before the first migration (see defaultFunnel below).
+// The 3% target is a placeholder until each site agrees a real one.
 export const DEFAULT_FUNNEL = {
   id: 'default',
   name: 'Visit to form',
@@ -17,10 +17,44 @@ export const DEFAULT_FUNNEL = {
   pinned: true,
   steps: [
     { kind: 'page', value: '*', match: 'is' },
-    { kind: 'page', value: '/get-started', match: 'is' },
+    { kind: 'page', value: '/contact', match: 'is' },
     { kind: 'event', value: 'lead_form_submitted' }
   ]
 };
+
+const EVENTS = ['lead_form_submitted', 'lead_phone_clicked', 'lead_email_clicked', 'any_lead'];
+
+// Optional ANALYTICS_DEFAULT_FUNNEL: JSON with any of name, target (above 0, at most 100) and steps (2 to 6), for example
+// {"name":"Visit to quote","steps":[{"kind":"page","value":"*"},{"kind":"page","value":"/quote"},{"kind":"event","value":"lead_form_submitted"}]}
+// A step is { kind: "page", value: "*" or a path starting with "/", match: "is" or "starts" } or { kind: "event", value: one of EVENTS }.
+export function defaultFunnel(raw) {
+  if (!raw) return DEFAULT_FUNNEL;
+  let o;
+  try { o = JSON.parse(raw); } catch { throw new Error('ANALYTICS_DEFAULT_FUNNEL is not valid JSON.'); }
+  if (!o || typeof o !== 'object' || Array.isArray(o)) throw new Error('ANALYTICS_DEFAULT_FUNNEL must be a JSON object.');
+  const f = { ...DEFAULT_FUNNEL };
+  if (o.name !== undefined) {
+    if (typeof o.name !== 'string' || !o.name.trim() || o.name.length > 80) throw new Error('ANALYTICS_DEFAULT_FUNNEL name must be text up to 80 characters.');
+    f.name = o.name.trim();
+  }
+  if (o.target !== undefined) {
+    if (typeof o.target !== 'number' || !(o.target > 0 && o.target <= 100)) throw new Error('ANALYTICS_DEFAULT_FUNNEL target must be a number above 0 and at most 100.');
+    f.target = o.target;
+  }
+  if (o.steps !== undefined) {
+    if (!Array.isArray(o.steps) || o.steps.length < 2 || o.steps.length > 6) throw new Error('ANALYTICS_DEFAULT_FUNNEL needs 2 to 6 steps.');
+    f.steps = o.steps.map((s, i) => {
+      const n = i + 1;
+      if (s && s.kind === 'page' && (s.value === '*' || (typeof s.value === 'string' && s.value.startsWith('/') && s.value.length <= 300))) {
+        if (s.value === '*' && i > 0) throw new Error(`ANALYTICS_DEFAULT_FUNNEL step ${n}: "*" (any page) can only be the first step.`);
+        return { kind: 'page', value: s.value, match: s.match === 'starts' ? 'starts' : 'is' };
+      }
+      if (s && s.kind === 'event' && EVENTS.includes(s.value)) return { kind: 'event', value: s.value };
+      throw new Error(`ANALYTICS_DEFAULT_FUNNEL step ${n} is not a page or a known lead event.`);
+    });
+  }
+  return f;
+}
 
 // Splits the schema into statements: comment lines dropped, split on a semicolon that ends a line.
 export function statements(text = readFileSync(SCHEMA, 'utf8')) {
@@ -59,7 +93,8 @@ async function main() {
   }
   const { neon } = await import('@neondatabase/serverless');
   const sql = neon(url);
-  const result = await migrate((text, params) => sql.query(text, params));
+  const funnel = defaultFunnel(process.env.ANALYTICS_DEFAULT_FUNNEL);
+  const result = await migrate((text, params) => sql.query(text, params), { funnel });
   console.log(`Schema applied (${result.statements} statements). Default funnel ${result.seededFunnels ? 'added' : 'already present, left as is'}.`);
 }
 
