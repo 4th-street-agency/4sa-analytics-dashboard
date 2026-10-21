@@ -1,0 +1,180 @@
+# Install the 4SA analytics dashboard into a website
+
+This guide is written for a coding agent working in a client's website repo. Follow it top to bottom. Each step says who does it: **Agent** (you), or **Owner** (a person with Owner access to the client's Vercel team, or the client's DNS). When a step belongs to the Owner, stop, tell them exactly what to do in plain words, and wait for them to confirm before you continue.
+
+What you get: first-party tracking on every page, leads counted from phone clicks, email clicks and confirmed form submits, the client's own Postgres database, and a dashboard at `/admin` with magic-link sign-in. Everyone who can sign in sees every page and every figure.
+
+Supported sites: Astro 5 or later with the `@astrojs/vercel` adapter, deployed on Vercel. Other stacks can mount the same handlers; adapt step 4.
+
+## Ground rules
+
+- **Everything is the client's.** The database, the env settings and the email account live in the client's own Vercel team and accounts. Nothing is created on a 4SA account.
+- **Never print, paste or commit a secret value.** Refer to settings by name only (`DATABASE_URL`, `ANALYTICS_SECRET`). If a command would print a value, do not run it. `.env*` files stay git-ignored.
+- **Never send a test lead through the site's real form**, and never trigger the site's lead webhook (for example a CRM or GHL hook) to test this. Prove the pipeline with the tracker's test event (step 8), which is stored but excluded from every figure.
+- **Brand values come from the site**, never from this repo. The dashboard ships neutral.
+- Work on a branch in the site repo, open a PR, and follow the site project's own merge and deploy rules. Going live on the production domain needs the Owner's explicit yes.
+
+## 1. Read the site (Agent)
+
+1. Confirm the stack: `astro.config.*` uses `@astrojs/vercel`, and the project deploys on Vercel. Note whether pages are static (`output: 'static'`, the default) or server rendered.
+2. Find the site's brand values, in this order, and write them down for step 5:
+   - **Name:** the site config file (for example `src/lib/site.ts` or `src/config.ts`), else `og:site_name`, else the schema.org Organization name, else the `<title>` brand part.
+   - **Logo:** a square icon or mark in `public/` used by the header (for example `/images/brand/<name>-icon.png`), else the apple-touch-icon, else the favicon. Use a public URL path.
+   - **Accent:** the primary brand color token in the site's CSS (for example `--color-brand`, `--color-primary`, or the color used on the main buttons). Keep the client's color as it is, even if it is light.
+   - **Timezone:** where the business operates, as an IANA name (for example `America/Chicago`).
+3. Find every place a lead happens:
+   - Phone and email links (`a[href^="tel:"]`, `a[href^="mailto:"]`): nothing to do, the tracker records them.
+   - Each form, and the code that runs **after the server confirms** the submit (the success handler of the fetch, or the thank-you page). You will add one line there in step 6.
+4. Check the site's own tracking (GA4, GTM, Clarity, others) and leave it untouched. This dashboard runs alongside it.
+
+## 2. Copy the package (Agent)
+
+The package is copied into the site, not installed from npm, so the site keeps working on its own.
+
+```bash
+git clone --depth 1 --branch <tag-or-main> https://github.com/4th-street-agency/4sa-analytics-dashboard /tmp/4sa-analytics
+mkdir -p analytics
+cp -R /tmp/4sa-analytics/core/. analytics/
+echo "<tag or commit sha>" > analytics/VERSION
+```
+
+- Do not edit files inside `analytics/` except `analytics/admin/config.js`. Updates replace the folder; site-specific code lives outside it.
+- Add the package's runtime dependency to the site (see `analytics/server/README.md` for the exact package, for example the Postgres client), with the site's package manager.
+
+## 3. Database (Owner, then Agent)
+
+**Owner:** in Vercel, open the client's team, go to Marketplace, install **Neon** (Postgres), and connect it to this project for **Production and Preview**. This adds `DATABASE_URL`. Only a team Owner can install marketplace integrations.
+
+**Agent**, after the Owner confirms:
+
+```bash
+vercel env ls | grep -E "DATABASE_URL"          # names only, values are not shown
+vercel env pull .env.local --environment=preview # writes values to a git-ignored file; do not open or print it
+node --env-file=.env.local analytics/db/migrate.mjs
+```
+
+The migration is idempotent. Run it again for Production when going live (`vercel env pull .env.production.local --environment=production`, then the same command with that file). Delete the pulled files afterwards.
+
+## 4. Mount the routes (Agent)
+
+Create these files in the site. Each exports `prerender = false` so it runs as a serverless function on a static site. The exact import names are in `analytics/server/README.md`; use them as written there.
+
+| Route | File | Handler |
+|---|---|---|
+| `POST /api/a/collect` | `src/pages/api/a/collect.ts` | collect |
+| `POST /admin/api/login` | `src/pages/admin/api/login.ts` | auth (login) |
+| `GET /admin/api/verify` | `src/pages/admin/api/verify.ts` | auth (verify) |
+| `POST /admin/api/logout` | `src/pages/admin/api/logout.ts` | auth (logout) |
+| `GET /admin/api/me` | `src/pages/admin/api/me.ts` | auth (me) |
+| `GET /admin/api/data` | `src/pages/admin/api/data.ts` | data |
+| `GET /admin/api/status` | `src/pages/admin/api/status.ts` | status |
+
+Each file follows this pattern (names from the server README):
+
+```ts
+import type { APIRoute } from 'astro';
+import { handleCollect } from '../../../../analytics/server/collect';
+export const prerender = false;
+export const POST: APIRoute = ({ request }) => handleCollect(request, process.env);
+```
+
+Serve the static parts:
+
+- The tracker at `/a.js`: copy `analytics/tracker/tracker.js` to `public/a.js` (add the copy to the build, for example a `prebuild` script, so updates flow through).
+- The dashboard at `/admin/`: copy `analytics/admin/` to `public/admin/` the same way. Vercel serves `/admin/` from the static files and `/admin/api/*` from the functions.
+- If the site has security headers (CSP), allow `'self'` for `script-src` and `connect-src` on these paths. The dashboard loads no third-party code.
+- Keep `/admin` out of search: add `Disallow: /admin` to `robots.txt` and do not list it in the sitemap. The dashboard also sends `noindex`.
+
+## 5. Brand the dashboard (Agent)
+
+Edit `analytics/admin/config.js` (the only file inside `analytics/` you change) with the values from step 1:
+
+```js
+export default { name: '<Site name>', logoUrl: '/images/brand/<icon>.png', accent: '#<hex>', timezone: 'America/Chicago', domain: '<domain>' };
+```
+
+Set `ANALYTICS_TIMEZONE` to the same zone in step 7.
+
+## 6. Add tracking to the site (Agent)
+
+1. In the base layout, on every page, add:
+
+   ```astro
+   <script is:inline defer src="/a.js" data-endpoint="/api/a/collect"></script>
+   ```
+
+2. In each form's **confirmed success** path (never on submit click, never on validation), add one line, using the form's id as the target:
+
+   ```js
+   window.dispatchEvent(new CustomEvent('analytics:lead', { detail: { kind: 'form', target: 'contact' } }));
+   ```
+
+   If success is a redirect to a thank-you page, dispatch it on that page instead, once.
+
+3. Do not change how the form submits or where it posts. This is one added line.
+
+## 7. Settings (Owner, then Agent)
+
+**Owner** adds these in Vercel, project Settings, Environment Variables, for **Production and Preview**. Tell them how to make each value and never ask them to paste a value into chat:
+
+| Name | Value |
+|---|---|
+| `ANALYTICS_SECRET` | A random value: run `openssl rand -base64 32` and paste the output |
+| `ANALYTICS_ALLOWLIST` | Who can sign in, comma separated: full emails and `@domain` entries, for example `owner@client.com,@4thstreetagency.com` |
+| `ANALYTICS_TIMEZONE` | The zone from step 1, for example `America/Chicago` |
+| `RESEND_API_KEY` | From the client's Resend account (see below) |
+| `ADMIN_EMAIL_FROM` | For example `<Site name> Analytics <analytics@mail.<domain>>` |
+
+**Email (Owner):** in the client's Resend account, add the domain `mail.<domain>`, add the DNS records Resend shows at the client's DNS host, and wait for Resend to say Verified. Until then, sign-in links work only on Preview, where they are written to the function log. Production refuses to send sign-in links without email and says so.
+
+**Agent** checks the names, never the values: `vercel env ls`. Every name above must be present for Preview, and for Production before going live.
+
+## 8. Verify on a Preview deploy (Agent)
+
+Open a PR in the site repo and let Vercel build the Preview. Then check, and report each result with what you measured:
+
+1. The site still builds and every existing page renders. The site's own checks (its gate or test script) pass.
+2. `GET /a.js` returns the script, and the site's pages load it once.
+3. In the Preview's browser console: `await window.__4saAnalytics.test()` returns `{ ok: true, status: 204 }`.
+4. `/admin/` shows the sign-in card. Request a link for an allowed address. On Preview, read the link from the function log for `/admin/api/login` (Vercel, Deployments, the Preview, Functions logs), open it, and land on Summary.
+5. Settings > Connections shows Tracking with a recent last event, Database connected, and Email connected or "not set up yet" on Preview.
+6. Click a phone or email link on the Preview, wait a minute, and see one Call or Email lead in Leads > All leads, with today's date, tagged as preview. Production figures do not include preview events.
+7. An address not on the allowlist gets the same "If that address can sign in" message and no email.
+8. `/admin` is not indexed: `robots.txt` disallows it and the page sends `noindex`.
+
+If any check fails, fix it before asking to go live, or report it plainly.
+
+## 9. Go live (Owner's yes, then Agent)
+
+Ask the Owner for an explicit yes to go live on the production domain. Then:
+
+1. Run the Production migration (step 3).
+2. Confirm every setting from step 7 exists for Production, including email.
+3. Merge the PR by the site's own rules, and wait for the production deploy.
+4. Repeat checks 2 to 5 and 8 on the production domain. Sign in with a real allowed address; the link arrives by email.
+5. Report the production build marker (deploy id or commit sha) and the time tracking started, so the first days of data read correctly.
+
+## 10. After launch
+
+- Tell the client the dashboard address and who is on the allowlist.
+- The privacy policy may need a line about first-party analytics (no cookies, no third parties, a random visitor id in the browser's storage). That is the client's wording; raise it, do not write it yourself.
+
+## Updating an installed site
+
+When asked to "pull the latest version of the analytics dashboard":
+
+1. Read `analytics/VERSION` in the site, then read this repo's `CHANGELOG.md` from that version to the newest release. Note anything marked **Action needed** (a new setting, a new route, a migration, a change to the form hook).
+2. Branch in the site repo, then replace the package, keeping the site's config:
+
+   ```bash
+   git clone --depth 1 --branch <newest tag> https://github.com/4th-street-agency/4sa-analytics-dashboard /tmp/4sa-analytics
+   cp analytics/admin/config.js /tmp/site-analytics-config.js
+   rm -rf analytics && mkdir analytics && cp -R /tmp/4sa-analytics/core/. analytics/
+   cp /tmp/site-analytics-config.js analytics/admin/config.js
+   echo "<newest tag>" > analytics/VERSION
+   ```
+
+3. Do each **Action needed** item from the changelog. New settings go to the Owner (step 7), new routes go in step 4's table.
+4. Run the migration (step 3) for Preview, open the PR, and run every check in step 8 on the Preview.
+5. Go live as in step 9. The Owner's yes is needed only when the changelog says so (for example a new setting or a migration); otherwise follow the site's own merge rules.
+6. Report the old and new versions, the action items done, and the check results.
