@@ -18,3 +18,5 @@ A clickable HTML prototype of the client dashboard. Every figure is SAMPLE. It i
 
 - `node files/proto-smoke.mjs files/page-*.js` runs every page builder at 7, 28 and 90 days for both roles.
 - `node tools/audit-actions.mjs` clicks every action in headless Chromium (Playwright from `~/Projects/ovw-web-analytics/node_modules`).
+- `node tools/verify-shell.mjs [shots dir]` checks the shell: axe on every route in light and dark, keyboard, sheets, tables, charts and the router.
+- `tools/sync-preview.sh` copies the build into the visual companion folder so the browser pane shows it.
