@@ -5,7 +5,6 @@
   const SMALL = 20; // spec section 2: under 20 events, no change claims and no shares
   const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
   const plural = (n, one, many) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many || one + 's'}`;
-  const by = d => d.unit === 'week' ? 'by week' : 'by day';
   const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const hourName = h => h === 0 ? '12 AM' : h < 12 ? `${h} AM` : h === 12 ? '12 PM' : `${h - 12} PM`;
   const and = list => list.length < 2 ? list.join('') : list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1];
@@ -40,23 +39,11 @@
     const f = d.traffic.funnels.find(x => x.pinned) || d.traffic.funnels[0];
     return { name: f.name, target: f.target, steps: f.steps };
   }
-  // Target card body, the same as on Summary: the pinned funnel's completion against its own target, and every step.
-  function targetBody(c, f) {
+  // Target card body: the pinned funnel's completion (first step to last, the same figure as Funnels) against its own target.
+  function targetCard(c, f) {
     const steps = f.steps, first = steps[0][1], last = steps[steps.length - 1][1];
-    const rate = first ? Math.round(last / first * 1000) / 10 : 0, ok = rate >= f.target;
-    const scale = Math.max(f.target * 1.33, rate * 1.05, 0.1);
-    const w = Math.min(rate / scale * 100, 100), t = Math.min(f.target / scale * 100, 100);
-    const ladder = steps.map(([name, count, tgt], i) => {
-      const row = `<div class="tg-step"><b>${c.fmt(count)}</b><span>${c.esc(name)}</span></div>`;
-      if (!i) return row;
-      const r = Math.round(count / (steps[i - 1][1] || 1) * 100), under = tgt && r < tgt;
-      return `<div class="tg-link${under ? ' under' : ''}"><i></i><span>${r}% continued${tgt ? (under ? `, under the ${tgt}% target` : `, target ${tgt}%`) : ''}</span></div>${row}`;
-    }).join('');
-    return `<p style="font-size:13px;font-weight:600;margin-top:2px">${c.esc(f.name)}</p>
-      <div class="tg-head"><div class="big2">${rate}<small>%</small></div><div class="tg-meta">${ok ? c.pill('good', '✓ On target') : c.pill('warn', '▼ Under target')}<span class="muted">Target ${f.target}%</span></div></div>
-      <p class="muted tg-sub">${c.fmt(last)} of ${c.fmt(first)} finished all ${steps.length} steps</p>
-      <div class="tg-bar"><b style="width:${w.toFixed(1)}%"></b><em style="left:${t.toFixed(1)}%"></em></div>
-      <div class="tg-funnel">${ladder}</div>`;
+    const rate = first ? Math.round(last / first * 1000) / 10 : 0;
+    return c.target({ rate, target: f.target, name: f.name, sub: `${c.fmt(last)} of ${c.fmt(first)} finished all ${steps.length} steps`, steps });
   }
 
   const TYPE = { Form: ['acc', 'Form'], Call: ['neutral', 'Call'], Email: ['neutral', 'Email'] };
@@ -113,7 +100,7 @@
       c.hl(hl),
       c.tiles(tiles),
       c.row('21',
-        c.card({ title: (isCall ? 'Phone clicks ' : 'Email clicks ') + by(d), right: d.label, body: c.bars({ series, unit: d.unit, noun }) }),
+        c.card({ title: (isCall ? 'Phone clicks ' : 'Email clicks ') + c.byUnit(d.unit), right: d.label, body: c.bars({ series, unit: d.unit, noun }) }),
         side),
       c.row('1', c.card({ title: isCall ? 'Pages the call came from' : 'Pages the email came from', icon: 'eye', body: pages.length
         ? c.table({ cols, rows: pages.map(([pg, v]) => [pg, v].concat(showShare ? [{ html: pct(v, total) + '%', sort: v }] : [])), sort: 1 }) + (showShare ? '' : c.muted(`<span style="display:block;margin-top:10px">Shares show once there are ${SMALL} or more ${noun}s in the period.</span>`))
@@ -150,8 +137,8 @@
           c.tile({ label: 'Email clicks', icon: 'mail', value: L.emails, delta: L.dEmails, spark: L.emailsByDay, go: 'leads/emails' })
         ]),
         c.row('21',
-          c.card({ title: 'Leads ' + by(d), right: d.label, body: c.bars({ series: L.byDay, unit: d.unit, noun: 'lead', stack: [{ name: 'Form submits', values: L.formsByDay }, { name: 'Phone clicks', values: L.callsByDay }, { name: 'Email clicks', values: L.emailsByDay }] }) }),
-          c.card({ title: 'Target', go: 'traffic/funnels', link: 'Funnels', body: targetBody(c, pinned(d)) })
+          c.card({ title: 'Leads ' + c.byUnit(d.unit), right: d.label, body: c.bars({ series: L.byDay, unit: d.unit, noun: 'lead', stack: [{ name: 'Form submits', values: L.formsByDay }, { name: 'Phone clicks', values: L.callsByDay }, { name: 'Email clicks', values: L.emailsByDay }] }) }),
+          c.card({ title: 'Target', go: 'traffic/funnels', link: 'Funnels', body: targetCard(c, pinned(d)) })
         ),
         c.row('111',
           c.card({ title: 'Where leads came from', icon: 'traffic', go: 'traffic/sources', link: 'Sources', body: srcLeads.length ? c.list(srcLeads.map(s => [s[0], s[2], `${plural(s[1], 'visitor')}, ${shareOr(s[2], L.total, 'leads')}`]), { max: 5 }) : c.empty('No leads in this period.') }),
@@ -196,7 +183,7 @@
             c.tile({ label: 'Failed submits', icon: 'bolt', value: failed })
           ]),
           c.row('21',
-            c.card({ title: 'Submits ' + by(d), right: d.label, body: c.bars({ series: L.formsByDay, unit: d.unit, noun: 'submit' }) }),
+            c.card({ title: 'Submits ' + c.byUnit(d.unit), right: d.label, body: c.bars({ series: L.formsByDay, unit: d.unit, noun: 'submit' }) }),
             c.card({ title: 'Started but not sent', icon: 'form', body: `<div class="big2">${left.toLocaleString('en-US')}<small>${left === 1 ? 'person' : 'people'}</small></div>` +
               c.muted('Began typing in a form and left without sending it.') +
               c.list(F.map(f => [f.name, f.started - f.submitted, f.started >= SMALL ? `${f.page}, ${100 - pct(f.submitted, f.started)}% left` : `${f.page}, ${f.started - f.submitted} of ${f.started} left`])) })
