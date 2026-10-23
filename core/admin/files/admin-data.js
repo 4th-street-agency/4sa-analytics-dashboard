@@ -5,6 +5,8 @@
    Proto.me()  Proto.status()        /admin/api/me and /admin/api/status.
    Proto.login(email)  Proto.logout()
    Proto.meNow()                     the last /me answer (null before it), so pages can read canEditFunnels.
+   Proto.env()                       this deploy, from /me: 'production', 'preview' or 'development'. Data and status
+                                     are read for it, so a Preview shows its own events (production until /me answers).
    Proto.sitePages()                 the site's own pages from its sitemap, for the funnel editor's page picker.
                                      Resolves once per page load to { paths, from } (from: the sitemap that listed them,
                                      null when none was found); never rejects.
@@ -64,7 +66,7 @@
   P.load = async (p, range, { force = false } = {}) => {
     const key = keyOf(p, range);
     if (!force) { const hit = P.cached(p, range); if (hit) { current = hit; return hit; } }
-    const d = normalize(await getJson(`${API}/data?${key}`), p, range);
+    const d = normalize(await getJson(`${API}/data?${key}${envQ('&')}`), p, range);
     cache.set(key, { d, at: Date.now() });
     current = d;
     return d;
@@ -78,6 +80,9 @@
   // /admin/api/me: signed in when the answer is ok and carries an email. Accepts { email }, { signedIn, email } and { user: { email } }.
   // People who can sign in may come back as me.people (strings or [email, ...] rows).
   let lastMe = null;
+  // Production is the default on the server, so only another deploy adds env to the query.
+  const ENVS = ['production', 'preview', 'development'];
+  const envQ = sep => lastMe && lastMe.env && lastMe.env !== 'production' ? `${sep}env=${lastMe.env}` : '';
   P.me = async () => {
     let b;
     try { b = await getJson(`${API}/me`); }
@@ -85,10 +90,11 @@
     b = b || {};
     const email = b.email || (b.user && b.user.email) || '';
     const signedIn = b.signedIn !== undefined ? !!b.signedIn : !!email;
-    lastMe = { signedIn, email, people: Array.isArray(b.people) ? b.people : null, canEditFunnels: signedIn && b.canEditFunnels === true };
+    lastMe = { signedIn, email, env: ENVS.includes(b.env) ? b.env : 'production', people: Array.isArray(b.people) ? b.people : null, canEditFunnels: signedIn && b.canEditFunnels === true };
     return lastMe;
   };
   P.meNow = () => lastMe;
+  P.env = () => (lastMe && lastMe.env) || 'production';
 
   // /admin/api/status: tracking with the last event time, the database, email. Accepted forms:
   //   { tracking: { ok|connected|status, lastEventAt }, database: {...}, email: {...}, people?: [...] }
@@ -110,7 +116,7 @@
   }
   P.status = async ({ force = false } = {}) => {
     if (!force && statusCache && Date.now() - statusCache.at < 30000) return statusCache.s;
-    const s = normStatus(await getJson(`${API}/status`));
+    const s = normStatus(await getJson(`${API}/status${envQ('?')}`));
     statusCache = { s, at: Date.now() };
     return s;
   };

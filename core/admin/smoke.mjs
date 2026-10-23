@@ -12,7 +12,8 @@ import { variants } from './tests/variants.mjs';
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const files = path.join(dir, 'files');
 const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
-const scripts = [...html.matchAll(/<script src="([^"]+)"/g)].map(m => m[1]).filter(s => /files\/(proto-components|page-[a-z]+)\.js$/.test(s));
+// index.html loads from absolute /admin/ paths; the files sit in this folder.
+const scripts = [...html.matchAll(/<script src="([^"]+)"/g)].map(m => m[1].replace(/^\/admin\//, '')).filter(s => /files\/(proto-components|page-[a-z]+)\.js$/.test(s));
 const ctx = vm.createContext({ console, globalThis: null }); ctx.globalThis = ctx;
 vm.runInContext(fs.readFileSync(path.join(dir, 'fixtures', 'sample-data.js'), 'utf8'), ctx, { filename: 'sample-data.js' });
 const sample = ctx.Proto.data; // admin-data.js replaces Proto.data with the live getter

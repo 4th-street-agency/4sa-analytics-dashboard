@@ -63,6 +63,11 @@ test('auth end to end: request a link, verify once, the session works, a second 
   const meBody = await meRes.json();
   assert.equal(meBody.signedIn, true);
   assert.equal(meBody.email, 'person@sample.test');
+  // env names this deploy, so a Preview dashboard reads Preview events
+  assert.equal(meBody.env, 'production');
+  for (const [VERCEL_ENV, want] of [['preview', 'preview'], [undefined, 'development']] as const) {
+    assert.equal((await (await me(get('/admin/api/me', cookie), { ...env, VERCEL_ENV })).json()).env, want, String(VERCEL_ENV));
+  }
   assert.deepEqual(meBody.people.map((x: any) => x.email), ['person@sample.test', '@team.sample.test']);
   assert.match(meBody.people[0].lastSignIn, /^Oct 21, 12:00 PM$/);
   assert.equal(meBody.people[1].lastSignIn, '');
