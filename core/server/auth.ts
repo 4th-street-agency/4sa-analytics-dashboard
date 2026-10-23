@@ -3,12 +3,13 @@
 //   GET  /admin/api/verify?token= single use, 15 minutes; sets the session cookie and redirects to /admin/,
 //                                or to /admin/?signin=expired when the link is expired, used or unknown
 //   POST /admin/api/logout       ends the session and clears the cookie
-//   GET  /admin/api/me           { signedIn: true, email, people: [{ email, lastSignIn }] } or 401 { signedIn: false }
+//   GET  /admin/api/me           { signedIn: true, email, canEditFunnels, people: [{ email, lastSignIn }] } or 401 { signedIn: false }
 // Tokens and sessions are stored only as keyed hashes (HMAC with ANALYTICS_SECRET).
 import {
   allowed, clientIp, cookieValue, db, guard, hit, isProduction, json, keyedHash, normalEmail, nowOf, randomToken,
   sameOrigin, sessionEmail, SESSION_COOKIE, SESSION_HOURS, signedOut, text, type Env
 } from './shared.ts';
+import { canEditFunnels } from './permissions.ts';
 
 export const TOKEN_MINUTES = 15;
 export const LOGIN_LIMIT = 5;
@@ -155,6 +156,6 @@ export async function me(request: Request, env: Env): Promise<Response> {
   return guard(async () => {
     if (request.method !== 'GET') return text('Use GET.', 405, { allow: 'GET' });
     const email = await sessionEmail(request, env);
-    return email ? json({ signedIn: true, email, people: await people(env) }) : signedOut();
+    return email ? json({ signedIn: true, email, canEditFunnels: canEditFunnels(email), people: await people(env) }) : signedOut();
   });
 }

@@ -4,6 +4,10 @@
    Proto.data(p)                     synchronous getter: the loaded object for that period (null until it has loaded).
    Proto.me()  Proto.status()        /admin/api/me and /admin/api/status.
    Proto.login(email)  Proto.logout()
+   Proto.meNow()                     the last /me answer (null before it), so pages can read canEditFunnels.
+   Proto.saveFunnel(f, id)  Proto.deleteFunnel(id)
+                                     POST or PUT /admin/api/funnels (?id= to edit), DELETE ?id=. Resolve to
+                                     { ok, status, message, field, funnel }; they never reject.
    Failures reject with an HttpError: status 401 means signed out, 0 means the network failed.
 
    Endpoint shapes follow docs/mvp-contract.md. Where the contract is open, this file accepts the likely forms and
@@ -70,6 +74,7 @@
 
   // /admin/api/me: signed in when the answer is ok and carries an email. Accepts { email }, { signedIn, email } and { user: { email } }.
   // People who can sign in may come back as me.people (strings or [email, ...] rows).
+  let lastMe = null;
   P.me = async () => {
     let b;
     try { b = await getJson(`${API}/me`); }
@@ -77,8 +82,10 @@
     b = b || {};
     const email = b.email || (b.user && b.user.email) || '';
     const signedIn = b.signedIn !== undefined ? !!b.signedIn : !!email;
-    return { signedIn, email, people: Array.isArray(b.people) ? b.people : null };
+    lastMe = { signedIn, email, people: Array.isArray(b.people) ? b.people : null, canEditFunnels: signedIn && b.canEditFunnels === true };
+    return lastMe;
   };
+  P.meNow = () => lastMe;
 
   // /admin/api/status: tracking with the last event time, the database, email. Accepted forms:
   //   { tracking: { ok|connected|status, lastEventAt }, database: {...}, email: {...}, people?: [...] }
@@ -111,6 +118,21 @@
     catch (err) { return { ok: false, status: 0 }; }
   }
   P.login = email => post('login', { email });
-  P.logout = async () => { const r = await post('logout'); P.dropCache(); return r; };
+  P.logout = async () => { const r = await post('logout'); P.dropCache(); lastMe = null; return r; };
+
+  // Funnel writes. The answer carries the server's message and the field it names, for the editor to show.
+  async function send(method, path, body) {
+    let r;
+    try {
+      r = await fetch(`${API}/${path}`, { method, credentials: 'same-origin', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+    } catch (err) { return { ok: false, status: 0, message: 'Could not reach the server. Check the connection and try again.' }; }
+    let b = {};
+    try { b = await r.json(); } catch (err) { /* no body */ }
+    b = b && typeof b === 'object' ? b : {};
+    const fallback = r.status === 401 ? 'You are signed out. Sign in again to save.' : r.status === 403 ? 'You cannot change funnels.' : 'Could not save. Try again.';
+    return { ok: r.ok && b.ok !== false, status: r.status, message: typeof b.message === 'string' ? b.message : (r.ok ? '' : fallback), field: typeof b.field === 'string' ? b.field : '', funnel: b.funnel || null };
+  }
+  P.saveFunnel = (f, id) => id ? send('PUT', `funnels?id=${encodeURIComponent(id)}`, f) : send('POST', 'funnels', f);
+  P.deleteFunnel = id => send('DELETE', `funnels?id=${encodeURIComponent(id)}`);
   P.fmtDay = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', MONTH);
 })(globalThis);

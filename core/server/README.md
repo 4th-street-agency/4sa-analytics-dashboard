@@ -10,9 +10,10 @@ Framework-free handlers for the analytics MVP. Each one is `(request: Request, e
 | `auth.ts` `logout` | `/admin/api/logout` | POST | no |
 | `auth.ts` `me` | `/admin/api/me` | GET | answers 401 when signed out |
 | `data.ts` | `/admin/api/data?p=28` or `?from=YYYY-MM-DD&to=YYYY-MM-DD`, optional `&env=preview` | GET | yes |
+| `funnels.ts` | `/admin/api/funnels` (create), `/admin/api/funnels?id=` (edit, delete) | POST, PUT, DELETE | yes, and `canEditFunnels` |
 | `status.ts` | `/admin/api/status`, optional `?env=preview` | GET | yes |
 
-`index.ts` re-exports every handler.
+`index.ts` re-exports every handler. `permissions.ts` holds the one rule for who may change funnels (see "Funnels" below).
 
 ## Env
 
@@ -30,7 +31,7 @@ The client is `@neondatabase/serverless` over HTTP (`neon(url).query(text, param
 
 `INSTALL.md` copies `core/` into the site as `analytics/`, so the handlers live at `analytics/server/`. The site installs the driver (`npm install @neondatabase/serverless`) and adds one file per route, as in the table in `INSTALL.md` step 4. Each route must be on demand, so each file has `export const prerender = false`.
 
-The export names are `collect`, `login`, `verify`, `logout`, `me`, `data` and `status`. Pass `process.env` as `env`; `site: { name, domain }` is optional (without it `settings.site` uses the request host).
+The export names are `collect`, `login`, `verify`, `logout`, `me`, `data`, `funnels` and `status`. Pass `process.env` as `env`; `site: { name, domain }` is optional (without it `settings.site` uses the request host).
 
 `src/pages/api/a/collect.ts`
 
@@ -59,6 +60,17 @@ export const prerender = false;
 export const GET: APIRoute = ({ request }) => data(request, process.env);
 ```
 
+`src/pages/admin/api/funnels.ts` (one file, three methods)
+
+```ts
+import type { APIRoute } from 'astro';
+import { funnels } from '../../../../analytics/server/funnels.ts';
+export const prerender = false;
+export const POST: APIRoute = ({ request }) => funnels(request, process.env);
+export const PUT: APIRoute = ({ request }) => funnels(request, process.env);
+export const DELETE: APIRoute = ({ request }) => funnels(request, process.env);
+```
+
 | Route | Method | Import |
 |---|---|---|
 | `/api/a/collect` | `POST` | `collect` from `analytics/server/collect.ts` |
@@ -67,6 +79,7 @@ export const GET: APIRoute = ({ request }) => data(request, process.env);
 | `/admin/api/logout` | `POST` | `logout` from `analytics/server/auth.ts` |
 | `/admin/api/me` | `GET` | `me` from `analytics/server/auth.ts` |
 | `/admin/api/data` | `GET` | `data` from `analytics/server/data.ts` |
+| `/admin/api/funnels` | `POST`, `PUT`, `DELETE` | `funnels` from `analytics/server/funnels.ts` |
 | `/admin/api/status` | `GET` | `status` from `analytics/server/status.ts` |
 
 Notes for the mount:
@@ -77,11 +90,21 @@ Notes for the mount:
 
 ## Response shapes (what core/admin reads)
 
-- `me`: `200 { signedIn: true, email, people: [{ email, lastSignIn }] }` or `401 { signedIn: false }`. `people` lists each allowlist entry (an `@domain` entry included as is) plus anyone who signed in through a domain rule. `lastSignIn` is printable, for example `Oct 21, 3:14 PM`, or empty.
+- `me`: `200 { signedIn: true, email, canEditFunnels, people: [{ email, lastSignIn }] }` or `401 { signedIn: false }`. `canEditFunnels` is true for the 4th Street team (see Funnels below); the dashboard shows New funnel, Edit and Delete only then. `people` lists each allowlist entry (an `@domain` entry included as is) plus anyone who signed in through a domain rule. `lastSignIn` is printable, for example `Oct 21, 3:14 PM`, or empty.
 - `login`: `200 { ok: true, message }` for every well-formed address, allowed or not. `400` for a malformed address, `429` for the rate limit (5 per 15 minutes per IP and per address), `503` in production when email is not set up.
 - `verify`: `303` to `/admin/` with the cookie, or `303` to `/admin/?signin=expired`.
 - `status`: `{ env, lastEventAt, tracking: { ok, lastEventAt, lastTestEventAt }, database: { ok, detail? }, email: { ok, detail? } }`.
+- `funnels`: `POST` (create) answers `201 { ok: true, funnel: { id, name, target, pinned, stepDefs } }`, `PUT ?id=` (edit) `200` with the same, `DELETE ?id=` `200 { ok: true }`. A refusal is `{ ok: false, message, field? }` with `400` (the body breaks a rule; `field` is `name`, `target`, `steps` or `steps.N.value` and the like, N from 0), `401` signed out, `403` another site's Origin or not allowed to edit, `404` no such funnel, `409` the name is taken or the site already has 12 funnels, `413` over 8 KB, `415` not `application/json`.
 - `data`: the `Proto.data(p)` shape for `leads`, `traffic`, `ai` (no crawlers or page reads) and `settings.site`, plus `meta: { live, env, from, to, prevFrom, prevTo, lastEventAt, unit, buckets }`. Fields the MVP cannot compute are left out: `leads.formList` (no form starts are tracked), `leads.target`, the `search` and `improve` groups.
+
+## Funnels
+
+Saved funnels live in `a_funnels`. `migrate.mjs` seeds the pinned default; after that the team adds, edits and deletes them from Traffic, Funnels.
+
+- Who may change them: `canEditFunnels(email)` in `permissions.ts`, today an address ending in `@4thstreetagency.com` (the 4th Street team). Everyone else who can sign in sees funnels read only. To let anyone signed in edit funnels, make that function return `true`; nothing else changes.
+- A funnel is a name (1 to 80 characters, unique ignoring case), an overall target (above 0 and at most 100 percent, one decimal) and 2 to 6 steps in order. A step is a page (`{ kind: "page", value: "/contact", match: "is" | "starts" }`, or `value: "*"` for any page, first step only) or a lead event (`{ kind: "event", value }`, one of `lead_form_submitted`, `lead_phone_clicked`, `lead_email_clicked`, `any_lead`). A step after the first can carry `tgt`, a whole percent from 1 to 100 who go on from the step before; without it the dashboard suggests one from the funnel's own traffic.
+- `data` returns each funnel's counted rows in `steps` and its saved definition in `stepDefs`.
+- Writes are signed in, same origin, `application/json` only, and one parameterized statement each. Ids sort by creation time, so funnels list pinned first, then oldest first. Deleting the pinned funnel pins the oldest one left. A site keeps at most 12.
 
 ## How the figures are counted
 

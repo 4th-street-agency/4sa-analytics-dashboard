@@ -13,6 +13,8 @@ const DEFAULT_TZ = 'America/Chicago';
 const DEVICES = ['Phone', 'Desktop', 'Tablet'];
 const KIND_NAME: Record<string, string> = { form: 'Form', call: 'Call', email: 'Email' };
 const EVENT_KIND: Record<string, string | null> = { lead_form_submitted: 'form', lead_phone_clicked: 'call', lead_email_clicked: 'email', any_lead: null };
+/** The lead events a funnel step can use. */
+export const FUNNEL_EVENTS = Object.keys(EVENT_KIND);
 const EVENT_LABEL: Record<string, string> = { lead_form_submitted: 'Sent the form', lead_phone_clicked: 'Tapped the phone number', lead_email_clicked: 'Tapped an email link', any_lead: 'Became a lead (any kind)' };
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -224,6 +226,8 @@ async function funnels(q: Query, envName: string, w: Window, tz: string) {
     }
     return {
       id: String(f.id), name: String(f.name), pinned: !!f.pinned, target: Number(f.target),
+      // The saved definition, for the funnel editor. steps below are the counted rows.
+      stepDefs: steps,
       steps: steps.map((st, i) => {
         const row: Array<string | number> = [stepName(st), Number(counts[i] || 0)];
         if (i && typeof st.tgt === 'number') row.push(st.tgt);
