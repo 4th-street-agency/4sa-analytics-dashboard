@@ -111,6 +111,7 @@
       rows.push({ key: 'tracking', name: 'Tracking', ok: t === undefined ? !!last : okOf(t), lastEventAt: last, detail: detailOf(t) });
       rows.push({ key: 'database', name: 'Database', ok: okOf(b.database), detail: detailOf(b.database) });
       rows.push({ key: 'email', name: 'Email', ok: okOf(b.email), detail: detailOf(b.email) });
+      if (b.timezone && typeof b.timezone === 'object') rows.push({ key: 'timezone', name: 'Time zone', ok: okOf(b.timezone), detail: detailOf(b.timezone) });
     }
     return { connections: rows, people: Array.isArray(b.people) ? b.people : null };
   }

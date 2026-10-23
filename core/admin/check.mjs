@@ -66,7 +66,8 @@ function mockApi(page, s) {
     }
     if (ep === 'login') { s.logins.push(req.postDataJSON()); return json(route, 200, { ok: true }); }
     if (ep === 'logout') { s.logouts++; s.signedIn = false; return json(route, 200, { ok: true }); }
-    if (ep === 'status') return json(route, 200, { tracking: { ok: true, lastEventAt: new Date(Date.now() - 4 * 60000).toISOString() }, database: { ok: true }, email: { ok: false } });
+    if (ep === 'status') return json(route, 200, { tracking: { ok: true, lastEventAt: new Date(Date.now() - 4 * 60000).toISOString() }, database: { ok: true }, email: { ok: false },
+      timezone: s.tzUnset ? { ok: false, zone: 'America/Chicago', detail: 'Not set. Days are counted in America/Chicago until ANALYTICS_TIMEZONE is set.' } : { ok: true, zone: 'America/Chicago', detail: 'Days are counted in America/Chicago.' } });
     if (ep === 'data') {
       if (!s.signedIn) return json(route, 401, { error: 'signed out' });
       if (s.dataStatus && s.dataStatus !== 200) return json(route, s.dataStatus, { error: 'boom' });
@@ -214,7 +215,17 @@ try {
     await page.evaluate(() => { location.hash = '#/settings/connections'; }); await page.waitForSelector('.pgs-list');
     const conn = await page.locator('.pgs-list').innerText();
     ok('Connections says Uses for a connected setting and Needs only for a missing one', /Uses DATABASE_URL/.test(conn) && /Needs RESEND_API_KEY and ADMIN_EMAIL_FROM/.test(conn) && !/Needs DATABASE_URL/.test(conn), conn.replace(/\s+/g, ' '));
+    ok('a set time zone shows as Set, with Uses ANALYTICS_TIMEZONE', /Time zone\s*Set/.test(conn) && /Uses ANALYTICS_TIMEZONE/.test(conn), conn.replace(/\s+/g, ' '));
     await ctx.close();
+
+    const st = { signedIn: true, tzUnset: true }; const tz = await open(1440, 900, st);
+    await tz.page.waitForSelector('.tiles .v');
+    await tz.page.evaluate(() => { location.hash = '#/settings/connections'; }); await tz.page.waitForSelector('.pgs-list');
+    await tz.page.waitForFunction(() => !document.querySelector('.ghost') && /Time zone/.test(document.querySelector('.pgs-list').textContent));
+    const tzc = (await tz.page.locator('.pgs-list').innerText()).replace(/\s+/g, ' ');
+    ok('a missing time zone shows Check this and Needs ANALYTICS_TIMEZONE', /Time zone Check this/.test(tzc) && /Needs ANALYTICS_TIMEZONE/.test(tzc) && /Not set\./.test(tzc), tzc);
+    await tz.page.screenshot({ path: path.join(OUT, 'connections-timezone-1440.png') });
+    await tz.ctx.close();
 
     const sp = { signedIn: true, env: 'preview' }; const pv = await open(1440, 900, sp);
     await pv.page.waitForSelector('.tiles .v');

@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { collect } from '../server/collect.ts';
 import { cmp, data, pts, SMALL } from '../server/data.ts';
+import { status } from '../server/status.ts';
 import type { Env, Query } from '../server/shared.ts';
 import { beacon, chicagoDay, history, id, insertAll, makeEnv, newDb, NOW, signIn, SITE, UA, type SeedEvent } from './helpers.ts';
 
@@ -145,6 +146,17 @@ test('test events and preview events are excluded from every figure', async () =
   assert.equal(preview.traffic.visitors, 1);
   assert.equal(preview.leads.total, 0);
   await q(`DELETE FROM a_events WHERE visitor = $1`, [id(77, 'tv')]);
+});
+
+test('status warns when the time zone is missing or not a real zone', async () => {
+  const ask = async (e: Env) => (await status(new Request(`${SITE}/admin/api/status`, { headers: { cookie } }), e)).json();
+  assert.deepEqual((await ask(env)).timezone, { ok: true, zone: 'America/Chicago', detail: 'Days are counted in America/Chicago.' });
+  const unset = (await ask({ ...env, ANALYTICS_TIMEZONE: undefined })).timezone;
+  assert.equal(unset.ok, false);
+  assert.match(unset.detail, /Not set\. .*ANALYTICS_TIMEZONE/);
+  const typo = (await ask({ ...env, ANALYTICS_TIMEZONE: 'America/Chicgo' })).timezone;
+  assert.equal(typo.ok, false);
+  assert.match(typo.detail, /not a valid IANA time zone/);
 });
 
 test('leads per kind, from lead events sent through collect', async () => {

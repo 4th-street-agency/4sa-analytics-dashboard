@@ -43,7 +43,8 @@
   const CONN = {
     tracking: { name: 'Tracking', env: '' },
     database: { name: 'Database', env: 'DATABASE_URL' },
-    email: { name: 'Email', env: 'RESEND_API_KEY and ADMIN_EMAIL_FROM' }
+    email: { name: 'Email', env: 'RESEND_API_KEY and ADMIN_EMAIL_FROM' },
+    timezone: { name: 'Time zone', env: 'ANALYTICS_TIMEZONE' }
   };
   function connectionsCard(ctx) {
     const { c, status } = ctx;
@@ -54,7 +55,7 @@
       if (r.key === 'tracking') detail = r.lastEventAt ? `Last event ${ago(r.lastEventAt)}` : (r.ok ? 'Ready. No events yet.' : 'No events yet. Check that the tracking script is on the site.');
       if (r.key === 'email' && !detail) detail = r.ok ? 'Sign-in links are sent by email.' : 'Not set up. Sign-in links are only written to the server log until it is.';
       if (r.key === 'database' && !detail) detail = r.ok ? 'Events and sign-ins are stored here.' : 'Not reachable.';
-      const state = r.ok ? 'Connected' : (r.key === 'tracking' ? 'Waiting for events' : 'Not set up');
+      const state = r.key === 'timezone' ? (r.ok ? 'Set' : 'Check this') : r.ok ? 'Connected' : (r.key === 'tracking' ? 'Waiting for events' : 'Not set up');
       return `<div class="pgs-item"><div class="name">${c.esc(meta.name)}</div><div class="pgs-side">${c.pill(r.ok ? 'good' : 'warn', state)}</div>
         <div class="sub"><span>${c.esc(detail)}</span>${meta.env ? `<span>${r.ok ? 'Uses' : 'Needs'} <code>${c.esc(meta.env)}</code></span>` : ''}</div></div>`;
     }).join('');

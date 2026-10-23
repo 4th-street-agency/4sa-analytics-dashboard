@@ -1,7 +1,8 @@
 // GET /admin/api/status (signed in only): connections and the last event time. Optional &env=preview.
-//   { env, tracking: { ok, lastEventAt, lastTestEventAt }, database: { ok, detail }, email: { ok, detail? } }
+//   { env, tracking: { ok, lastEventAt, lastTestEventAt }, database: { ok, detail }, email: { ok, detail? }, timezone: { ok, zone, detail } }
 // This is the shape core/admin/files/admin-data.js reads. Nothing here calls an outside service,
 // and no setting value is ever returned.
+import { timezoneStatus } from './data.ts';
 import { db, guard, isProduction, json, sessionEmail, signedOut, text, type Env } from './shared.ts';
 
 export async function status(request: Request, env: Env): Promise<Response> {
@@ -30,7 +31,8 @@ export async function status(request: Request, env: Env): Promise<Response> {
         detail: isProduction(env)
           ? 'Not set up. Sign-in is off on the live site until RESEND_API_KEY and ADMIN_EMAIL_FROM are set.'
           : 'Not set up. Sign-in links are only written to the server log until it is.'
-      }
+      },
+      timezone: timezoneStatus(env)
     });
   });
 }

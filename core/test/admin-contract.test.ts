@@ -40,7 +40,7 @@ async function buildAll(ctx: any, label: string) {
   const P = ctx.Proto, meInfo = await P.me(), st = await P.status({ force: true });
   assert.equal(meInfo.signedIn, true, `${label}: signed in through /me`);
   assert.ok(Array.isArray(meInfo.people) && meInfo.people.length > 0, `${label}: people come back on /me`);
-  assert.deepEqual(plain(st.connections.map((r: any) => r.key)), ['tracking', 'database', 'email']);
+  assert.deepEqual(plain(st.connections.map((r: any) => r.key)), ['tracking', 'database', 'email', 'timezone']);
   let runs = 0;
   for (const p of [7, 28, 90]) {
     const d = await P.load(p, null, { force: true });
@@ -86,10 +86,10 @@ test('core/admin sees a signed-out answer as signed out, and login answers alike
 test('core/admin creates, edits and deletes a funnel through these handlers, for everyone signed in', async () => {
   const { q } = await newDb();
   await insertAll(q, history());
-  const env = makeEnv(q, { ANALYTICS_ALLOWLIST: 'person@sample.test, editor@4thstreetagency.com' });
+  const env = makeEnv(q, { ANALYTICS_ALLOWLIST: 'person@sample.test, editor@sample.test' });
   const page = (ctx: any, meInfo: any, d: any) => ctx.Proto.pages.traffic.pages.funnels({ p: 28, d, c: ctx.Proto.c, role: 'team', group: 'traffic', page: 'funnels', query: {}, status: null, me: meInfo });
 
-  const team = loadAdmin(env, await signIn(env, 'editor@4thstreetagency.com')), P = team.Proto;
+  const team = loadAdmin(env, await signIn(env, 'editor@sample.test')), P = team.Proto;
   const meT = await P.me();
   assert.equal(meT.canEditFunnels, true);
   assert.equal(P.meNow().canEditFunnels, true);

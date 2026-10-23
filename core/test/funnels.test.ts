@@ -7,7 +7,7 @@ import { canEditFunnels } from '../server/permissions.ts';
 import type { Env, Query } from '../server/shared.ts';
 import { history, insertAll, makeEnv, newDb, signIn, SITE } from './helpers.ts';
 
-const EDITOR = 'editor@4thstreetagency.com';
+const EDITOR = 'editor@sample.test';
 const ALLOW = `person@sample.test, @team.sample.test, ${EDITOR}`;
 let q: Query, env: Env, team: string, client: string;
 

@@ -26,6 +26,7 @@ Supported sites: Astro 5 or later with the `@astrojs/vercel` adapter, deployed o
    - Phone and email links (`a[href^="tel:"]`, `a[href^="mailto:"]`): nothing to do, the tracker records them.
    - Each form, and the code that runs **after the server confirms** the submit (the success handler of the fetch, or the thank-you page). You will add one line there in step 6.
 4. Check the site's own tracking (GA4, GTM, Clarity, others) and leave it untouched. This dashboard runs alongside it.
+5. Check how the site handles trailing slashes (`trailingSlash` in `astro.config.*` and in `vercel.json`). The dashboard loads its files from absolute `/admin/...` paths, so `/admin` and `/admin/` both work. If the site forces a trailing slash on every URL, read the note on API routes in `analytics/server/README.md`.
 
 ## 2. Copy the package (Agent)
 
@@ -62,6 +63,8 @@ node --env-file=.env.local analytics/db/migrate.mjs
 ```
 
 The migration is idempotent. Run it again for Production when going live (`vercel env pull .env.production.local --environment=production`, then the same command with that file). Delete the pulled files afterwards.
+
+If a setting is marked **Sensitive** in Vercel, `vercel env pull` writes it as an empty value, and the migration cannot reach the database. Neon's integration usually marks `DATABASE_URL` this way. Then the **Owner** runs the migration on their own machine instead: from the site repo, `DATABASE_URL='<connection string from the Neon dashboard>' node analytics/db/migrate.mjs`. Never ask for the value in chat and never write it to a file.
 
 ## 4. Mount the routes (Agent)
 
@@ -110,7 +113,7 @@ const defaults = {
 
 The header comment in that file describes each field.
 
-Set `ANALYTICS_TIMEZONE` to the same zone in step 7.
+Set `ANALYTICS_TIMEZONE` to the same zone in step 7. The two must match: the dashboard's Today and "yesterday" come from `config.js`, and the server counts days in `ANALYTICS_TIMEZONE`. If that setting is missing or misspelled, Settings > Connections shows a Time zone row that says "Check this".
 
 ## 6. Add tracking to the site (Agent)
 
@@ -149,13 +152,13 @@ Set `ANALYTICS_TIMEZONE` to the same zone in step 7.
 
 ## 8. Verify on a Preview deploy (Agent)
 
-Open a PR in the site repo and let Vercel build the Preview. Then check, and report each result with what you measured:
+Open a PR in the site repo and let Vercel build the Preview. Before checking anything, confirm the Preview was built from the PR's latest commit: compare the deployment's commit in Vercel (or the site's build marker, such as a `build-sha` meta tag, if it has one) with the PR's head commit. Then check, and report each result with what you measured:
 
 1. The site still builds and every existing page renders. The site's own checks (its gate or test script) pass.
 2. `GET /a.js` returns the script, and the site's pages load it once.
 3. In the Preview's browser console: `await window.__4saAnalytics.test()` returns `{ ok: true, status: 204 }`.
 4. `/admin/` shows the sign-in card. Request a link for an allowed address. On Preview, read the link from the function log for `/admin/api/login` (Vercel, Deployments, the Preview, Functions logs), open it, and land on Summary.
-5. Settings > Connections shows Tracking with a recent last event, Database connected, and Email connected or "not set up yet" on Preview. The chip beside the title says "Preview data": a Preview deploy shows its own events, never production's.
+5. Settings > Connections shows Tracking with a recent last event, Database connected, Email connected or "Not set up" on Preview, and Time zone "Set". The chip beside the title says "Preview data": a Preview deploy shows its own events, never production's.
 6. Click a phone or email link on the Preview, wait a minute, pick **Today** in the period control, and see one Call or Email lead in Leads > All leads. The 7D, 28D and 90D periods end yesterday, so today's events show only under Today. Production figures never include preview events, and the tracker's test event from check 3 never shows anywhere.
 7. An address not on the allowlist gets the same "If that address can sign in" message and no email.
 8. `/admin` is not indexed: `robots.txt` disallows it and the page sends `noindex`.
@@ -169,7 +172,7 @@ Ask the Owner for an explicit yes to go live on the production domain. Then:
 1. Run the Production migration (step 3).
 2. Confirm every setting from step 7 exists for Production, including email.
 3. Merge the PR by the site's own rules, and wait for the production deploy.
-4. Repeat checks 2 to 5 and 8 on the production domain. Sign in with a real allowed address; the link arrives by email.
+4. Repeat checks 2 to 5 and 8 on the production domain. Sign in with a real allowed address; the link arrives by email. On launch day, pick **Today** to see the first events: the 7D, 28D and 90D periods end yesterday.
 5. Report the production build marker (deploy id or commit sha) and the time tracking started, so the first days of data read correctly.
 
 ## 10. After launch
