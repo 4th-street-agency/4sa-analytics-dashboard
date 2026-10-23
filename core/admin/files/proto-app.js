@@ -201,7 +201,7 @@
     else if (needsData()) P.load(state.p, state.range); // a cached period: makes it the current one
     if (state.group === 'settings' && !state.missing) jobs.push(P.status({ force }).catch(err => { if (err.status === 401) throw err; return null; }));
     if (!jobs.length) { go(); return; }
-    renderChrome(); showSkeleton(false);
+    renderChrome(); showSkeleton(false, !first && !samePage);
     Promise.all(jobs).then(go, fail);
   }
   window.addEventListener('hashchange', () => route());
@@ -254,18 +254,20 @@
     if (g) { if (page) g.querySelector('.item').classList.add('parent-on'); if (g.querySelector('.kids')) g.classList.add('open'); }
     syncMenu();
     const crumb = $('#crumb');
-    if (page) crumb.outerHTML = `<a class="crumb" id="crumb" href="${hrefFor(group)}"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 6l-6 6 6 6"/></svg>${titleOf(group, page)}</a>`;
+    if (page) crumb.outerHTML = `<a class="crumb" id="crumb" href="${hrefFor(group)}"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 6l-6 6 6 6"/></svg>${titleOf(group)}</a>`;
     else crumb.outerHTML = `<div class="crumb" id="crumb">${c.esc(CFG.name)}</div>`;
     $('#title').textContent = missing ? 'Not found' : group === 'summary' ? 'Summary' : titleOf(group, page);
     document.title = `${$('#title').textContent}, ${CFG.name} analytics`;
     const timeless = group === 'settings' || missing;
-    $('#period').hidden = timeless; $('#fresh').hidden = timeless;
+    $('#period').hidden = timeless || !!page; $('#fresh').hidden = timeless;
     const r = periodRange(), days = `${state.p} ${state.p === 1 ? 'day' : 'days'}`;
     if (d && d.meta) {
       const from = String(d.meta.from || r.from).slice(0, 10), to = String(d.meta.to || r.to).slice(0, 10);
-      const when = !state.range && PRESETS.includes(state.p) && to === YDAY ? 'Through yesterday' : from === to ? fmtDay(from) : `${fmtDay(from)} to ${fmtDay(to)}`;
+      const preset = !state.range && PRESETS.includes(state.p) && to === YDAY;
+      const when = preset ? (page ? `Last ${days}, through yesterday` : 'Through yesterday') : from === to ? fmtDay(from) : `${fmtDay(from)} to ${fmtDay(to)}`;
       const last = d.meta.lastEventAt ? `Last visit recorded ${ago(d.meta.lastEventAt)}.` : 'No visits recorded yet.';
-      $('#fresh').textContent = `${when}. Changes are against the ${days} before. ${last}`;
+      const change = page ? ` <a href="${hrefFor(group)}">Change the period on ${c.esc(titleOf(group))}</a>` : '';
+      $('#fresh').innerHTML = `${c.esc(`${when}. Changes are against the ${days} before. ${last}`)}${change}`;
     } else $('#fresh').textContent = '';
     requestAnimationFrame(() => moveThumb(per, per.querySelector('.on'), true));
   }
@@ -286,13 +288,40 @@
       : hl + big() + list();
     return (failed ? '' : '<p class="sr-only" role="status">Loading</p>') + body;
   }
-  function showSkeleton(failed) {
+  function showSkeleton(failed, fade) {
+    const g = fade ? ghost() : null;
     content.className = ''; content.setAttribute('aria-busy', failed ? 'false' : 'true');
     content.innerHTML = skeletonHtml(failed);
+    if (g) settle(g);
+  }
+
+  // Page crossfade. ghost() copies what is on screen now (header and page) into an inert layer; settle() pins
+  // that layer to the visible part of the scroller once the new page is in, and it fades out over the new one.
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  function ghost() {
+    if (reduced.matches || !content.firstElementChild) return null;
+    main.querySelectorAll('.ghost').forEach(x => x.remove());
+    const win = document.createElement('div'), y = main.scrollTop;
+    win.className = 'ghost'; win.setAttribute('aria-hidden', 'true'); win.inert = true;
+    [$('#top'), content].forEach(el => {
+      const copy = el.cloneNode(true);
+      copy.removeAttribute('id'); copy.querySelectorAll('[id]').forEach(x => x.removeAttribute('id'));
+      if (el === content) copy.className = 'ghost-page';
+      copy.style.cssText = `position:absolute;margin:0;left:${el.offsetLeft}px;width:${el.offsetWidth}px;top:${el.offsetTop - y}px`;
+      win.appendChild(copy);
+    });
+    return win;
+  }
+  function settle(win) {
+    win.style.top = main.scrollTop + 'px'; win.style.height = main.clientHeight + 'px';
+    main.appendChild(win);
+    // animationend does not fire in a background tab, so a timer clears the layer too.
+    const done = () => win.remove(); win.addEventListener('animationend', done, { once: true }); setTimeout(done, 400);
   }
 
   function render(dir, { top = false } = {}) {
     const { group, page, missing } = state;
+    const g = top && dir !== 'first' ? ghost() : null;
     const restore = content.contains(document.activeElement) ? focusKey(document.activeElement) : null;
     const d = needsData() ? P.data() : null;
     renderChrome(d);
@@ -316,6 +345,7 @@
     content.innerHTML = html;
     content.className = dir === 'first' ? '' : 'in-' + dir;
     if (top) main.scrollTop = 0;
+    if (g) settle(g);
     hydrate(content);
     if (mod && typeof mod.hydrate === 'function') { try { mod.hydrate(content, ctx); } catch (err) { console.error(err); } }
     if (restore) { const el = restore(); if (el) el.focus({ preventScroll: true }); }
