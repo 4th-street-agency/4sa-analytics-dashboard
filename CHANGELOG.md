@@ -2,7 +2,7 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
-## Unreleased
+## [Unreleased]
 
 ### Added
 
@@ -11,6 +11,16 @@ All notable changes to this package are documented here. The format follows [Kee
 - Only the 4th Street team (an `@4thstreetagency.com` address) can change funnels; everyone else sees them read only. The rule is `canEditFunnels` in `core/server/permissions.ts`. `/admin/api/me` now returns `canEditFunnels`.
 - `/admin/api/data` returns each funnel's saved definition as `traffic.funnels[].stepDefs`.
 - Saved funnels are listed on Traffic, Funnels even before the first visit.
+
+### Changed
+
+- Switching pages crossfades: the outgoing header and page fade out over the incoming one. Off with reduced motion.
+- The period control (7D, 28D, 90D, Custom) shows only on the group summaries: Summary, Leads, Traffic and AI search. Sub pages use the period picked there, name it in the line under the title and link back to change it.
+- The Live chip sits centered on the page title on every page, and its dot pulses. No pulse with reduced motion.
+
+### Fixed
+
+- The crumb above a sub page title named the page itself ("Funnels" above "Funnels"). It now names the group ("Traffic").
 
 **Action needed (installed sites):** mount the new route. Add `src/pages/admin/api/funnels.ts` exporting `POST`, `PUT` and `DELETE`, each calling `funnels(request, process.env)` from `analytics/server/funnels.ts` (the code is in `analytics/server/README.md`, "Mounting in Astro"). Without it the editor's Save answers "not found". No new settings and no database change.
 

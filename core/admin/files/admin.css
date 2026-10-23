@@ -1,8 +1,11 @@
 /* Live dashboard additions on top of proto.css: the Live chip, loading and error states, the sign-in card, the sidebar footer. */
 
 /* Live chip, replaces the prototype's "Sample data" chip */
-.livechip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 6px; background: var(--raised); color: var(--ink-2); border: 1px solid var(--line); align-self: center; }
-.livechip i { width: 7px; height: 7px; border-radius: 50%; background: var(--good); display: inline-block; }
+.tline { display: flex; align-items: center; gap: 12px; }
+.livechip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 6px; background: var(--raised); color: var(--ink-2); border: 1px solid var(--line); flex: none; }
+.livechip i { position: relative; width: 7px; height: 7px; border-radius: 50%; background: var(--good); display: inline-block; }
+.livechip:not(.off) i::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: var(--good); animation: livePulse 2.4s var(--ease) infinite; }
+@keyframes livePulse { 0% { transform: scale(1); opacity: .5; } 70%, 100% { transform: scale(2.8); opacity: 0; } }
 .livechip.off i { background: var(--ink-3); }
 
 /* Sidebar footer */

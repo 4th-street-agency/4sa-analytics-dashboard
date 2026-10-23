@@ -167,6 +167,25 @@ try {
     await ctx.close();
   }
 
+  // 3b. Header: the period control only on group summaries, the crumb names the parent, Live sits centered on the title, pages crossfade
+  {
+    const s = { signedIn: true }; const { ctx, page } = await open(1440, 900, s);
+    await page.waitForSelector('.tiles .v');
+    const head = () => page.evaluate(() => { const t = $$t('#title'), l = $$t('#live'); return { period: !document.querySelector('#period').hidden, crumb: document.querySelector('#crumb').textContent.trim(), off: Math.abs((t.top + t.height / 2) - (l.top + l.height / 2)) };
+      function $$t(q) { return document.querySelector(q).getBoundingClientRect(); } });
+    const sum = await head();
+    await page.evaluate(() => { location.hash = '#/traffic/funnels'; });
+    const ghost = await page.waitForSelector('.ghost', { state: 'attached', timeout: 2000 }).then(() => true, () => false);
+    await page.waitForFunction(() => document.querySelector('#title').textContent === 'Funnels' && !document.querySelector('.ghost'));
+    const sub = await head(), fresh = await page.locator('#fresh').innerText();
+    ok('the period control shows on a group summary and hides on its sub pages', sum.period && !sub.period, JSON.stringify({ sum, sub }));
+    ok('a sub page names the period it uses and links to change it', /^Last 28 days, through yesterday\./.test(fresh) && /Change the period on Traffic$/.test(fresh), fresh);
+    ok('the crumb on a sub page names its group', sub.crumb === 'Traffic', sub.crumb);
+    ok('the Live chip is centered on the title', sum.off < 0.5 && sub.off < 0.5, JSON.stringify({ sum: sum.off, sub: sub.off }));
+    ok('switching pages crossfades through a layer that removes itself', ghost);
+    await ctx.close();
+  }
+
   // 4. Loading state, then a 500 on data shows Retry on every card
   {
     const s = { signedIn: true, delay: 600 }; const { ctx, page } = await open(1440, 900, s);
