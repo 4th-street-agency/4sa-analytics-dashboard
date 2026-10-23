@@ -2,7 +2,7 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
-## [Unreleased]
+## [0.3.0] 2026-10-23: funnel editor and navigation polish
 
 ### Added
 
@@ -24,7 +24,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 **Action needed (installed sites):** mount the new route. Add `src/pages/admin/api/funnels.ts` exporting `POST`, `PUT` and `DELETE`, each calling `funnels(request, process.env)` from `analytics/server/funnels.ts` (the code is in `analytics/server/README.md`, "Mounting in Astro"). Without it the editor's Save answers "not found". No new settings and no database change.
 
-## [0.2.0] Unreleased: the first live dashboard (MVP)
+## [0.2.0] 2026-10-21: the first live dashboard (MVP)
 
 
 First version that runs on a client site.
