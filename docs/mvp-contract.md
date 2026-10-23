@@ -4,8 +4,8 @@ The lead owns this file. Lanes build to it; change it only through the lead.
 
 ## What ships
 A working dashboard at `/admin` on a client's site, with its own tracking and the client's own Postgres.
-Pages: Summary, Leads (summary, All leads, Forms, Calls, Emails), Traffic (summary, Sources, Pages, Audience, Funnels with the pinned funnel), AI search (summary, AI referrals), Settings (People, Connections status). Everyone signed in sees everything (no roles).
-Not in the MVP: Search (GSC, PageSpeed), AI crawlers and Pages AI reads, Improve (ideas, tests, heatmaps, recordings), the Site group, the digest, Custom saved funnels beyond the default ones.
+Pages: Summary, Leads (summary, All leads, Forms, Calls, Emails), Traffic (summary, Sources, Pages, Audience, Funnels with the pinned funnel), AI search (summary, AI referrals), Settings (People, Connections status). Everyone signed in sees everything (no roles). One write permission: only the 4th Street team creates, edits and deletes saved funnels (`canEditFunnels` in `core/server/permissions.ts`); everyone else sees funnels read only.
+Not in the MVP: Search (GSC, PageSpeed), AI crawlers and Pages AI reads, Improve (ideas, tests, heatmaps, recordings), the Site group, the digest, pinning a funnel by hand (the seeded default is pinned; deleting it pins the oldest one left).
 
 ## Layout in this repo (`core/`)
 - `core/db/schema.sql`: tables below. `core/db/migrate.mjs`: applies it idempotently to `DATABASE_URL`.
@@ -13,6 +13,7 @@ Not in the MVP: Search (GSC, PageSpeed), AI crawlers and Pages AI reads, Improve
   - `collect.ts` POST `/api/a/collect`
   - `auth.ts` POST `/admin/api/login`, GET `/admin/api/verify?token=`, POST `/admin/api/logout`, GET `/admin/api/me`
   - `data.ts` GET `/admin/api/data?p=28` or `?from=YYYY-MM-DD&to=YYYY-MM-DD` (signed in only)
+  - `funnels.ts` POST `/admin/api/funnels`, PUT and DELETE `/admin/api/funnels?id=` (signed in, `canEditFunnels`): saved funnels
   - `status.ts` GET `/admin/api/status` (signed in only): connections and last event time
 - `core/tracker/tracker.js`: the browser script, served from the site as `/a.js`.
 - `core/admin/`: the dashboard UI (the prototype, live), served at `/admin/*`.
@@ -32,7 +33,7 @@ Not in the MVP: Search (GSC, PageSpeed), AI crawlers and Pages AI reads, Improve
 - `a_tokens`: hash text primary key (sha256 of the token), email, expires_at, used_at. Single use, 15 minutes.
 - `a_sessions`: hash text primary key, email, created_at, expires_at (12 hours).
 - `a_rate`: key text, window_start timestamptz, count int, primary key (key, window_start). Sign-in: 5 per 15 minutes per IP and per email.
-- `a_funnels`: id, name, steps jsonb, target numeric, pinned bool. Seeded with one default funnel per site from config.
+- `a_funnels`: id, name, steps jsonb, target numeric, pinned bool. Seeded with one default funnel per site from config; the team adds more (at most 12) through `/admin/api/funnels`.
 Indexes on `a_events (env, ts)`, `(env, type, ts)`, `(env, session)`.
 
 ## Collect rules
@@ -62,7 +63,8 @@ Indexes on `a_events (env, ts)`, `(env, type, ts)`, `(env, session)`.
 ## As built (backend, 2026-10-21)
 
 - Beacon: one JSON object per request (an array is refused). Keys: type, visitor, session, path, title; referrer_host and utm_* when present; engaged_ms on engage (a delta, summed per session and path); lead_kind and lead_target on lead; `test: true` maps to is_test. Under Global Privacy Control, visitor equals session.
-- `GET /admin/api/me`: 200 `{ signedIn, email, people: [{ email, lastSignIn }] }`, or 401.
+- `GET /admin/api/me`: 200 `{ signedIn, email, canEditFunnels, people: [{ email, lastSignIn }] }`, or 401.
+- `POST /admin/api/funnels`, `PUT` and `DELETE ?id=`: `{ ok: true, funnel }` or `{ ok: false, message, field? }`. Rules in `core/server/README.md`, "Funnels". `data` returns each funnel's definition as `traffic.funnels[].stepDefs`.
 - `GET /admin/api/status`: `{ tracking: { ok, lastEventAt, lastTestEventAt }, database: { ok, detail? }, email: { ok, detail? } }`.
 - `GET /admin/api/verify`: 303 to `/admin/`, or to `/admin/?signin=expired` on failure.
 - `POST /admin/api/login`: the same 200 body for any well-formed address, 429 for the rate limit, and a minimum response time of 700ms.

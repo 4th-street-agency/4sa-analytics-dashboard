@@ -2,6 +2,18 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## Unreleased
+
+### Added
+
+- Funnel editor on Traffic, Funnels: "New funnel" in the Funnels card (also when there are no visits yet), and Edit and Delete under each saved funnel. A funnel has a name, an overall target and 2 to 6 ordered steps, each a page path (is, or starts with) or a lead event, with optional step targets that replace the suggested ones.
+- `POST`, `PUT` and `DELETE /admin/api/funnels` (`core/server/funnels.ts`). Signed in, same origin, JSON only, strict validation, parameterized SQL.
+- Only the 4th Street team (an `@4thstreetagency.com` address) can change funnels; everyone else sees them read only. The rule is `canEditFunnels` in `core/server/permissions.ts`. `/admin/api/me` now returns `canEditFunnels`.
+- `/admin/api/data` returns each funnel's saved definition as `traffic.funnels[].stepDefs`.
+- Saved funnels are listed on Traffic, Funnels even before the first visit.
+
+**Action needed (installed sites):** mount the new route. Add `src/pages/admin/api/funnels.ts` exporting `POST`, `PUT` and `DELETE`, each calling `funnels(request, process.env)` from `analytics/server/funnels.ts` (the code is in `analytics/server/README.md`, "Mounting in Astro"). Without it the editor's Save answers "not found". No new settings and no database change.
+
 ## [0.2.0] Unreleased: the first live dashboard (MVP)
 
 

@@ -8,13 +8,14 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { login, logout, me, verify } from '../server/auth.ts';
 import { data } from '../server/data.ts';
+import { funnels } from '../server/funnels.ts';
 import { status } from '../server/status.ts';
 import type { Env } from '../server/shared.ts';
 import { history, insertAll, makeEnv, newDb, signIn, SITE } from './helpers.ts';
 
 const ADMIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'admin');
 const SUBS: Record<string, string[]> = { summary: [], leads: ['all', 'forms', 'calls', 'emails'], traffic: ['sources', 'pages', 'funnels', 'audience'], ai: ['referrals'], settings: ['people', 'connections'] };
-const ROUTES: Record<string, (r: Request, e: Env) => Promise<Response>> = { data, status, me, login, logout, verify };
+const ROUTES: Record<string, (r: Request, e: Env) => Promise<Response>> = { data, status, me, login, logout, verify, funnels };
 
 // Values from the VM have its own prototypes; compare plain copies.
 const plain = (v: unknown) => JSON.parse(JSON.stringify(v));
@@ -80,4 +81,50 @@ test('core/admin sees a signed-out answer as signed out, and login answers alike
   const a = await ctx.Proto.login('person@sample.test'), b = await ctx.Proto.login('nobody@else.example');
   assert.deepEqual(plain(a), plain(b));
   assert.deepEqual(plain(a), { ok: true, status: 200 });
+});
+
+test('core/admin creates, edits and deletes a funnel through these handlers, and only the team can', async () => {
+  const { q } = await newDb();
+  await insertAll(q, history());
+  const env = makeEnv(q, { ANALYTICS_ALLOWLIST: 'person@sample.test, editor@4thstreetagency.com' });
+  const page = (ctx: any, meInfo: any, d: any) => ctx.Proto.pages.traffic.pages.funnels({ p: 28, d, c: ctx.Proto.c, role: 'team', group: 'traffic', page: 'funnels', query: {}, status: null, me: meInfo });
+
+  const team = loadAdmin(env, await signIn(env, 'editor@4thstreetagency.com')), P = team.Proto;
+  const meT = await P.me();
+  assert.equal(meT.canEditFunnels, true);
+  assert.equal(P.meNow().canEditFunnels, true);
+  const steps = [{ kind: 'page', value: '*' }, { kind: 'page', value: '/pricing', match: 'is', tgt: 35 }, { kind: 'event', value: 'lead_phone_clicked' }];
+  const made = plain(await P.saveFunnel({ name: 'Pricing to call', target: 2, steps }));
+  assert.equal(made.ok, true); assert.equal(made.status, 201);
+  const id = made.funnel.id;
+  const bad = plain(await P.saveFunnel({ name: 'x', target: 2, steps: [steps[0], { kind: 'page', value: 'pricing' }] }));
+  assert.deepEqual([bad.ok, bad.status, bad.field], [false, 400, 'steps.1.value']);
+  assert.match(bad.message, /starts with \//);
+
+  let d = await P.load(28, null, { force: true });
+  let html = page(team, meT, d);
+  assert.ok(html.includes('Pricing to call') && html.includes(`data-funnel-edit="${id}"`) && html.includes('data-funnel-new'), 'the new funnel is listed with Edit');
+  const f = d.traffic.funnels.find((x: any) => x.id === id);
+  assert.deepEqual(plain(f.stepDefs), [{ kind: 'page', value: '*', match: 'is' }, { kind: 'page', value: '/pricing', match: 'is', tgt: 35 }, { kind: 'event', value: 'lead_phone_clicked' }]);
+
+  const edited = plain(await P.saveFunnel({ name: 'Pricing to any lead', target: 3, steps: [steps[0], { kind: 'event', value: 'any_lead' }] }, id));
+  assert.deepEqual([edited.ok, edited.status, edited.funnel.name], [true, 200, 'Pricing to any lead']);
+  d = await P.load(28, null, { force: true });
+  assert.deepEqual(plain(d.traffic.funnels.find((x: any) => x.id === id).steps.map((s: any) => s[0])), ['Visited the site', 'Became a lead (any kind)']);
+
+  const gone = plain(await P.deleteFunnel(id));
+  assert.deepEqual([gone.ok, gone.status], [true, 200]);
+  d = await P.load(28, null, { force: true });
+  assert.deepEqual(plain(d.traffic.funnels.map((x: any) => x.id)), ['default']);
+
+  const client = loadAdmin(env, await signIn(env, 'person@sample.test'));
+  const meC = await client.Proto.me();
+  assert.equal(meC.canEditFunnels, false);
+  const refused = plain(await client.Proto.saveFunnel({ name: 'Nope', target: 2, steps }));
+  assert.deepEqual([refused.ok, refused.status], [false, 403]);
+  assert.match(refused.message, /4th Street team/);
+  assert.equal(plain(await client.Proto.deleteFunnel('default')).status, 403);
+  html = page(client, meC, await client.Proto.load(28, null, { force: true }));
+  assert.ok(!/data-funnel-(new|edit|del)/.test(html), 'a client sees funnels read only');
+  assert.ok(html.includes('Visit to form'));
 });

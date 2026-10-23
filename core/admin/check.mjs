@@ -1,7 +1,8 @@
 // Browser check for the live dashboard. Usage: node core/admin/check.mjs [screenshot dir]
 // Serves core/admin with a tiny static server, mocks /admin/api/* with page.route (shapes from docs/mvp-contract.md,
 // numbers from fixtures/sample-data.js), and checks sign-in, Summary, period refetch, error and empty states, page errors,
-// and axe on Summary, Leads and Traffic in light and dark. Playwright and axe-core load from ANALYTICS_TEST_MODULES (a node_modules folder), else from this repo's own node_modules.
+// axe on Summary, Leads and Traffic in light and dark, and the funnel editor (read only for a client; New funnel, Edit
+// and Delete for the team, by keyboard, with axe in light and dark, at phone width and with reduced motion). Playwright and axe-core load from ANALYTICS_TEST_MODULES (a node_modules folder), else from this repo's own node_modules.
 import { createRequire } from 'node:module'; import fs from 'node:fs'; import path from 'node:path'; import http from 'node:http'; import os from 'node:os'; import { fileURLToPath } from 'node:url';
 import { loadSample, mvp, zero, metaFor } from './tests/variants.mjs';
 const MODULES = process.env.ANALYTICS_TEST_MODULES || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'node_modules');
@@ -33,11 +34,24 @@ const dead = p => zero(mvp(sample(p), p, { to: yday, lastEventAt: null }), true)
 const json = (route, status, body) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
 function mockApi(page, s) {
-  s.hits = []; s.logins = []; s.logouts = 0;
+  s.hits = []; s.logins = []; s.logouts = 0; s.writes = []; s.saved = []; s.edits = {}; s.deleted = [];
   return page.route('**/admin/api/**', async route => {
     const req = route.request(), url = new URL(req.url()), ep = url.pathname.replace(/^.*\/admin\/api\//, '');
     s.hits.push(`${req.method()} ${ep}${url.search}`);
-    if (ep === 'me') return s.signedIn ? json(route, 200, { signedIn: true, email: 'owner@sample.test' }) : json(route, 401, { signedIn: false });
+    if (ep === 'me') return s.signedIn ? json(route, 200, { signedIn: true, email: 'owner@sample.test', canEditFunnels: !!s.editor }) : json(route, 401, { signedIn: false });
+    if (ep === 'funnels') {
+      let b = null; try { b = req.postDataJSON(); } catch (err) { /* DELETE has no body */ }
+      const id = url.searchParams.get('id');
+      s.writes.push({ method: req.method(), id, body: b, type: req.headers()['content-type'] || '' });
+      if (!s.editor) return json(route, 403, { ok: false, message: 'Only the 4th Street team can change funnels.' });
+      if (req.method() === 'POST') {
+        if (b.name === 'Taken') return json(route, 409, { ok: false, message: 'A funnel with that name already exists. Pick another name.', field: 'name' });
+        const f = { id: 'fnew' + s.saved.length, name: b.name, target: b.target, pinned: false, stepDefs: b.steps };
+        s.saved.push(f); return json(route, 201, { ok: true, funnel: f });
+      }
+      if (req.method() === 'PUT') { s.edits[id] = b; return json(route, 200, { ok: true, funnel: { id, ...b, pinned: id === 'default', stepDefs: b.steps } }); }
+      if (req.method() === 'DELETE') { s.deleted.push(id); s.saved = s.saved.filter(f => f.id !== id); return json(route, 200, { ok: true }); }
+    }
     if (ep === 'login') { s.logins.push(req.postDataJSON()); return json(route, 200, { ok: true }); }
     if (ep === 'logout') { s.logouts++; s.signedIn = false; return json(route, 200, { ok: true }); }
     if (ep === 'status') return json(route, 200, { tracking: { ok: true, lastEventAt: new Date(Date.now() - 4 * 60000).toISOString() }, database: { ok: true }, email: { ok: false } });
@@ -50,6 +64,10 @@ function mockApi(page, s) {
       const days = p || Math.round((new Date(to + 'T12:00:00Z') - new Date(from + 'T12:00:00Z')) / 864e5) + 1;
       const d = (s.zero ? dead : live)(days);
       if (!p) d.meta = metaFor(days, { to, range: { from, to }, lastEventAt: d.meta.lastEventAt });
+      // Funnels the editor saved, edited or deleted in this test, as the server would return them.
+      const T = d.traffic, label = st => st.kind === 'event' ? 'Became a lead' : st.value === '*' ? 'Visited the site' : `Viewed ${st.value}`;
+      T.funnels = T.funnels.filter(f => !s.deleted.includes(f.id)).map(f => s.edits[f.id] ? { ...f, name: s.edits[f.id].name, target: s.edits[f.id].target, stepDefs: s.edits[f.id].steps, steps: s.edits[f.id].steps.map((st, i) => [label(st), i ? 0 : T.visitors]) } : f)
+        .concat(s.saved.map(f => ({ ...f, steps: f.stepDefs.map((st, i) => [label(st), i ? 0 : T.visitors]) })));
       return json(route, 200, d);
     }
     return json(route, 404, {});
@@ -60,8 +78,8 @@ function mockApi(page, s) {
 const results = []; const errors = [];
 const ok = (name, pass, info = '') => { results.push([pass ? 'PASS' : 'FAIL', name, info]); };
 const browser = await chromium.launch();
-async function open(w, h, state, { scheme = 'light', url = BASE } = {}) {
-  const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: scheme });
+async function open(w, h, state, { scheme = 'light', url = BASE, motion = 'no-preference' } = {}) {
+  const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: scheme, reducedMotion: motion });
   const page = await ctx.newPage();
   page.on('pageerror', e => errors.push(`pageerror: ${e.message}`));
   page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(`console: ${m.text()}`); });
@@ -203,6 +221,116 @@ try {
       ok(`axe ${r} ${scheme}: 0 violations`, v.length === 0, v.map(x => `${x.id}: ${x.nodes.join(' | ')}`).join('; '));
     }
     await ctx.close();
+  }
+
+  // 7. Funnels: read only for a client; New funnel, Edit and Delete for the team, by keyboard, in light and dark
+  {
+    const axeIn = async (page, sel) => page.evaluate(async s => (await axe.run(document.querySelector(s), { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'] } })).violations.map(x => `${x.id}: ${x.nodes.map(n => n.target.join(' ')).slice(0, 3).join(' | ')}`), sel);
+    const active = page => page.evaluate(() => { const a = document.activeElement; return a ? (a.getAttribute('aria-label') || a.id || a.textContent.trim()) : ''; });
+    const toFunnels = async page => { await page.evaluate(() => { location.hash = '#/traffic/funnels?p=28'; }); await page.waitForSelector('.pg-traffic .flist'); await page.waitForTimeout(700); };
+
+    const sc = { signedIn: true }; const cl = await open(1440, 900, sc);
+    await cl.page.waitForSelector('.tiles .v'); await toFunnels(cl.page);
+    ok('a client sees funnels read only: no New funnel, Edit or Delete', await cl.page.getByRole('button', { name: 'New funnel' }).count() === 0 && await cl.page.locator('[data-funnel-edit], [data-funnel-del]').count() === 0 && (await text(cl.page)).includes('Service to lead'));
+    await cl.ctx.close();
+
+    for (const scheme of ['light', 'dark']) {
+      const s = { signedIn: true, editor: true }; const { ctx, page } = await open(1440, 900, s, { scheme });
+      await page.waitForSelector('.tiles .v'); await page.addScriptTag({ content: AXE }); await toFunnels(page);
+      const newBtn = page.getByRole('button', { name: 'New funnel' });
+      ok(`${scheme}: the team sees New funnel in the Funnels card and Edit and Delete per saved funnel`, await newBtn.count() === 1 && await page.getByRole('button', { name: 'Edit Service to lead' }).count() === 1 && await page.getByRole('button', { name: 'Delete Services to contact' }).count() === 1);
+      const pv = await axeIn(page, '#content');
+      ok(`axe traffic/funnels with edit controls ${scheme}: 0 violations`, pv.length === 0, pv.join('; '));
+      if (scheme === 'light') await page.screenshot({ path: path.join(OUT, 'funnels-team-1440.png') });
+
+      // New funnel, keyboard only
+      await newBtn.focus(); await page.keyboard.press('Enter');
+      const dlg = page.getByRole('dialog', { name: 'New funnel' });
+      await dlg.waitFor(); await page.waitForTimeout(450);
+      ok(`${scheme}: New funnel opens the editor with focus on Name`, (await active(page)).endsWith('-name'), await active(page));
+      ok(`${scheme}: the editor starts with 2 steps, step 1 any page`, await dlg.locator('.fe-step').count() === 2 && await dlg.getByLabel('Step 1 type').inputValue() === 'any');
+      await dlg.getByRole('button', { name: 'Create funnel' }).click();
+      ok(`${scheme}: saving with no name says so and marks the field`, (await dlg.locator('.fx-foot .err').innerText()) === 'Give the funnel a name.' && await dlg.getByLabel('Name').getAttribute('aria-invalid') === 'true' && (await active(page)).endsWith('-name'));
+      await page.keyboard.type('Pricing to call');
+      ok(`${scheme}: fixing the field clears its message`, (await dlg.locator('.fx-foot .err').innerText()) === '' && await dlg.getByLabel('Name').getAttribute('aria-invalid') === null);
+      await dlg.getByLabel('Overall target').fill('2.5');
+      await dlg.getByLabel('Step 2 page path').fill('/pricing');
+      await dlg.getByRole('button', { name: 'Add step' }).focus(); await page.keyboard.press('Enter');
+      ok(`${scheme}: Add step adds step 3 and moves focus to its type`, await dlg.locator('.fe-step').count() === 3 && (await active(page)).endsWith('-s2-kind'));
+      await dlg.getByLabel('Step 3 type').selectOption('event');
+      await dlg.getByLabel('Step 3 lead event').selectOption('lead_phone_clicked');
+      await dlg.getByRole('button', { name: 'Move step 3 up' }).focus(); await page.keyboard.press('Enter');
+      await page.waitForTimeout(100);
+      const liveText = await dlg.locator('[aria-live="polite"].sr-only').innerText();
+      ok(`${scheme}: Move up reorders, keeps focus on the moved step, and says so`, await dlg.getByLabel('Step 2 type').inputValue() === 'event' && await dlg.getByLabel('Step 3 page path').inputValue() === '/pricing' && (await active(page)) === 'Move step 2 down' && liveText === 'Step 3 moved up. It is now step 2.', `${await active(page)} / ${liveText}`);
+      ok(`${scheme}: step 1 any page cannot move, and nothing moves above it`, await dlg.getByRole('button', { name: 'Move step 1 down' }).isDisabled() && await dlg.getByRole('button', { name: 'Move step 2 up' }).isDisabled());
+      await dlg.getByRole('button', { name: 'Move step 2 down' }).click();
+      await dlg.getByRole('button', { name: 'Add step' }).click();
+      await dlg.getByRole('button', { name: 'Remove step 4' }).click();
+      ok(`${scheme}: Remove step takes a step out`, await dlg.locator('.fe-step').count() === 3);
+      await dlg.getByLabel('Step 2 target, percent who go on from step 1').fill('40');
+      const ev = await axeIn(page, '.fx-host');
+      ok(`axe funnel editor ${scheme}: 0 violations`, ev.length === 0, ev.join('; '));
+      await page.screenshot({ path: path.join(OUT, `funnel-editor-${scheme}-1440.png`) });
+      await dlg.getByLabel('Step 3 lead event').focus(); await page.keyboard.press('Escape');
+      const closed = await page.waitForFunction(() => !document.querySelector('.fx-host'), null, { timeout: 2000 }).then(() => true, () => false);
+      ok(`${scheme}: Escape closes the editor and focus goes back to New funnel`, closed && (await active(page)) === 'New funnel', await active(page));
+
+      // Save for real: a server refusal stays in the sheet, then a good save closes it and lists the funnel.
+      await newBtn.click(); await dlg.waitFor(); await page.waitForTimeout(450);
+      await dlg.getByLabel('Name').fill('Taken'); await dlg.getByLabel('Overall target').fill('3'); await dlg.getByLabel('Step 2 page path').fill('/pricing');
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => /already exists/.test(document.querySelector('.fx-host .fx-foot .err').textContent));
+      ok(`${scheme}: a refused save keeps the editor open with the server's message on the named field`, await dlg.isVisible() && (await active(page)).endsWith('-name'));
+      await dlg.getByLabel('Name').fill('Pricing to call');
+      await dlg.getByLabel('Step 2 match').selectOption('starts');
+      await dlg.getByRole('button', { name: 'Create funnel' }).click();
+      await page.waitForFunction(() => !document.querySelector('.fx-host:not(.fx-closing)'));
+      await page.waitForSelector('[data-funnel-pick="fnew0"]');
+      const post = s.writes.filter(w => w.method === 'POST').pop();
+      ok(`${scheme}: Create funnel POSTs JSON with the cleaned steps`, post && post.type.startsWith('application/json') && JSON.stringify(post.body) === JSON.stringify({ name: 'Pricing to call', target: 3, steps: [{ kind: 'page', value: '*' }, { kind: 'page', value: '/pricing', match: 'starts' }] }), JSON.stringify(post && post.body));
+      ok(`${scheme}: the new funnel is listed, selected, and has focus`, (await page.locator('.fitem.on').innerText()).includes('Pricing to call') && (await active(page)).startsWith('Pricing to call'), await active(page));
+
+      // Edit the default funnel: fields filled in, suggested step targets shown, PUT on save.
+      await page.getByRole('button', { name: 'Edit Service to lead' }).click();
+      const ed = page.getByRole('dialog', { name: 'Edit funnel' }); await ed.waitFor(); await page.waitForTimeout(450);
+      const ph = await ed.getByLabel('Step 3 target, percent who go on from step 2').getAttribute('placeholder');
+      ok(`${scheme}: Edit fills in the saved funnel and shows suggested step targets`, await ed.getByLabel('Name').inputValue() === 'Service to lead' && await ed.getByLabel('Overall target').inputValue() === '3' && await ed.locator('.fe-step').count() === 4 && await ed.getByLabel('Step 2 page path').inputValue() === '/services' && await ed.getByLabel('Step 2 match').inputValue() === 'starts' && /^\d+$/.test(ph || ''), `placeholder ${ph}`);
+      await page.screenshot({ path: path.join(OUT, `funnel-edit-${scheme}-1440.png`) });
+      await ed.getByLabel('Overall target').fill('4');
+      await ed.getByRole('button', { name: 'Save changes' }).click();
+      await page.waitForFunction(() => !document.querySelector('.fx-host:not(.fx-closing)'));
+      ok(`${scheme}: Save changes PUTs to ?id=default`, !!s.edits.default && s.edits.default.target === 4 && s.edits.default.steps.length === 4);
+
+      // Delete: a confirm that starts on Cancel, then DELETE.
+      await page.getByRole('button', { name: 'Delete Pricing to call' }).click();
+      const del = page.getByRole('dialog', { name: 'Delete funnel' }); await del.waitFor(); await page.waitForTimeout(450);
+      ok(`${scheme}: Delete asks first, with focus on Cancel`, (await del.innerText()).includes('Pricing to call') && (await active(page)) === 'Cancel', await active(page));
+      await del.getByRole('button', { name: 'Delete funnel' }).click();
+      await page.waitForFunction(() => !document.querySelector('[data-funnel-pick="fnew0"]'));
+      ok(`${scheme}: Delete funnel DELETEs it and the list updates, focus on New funnel`, s.deleted.includes('fnew0') && (await active(page)) === 'New funnel', await active(page));
+      await ctx.close();
+    }
+
+    // No visits yet: saved funnels are still listed, with New funnel in the empty state too.
+    const sz = { signedIn: true, editor: true, zero: true }; const z = await open(1440, 900, sz);
+    await z.page.waitForSelector('.tiles .v'); await z.page.evaluate(() => { location.hash = '#/traffic/funnels?p=28'; }); await z.page.waitForSelector('.pg-traffic .flist'); await z.page.waitForTimeout(700);
+    const zt = await text(z.page);
+    ok('with no visits, saved funnels are listed with New funnel, Edit and Delete', zt.includes('No visits recorded yet. Funnels fill in as visitors come in.') && zt.includes('Service to lead') && await z.page.getByRole('button', { name: 'New funnel' }).count() === 1 && await z.page.getByRole('button', { name: 'Edit Service to lead' }).count() === 1);
+    await z.page.screenshot({ path: path.join(OUT, 'funnels-novisits-team-1440.png') });
+    await z.ctx.close();
+
+    // Phone width, reduced motion: the sheet rises without a transform and the steps stack.
+    const sm = { signedIn: true, editor: true }; const m = await open(390, 844, sm, { motion: 'reduce' });
+    await m.page.waitForSelector('.tiles .v'); await m.page.evaluate(() => { location.hash = '#/traffic/funnels?p=28'; }); await m.page.waitForSelector('.pg-traffic .flist');
+    await m.page.getByRole('button', { name: 'Edit Service to lead' }).click();
+    await m.page.getByRole('dialog', { name: 'Edit funnel' }).waitFor(); await m.page.waitForTimeout(100);
+    const tf = await m.page.locator('.fx').evaluate(el => getComputedStyle(el).transform);
+    const fits = await m.page.evaluate(() => [...document.querySelectorAll('.fx .fe-step')].every(li => li.scrollWidth <= li.clientWidth + 1));
+    ok('reduced motion: the editor opens with no transform, and at 390px every step fits', tf === 'none' && fits, `transform ${tf}, fits ${fits}`);
+    await m.page.waitForTimeout(400);
+    await m.page.screenshot({ path: path.join(OUT, 'funnel-editor-390.png') });
+    await m.ctx.close();
   }
 } finally {
   await browser.close(); server.close();

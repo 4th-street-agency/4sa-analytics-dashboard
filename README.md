@@ -12,11 +12,11 @@
 | Folder | What it is |
 |---|---|
 | `core/tracker/` | The browser script, under 3 KB gzip, no cookies, no third parties |
-| `core/server/` | Framework-free request handlers: collect, sign-in, data, status |
+| `core/server/` | Framework-free request handlers: collect, sign-in, data, funnels, status |
 | `core/db/` | The Postgres schema and an idempotent migration |
 | `core/admin/` | The dashboard UI, brand neutral; each site sets its name, logo and color |
 
-Pages in this release: Summary, Leads, Traffic (Sources, Pages, Audience, Funnels), AI search (AI referrals), Settings (People, Connections). Everyone who can sign in sees everything.
+Pages in this release: Summary, Leads, Traffic (Sources, Pages, Audience, Funnels), AI search (AI referrals), Settings (People, Connections). Everyone who can sign in sees everything. Only the 4th Street team can add, edit or delete funnels.
 
 ## Checks
 

@@ -51,7 +51,7 @@ echo "<tag or commit sha>" > analytics/VERSION
 {"name":"Visit to lead","target":3,"steps":[{"kind":"page","value":"*"},{"kind":"page","value":"/get-started"},{"kind":"event","value":"lead_form_submitted"}]}
 ```
 
-The funnel is seeded only into an empty database, so set it before the first migration. Ask the Owner for the target conversion rate; 3 is a placeholder.
+The funnel is seeded only into an empty database, so set it before the first migration. Ask the Owner for the target conversion rate; 3 is a placeholder. After install, the 4th Street team can edit it and add more from Traffic, Funnels.
 
 **Agent**, after the Owner confirms:
 
@@ -75,6 +75,7 @@ Create these files in the site. Each exports `prerender = false` so it runs as a
 | `POST /admin/api/logout` | `src/pages/admin/api/logout.ts` | auth (logout) |
 | `GET /admin/api/me` | `src/pages/admin/api/me.ts` | auth (me) |
 | `GET /admin/api/data` | `src/pages/admin/api/data.ts` | data |
+| `POST, PUT, DELETE /admin/api/funnels` | `src/pages/admin/api/funnels.ts` | funnels (export all three methods) |
 | `GET /admin/api/status` | `src/pages/admin/api/status.ts` | status |
 
 Each file follows this pattern (names from the server README):
