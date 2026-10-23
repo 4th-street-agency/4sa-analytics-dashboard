@@ -2,6 +2,20 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [Unreleased]
+
+### Changed
+
+- Switching pages crossfades: the outgoing header and page fade out over the incoming one. Off with reduced motion.
+- The period control (7D, 28D, 90D, Custom) shows only on the group summaries: Summary, Leads, Traffic and AI search. Sub pages use the period picked there, name it in the line under the title and link back to change it.
+- The Live chip sits centered on the page title on every page, and its dot pulses. No pulse with reduced motion.
+
+### Fixed
+
+- The crumb above a sub page title named the page itself ("Funnels" above "Funnels"). It now names the group ("Traffic").
+
+No action needed for installed sites beyond the usual package update.
+
 ## [0.2.0] Unreleased: the first live dashboard (MVP)
 
 
