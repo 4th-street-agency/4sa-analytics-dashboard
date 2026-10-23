@@ -351,6 +351,46 @@ try {
     await m.page.screenshot({ path: path.join(OUT, 'funnel-editor-390.png') });
     await m.ctx.close();
   }
+
+  // 7b. Page picker: page steps list the site's sitemap (robots.txt, then a sitemap index, then its sitemap)
+  {
+    const SITE_PATHS = ['/', '/about', '/contact', '/pricing', '/services/install', '/services/repair', ...Array.from({ length: 70 }, (_, i) => `/blog/post-${i + 1}`)];
+    const xml = (route, b) => route.fulfill({ status: 200, contentType: 'application/xml', body: `<?xml version="1.0" encoding="UTF-8"?>${b}` });
+    const s = { signedIn: true, editor: true }; const { ctx, page } = await open(1440, 900, s);
+    await page.route('**/robots.txt', r => r.fulfill({ status: 200, contentType: 'text/plain', body: 'User-agent: *\nDisallow: /admin\nSitemap: https://sample.test/sitemap-index.xml\n' }));
+    await page.route('**/sitemap-index.xml', r => xml(r, '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap><loc>https://sample.test/sitemap-0.xml</loc></sitemap></sitemapindex>'));
+    await page.route('**/sitemap-0.xml', r => xml(r, `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${SITE_PATHS.map(p => `<url><loc>https://sample.test${p}</loc></url>`).join('')}</urlset>`));
+    await page.waitForSelector('.tiles .v'); await page.evaluate(() => { location.hash = '#/traffic/funnels?p=28'; }); await page.waitForSelector('.pg-traffic .flist');
+    await page.getByRole('button', { name: 'New funnel' }).click();
+    const dlg = page.getByRole('dialog', { name: 'New funnel' }); await dlg.waitFor(); await page.waitForTimeout(450);
+    const box = dlg.getByRole('combobox', { name: 'Step 2 page path' });
+    await box.click(); await page.waitForFunction(() => document.querySelectorAll('.fe-list [role=option]').length > 0);
+    const listed = () => dlg.locator('.fe-pop:not([hidden]) [role=listbox] [role=option]').evaluateAll(l => l.map(x => x.textContent));
+    const opts = await listed();
+    ok('the page picker lists the sitemap, found through robots.txt and a sitemap index: sections, then top-level pages, then the rest in number order', opts[0].startsWith('Any page in /blog/') && opts.slice(2, 6).join() === '/,/about,/contact,/pricing' && opts.indexOf('/blog/post-2') < opts.indexOf('/blog/post-10'), opts.slice(0, 8).join(' | '));
+    await box.fill('serv');
+    const narrowed = await listed();
+    ok('typing narrows the list', JSON.stringify(narrowed) === JSON.stringify(['Any page in /services/2 pages', '/services/install', '/services/repair']), narrowed.join(' | '));
+    await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown');
+    const ad = await box.getAttribute('aria-activedescendant');
+    await page.keyboard.press('Enter');
+    ok('arrow keys and Enter pick a page without saving, and the list closes', await box.inputValue() === '/services/install' && !!ad && await box.getAttribute('aria-expanded') === 'false' && await dlg.count() === 1 && s.writes.length === 0, `${await box.inputValue()} ${ad}`);
+    await box.fill('blog'); await dlg.getByRole('listbox').getByRole('option', { name: /Any page in \/blog\// }).click();
+    ok('picking a section sets the path and Starts with', await box.inputValue() === '/blog/' && await dlg.getByLabel('Step 2 match').inputValue() === 'starts');
+    await box.click(); await page.keyboard.press('Escape');
+    ok('Escape closes the list and leaves the editor open', await box.getAttribute('aria-expanded') === 'false' && await dlg.isVisible());
+    await box.fill('/landing/spring'); await page.keyboard.press('Tab');
+    ok('a path the sitemap does not list can still be typed', await box.inputValue() === '/landing/spring');
+    await ctx.close();
+
+    const s2 = { signedIn: true, editor: true }; const o = await open(1440, 900, s2);
+    await o.page.waitForSelector('.tiles .v'); await o.page.evaluate(() => { location.hash = '#/traffic/funnels?p=28'; }); await o.page.waitForSelector('.pg-traffic .flist');
+    await o.page.getByRole('button', { name: 'New funnel' }).click(); await o.page.waitForTimeout(450);
+    await o.page.getByRole('combobox', { name: 'Step 2 page path' }).click();
+    await o.page.waitForFunction(() => /No sitemap found/.test(document.querySelector('.fe-pop:not([hidden]) .fe-lnote').textContent));
+    ok('with no sitemap the picker says to type the path', true);
+    await o.ctx.close();
+  }
 } finally {
   await browser.close(); server.close();
 }

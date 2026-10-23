@@ -2,6 +2,15 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [Unreleased]
+
+### Added
+
+- Page picker in the funnel editor. A "Viewed a page" step is now a searchable list of the site's own pages, read from its sitemap, so a funnel can follow the real page by page journey. Each section with more than one page (for example `/blog/`) is also offered as "Any page in /blog/", which sets Starts with. A path the sitemap does not list can still be typed. Keyboard: Up and Down move, Enter picks, Escape closes the list without closing the editor.
+- `Proto.sitePages()` in `admin-data.js`, and an optional `sitemap` field in `config.js`. By default the sitemap is found through `robots.txt`, then `/sitemap.xml` and `/sitemap-index.xml`.
+
+No action needed for installed sites beyond the usual package update. A site with no sitemap keeps the typed path field.
+
 ## [0.3.0] 2026-10-23: funnel editor and navigation polish
 
 ### Added

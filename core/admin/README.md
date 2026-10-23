@@ -20,6 +20,7 @@ The install step reads these values from the site's own config and writes them i
 | `timezone` | `"America/Chicago"` | IANA zone used for "yesterday" and for the dates on every page. |
 | `domain` | `location.hostname` | The site's domain, without a scheme. |
 | `api` | `"/admin/api"` | Optional base path of the data API. |
+| `sitemap` | auto | Optional path, or list of paths, of the sitemap the funnel editor's page picker lists pages from. When unset, the picker reads the `Sitemap:` lines in `/robots.txt`, then tries `/sitemap.xml` and `/sitemap-index.xml`. Sitemap indexes are followed, and every URL becomes a path on the current host, so a Preview reads its own copy. |
 
 ## Checks
 

@@ -59,6 +59,17 @@
 .fx .fe-step select, .fx .fe-step input[type=text], .fx .fe-step input[type=number] { padding: 0 10px; }
 .fx .fe-step .fe-pct input { padding-right: 24px; }
 .fx .fe-first { font-size: 12.5px; color: var(--ink-3); padding-left: 2px; }
+.fx .fe-combo { position: relative; min-width: 0; }
+.fx .fe-combo input { width: 100%; }
+.fx .fe-pop.up { top: auto; bottom: calc(100% + 4px); }
+.fx .fe-pop { position: absolute; z-index: 5; left: 0; top: calc(100% + 4px); width: max(100%, 320px); background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-lift); padding: 4px; }
+.fx .fe-list { list-style: none; margin: 0; padding: 0; max-height: 248px; overflow: auto; overscroll-behavior: contain; }
+.fx .fe-list li { display: flex; gap: 10px; align-items: baseline; padding: 7px 10px; border-radius: 8px; font-size: 13px; cursor: pointer; overflow-wrap: anywhere; }
+.fx .fe-list li:hover, .fx .fe-list li[aria-selected=true] { background: var(--raised); }
+.fx .fe-list li.sec { font-weight: 600; }
+.fx .fe-list li .n { margin-left: auto; flex: none; color: var(--ink-3); font-size: 12px; font-weight: 500; }
+.fx .fe-lnote { font-size: 12px; color: var(--ink-3); padding: 6px 10px 4px; }
+.fx .fe-lnote:empty { display: none; }
 .fx .fe-tgl { display: none; font-size: 12px; color: var(--ink-3); }
 .fx .fe-act { display: flex; gap: 2px; justify-content: flex-end; }
 .fx .fe-add { align-self: flex-start; margin-top: 10px; }
@@ -175,7 +186,7 @@
     const kinds = (i === 0 ? [['any', 'Visited any page']] : []).concat([['page', 'Viewed a page'], ['event', 'Became a lead']]);
     const kind = `<div class="fe-kind"><label class="sr-only" for="${id}-kind">Step ${no} type</label><select id="${id}-kind" data-f="kind">${kinds.map(([v, l]) => opt(v, l, st.kind)).join('')}</select></div>`;
     const val = st.kind === 'page'
-      ? `<div class="fe-val"><label class="sr-only" for="${id}-value">Step ${no} page path</label><input id="${id}-value" data-f="value" type="text" value="${c.esc(st.value || '')}" placeholder="/contact" maxlength="300" spellcheck="false" autocapitalize="off" autocomplete="off"><label class="sr-only" for="${id}-match">Step ${no} match</label><select id="${id}-match" data-f="match">${opt('is', 'Is exactly', st.match)}${opt('starts', 'Starts with', st.match)}</select></div>`
+      ? `<div class="fe-val"><div class="fe-combo"><label class="sr-only" for="${id}-value">Step ${no} page path</label><input id="${id}-value" data-f="value" type="text" value="${c.esc(st.value || '')}" placeholder="Pick or type a page" maxlength="300" spellcheck="false" autocapitalize="off" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="${id}-list"><div class="fe-pop" hidden><ul class="fe-list" id="${id}-list" role="listbox" aria-label="Pages on this site"></ul><p class="fe-lnote"></p></div></div><label class="sr-only" for="${id}-match">Step ${no} match</label><select id="${id}-match" data-f="match">${opt('is', 'Is exactly', st.match)}${opt('starts', 'Starts with', st.match)}</select></div>`
       : st.kind === 'event'
         ? `<div class="fe-val one"><label class="sr-only" for="${id}-value">Step ${no} lead event</label><select id="${id}-value" data-f="value">${EVENTS.map(([v, l]) => opt(v, l, st.value)).join('')}</select></div>`
         : `<div class="fe-val one"><span class="fe-first">Every visitor starts here</span></div>`;
@@ -277,6 +288,93 @@
     const hint = () => { const g = sug(); state.steps.forEach((_, i) => { const el = i && body.querySelector(`#fe${uid}-s${i}-tgt`); if (el) el.placeholder = g && g[i - 1] ? g[i - 1] : 'Auto'; }); };
     const rowOf = el => { const li = el.closest('.fe-step'); return li ? +li.dataset.i : -1; };
     const sel = (i, part) => `#fe${uid}-s${i}-${part}`;
+
+    // Page picker. Each page path field is a combobox over the site's sitemap (Proto.sitePages), with one
+    // "any page in" option per section that sets Starts with. A path the sitemap does not list can still be typed.
+    const PICK_MAX = 60;
+    let site = null;
+    (Proto.sitePages ? Proto.sitePages() : Promise.resolve({ paths: [], from: null })).then(r => {
+      site = r;
+      const open = body.querySelector('[role=combobox][aria-expanded=true]');
+      if (open) fill(open);
+    });
+    const popOf = input => input.parentNode.querySelector('.fe-pop');
+    function pickable(q) {
+      const all = site ? site.paths : [], count = {};
+      all.forEach(p => { const m = /^\/([^/]+)\/./.exec(p); if (m) count[m[1]] = (count[m[1]] || 0) + 1; });
+      const secs = Object.keys(count).filter(k => count[k] > 1).sort().map(k => ({ value: `/${k}/`, match: 'starts', label: `Any page in /${k}/`, n: `${count[k]} pages` }));
+      const s = q.trim().toLowerCase(), hit = o => !s || o.value.toLowerCase().includes(s) || (o.label && o.label.toLowerCase().includes(s));
+      // Matches that start with what was typed come first, then sections, then top-level pages, then deeper ones,
+      // so the pages a journey usually runs through (/pricing, /contact) are not pushed out by a long blog.
+      const rank = o => (s && o.value.toLowerCase().startsWith(s) ? 0 : 4) + (o.match === 'starts' ? 0 : o.value.split('/').filter(Boolean).length > 1 ? 2 : 1);
+      return secs.filter(hit).concat(all.map(p => ({ value: p, match: 'is', label: p })).filter(hit)).sort((a, b) => rank(a) - rank(b));
+    }
+    function fill(input) {
+      const pop = popOf(input), ul = pop.querySelector('ul'), note = pop.querySelector('.fe-lnote');
+      const opts = site ? pickable(input.value) : [], shown = opts.slice(0, PICK_MAX);
+      input.__opts = shown; input.__active = -1;
+      ul.innerHTML = shown.map((o, k) => `<li role="option" id="${ul.id}-o${k}" data-k="${k}" aria-selected="false"${o.match === 'starts' ? ' class="sec"' : ''}><span>${c.esc(o.label)}</span>${o.n ? `<span class="n">${c.esc(o.n)}</span>` : ''}</li>`).join('');
+      note.textContent = !site ? 'Loading the pages in your sitemap.'
+        : !site.paths.length ? 'No sitemap found, so type the path, for example /contact.'
+        : !opts.length ? 'No page in the sitemap matches. Keep typing to use this path as it is.'
+        : opts.length > shown.length ? `Showing ${shown.length} of ${opts.length}. Type to narrow the list.` : '';
+      input.removeAttribute('aria-activedescendant');
+      pop.hidden = false; input.setAttribute('aria-expanded', 'true');
+      place(input, pop, ul);
+    }
+    // The sheet body scrolls, so the list opens on whichever side of the field has more room and fits that room.
+    function place(input, pop, ul) {
+      const box = body.getBoundingClientRect(), f = input.getBoundingClientRect();
+      const below = box.bottom - f.bottom - 12, above = f.top - box.top - 12, up = below < 200 && above > below;
+      pop.classList.toggle('up', up);
+      const extra = pop.offsetHeight - ul.offsetHeight;
+      ul.style.maxHeight = Math.max(96, Math.min(248, (up ? above : below) - extra)) + 'px';
+    }
+    function shut(input) {
+      if (!input || input.getAttribute('aria-expanded') !== 'true') return;
+      popOf(input).hidden = true; input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant');
+    }
+    function move(input, by) {
+      const n = (input.__opts || []).length;
+      if (!n) return;
+      const ul = popOf(input).querySelector('ul'), k = input.__active < 0 ? (by > 0 ? 0 : n - 1) : (input.__active + by + n) % n;
+      ul.querySelectorAll('[aria-selected=true]').forEach(li => li.setAttribute('aria-selected', 'false'));
+      const li = ul.querySelector(`[data-k="${k}"]`);
+      li.setAttribute('aria-selected', 'true'); li.scrollIntoView({ block: 'nearest' });
+      input.__active = k; input.setAttribute('aria-activedescendant', li.id);
+    }
+    function pick(input, k) {
+      const o = (input.__opts || [])[k], i = rowOf(input);
+      if (!o || i < 0) return;
+      input.value = o.value;
+      input.dispatchEvent(new Event('input', { bubbles: true })); // the editor's own handler stores it and clears an error
+      const m = body.querySelector(sel(i, 'match'));
+      if (m && m.value !== o.match) { m.value = o.match; m.dispatchEvent(new Event('change', { bubbles: true })); }
+      shut(input); hint();
+      say(o.match === 'starts' ? `Step ${i + 1}: any page in ${o.value}.` : `Step ${i + 1}: ${o.value}.`);
+    }
+    const isCombo = el => el && el.getAttribute && el.getAttribute('role') === 'combobox' && body.contains(el);
+    body.addEventListener('input', e => { if (isCombo(e.target) && e.isTrusted) fill(e.target); });
+    body.addEventListener('click', e => { if (isCombo(e.target) && e.target.getAttribute('aria-expanded') !== 'true') fill(e.target); });
+    body.addEventListener('focusout', e => { if (isCombo(e.target) && !popOf(e.target).contains(e.relatedTarget)) shut(e.target); });
+    body.addEventListener('pointerdown', e => { if (e.target.closest('.fe-list li')) e.preventDefault(); }); // keep focus in the field
+    body.addEventListener('click', e => {
+      const li = e.target.closest('.fe-list li');
+      if (li) pick(li.closest('.fe-combo').querySelector('[role=combobox]'), +li.dataset.k);
+    });
+    // The sheet answers Escape and the editor answers Enter on document, so the picker listens on window, first.
+    const onPickKey = e => {
+      if (!body.isConnected) { window.removeEventListener('keydown', onPickKey, true); return; }
+      const input = e.target;
+      if (!isCombo(input)) return;
+      const open = input.getAttribute('aria-expanded') === 'true';
+      const stop = () => { e.preventDefault(); e.stopPropagation(); };
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { stop(); if (!open) fill(input); move(input, e.key === 'ArrowDown' ? 1 : -1); }
+      else if (e.key === 'Enter' && open && input.__active >= 0) { stop(); pick(input, input.__active); }
+      else if (e.key === 'Escape' && open) { stop(); shut(input); }
+      else if (e.key === 'Tab') shut(input);
+    };
+    window.addEventListener('keydown', onPickKey, true);
 
     // The message goes once its field is being fixed. Capture runs before the sheet clears aria-invalid on the field.
     const errEl = s.host.querySelector('.fx-foot .err');

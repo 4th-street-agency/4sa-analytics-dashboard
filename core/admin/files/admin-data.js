@@ -5,6 +5,9 @@
    Proto.me()  Proto.status()        /admin/api/me and /admin/api/status.
    Proto.login(email)  Proto.logout()
    Proto.meNow()                     the last /me answer (null before it), so pages can read canEditFunnels.
+   Proto.sitePages()                 the site's own pages from its sitemap, for the funnel editor's page picker.
+                                     Resolves once per page load to { paths, from } (from: the sitemap that listed them,
+                                     null when none was found); never rejects.
    Proto.saveFunnel(f, id)  Proto.deleteFunnel(id)
                                      POST or PUT /admin/api/funnels (?id= to edit), DELETE ?id=. Resolve to
                                      { ok, status, message, field, funnel }; they never reject.
@@ -132,6 +135,36 @@
     const fallback = r.status === 401 ? 'You are signed out. Sign in again to save.' : r.status === 403 ? 'You cannot change funnels.' : 'Could not save. Try again.';
     return { ok: r.ok && b.ok !== false, status: r.status, message: typeof b.message === 'string' ? b.message : (r.ok ? '' : fallback), field: typeof b.field === 'string' ? b.field : '', funnel: b.funnel || null };
   }
+  // The sitemap: AdminConfig.sitemap when set, else the Sitemap lines in robots.txt, else /sitemap.xml and
+  // /sitemap-index.xml. Sitemap indexes are followed. Every <loc> becomes a path on this host, so a Preview
+  // reads its own copy and nothing is fetched from another origin.
+  const SITEMAP_FILES = 12, SITEMAP_PATHS = 5000;
+  let pages = null;
+  P.sitePages = () => pages || (pages = (async () => {
+    const text = async u => { try { const r = await fetch(u, { credentials: 'same-origin' }); return r.ok ? await r.text() : null; } catch (err) { return null; } };
+    const pathOf = loc => { try { return new URL(String(loc).trim(), G.location.origin).pathname; } catch (err) { return null; } };
+    const cfg = G.AdminConfig && G.AdminConfig.sitemap;
+    let start = cfg ? [].concat(cfg) : [];
+    if (!start.length) { const robots = await text('/robots.txt'); start = robots ? [...robots.matchAll(/^\s*sitemap:\s*(\S+)/gim)].map(m => m[1]) : []; }
+    if (!start.length) start = ['/sitemap.xml', '/sitemap-index.xml'];
+    const queue = start.map(pathOf).filter(Boolean), seen = new Set(), found = new Set();
+    let from = null;
+    while (queue.length && seen.size < SITEMAP_FILES && found.size < SITEMAP_PATHS) {
+      const u = queue.shift();
+      if (seen.has(u)) continue;
+      seen.add(u);
+      const xml = await text(u);
+      const doc = xml && new DOMParser().parseFromString(xml, 'application/xml');
+      if (!doc || doc.getElementsByTagName('parsererror').length) continue;
+      const locs = tag => [...doc.getElementsByTagNameNS('*', tag)].map(el => { const l = el.getElementsByTagNameNS('*', 'loc')[0]; return l ? pathOf(l.textContent) : null; }).filter(Boolean);
+      locs('sitemap').forEach(p => queue.push(p));
+      const urls = locs('url');
+      if (urls.length && !from) from = u;
+      for (const p of urls) { if (found.size >= SITEMAP_PATHS) break; found.add(p); }
+    }
+    return { paths: [...found].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })), from };
+  })());
+
   P.saveFunnel = (f, id) => id ? send('PUT', `funnels?id=${encodeURIComponent(id)}`, f) : send('POST', 'funnels', f);
   P.deleteFunnel = id => send('DELETE', `funnels?id=${encodeURIComponent(id)}`);
   P.fmtDay = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', MONTH);
