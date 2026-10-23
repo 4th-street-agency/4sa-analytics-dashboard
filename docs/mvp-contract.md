@@ -4,7 +4,7 @@ The lead owns this file. Lanes build to it; change it only through the lead.
 
 ## What ships
 A working dashboard at `/admin` on a client's site, with its own tracking and the client's own Postgres.
-Pages: Summary, Leads (summary, All leads, Forms, Calls, Emails), Traffic (summary, Sources, Pages, Audience, Funnels with the pinned funnel), AI search (summary, AI referrals), Settings (People, Connections status). Everyone signed in sees everything (no roles). One write permission: only the 4th Street team creates, edits and deletes saved funnels (`canEditFunnels` in `core/server/permissions.ts`); everyone else sees funnels read only.
+Pages: Summary, Leads (summary, All leads, Forms, Calls, Emails), Traffic (summary, Sources, Pages, Audience, Funnels with the pinned funnel), AI search (summary, AI referrals), Settings (People, Connections status). Everyone signed in sees everything (no roles). One write permission, `canEditFunnels` in `core/server/permissions.ts`: everyone signed in creates, edits and deletes saved funnels (the client has the same access as the team).
 Not in the MVP: Search (GSC, PageSpeed), AI crawlers and Pages AI reads, Improve (ideas, tests, heatmaps, recordings), the Site group, the digest, pinning a funnel by hand (the seeded default is pinned; deleting it pins the oldest one left).
 
 ## Layout in this repo (`core/`)

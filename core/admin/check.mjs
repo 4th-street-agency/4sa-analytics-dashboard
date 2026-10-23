@@ -1,8 +1,8 @@
 // Browser check for the live dashboard. Usage: node core/admin/check.mjs [screenshot dir]
 // Serves core/admin with a tiny static server, mocks /admin/api/* with page.route (shapes from docs/mvp-contract.md,
 // numbers from fixtures/sample-data.js), and checks sign-in, Summary, period refetch, error and empty states, page errors,
-// axe on Summary, Leads and Traffic in light and dark, and the funnel editor (read only for a client; New funnel, Edit
-// and Delete for the team, by keyboard, with axe in light and dark, at phone width and with reduced motion). Playwright and axe-core load from ANALYTICS_TEST_MODULES (a node_modules folder), else from this repo's own node_modules.
+// axe on Summary, Leads and Traffic in light and dark, and the funnel editor (read only when /me says canEditFunnels is false;
+// New funnel, Edit and Delete otherwise, by keyboard, with axe in light and dark, at phone width and with reduced motion). Playwright and axe-core load from ANALYTICS_TEST_MODULES (a node_modules folder), else from this repo's own node_modules.
 import { createRequire } from 'node:module'; import fs from 'node:fs'; import path from 'node:path'; import http from 'node:http'; import os from 'node:os'; import { fileURLToPath } from 'node:url';
 import { loadSample, mvp, zero, metaFor } from './tests/variants.mjs';
 const MODULES = process.env.ANALYTICS_TEST_MODULES || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'node_modules');
@@ -43,7 +43,7 @@ function mockApi(page, s) {
       let b = null; try { b = req.postDataJSON(); } catch (err) { /* DELETE has no body */ }
       const id = url.searchParams.get('id');
       s.writes.push({ method: req.method(), id, body: b, type: req.headers()['content-type'] || '' });
-      if (!s.editor) return json(route, 403, { ok: false, message: 'Only the 4th Street team can change funnels.' });
+      if (!s.editor) return json(route, 403, { ok: false, message: 'You cannot change funnels.' });
       if (req.method() === 'POST') {
         if (b.name === 'Taken') return json(route, 409, { ok: false, message: 'A funnel with that name already exists. Pick another name.', field: 'name' });
         const f = { id: 'fnew' + s.saved.length, name: b.name, target: b.target, pinned: false, stepDefs: b.steps };
@@ -242,7 +242,7 @@ try {
     await ctx.close();
   }
 
-  // 7. Funnels: read only for a client; New funnel, Edit and Delete for the team, by keyboard, in light and dark
+  // 7. Funnels: read only when /me says canEditFunnels is false; New funnel, Edit and Delete otherwise, by keyboard, in light and dark
   {
     const axeIn = async (page, sel) => page.evaluate(async s => (await axe.run(document.querySelector(s), { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'] } })).violations.map(x => `${x.id}: ${x.nodes.map(n => n.target.join(' ')).slice(0, 3).join(' | ')}`), sel);
     const active = page => page.evaluate(() => { const a = document.activeElement; return a ? (a.getAttribute('aria-label') || a.id || a.textContent.trim()) : ''; });
@@ -250,7 +250,7 @@ try {
 
     const sc = { signedIn: true }; const cl = await open(1440, 900, sc);
     await cl.page.waitForSelector('.tiles .v'); await toFunnels(cl.page);
-    ok('a client sees funnels read only: no New funnel, Edit or Delete', await cl.page.getByRole('button', { name: 'New funnel' }).count() === 0 && await cl.page.locator('[data-funnel-edit], [data-funnel-del]').count() === 0 && (await text(cl.page)).includes('Service to lead'));
+    ok('when /me says canEditFunnels is false, funnels are read only: no New funnel, Edit or Delete', await cl.page.getByRole('button', { name: 'New funnel' }).count() === 0 && await cl.page.locator('[data-funnel-edit], [data-funnel-del]').count() === 0 && (await text(cl.page)).includes('Service to lead'));
     await cl.ctx.close();
 
     for (const scheme of ['light', 'dark']) {

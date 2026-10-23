@@ -148,7 +148,7 @@
 
   // ---------- Funnel editor: New funnel, Edit and Delete ----------
   // Shown only to people the server allows (canEditFunnels on /admin/api/me; the rule lives in core/server/permissions.ts).
-  // Everyone else sees funnels read only and no buttons. The server checks again on every write.
+  // Today that is everyone signed in. If /me says no, the page shows funnels read only. The server checks every write.
   const canEdit = ctx => {
     const m = ctx && ctx.me;
     if (m && typeof m.canEditFunnels === 'boolean') return m.canEditFunnels;
@@ -550,7 +550,7 @@
         if (!sync(d).length) return wrap([c.card({ ...head, body: c.empty(edit ? 'No funnels are set up yet. Add one with New funnel.' : 'No funnels are set up yet.') })]);
         const F = store.list.map(f => ({ ...f, rows: stepsOf(d, f) }));
         const done = f => rate(f.rows[f.rows.length - 1][1], f.rows[0][1]);
-        // Edit and Delete sit under each saved funnel, for the team only, and only for funnels the server can change.
+        // Edit and Delete sit under each saved funnel, for people who can edit, and only for funnels the server can change.
         const actions = f => edit && f.saved && f.defs ? `<div class="fact"><button type="button" class="btn quiet" data-funnel-edit="${c.esc(f.id)}" aria-label="Edit ${c.esc(f.name)}">Edit</button><button type="button" class="btn quiet fe-del" data-funnel-del="${c.esc(f.id)}" aria-label="Delete ${c.esc(f.name)}">Delete</button></div>` : '';
         if (!F.some(f => f.rows[0][1] > 0)) {
           // No visits yet: the saved funnels are still listed, so the team can set them up before traffic arrives.

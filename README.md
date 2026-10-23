@@ -16,7 +16,7 @@
 | `core/db/` | The Postgres schema and an idempotent migration |
 | `core/admin/` | The dashboard UI, brand neutral; each site sets its name, logo and color |
 
-Pages in this release: Summary, Leads, Traffic (Sources, Pages, Audience, Funnels), AI search (AI referrals), Settings (People, Connections). Everyone who can sign in sees everything. Only the 4th Street team can add, edit or delete funnels.
+Pages in this release: Summary, Leads, Traffic (Sources, Pages, Audience, Funnels), AI search (AI referrals), Settings (People, Connections). Everyone who can sign in sees everything and can add, edit or delete funnels: the client has the same access as the 4th Street team.
 
 ## Checks
 

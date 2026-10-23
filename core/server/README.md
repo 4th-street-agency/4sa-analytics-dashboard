@@ -90,7 +90,7 @@ Notes for the mount:
 
 ## Response shapes (what core/admin reads)
 
-- `me`: `200 { signedIn: true, email, canEditFunnels, people: [{ email, lastSignIn }] }` or `401 { signedIn: false }`. `canEditFunnels` is true for the 4th Street team (see Funnels below); the dashboard shows New funnel, Edit and Delete only then. `people` lists each allowlist entry (an `@domain` entry included as is) plus anyone who signed in through a domain rule. `lastSignIn` is printable, for example `Oct 21, 3:14 PM`, or empty.
+- `me`: `200 { signedIn: true, email, canEditFunnels, people: [{ email, lastSignIn }] }` or `401 { signedIn: false }`. `canEditFunnels` is true for everyone signed in (see Funnels below); the dashboard shows New funnel, Edit and Delete only when it is true. `people` lists each allowlist entry (an `@domain` entry included as is) plus anyone who signed in through a domain rule. `lastSignIn` is printable, for example `Oct 21, 3:14 PM`, or empty.
 - `login`: `200 { ok: true, message }` for every well-formed address, allowed or not. `400` for a malformed address, `429` for the rate limit (5 per 15 minutes per IP and per address), `503` in production when email is not set up.
 - `verify`: `303` to `/admin/` with the cookie, or `303` to `/admin/?signin=expired`.
 - `status`: `{ env, lastEventAt, tracking: { ok, lastEventAt, lastTestEventAt }, database: { ok, detail? }, email: { ok, detail? } }`.
@@ -101,7 +101,7 @@ Notes for the mount:
 
 Saved funnels live in `a_funnels`. `migrate.mjs` seeds the pinned default; after that the team adds, edits and deletes them from Traffic, Funnels.
 
-- Who may change them: `canEditFunnels(email)` in `permissions.ts`, today an address ending in `@4thstreetagency.com` (the 4th Street team). Everyone else who can sign in sees funnels read only. To let anyone signed in edit funnels, make that function return `true`; nothing else changes.
+- Who may change them: `canEditFunnels(email)` in `permissions.ts`, today everyone signed in, so the client has the same access as the team. Any future rule belongs in that one function; nothing else changes.
 - A funnel is a name (1 to 80 characters, unique ignoring case), an overall target (above 0 and at most 100 percent, one decimal) and 2 to 6 steps in order. A step is a page (`{ kind: "page", value: "/contact", match: "is" | "starts" }`, or `value: "*"` for any page, first step only) or a lead event (`{ kind: "event", value }`, one of `lead_form_submitted`, `lead_phone_clicked`, `lead_email_clicked`, `any_lead`). A step after the first can carry `tgt`, a whole percent from 1 to 100 who go on from the step before; without it the dashboard suggests one from the funnel's own traffic.
 - `data` returns each funnel's counted rows in `steps` and its saved definition in `stepDefs`.
 - Writes are signed in, same origin, `application/json` only, and one parameterized statement each. Ids sort by creation time, so funnels list pinned first, then oldest first. Deleting the pinned funnel pins the oldest one left. A site keeps at most 12.
