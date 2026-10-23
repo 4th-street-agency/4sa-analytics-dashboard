@@ -145,7 +145,7 @@ export async function funnels(request: Request, env: Env): Promise<Response> {
     if (!sameOrigin(request)) return json({ ok: false, message: 'Change funnels from the dashboard page.' }, 403);
     const email = await sessionEmail(request, env);
     if (!email) return signedOut();
-    if (!canEditFunnels(email)) return json({ ok: false, message: 'Only the 4th Street team can change funnels.' }, 403);
+    if (!canEditFunnels(email)) return json({ ok: false, message: 'This address can not change funnels.' }, 403);
     const q = db(env);
 
     let id = '';

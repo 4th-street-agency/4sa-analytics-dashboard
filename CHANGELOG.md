@@ -2,6 +2,12 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [Unreleased]
+
+### Changed
+
+- Everyone who can sign in can now create, edit and delete funnels, the same as the rest of the dashboard. 0.3.0 limited this to `@4thstreetagency.com` addresses. `canEditFunnels` in `core/server/permissions.ts` now allows any signed-in address, and the package no longer names any agency domain. No action needed: the routes, settings and database are unchanged.
+
 ## [0.3.0] 2026-10-23: funnel editor and navigation polish
 
 ### Added

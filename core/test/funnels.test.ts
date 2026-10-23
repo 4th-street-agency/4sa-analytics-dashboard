@@ -7,7 +7,7 @@ import { canEditFunnels } from '../server/permissions.ts';
 import type { Env, Query } from '../server/shared.ts';
 import { history, insertAll, makeEnv, newDb, signIn, SITE } from './helpers.ts';
 
-const EDITOR = 'editor@4thstreetagency.com';
+const EDITOR = 'editor@sample.test';
 const ALLOW = `person@sample.test, @team.sample.test, ${EDITOR}`;
 let q: Query, env: Env, team: string, client: string;
 
@@ -36,23 +36,22 @@ before(async () => {
   client = await signIn(env, 'person@sample.test');
 });
 
-test('the edit rule: 4th Street team addresses only, in one place', () => {
-  for (const ok of [EDITOR, 'Someone@4THSTREETAGENCY.com']) assert.equal(canEditFunnels(ok), true, ok);
-  for (const no of ['person@sample.test', 'a@sub.4thstreetagency.com', 'a@4thstreetagency.com.evil.test', 'a@not4thstreetagency.com', '4thstreetagency.com']) assert.equal(canEditFunnels(no), false, no);
+test('the edit rule: everyone who can sign in, in one place', () => {
+  for (const ok of [EDITOR, 'person@sample.test', 'Someone@TEAM.sample.test']) assert.equal(canEditFunnels(ok), true, ok);
+  assert.equal(canEditFunnels(''), false);
 });
 
 test('/me says whether the signed-in person can edit funnels', async () => {
   const ask = async (cookie: string) => (await me(new Request(`${SITE}/admin/api/me`, { headers: { cookie } }), env)).json();
   assert.equal((await ask(team)).canEditFunnels, true);
-  assert.equal((await ask(client)).canEditFunnels, false);
+  assert.equal((await ask(client)).canEditFunnels, true);
 });
 
-test('only signed-in team members on the same site can write, with JSON bodies', async () => {
+test('anyone signed in on the same site can write, with JSON bodies', async () => {
   assert.equal((await call({ cookie: 'a_session=nope', body: VALID })).status, 401);
-  for (const method of ['POST', 'PUT', 'DELETE']) {
-    const res = await call({ method, cookie: client, body: method === 'DELETE' ? undefined : VALID, qs: method === 'POST' ? '' : '?id=default' });
-    assert.equal(res.status, 403, method);
-    assert.match((await res.json()).message, /4th Street team/);
+  for (const method of ['POST', 'PUT']) {
+    const res = await call({ method, cookie: client, body: '{not json', qs: method === 'POST' ? '' : '?id=default' });
+    assert.equal(res.status, 400, `${method} by a client gets past the permission check`);
   }
   assert.equal((await call({ origin: 'https://evil.example', body: VALID })).status, 403);
   assert.equal((await call({ type: 'text/plain', body: VALID })).status, 415);
