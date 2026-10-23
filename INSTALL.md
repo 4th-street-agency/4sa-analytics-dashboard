@@ -51,7 +51,7 @@ echo "<tag or commit sha>" > analytics/VERSION
 {"name":"Visit to lead","target":3,"steps":[{"kind":"page","value":"*"},{"kind":"page","value":"/get-started"},{"kind":"event","value":"lead_form_submitted"}]}
 ```
 
-The funnel is seeded only into an empty database, so set it before the first migration. Ask the Owner for the target conversion rate; 3 is a placeholder. After install, the 4th Street team can edit it and add more from Traffic, Funnels.
+The funnel is seeded only into an empty database, so set it before the first migration. Ask the Owner for the target conversion rate; 3 is a placeholder. After install, anyone who can sign in can edit it and add more from Traffic, Funnels.
 
 **Agent**, after the Owner confirms:
 

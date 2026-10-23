@@ -5,7 +5,7 @@
 //   full   the whole fixture (a superset, so a page never depends on the trim)
 //   zero   every count is 0, the lists keep their names (what a brand new site can look like)
 //   empty  every count is 0 and every list of rows is empty (the other way a server may answer a new site)
-// Every build runs twice: as a client (read only) and as a funnel editor (me.canEditFunnels).
+// Every build runs twice: read only (me.canEditFunnels false) and as a funnel editor (me.canEditFunnels true).
 // It fails on a throw, a non-string, "undefined", "NaN", "[object Object]", a dash, "Sample data", or a missing sub page.
 import fs from 'node:fs'; import path from 'node:path'; import vm from 'node:vm'; import { fileURLToPath } from 'node:url';
 import { variants } from './tests/variants.mjs';
@@ -21,7 +21,7 @@ for (const s of scripts) vm.runInContext(fs.readFileSync(path.join(dir, s), 'utf
 const SUBS = { summary: [], leads: ['all', 'forms', 'calls', 'emails'], traffic: ['sources', 'pages', 'funnels', 'audience'], ai: ['referrals'], settings: ['people', 'connections'] };
 const status = { connections: [{ key: 'tracking', name: 'Tracking', ok: true, lastEventAt: '2026-10-21T15:00:00Z', detail: '' }, { key: 'database', name: 'Database', ok: true, detail: '' }, { key: 'email', name: 'Email', ok: false, detail: '' }], people: null };
 
-// Read only (a client) and a funnel editor (the 4th Street team), so both versions of every page are built.
+// Read only and a funnel editor, so both versions of every page are built.
 const MES = [{ signedIn: true, email: 'a@b.co', people: null, canEditFunnels: false }, { signedIn: true, email: 'a@b.co', people: null, canEditFunnels: true }];
 let fail = 0, runs = 0;
 const pages = ctx.Proto.pages;
@@ -59,6 +59,6 @@ for (const [vname, make] of variants({ data: sample })) {
   if (missing.length || leaked.length) { console.log(`FAIL traffic/funnels ${vname}: team is missing ${missing.join(', ') || 'nothing'}, client sees ${leaked.join(', ') || 'nothing'}`); fail++; }
   if (vname === 'zero' && !team.includes('Visit') && !team.includes(d.traffic.funnels[0].name)) { console.log(`FAIL traffic/funnels zero: saved funnels are not listed with no visits`); fail++; }
 }
-console.log(`${fail > failBefore ? 'FAIL' : 'ok  '} traffic/funnels: edit controls for the team only, in 4 shapes`);
+console.log(`${fail > failBefore ? 'FAIL' : 'ok  '} traffic/funnels: edit controls only when canEditFunnels, in 4 shapes`);
 console.log(`${runs} page builds, ${fail} failures`);
 process.exit(fail ? 1 : 0);

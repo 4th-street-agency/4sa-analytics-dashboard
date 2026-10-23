@@ -83,7 +83,7 @@ test('core/admin sees a signed-out answer as signed out, and login answers alike
   assert.deepEqual(plain(a), { ok: true, status: 200 });
 });
 
-test('core/admin creates, edits and deletes a funnel through these handlers, and only the team can', async () => {
+test('core/admin creates, edits and deletes a funnel through these handlers, for everyone signed in', async () => {
   const { q } = await newDb();
   await insertAll(q, history());
   const env = makeEnv(q, { ANALYTICS_ALLOWLIST: 'person@sample.test, editor@4thstreetagency.com' });
@@ -117,14 +117,14 @@ test('core/admin creates, edits and deletes a funnel through these handlers, and
   d = await P.load(28, null, { force: true });
   assert.deepEqual(plain(d.traffic.funnels.map((x: any) => x.id)), ['default']);
 
+  // The client has the same access as the team: the same controls, and the server lets them write.
   const client = loadAdmin(env, await signIn(env, 'person@sample.test'));
   const meC = await client.Proto.me();
-  assert.equal(meC.canEditFunnels, false);
-  const refused = plain(await client.Proto.saveFunnel({ name: 'Nope', target: 2, steps }));
-  assert.deepEqual([refused.ok, refused.status], [false, 403]);
-  assert.match(refused.message, /4th Street team/);
-  assert.equal(plain(await client.Proto.deleteFunnel('default')).status, 403);
+  assert.equal(meC.canEditFunnels, true);
+  const mine = plain(await client.Proto.saveFunnel({ name: 'Client funnel', target: 2, steps }));
+  assert.deepEqual([mine.ok, mine.status], [true, 201]);
   html = page(client, meC, await client.Proto.load(28, null, { force: true }));
-  assert.ok(!/data-funnel-(new|edit|del)/.test(html), 'a client sees funnels read only');
+  assert.ok(html.includes('data-funnel-new') && html.includes(`data-funnel-edit="${mine.funnel.id}"`), 'a client sees the same edit controls');
   assert.ok(html.includes('Visit to form'));
+  assert.equal(plain(await client.Proto.deleteFunnel(mine.funnel.id)).status, 200);
 });

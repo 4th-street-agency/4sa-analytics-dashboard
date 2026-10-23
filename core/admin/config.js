@@ -7,7 +7,9 @@
      accent    a hex color (#RGB or #RRGGBB) that tints the whole dashboard. Default #5E6673, a neutral slate.
      timezone  IANA zone used for "yesterday" and for the dates on every page. Default "America/Chicago".
      domain    the site's domain, without a scheme. Default: location.hostname.
-     api       optional base path of the data API. Default "/admin/api". */
+     api       optional base path of the data API. Default "/admin/api".
+     sitemap   optional path (or list of paths) of the sitemap the funnel editor lists pages from. Default: the
+               Sitemap lines in /robots.txt, else /sitemap.xml and /sitemap-index.xml. */
 (function (G) {
   const defaults = {
     name: 'Your site',
