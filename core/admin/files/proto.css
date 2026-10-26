@@ -165,7 +165,9 @@ a.crumb:hover { text-decoration: underline; }
 .hl small { display: block; color: var(--ink-3); font-size: 12px; margin-bottom: 3px; font-weight: 650; }
 .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
 .tiles.n3 { grid-template-columns: repeat(3, 1fr); } .tiles.n2 { grid-template-columns: repeat(2, 1fr); }
-.v { font-size: clamp(14px, calc(150cqi / max(var(--len, 6), 6)), 30px); font-weight: 700; letter-spacing: -0.03em; margin: 10px 0 4px; font-variant-numeric: tabular-nums; line-height: 1; white-space: nowrap; }
+.v { font-size: 30px; font-weight: 700; letter-spacing: -0.03em; margin: 10px 0 4px; font-variant-numeric: tabular-nums; line-height: 1; white-space: normal; overflow-wrap: anywhere; }
+.v.num { font-size: clamp(14px, calc(150cqi / max(var(--len, 6), 6)), 30px); }
+.v.num .vn { white-space: nowrap; }
 .tiles > .card { container-type: inline-size; }
 .v small { font-size: 14px; color: var(--ink-3); font-weight: 600; margin-left: 4px; letter-spacing: 0; white-space: normal; display: inline-block; line-height: 1.25; }
 .tfoot { display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; min-height: 28px; }
@@ -278,7 +280,8 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
   .main, .rail .main { padding: 54px 16px 40px; }
   .menu { display: grid; }
   .title { font-size: 24px; }
-  .v { font-size: clamp(14px, calc(150cqi / max(var(--len, 6), 6)), 28px); }
+  .v { font-size: 28px; }
+  .v.num { font-size: clamp(14px, calc(150cqi / max(var(--len, 6), 6)), 28px); }
   .card { padding: 14px; border-radius: 16px; }
   .hl p { font-size: 15.5px; }
   .chart { height: 170px; }
@@ -288,7 +291,7 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
   .lseg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
   .delta { white-space: normal; }
   .tfoot { flex-wrap: wrap; }
-  .v small { display: inline-block; }
+  .v { white-space: normal; } .v small { display: inline-block; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition-property: opacity, background-color, color !important; transition-duration: .15s !important; }

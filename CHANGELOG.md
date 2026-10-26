@@ -16,7 +16,7 @@ Fixes the install gaps found on the first live install (issue #3).
 - Layout fixes from two responsiveness stress tests (2026-10-26):
   - The pinned funnel lays out by its own width, not the page's. Its rows no longer spill and step names are no longer cut to a few letters in narrow cards, for example Traffic at 981 to 1240px wide. Traffic stacks its chart and pinned funnel up to 1240px.
   - A long site name ends in an ellipsis, so it no longer pushes the Collapse button out of the sidebar.
-  - KPI values size to their tile and never wrap mid-number. Chart axis labels use compact numbers (40K) and stay on one line. Target ladder counts get a column wide enough for 6 digits.
+  - Number KPI values size to their tile and never wrap mid-number. Word and path values (Even, Tie, a page path) and captions still wrap. Chart axis labels use compact numbers (40K) and stay on one line. Target ladder counts get a column wide enough for 6 digits.
   - On phones, the page picker's list stays on screen, and Edit, Delete and table sort headers are at least 24px tall and clear of their neighbors (WCAG 2.5.8).
 - The dashboard's files load from absolute `/admin/...` paths. Sites that serve `/admin` without a trailing slash no longer get an unstyled page with no scripts.
 - `check.mjs` reads the brand (name, logo, accent, monogram) from the folder's own `config.js`, so it passes on a branded install. It now also serves the dashboard at `/admin` with no trailing slash, and checks that every stylesheet and script loads.

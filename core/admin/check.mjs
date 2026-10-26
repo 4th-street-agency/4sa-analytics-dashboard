@@ -477,6 +477,21 @@ try {
       await f.ctx.close();
     }
 
+    // Word and path values in KPI tiles (Even, Tie, a long page path) and their captions wrap: no page scrolls sideways.
+    const longPath = d => { const lp = '/contact/blog/how-to-plan-a-brand-launch-for-a-small-creative-studio-without-a-big-budget-in-2026';
+      d.leads.emailPages = [[lp, 4], ['/about', 2]]; d.leads.callPages = [[lp, 6], ['/services', 3]]; };
+    for (const [w, mutate] of [[320, null], [360, null], [390, null], [600, longPath], [768, longPath], [1024, longPath]]) {
+      for (const route of ['leads/calls', 'leads/emails']) {
+        const v = await open(w, 800, { signedIn: true, mutate }, { url: BASE + `#/${route}?p=28` });
+        await v.page.waitForSelector('.tiles .v');
+        const m = await v.page.evaluate(() => ({ doc: document.documentElement.scrollWidth, vw: innerWidth, main: document.querySelector('#main').scrollWidth > document.querySelector('#main').clientWidth + 1,
+          out: [...document.querySelectorAll('.tiles .v, .tiles .v small')].filter(x => x.getBoundingClientRect().right > x.closest('.card').getBoundingClientRect().right + 1).length }));
+        ok(`at ${w}px${mutate ? ' with a long page path' : ''}, ${route} does not scroll sideways and tile text stays in its tile`, m.doc <= m.vw && !m.main && m.out === 0, JSON.stringify(m));
+        if (w === 390 && route === 'leads/emails') await v.page.screenshot({ path: path.join(OUT, 'stress-emails-390.png') });
+        await v.ctx.close();
+      }
+    }
+
     // Phones: the page picker stays on screen, and Edit, Delete and sort headers are 24px targets that do not overlap.
     for (const w of [320, 390]) {
       const p = await open(w, 760, { signedIn: true, editor: true });

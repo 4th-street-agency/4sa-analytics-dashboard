@@ -100,9 +100,11 @@
     hl: (html, label = 'Highlights', action) => `<div class="card hl"><div><small>${esc(label)}</small><p>${html}</p></div>${action ? `<div class="hl-act">${action}</div>` : ''}</div>`,
     tiles: arr => `<div class="tiles${arr.length === 3 ? ' n3' : arr.length === 2 ? ' n2' : ''}">${arr.join('')}</div>`,
     tile: ({ label, icon, value, unit, delta, spark, go }) => {
+      // A number never breaks and shrinks to fit its tile; a word or path value (Even, Tie, /contact) and the caption wrap.
+      const num = typeof value === 'number';
       // KPI tiles keep sparklines, overriding the no-sparkline rule for app screens.
       const sp = spark && spark.length ? (() => { const s = spark.slice(-14), m = Math.max(...s, 1); return `<div class="spark">${s.map(v => `<i style="transform:scaleY(${Math.max(v / m, 0.08).toFixed(3)})"></i>`).join('')}</div>`; })() : '';
-      return c.card({ title: label, icon, go, link: go ? '' : null, body: `<div class="v" style="--len:${String(fmt(value)).length + (unit ? 1 : 0)}">${fmt(value)}${unit ? `<small>${esc(unit)}</small>` : ''}</div><div class="tfoot">${c.delta(delta)}${sp}</div>`, bodyRaw: true });
+      return c.card({ title: label, icon, go, link: go ? '' : null, body: `<div class="v${num ? ' num' : ''}"${num ? ` style="--len:${String(fmt(value)).length}"` : ''}><span class="vn">${fmt(value)}</span>${unit ? `<small>${esc(unit)}</small>` : ''}</div><div class="tfoot">${c.delta(delta)}${sp}</div>`, bodyRaw: true });
     },
     card: ({ title, icon, go, link, body, cls = '', right, bodyRaw }) => {
       const r = go ? `<span class="r">${link ? esc(link) : ''}${c.icon('chevR', '')}</span>` : (right ? `<span class="r">${right}</span>` : '');
