@@ -17,7 +17,9 @@
   // Dates are plain YYYY-MM-DD strings; day math runs in UTC so the browser's own zone never shifts a date.
   const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
   const todayIn = tz => { try { return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); } catch (err) { return new Date().toISOString().slice(0, 10); } };
-  const YDAY = addDays(todayIn(CFG.timezone), -1);
+  const TODAY = todayIn(CFG.timezone), YDAY = addDays(TODAY, -1);
+  // Today is the one range that ends on a day still in progress; every other range ends yesterday at the latest.
+  const isToday = r => !!r && r.from === TODAY && r.to === TODAY;
   const state = { p: 28, range: null, role: 'team', group: 'summary', page: null, missing: false };
   // Read only for pages: Proto.state.p is the period in days (custom ranges included), .range is {from, to} or null.
   P.state = state;
@@ -137,7 +139,7 @@
   const isoOk = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '') && !isNaN(new Date(s + 'T12:00:00Z')) && new Date(s + 'T12:00:00Z').toISOString().slice(0, 10) === s;
   const daysBetween = (a, z) => Math.round((new Date(z + 'T12:00:00Z') - new Date(a + 'T12:00:00Z')) / 864e5) + 1;
   function periodFrom(q) {
-    if (isoOk(q.from) && isoOk(q.to) && q.to <= YDAY) { const n = daysBetween(q.from, q.to); if (n >= 1 && n <= 365) return { p: n, range: { from: q.from, to: q.to } }; }
+    if (isoOk(q.from) && isoOk(q.to) && (q.to <= YDAY || isToday(q))) { const n = daysBetween(q.from, q.to); if (n >= 1 && n <= 365) return { p: n, range: { from: q.from, to: q.to } }; }
     if (/^\d{1,3}$/.test(q.p || '') && +q.p >= 1 && +q.p <= 365) return { p: +q.p, range: null };
     return null;
   }
@@ -263,11 +265,12 @@
     const r = periodRange(), days = `${state.p} ${state.p === 1 ? 'day' : 'days'}`;
     if (d && d.meta) {
       const from = String(d.meta.from || r.from).slice(0, 10), to = String(d.meta.to || r.to).slice(0, 10);
-      const preset = !state.range && PRESETS.includes(state.p) && to === YDAY;
-      const when = preset ? (page ? `Last ${days}, through yesterday` : 'Through yesterday') : from === to ? fmtDay(from) : `${fmtDay(from)} to ${fmtDay(to)}`;
+      const preset = !state.range && PRESETS.includes(state.p) && to === YDAY, today = isToday(state.range);
+      const when = today ? 'Today so far' : preset ? (page ? `Last ${days}, through yesterday` : 'Through yesterday') : from === to ? fmtDay(from) : `${fmtDay(from)} to ${fmtDay(to)}`;
+      const vs = today ? 'Changes are against all of yesterday.' : `Changes are against the ${days} before.`;
       const last = d.meta.lastEventAt ? `Last visit recorded ${ago(d.meta.lastEventAt)}.` : 'No visits recorded yet.';
       const change = page ? ` <a href="${hrefFor(group)}">Change the period on ${c.esc(titleOf(group))}</a>` : '';
-      $('#fresh').innerHTML = `${c.esc(`${when}. Changes are against the ${days} before. ${last}`)}${change}`;
+      $('#fresh').innerHTML = `${c.esc(`${when}. ${vs} ${last}`)}${change}`;
     } else $('#fresh').textContent = '';
     requestAnimationFrame(() => moveThumb(per, per.querySelector('.on'), true));
   }
@@ -627,17 +630,19 @@
   // Period control
   const per = $('#period');
   function setPeriodUI() {
-    const b = !state.range && PRESETS.includes(state.p) ? per.querySelector(`button[data-p="${state.p}"]`) : per.querySelector('button[data-p="c"]');
+    const b = isToday(state.range) ? per.querySelector('button[data-p="t"]')
+      : !state.range && PRESETS.includes(state.p) ? per.querySelector(`button[data-p="${state.p}"]`) : per.querySelector('button[data-p="c"]');
     markSeg(per, b); requestAnimationFrame(() => moveThumb(per, b));
   }
   per.addEventListener('keydown', e => segKeys(per, e));
   per.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.p === 'c') { customRange(b); return; }
+    if (b.dataset.p === 't') { state.range = { from: TODAY, to: TODAY }; state.p = 1; navigate(currentPath()); return; }
     state.p = +b.dataset.p; state.range = null; navigate(currentPath());
   });
   function customRange(btn) {
-    const iso = d => d.toISOString().slice(0, 10), r0 = periodRange();
+    const iso = d => d.toISOString().slice(0, 10), r0 = isToday(state.range) ? { from: addDays(YDAY, -27), to: YDAY } : periodRange();
     const s = P.sheet({ opener: btn, title: 'Custom range', saveLabel: 'Apply', rerender: false, onSave: ({ err }) => {
       const fa = s.body.querySelector('#cr-a'), fz = s.body.querySelector('#cr-z'), a = fa.value, z = fz.value;
       if (!a) { err('Pick a start date.', fa); return false; }
@@ -687,6 +692,15 @@
   const dark = matchMedia('(prefers-color-scheme: dark)');
   const syncDark = () => app.classList.toggle('dark', dark.matches);
   syncDark(); if (dark.addEventListener) dark.addEventListener('change', syncDark);
+
+  // The chip says whose events are on screen: Live on production, Preview data or Local data on any other deploy.
+  function markEnv() {
+    const e = P.env ? P.env() : 'production', chip = $('#live');
+    if (!chip || e === 'production') return;
+    chip.classList.add('pre');
+    chip.lastChild.textContent = e === 'preview' ? 'Preview data' : 'Local data';
+    chip.title = `This ${e === 'preview' ? 'Preview' : 'local'} deploy shows its own test traffic, not the live site.`;
+  }
 
   // Sidebar footer: who is signed in, and Sign out.
   function fillWho() {
@@ -747,7 +761,7 @@
     syncInert();
     try { const me = await P.me(); auth.signedIn = me.signedIn; auth.email = me.email; auth.people = me.people; }
     catch (err) { showMeError(); return; }
-    fillWho();
+    fillWho(); markEnv();
     route();
   }
   boot();

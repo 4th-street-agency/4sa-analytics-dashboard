@@ -86,11 +86,12 @@ Notes for the mount:
 - Read `process.env` at request time on Vercel (Node runtime), not `import.meta.env`, so secrets are not inlined at build time.
 - The session cookie is `a_session`, `Path=/admin`, `HttpOnly`, `Secure`, `SameSite=Lax`, 12 hours. `verify` redirects to `/admin/` (or `/admin/?signin=expired`), so `/admin/` must serve the dashboard.
 - If the site sets `trailingSlash: 'always'`, the API routes need the slash too; the dashboard calls them without one.
+- The dashboard's own files load from absolute `/admin/...` paths, so it works whether the site serves `/admin` or `/admin/`.
 - Collect and the POST admin routes refuse requests whose `Origin` names another site. They compare it with the request URL host, `Host` and `x-forwarded-host`.
 
 ## Response shapes (what core/admin reads)
 
-- `me`: `200 { signedIn: true, email, canEditFunnels, people: [{ email, lastSignIn }] }` or `401 { signedIn: false }`. `canEditFunnels` is true for everyone signed in (see Funnels below); the dashboard shows New funnel, Edit and Delete only when it is true. `people` lists each allowlist entry (an `@domain` entry included as is) plus anyone who signed in through a domain rule. `lastSignIn` is printable, for example `Oct 21, 3:14 PM`, or empty.
+- `me`: `200 { signedIn: true, email, env, canEditFunnels, people: [{ email, lastSignIn }] }` or `401 { signedIn: false }`. `canEditFunnels` is true for everyone signed in (see Funnels below); the dashboard shows New funnel, Edit and Delete only when it is true. `people` lists each allowlist entry (an `@domain` entry included as is) plus anyone who signed in through a domain rule. `lastSignIn` is printable, for example `Oct 21, 3:14 PM`, or empty. `env` is this deploy (`production`, `preview` or `development`, from `VERCEL_ENV`); the dashboard sends it back as `?env=` on data and status, so a Preview shows its own events.
 - `login`: `200 { ok: true, message }` for every well-formed address, allowed or not. `400` for a malformed address, `429` for the rate limit (5 per 15 minutes per IP and per address), `503` in production when email is not set up.
 - `verify`: `303` to `/admin/` with the cookie, or `303` to `/admin/?signin=expired`.
 - `status`: `{ env, lastEventAt, tracking: { ok, lastEventAt, lastTestEventAt }, database: { ok, detail? }, email: { ok, detail? } }`.
@@ -108,7 +109,7 @@ Saved funnels live in `a_funnels`. `migrate.mjs` seeds the pinned default; after
 
 ## How the figures are counted
 
-- Window: whole calendar days in `ANALYTICS_TIMEZONE`, through yesterday for `p`. The previous window is the same length just before it.
+- Window: whole calendar days in `ANALYTICS_TIMEZONE`, through yesterday for `p`. `from` and `to` may end today, which is how the dashboard's Today period reads today so far. The previous window is the same length just before it.
 - Only `env = production` (or the `env` asked for) and `is_test = false`.
 - Each visitor counts once, under the source of their first event in the window, and their leads in the window go to that same source. So sources, channels and mediums each add up to visitors and to leads.
 - Visitor bars put each visitor on the day of their first event in the window, so the bars add up to the visitor total (the prototype's rule).

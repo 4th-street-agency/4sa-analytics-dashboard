@@ -56,7 +56,7 @@
       if (r.key === 'database' && !detail) detail = r.ok ? 'Events and sign-ins are stored here.' : 'Not reachable.';
       const state = r.ok ? 'Connected' : (r.key === 'tracking' ? 'Waiting for events' : 'Not set up');
       return `<div class="pgs-item"><div class="name">${c.esc(meta.name)}</div><div class="pgs-side">${c.pill(r.ok ? 'good' : 'warn', state)}</div>
-        <div class="sub"><span>${c.esc(detail)}</span>${meta.env ? `<span>Needs <code>${c.esc(meta.env)}</code></span>` : ''}</div></div>`;
+        <div class="sub"><span>${c.esc(detail)}</span>${meta.env ? `<span>${r.ok ? 'Uses' : 'Needs'} <code>${c.esc(meta.env)}</code></span>` : ''}</div></div>`;
     }).join('');
     return c.card({ title: 'Connections', icon: 'pulse', body: `<div class="pgs-list">${rows}</div>${c.muted('Keys are kept in your hosting settings. This page shows only the name of each setting, never its value.')}` });
   }

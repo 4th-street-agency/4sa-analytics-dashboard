@@ -31,7 +31,7 @@ function loadAdmin(env: Env, cookie: string) {
     return route(new Request(u, { ...init, headers }), env);
   };
   const html = fs.readFileSync(path.join(ADMIN, 'index.html'), 'utf8');
-  const scripts = [...html.matchAll(/<script src="([^"]+)"/g)].map(m => m[1]!).filter(s => /^(config\.js|files\/(admin-data|proto-components|page-[a-z]+)\.js)$/.test(s));
+  const scripts = [...html.matchAll(/<script src="([^"]+)"/g)].map(m => m[1]!.replace(/^\/admin\//, '')).filter(s => /^(config\.js|files\/(admin-data|proto-components|page-[a-z]+)\.js)$/.test(s));
   for (const s of scripts) vm.runInContext(fs.readFileSync(path.join(ADMIN, s), 'utf8'), ctx, { filename: s });
   return ctx;
 }

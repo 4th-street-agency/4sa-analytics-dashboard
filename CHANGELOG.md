@@ -2,6 +2,24 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [Unreleased]
+
+Fixes the install gaps found on the first live install (issue #3).
+
+### Added
+
+- A **Today** period beside 7D, 28D and 90D: today so far, against all of yesterday. Custom still ends yesterday, so its days are complete.
+- A Preview deploy shows its own events. `/admin/api/me` now returns `env` (`production`, `preview` or `development`), and the dashboard asks data and status for it. On a Preview or a local run, the chip beside the title says "Preview data" or "Local data" instead of Live.
+
+### Fixed
+
+- The dashboard's files load from absolute `/admin/...` paths. Sites that serve `/admin` without a trailing slash no longer get an unstyled page with no scripts.
+- `check.mjs` reads the brand (name, logo, accent, monogram) from the folder's own `config.js`, so it passes on a branded install. It now also serves the dashboard at `/admin` with no trailing slash, and checks that every stylesheet and script loads.
+- Settings > Connections says "Uses DATABASE_URL" for a connected setting and "Needs ..." only when it is missing.
+- INSTALL.md step 8 checks 5 and 6 now match what the Preview shows (the Preview data chip, and Today for today's lead).
+
+No action needed for installed sites beyond the usual package update. A site that injects `<base href="/admin/">` into the copied `index.html` to work around the old relative paths can keep it, since it is harmless, or remove it.
+
 ## [0.4.0] 2026-10-23: sitemap page picker, funnel editing for everyone
 
 ### Added

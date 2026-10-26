@@ -155,8 +155,8 @@ Open a PR in the site repo and let Vercel build the Preview. Then check, and rep
 2. `GET /a.js` returns the script, and the site's pages load it once.
 3. In the Preview's browser console: `await window.__4saAnalytics.test()` returns `{ ok: true, status: 204 }`.
 4. `/admin/` shows the sign-in card. Request a link for an allowed address. On Preview, read the link from the function log for `/admin/api/login` (Vercel, Deployments, the Preview, Functions logs), open it, and land on Summary.
-5. Settings > Connections shows Tracking with a recent last event, Database connected, and Email connected or "not set up yet" on Preview.
-6. Click a phone or email link on the Preview, wait a minute, and see one Call or Email lead in Leads > All leads, with today's date, tagged as preview. Production figures do not include preview events.
+5. Settings > Connections shows Tracking with a recent last event, Database connected, and Email connected or "not set up yet" on Preview. The chip beside the title says "Preview data": a Preview deploy shows its own events, never production's.
+6. Click a phone or email link on the Preview, wait a minute, pick **Today** in the period control, and see one Call or Email lead in Leads > All leads. The 7D, 28D and 90D periods end yesterday, so today's events show only under Today. Production figures never include preview events, and the tracker's test event from check 3 never shows anywhere.
 7. An address not on the allowlist gets the same "If that address can sign in" message and no email.
 8. `/admin` is not indexed: `robots.txt` disallows it and the page sends `noindex`.
 

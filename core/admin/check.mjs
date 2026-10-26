@@ -3,7 +3,7 @@
 // numbers from fixtures/sample-data.js), and checks sign-in, Summary, period refetch, error and empty states, page errors,
 // axe on Summary, Leads and Traffic in light and dark, and the funnel editor (read only when /me says canEditFunnels is false;
 // New funnel, Edit and Delete otherwise, by keyboard, with axe in light and dark, at phone width and with reduced motion). Playwright and axe-core load from ANALYTICS_TEST_MODULES (a node_modules folder), else from this repo's own node_modules.
-import { createRequire } from 'node:module'; import fs from 'node:fs'; import path from 'node:path'; import http from 'node:http'; import os from 'node:os'; import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module'; import vm from 'node:vm'; import fs from 'node:fs'; import path from 'node:path'; import http from 'node:http'; import os from 'node:os'; import { fileURLToPath } from 'node:url';
 import { loadSample, mvp, zero, metaFor } from './tests/variants.mjs';
 const MODULES = process.env.ANALYTICS_TEST_MODULES || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'node_modules');
 const require = createRequire(path.join(MODULES, 'x.js'));
@@ -11,19 +11,31 @@ const { chromium } = require('playwright');
 const AXE = fs.readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
 const here = path.dirname(fileURLToPath(import.meta.url));
 const OUT = process.argv[2] || path.join(os.tmpdir(), 'admin-check');
+// The brand comes from this folder's own config.js, so the checks pass on a branded install (analytics/admin in a site)
+// as well as on this repo's neutral one. The expected monogram follows the same rule as proto-app.js.
+const SITE = (() => { const g = { location: { hostname: '127.0.0.1' } }; vm.runInNewContext(fs.readFileSync(path.join(here, 'config.js'), 'utf8'), g); return g.AdminConfig; })();
+const INITIALS = String(SITE.name || '').split(/\s+/).filter(Boolean).slice(0, 2).map(w => Array.from(w)[0]).join('').toUpperCase() || 'A';
+const ACCENT_RGB = (() => {
+  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(SITE.accent || '').trim());
+  const h = m ? (m[1].length === 3 ? m[1].split('').map(x => x + x).join('') : m[1]) : '5E6673';
+  return `rgb(${parseInt(h.slice(0, 2), 16)}, ${parseInt(h.slice(2, 4), 16)}, ${parseInt(h.slice(4, 6), 16)})`;
+})();
 fs.mkdirSync(OUT, { recursive: true });
 
 // ---- static server for core/admin ----
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
 const server = http.createServer((req, res) => {
   let u = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  // The dashboard lives at /admin and its assets at absolute /admin/... paths, as on a site.
   if (u === '/' || u === '/admin' || u === '/admin/') u = '/index.html';
+  else u = u.replace(/^\/admin(?=\/)/, '');
   const f = path.join(here, u);
   if (!f.startsWith(here) || !fs.existsSync(f) || fs.statSync(f).isDirectory() || /\/(fixtures|tests)\//.test(u)) { res.writeHead(404); res.end('not found'); return; }
   res.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' }); res.end(fs.readFileSync(f));
 });
 await new Promise(r => server.listen(0, '127.0.0.1', r));
-const BASE = `http://127.0.0.1:${server.address().port}/`;
+const ORIGIN = `http://127.0.0.1:${server.address().port}`;
+const BASE = `${ORIGIN}/admin`; // no trailing slash, as sites with trailingSlash: 'never' serve it
 
 // ---- mock API ----
 const sample = loadSample();
@@ -38,7 +50,7 @@ function mockApi(page, s) {
   return page.route('**/admin/api/**', async route => {
     const req = route.request(), url = new URL(req.url()), ep = url.pathname.replace(/^.*\/admin\/api\//, '');
     s.hits.push(`${req.method()} ${ep}${url.search}`);
-    if (ep === 'me') return s.signedIn ? json(route, 200, { signedIn: true, email: 'owner@sample.test', canEditFunnels: !!s.editor }) : json(route, 401, { signedIn: false });
+    if (ep === 'me') return s.signedIn ? json(route, 200, { signedIn: true, email: 'owner@sample.test', env: s.env || 'production', canEditFunnels: !!s.editor }) : json(route, 401, { signedIn: false });
     if (ep === 'funnels') {
       let b = null; try { b = req.postDataJSON(); } catch (err) { /* DELETE has no body */ }
       const id = url.searchParams.get('id');
@@ -98,11 +110,14 @@ try {
     const s = { signedIn: false }; const { ctx, page } = await open(1440, 900, s);
     await page.waitForSelector('#signin');
     const t = await text(page);
-    ok('signed out shows the sign-in card', t.includes('Sign in to your analytics') && t.includes('Your site') && await page.getByRole('button', { name: 'Email me a sign-in link' }).count() === 1 && await page.getByLabel('Email address').count() === 1);
+    ok('signed out shows the sign-in card', t.includes('Sign in to your analytics') && t.includes(SITE.name) && await page.getByRole('button', { name: 'Email me a sign-in link' }).count() === 1 && await page.getByLabel('Email address').count() === 1);
     const mono = await page.evaluate(() => { const l = document.querySelector('.si-brand .logo'), cs = getComputedStyle(l);
       const lum = c => { const v = c.match(/[\d.]+/g).slice(0, 3).map(x => { x /= 255; return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
-      const a = lum(cs.backgroundColor), b = lum(cs.color); return { text: l.textContent, bg: cs.backgroundColor, radius: cs.borderRadius, ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) }; });
-    ok('with no logoUrl the mark is a monogram on the accent, 12px radius, 4.5:1 text', mono.text === 'YS' && mono.bg === 'rgb(94, 102, 115)' && mono.radius === '12px' && mono.ratio >= 4.5, JSON.stringify(mono));
+      const a = lum(cs.backgroundColor), b = lum(cs.color), img = l.querySelector('img'); return { text: l.textContent, img: img ? img.getAttribute('src') : null, bg: cs.backgroundColor, radius: cs.borderRadius, ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) }; });
+    if (SITE.logoUrl) ok('with a logoUrl the mark is the site logo, 12px radius', mono.img === SITE.logoUrl && mono.radius === '12px', JSON.stringify(mono));
+    else ok(`with no logoUrl the mark is a monogram (${INITIALS}) on the accent, 12px radius, 4.5:1 text`, mono.text === INITIALS && mono.bg === ACCENT_RGB && mono.radius === '12px' && mono.ratio >= 4.5, JSON.stringify(mono));
+    const assets = await page.evaluate(() => ({ sheets: [...document.querySelectorAll('link[rel=stylesheet]')].every(l => l.sheet && l.sheet.cssRules.length > 0), app: !!(window.Proto && window.Proto.c) }));
+    ok('served at /admin with no trailing slash, every stylesheet and script loads', assets.sheets && assets.app, JSON.stringify(assets));
     ok('signed out hides the menu and the period control', !(await page.locator('#side').isVisible()) && !(await page.locator('#period').isVisible()));
     await page.screenshot({ path: path.join(OUT, 'signin-1440.png') });
     const msgs = [];
@@ -132,7 +147,7 @@ try {
     ok('signed in renders Summary with the mocked numbers', t.includes(fmt(L28)) && t.includes(fmt(live(28).traffic.visitors)) && /Summary/.test(await page.locator('#title').innerText()), `leads ${L28}`);
     ok('Live dot replaces the sample chip, and no "Sample data" anywhere', (await page.locator('#live').innerText()).includes('Live') && !/sample data/i.test(t));
     ok('freshness line names the window and the last visit', /Through yesterday\. Changes are against the 28 days before\. Last visit recorded 4 minutes ago\./.test(await page.locator('#fresh').innerText()), await page.locator('#fresh').innerText());
-    ok('client name and signed-in email show in the menu', (await page.locator('#brandname').innerText()) === 'Your site' && (await page.locator('#who').innerText()).includes('owner@sample.test') && await page.getByRole('button', { name: 'Sign out' }).count() === 1);
+    ok('client name and signed-in email show in the menu', (await page.locator('#brandname').innerText()) === SITE.name && (await page.locator('#who').innerText()).includes('owner@sample.test') && await page.getByRole('button', { name: 'Sign out' }).count() === 1);
     const groups = await page.locator('#tree .item .lbl').allInnerTexts();
     ok('menu lists only MVP pages', ['Summary', 'Leads', 'Traffic', 'AI search', 'Settings'].every(g => groups.includes(g)) && !groups.some(g => /Search$/.test(g) && g !== 'AI search') && !groups.includes('Improve'), groups.join(', '));
     ok('no prototype control bar', await page.locator('.controls').count() === 0 && await page.locator('#role').count() === 0);
@@ -184,6 +199,30 @@ try {
     ok('the Live chip is centered on the title', sum.off < 0.5 && sub.off < 0.5, JSON.stringify({ sum: sum.off, sub: sub.off }));
     ok('switching pages crossfades through a layer that removes itself', ghost);
     await ctx.close();
+  }
+
+  // 3c. Today, a Preview deploy's own events, and Uses or Needs on Connections
+  {
+    const TODAY = ymd(SITE.timezone || 'America/Chicago');
+    const s = { signedIn: true }; const { ctx, page } = await open(1440, 900, s);
+    await page.waitForSelector('.tiles .v');
+    ok('a production deploy reads production: no env on data or status, and the chip says Live', !s.hits.some(h => /env=/.test(h)) && (await page.locator('#live').innerText()).trim() === 'Live', s.hits.join(' | '));
+    await Promise.all([page.waitForResponse(r => r.url().includes(`/data?from=${TODAY}&to=${TODAY}`)), page.getByRole('button', { name: 'Today' }).click()]);
+    await page.waitForFunction(() => document.querySelector('#fresh').textContent.startsWith('Today so far.'));
+    const fr = await page.locator('#fresh').innerText();
+    ok('Today asks for today so far and says it is against all of yesterday', /^Today so far\. Changes are against all of yesterday\./.test(fr) && page.url().includes(`from=${TODAY}`) && await page.getByRole('button', { name: 'Today' }).getAttribute('aria-pressed') === 'true', fr);
+    await page.evaluate(() => { location.hash = '#/settings/connections'; }); await page.waitForSelector('.pgs-list');
+    const conn = await page.locator('.pgs-list').innerText();
+    ok('Connections says Uses for a connected setting and Needs only for a missing one', /Uses DATABASE_URL/.test(conn) && /Needs RESEND_API_KEY and ADMIN_EMAIL_FROM/.test(conn) && !/Needs DATABASE_URL/.test(conn), conn.replace(/\s+/g, ' '));
+    await ctx.close();
+
+    const sp = { signedIn: true, env: 'preview' }; const pv = await open(1440, 900, sp);
+    await pv.page.waitForSelector('.tiles .v');
+    await pv.page.evaluate(() => { location.hash = '#/settings/connections'; }); await pv.page.waitForSelector('.pgs-list');
+    ok('a Preview deploy reads its own events: data and status ask for env=preview, and the chip says Preview data', sp.hits.includes('GET data?p=28&env=preview') && sp.hits.includes('GET status?env=preview') && (await pv.page.locator('#live').innerText()).trim() === 'Preview data', sp.hits.join(' | '));
+    await pv.page.evaluate(() => { location.hash = '#/summary'; }); await pv.page.waitForSelector('.tiles .v'); await pv.page.waitForTimeout(400);
+    await pv.page.locator('#top').screenshot({ path: path.join(OUT, 'header-preview.png') });
+    await pv.ctx.close();
   }
 
   // 4. Loading state, then a 500 on data shows Retry on every card
