@@ -37,8 +37,9 @@
 .pg-traffic .fitem .fpick.on { background: transparent; }
 .pg-traffic .fitem > .fpick:not(button) { cursor: default; }
 .pg-traffic .fitem > .fpick:not(button):hover { background: transparent; }
-.pg-traffic .fact { display: flex; gap: 4px; padding: 0 4px 6px; margin-top: -4px; }
-.pg-traffic .fact .btn { padding: 4px 8px; font-size: 12.5px; }
+.pg-traffic .fact { display: flex; gap: 8px; padding: 4px 4px 6px; }
+.pg-traffic .fact .btn { padding: 4px 10px; font-size: 12.5px; min-height: 28px; }
+@container (max-width: 720px) { .pg-traffic .fact .btn { min-height: 36px; padding: 6px 12px; } }
 .pg-traffic .lab .r .btn { font-size: 12.5px; padding: 4px 9px; color: var(--ink-2); }
 .pg-traffic .fempty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding-bottom: 8px; }
 .pg-traffic .fempty .empty { padding-bottom: 0; }
@@ -62,6 +63,7 @@
 .fx .fe-combo { position: relative; min-width: 0; }
 .fx .fe-combo input { width: 100%; }
 .fx .fe-pop.up { top: auto; bottom: calc(100% + 4px); }
+@container (max-width: 480px) { .fx .fe-val { grid-template-columns: minmax(0, 1fr); } .fx .fe-pop { width: 100% !important; } }
 .fx .fe-pop { position: absolute; z-index: 5; left: 0; top: calc(100% + 4px); width: max(100%, 320px); background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-lift); padding: 4px; }
 .fx .fe-list { list-style: none; margin: 0; padding: 0; max-height: 248px; overflow: auto; overscroll-behavior: contain; }
 .fx .fe-list li { display: flex; gap: 10px; align-items: baseline; padding: 7px 10px; border-radius: 8px; font-size: 13px; cursor: pointer; overflow-wrap: anywhere; }
@@ -479,7 +481,7 @@
       return wrap([
         c.hl(hl),
         c.tiles(tiles),
-        chart && fun ? c.row('21', chart, fun) : (chart || fun) ? c.row('1', chart || fun) : '',
+        chart && fun ? c.row('21 stack-mid', chart, fun) : (chart || fun) ? c.row('1', chart || fun) : '',
         lists.length === 3 ? c.row('111', ...lists) : lists.length === 2 ? c.row('11', ...lists) : lists.length ? c.row('1', lists[0]) : ''
       ]);
     },

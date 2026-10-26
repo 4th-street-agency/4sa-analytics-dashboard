@@ -80,6 +80,7 @@ function mockApi(page, s) {
       const T = d.traffic, label = st => st.kind === 'event' ? 'Became a lead' : st.value === '*' ? 'Visited the site' : `Viewed ${st.value}`;
       T.funnels = T.funnels.filter(f => !s.deleted.includes(f.id)).map(f => s.edits[f.id] ? { ...f, name: s.edits[f.id].name, target: s.edits[f.id].target, stepDefs: s.edits[f.id].steps, steps: s.edits[f.id].steps.map((st, i) => [label(st), i ? 0 : T.visitors]) } : f)
         .concat(s.saved.map(f => ({ ...f, steps: f.stepDefs.map((st, i) => [label(st), i ? 0 : T.visitors]) })));
+      if (s.mutate) s.mutate(d, days);
       return json(route, 200, d);
     }
     return json(route, 404, {});
@@ -90,8 +91,9 @@ function mockApi(page, s) {
 const results = []; const errors = [];
 const ok = (name, pass, info = '') => { results.push([pass ? 'PASS' : 'FAIL', name, info]); };
 const browser = await chromium.launch();
-async function open(w, h, state, { scheme = 'light', url = BASE, motion = 'no-preference' } = {}) {
+async function open(w, h, state, { scheme = 'light', url = BASE, motion = 'no-preference', init = null } = {}) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: scheme, reducedMotion: motion });
+  if (init) await ctx.addInitScript(init);
   const page = await ctx.newPage();
   page.on('pageerror', e => errors.push(`pageerror: ${e.message}`));
   page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(`console: ${m.text()}`); });
@@ -429,6 +431,80 @@ try {
     await o.page.waitForFunction(() => /No sitemap found/.test(document.querySelector('.fe-pop:not([hidden]) .fe-lnote').textContent));
     ok('with no sitemap the picker says to type the path', true);
     await o.ctx.close();
+  }
+
+  // 8. Responsive stress: long names, big numbers and narrow cards (found by the 2026-10-26 stress tests)
+  {
+    // Long site name: the Collapse button stays inside the sidebar, and the name ends in an ellipsis.
+    const ln = await open(1440, 900, { signedIn: true }, { init: () => { window.AdminConfig = { name: 'Same Day Garage Door Services of the Greater Phoenix Valley' }; } });
+    await ln.page.waitForSelector('.tiles .v');
+    const side = await ln.page.evaluate(() => { const s = document.querySelector('#side').getBoundingClientRect(), b = document.querySelector('#collapse').getBoundingClientRect(), n = document.querySelector('#brandname');
+      return { inside: b.left >= s.left && b.right <= s.right, ellipsis: n.scrollWidth > n.clientWidth && getComputedStyle(n).textOverflow === 'ellipsis', title: n.title }; });
+    ok('a long site name ends in an ellipsis and the Collapse button stays inside the sidebar', side.inside && side.ellipsis && side.title.startsWith('Same Day'), JSON.stringify(side));
+    await ln.ctx.close();
+
+    // Big numbers: 7 to 8 digit tiles, 6 digit funnel steps, a 40,000 chart peak, long step names.
+    const big = (d) => {
+      d.leads.total = 1234567; d.traffic.visitors = 98765432;
+      d.leads.byDay = d.leads.byDay.map(v => v * 20000);
+      for (const f of d.traffic.funnels) f.steps = f.steps.map(([n, c, t], i) => [i === 1 ? 'Viewed a service page about garage door spring replacement' : n, c * 100, t].filter(x => x !== undefined));
+    };
+    for (const w of [320, 390]) {
+      const b = await open(w, 800, { signedIn: true, mutate: big });
+      await b.page.waitForSelector('.tiles .v');
+      const m = await b.page.evaluate(() => ({
+        tiles: [...document.querySelectorAll('.tiles .v')].map(v => ({ t: v.textContent, h: v.getBoundingClientRect().height, fs: parseFloat(getComputedStyle(v).fontSize), over: v.scrollWidth > v.clientWidth + 1 })),
+        axis: [...document.querySelectorAll('.chart .gl span')].map(s => Math.round(s.getBoundingClientRect().height)),
+        steps: [...document.querySelectorAll('.tg-step b')].map(x => Math.round(x.getBoundingClientRect().height))
+      }));
+      ok(`at ${w}px, 7 and 8 digit KPI values stay on one line and inside the tile`, m.tiles.length > 0 && m.tiles.every(x => x.h <= x.fs * 1.3 && !x.over), JSON.stringify(m.tiles));
+      ok(`at ${w}px, chart axis labels up to 40,000 stay on one line`, m.axis.length > 0 && Math.max(...m.axis) <= 16, m.axis.join(','));
+      ok(`at ${w}px, 6 digit counts in the Target ladder stay on one line`, m.steps.length > 0 && Math.max(...m.steps) <= 26, m.steps.join(','));
+      await b.ctx.close();
+    }
+
+    // The pinned funnel on Traffic: nothing spills or is cut to a few letters, from tablet to desktop widths.
+    for (const w of [981, 1024, 1180, 1280, 1440]) {
+      const f = await open(w, 900, { signedIn: true, mutate: big }, { url: BASE + '#/traffic?p=28' });
+      await f.page.waitForSelector('.fvert');
+      const m = await f.page.evaluate(() => ({
+        spill: [...document.querySelectorAll('.fv-text, .fv-rate')].filter(x => x.scrollHeight > x.clientHeight + 1).length,
+        name: Math.min(...[...document.querySelectorAll('.fv-text span')].map(x => x.getBoundingClientRect().width)),
+        card: Math.round(document.querySelector('.fvbox').getBoundingClientRect().width)
+      }));
+      ok(`at ${w}px, the pinned funnel's rows do not spill and its step names keep room (card ${m.card}px)`, m.spill === 0 && m.name >= 60, JSON.stringify(m));
+      if (w === 1024) await f.page.screenshot({ path: path.join(OUT, 'stress-funnel-1024.png') });
+      await f.ctx.close();
+    }
+
+    // Phones: the page picker stays on screen, and Edit, Delete and sort headers are 24px targets that do not overlap.
+    for (const w of [320, 390]) {
+      const p = await open(w, 760, { signedIn: true, editor: true });
+      await p.page.route('**/robots.txt', r => r.fulfill({ status: 404, body: '' }));
+      await p.page.route('**/sitemap*.xml', r => r.fulfill({ status: 200, contentType: 'application/xml', body: `<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${Array.from({ length: 40 }, (_, i) => `<url><loc>https://sample.test/services/garage-door-spring-replacement-in-the-east-valley-${i}</loc></url>`).join('')}</urlset>` }));
+      await p.page.waitForSelector('.tiles .v'); await p.page.evaluate(() => { location.hash = '#/traffic/funnels?p=28'; }); await p.page.waitForSelector('.pg-traffic .flist');
+      const tap = await p.page.evaluate(() => {
+        const bs = [...document.querySelectorAll('.pg-traffic .fact .btn')].map(b => b.getBoundingClientRect());
+        const picks = [...document.querySelectorAll('.pg-traffic .fpick')].map(b => b.getBoundingClientRect());
+        const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+        return { n: bs.length, minH: Math.min(...bs.map(b => b.height)), overlap: bs.some(b => picks.some(q => hit(b, q))) };
+      });
+      ok(`at ${w}px, funnel Edit and Delete are at least 24px tall and clear of the funnel tile`, tap.n > 0 && tap.minH >= 24 && !tap.overlap, JSON.stringify(tap));
+      await p.page.getByRole('button', { name: 'New funnel' }).click();
+      const dlg = p.page.getByRole('dialog', { name: 'New funnel' }); await dlg.waitFor(); await p.page.waitForTimeout(450);
+      await dlg.getByRole('combobox', { name: 'Step 2 page path' }).click();
+      await p.page.waitForFunction(() => document.querySelectorAll('.fe-pop:not([hidden]) [role=option]').length > 0);
+      const pop = await p.page.evaluate(() => { const r = document.querySelector('.fe-pop:not([hidden])').getBoundingClientRect(), b = document.querySelector('.fx-body');
+        return { left: Math.round(r.left), right: Math.round(r.right), vw: innerWidth, sideways: b.scrollWidth > b.clientWidth + 1 }; });
+      ok(`at ${w}px, the page picker list stays on screen and the sheet does not scroll sideways`, pop.left >= 0 && pop.right <= pop.vw && !pop.sideways, JSON.stringify(pop));
+      if (w === 320) await p.page.screenshot({ path: path.join(OUT, 'stress-picker-320.png') });
+      await p.ctx.close();
+      const t = await open(w, 760, { signedIn: true }, { url: BASE + '#/leads/all?p=28' });
+      await t.page.waitForSelector('.tbl .thb');
+      const th = await t.page.evaluate(() => Math.min(...[...document.querySelectorAll('.tbl .thb')].filter(b => b.getClientRects().length).map(b => b.getBoundingClientRect().height)));
+      ok(`at ${w}px, table sort headers are at least 24px tall`, th >= 24, `min ${th}px`);
+      await t.ctx.close();
+    }
   }
 } finally {
   await browser.close(); server.close();

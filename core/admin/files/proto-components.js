@@ -102,7 +102,7 @@
     tile: ({ label, icon, value, unit, delta, spark, go }) => {
       // KPI tiles keep sparklines, overriding the no-sparkline rule for app screens.
       const sp = spark && spark.length ? (() => { const s = spark.slice(-14), m = Math.max(...s, 1); return `<div class="spark">${s.map(v => `<i style="transform:scaleY(${Math.max(v / m, 0.08).toFixed(3)})"></i>`).join('')}</div>`; })() : '';
-      return c.card({ title: label, icon, go, link: go ? '' : null, body: `<div class="v">${fmt(value)}${unit ? `<small>${esc(unit)}</small>` : ''}</div><div class="tfoot">${c.delta(delta)}${sp}</div>`, bodyRaw: true });
+      return c.card({ title: label, icon, go, link: go ? '' : null, body: `<div class="v" style="--len:${String(fmt(value)).length + (unit ? 1 : 0)}">${fmt(value)}${unit ? `<small>${esc(unit)}</small>` : ''}</div><div class="tfoot">${c.delta(delta)}${sp}</div>`, bodyRaw: true });
     },
     card: ({ title, icon, go, link, body, cls = '', right, bodyRaw }) => {
       const r = go ? `<span class="r">${link ? esc(link) : ''}${c.icon('chevR', '')}</span>` : (right ? `<span class="r">${right}</span>` : '');
@@ -168,7 +168,9 @@
         const words = `${r}% continued${tgt ? (under ? `, under the ${tgt}% target` : `, target ${tgt}%`) : ''}`;
         return `<div class="tg-link${under ? ' under' : ''}"><i></i><span>${words}</span></div>${stepRow}`;
       }).join('');
-      return `${head}<div class="tg-funnel">${rows}</div>`;
+      // The count column fits the longest count, so a 5 or 6 digit number never breaks.
+      const tgw = Math.max(52, Math.max(...steps.map(s => fmt(s[1]).length)) * 11);
+      return `${head}<div class="tg-funnel" style="--tgw:${tgw}px">${rows}</div>`;
     },
     // A real funnel, read top to bottom, drawn as one continuous shape: each slice is as wide as its count
     // (a 6% floor keeps the last steps visible), and the outline curves smoothly from one slice into the next.
@@ -207,9 +209,12 @@
         const row = `<div class="fv-text"><b>${fmt(count)}</b><span>${esc(name)}</span></div>`;
         if (!i) return row;
         const r = Math.round(count / (steps[i - 1][1] || 1) * 100), under = tgt && r < tgt;
-        return `<div class="fv-rate${under ? ' under' : ''}">${r}% continued${tgt ? (under ? `, under the ${tgt}% target` : `, target ${tgt}%`) : ''}</div>${row}`;
+        // The long copy, and a short one shown only when the funnel is very narrow.
+        const long = `${r}% continued${tgt ? (under ? `, under the ${tgt}% target` : `, target ${tgt}%`) : ''}`;
+        const short = `${r}%${tgt ? (under ? `, under ${tgt}%` : `, target ${tgt}%`) : ''}`;
+        return `<div class="fv-rate${under ? ' under' : ''}"><span class="l">${long}</span><span class="s" aria-hidden="true">${short}</span></div>${row}`;
       }).join('');
-      return `<div class="fvert" role="img" aria-label="${esc(steps.map((s, i) => `${s[0]} ${s[1]}` + (i ? ` (${Math.round(s[1] / (steps[i - 1][1] || 1) * 100)}% continued)` : '')).join(', then '))}"><div class="fv-shape">${svg}</div><div class="fv-words">${text}</div></div>`;
+      return `<div class="fvbox"><div class="fvert" role="img" aria-label="${esc(steps.map((s, i) => `${s[0]} ${s[1]}` + (i ? ` (${Math.round(s[1] / (steps[i - 1][1] || 1) * 100)}% continued)` : '')).join(', then '))}"><div class="fv-shape">${svg}</div><div class="fv-words">${text}</div></div></div>`;
     },
     funnel: steps => {
       const first = steps[0][1] || 1;
