@@ -1,4 +1,5 @@
-/* Settings, MVP: People (who can sign in) and Connections (tracking, database, email), both read only.
+/* Settings, MVP: People (who can sign in) and Connections (tracking, database, email, time zone, internal traffic).
+   Internal traffic has the only controls here: this device's tag, and whether figures count internal traffic.
    Agent access, Email digest and Data are not part of this build.
    Settings reads ctx.status (from /admin/api/status, see Proto.status) and ctx.me (from /admin/api/me), not the period data. */
 (function () {
@@ -13,6 +14,9 @@
 .pg-settings .pgs-item .sub { grid-column: 1 / -1; color: var(--ink-3); font-size: 12.5px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
 .pg-settings .pgs-you { font-size: 11px; font-weight: 650; color: var(--acc-ink); background: var(--acc-soft); padding: 2px 6px; border-radius: 5px; margin-left: 6px; }
 .pg-settings .pgs-foot { margin-top: 12px; }
+.pg-settings .pgs-int { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-top: 6px; font-size: 12.5px; color: var(--ink-2); }
+.pg-settings .pgs-int .btn { min-height: 28px; padding: 4px 10px; font-size: 12.5px; }
+.pg-settings .pgs-int .btn[aria-checked="true"] { background: var(--acc-soft); color: var(--acc-ink); border-color: transparent; }
 @container (max-width: 720px) {
   .pg-settings .pgs-item { grid-template-columns: 1fr; }
   .pg-settings .pgs-item .pgs-side { justify-self: start; }
@@ -44,8 +48,32 @@
     tracking: { name: 'Tracking', env: '' },
     database: { name: 'Database', env: 'DATABASE_URL' },
     email: { name: 'Email', env: 'RESEND_API_KEY and ADMIN_EMAIL_FROM' },
-    timezone: { name: 'Time zone', env: 'ANALYTICS_TIMEZONE' }
+    timezone: { name: 'Time zone', env: 'ANALYTICS_TIMEZONE' },
+    internal: { name: 'Internal traffic', env: 'ANALYTICS_INTERNAL_IPS' }
   };
+
+  // Internal traffic: the team's and the client's own visits. They are tagged, never dropped, and left out of
+  // every figure unless this viewer turns them on. This device's tag lives in the site's localStorage.
+  function internalControls(c) {
+    const tagged = !!(Proto.deviceInternal && Proto.deviceInternal()), shown = !!(Proto.showInternal && Proto.showInternal());
+    const link = `${(globalThis.location && globalThis.location.origin) || ''}/?internal=1`;
+    return `<div class="pgs-int">
+      <span>This device: <strong>${tagged ? 'tagged as internal' : 'not tagged'}</strong></span>
+      <button type="button" class="btn" data-int="${tagged ? 'device-off' : 'device-on'}">${tagged ? 'Stop tagging this device' : 'Tag this device'}</button>
+      <button type="button" class="btn" role="switch" aria-checked="${shown}" data-int="show">Show internal traffic in figures</button>
+    </div>
+    <div class="pgs-int"><span>For people who never sign in here, open <code>${c.esc(link)}</code> once on each of their devices. <code>?internal=0</code> undoes it.</span></div>`;
+  }
+  if (globalThis.document) document.addEventListener('click', e => {
+    const b = e.target.closest && e.target.closest('.pg-settings [data-int]');
+    if (!b) return;
+    const what = b.dataset.int;
+    if (what === 'show') Proto.setShowInternal(!Proto.showInternal());
+    else Proto.setDeviceInternal(what === 'device-on');
+    // Draw the page again with the new state, and keep focus on the same control.
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    requestAnimationFrame(() => { const again = document.querySelector(`.pg-settings [data-int="${what === 'show' ? 'show' : what === 'device-on' ? 'device-off' : 'device-on'}"]`); if (again) again.focus(); });
+  });
   function connectionsCard(ctx) {
     const { c, status } = ctx;
     if (!status) return c.card({ title: 'Connections', icon: 'pulse', cls: 'err', body: `<div class="errmsg"><span>Could not load this.</span><button type="button" class="btn" data-retry>Retry</button></div>` });
@@ -55,9 +83,11 @@
       if (r.key === 'tracking') detail = r.lastEventAt ? `Last event ${ago(r.lastEventAt)}` : (r.ok ? 'Ready. No events yet.' : 'No events yet. Check that the tracking script is on the site.');
       if (r.key === 'email' && !detail) detail = r.ok ? 'Sign-in links are sent by email.' : 'Not set up. Sign-in links are only written to the server log until it is.';
       if (r.key === 'database' && !detail) detail = r.ok ? 'Events and sign-ins are stored here.' : 'Not reachable.';
-      const state = r.key === 'timezone' ? (r.ok ? 'Set' : 'Check this') : r.ok ? 'Connected' : (r.key === 'tracking' ? 'Waiting for events' : 'Not set up');
+      const state = r.key === 'timezone' ? (r.ok ? 'Set' : 'Check this') : r.key === 'internal' ? (!r.ok ? 'Check this' : Proto.showInternal && Proto.showInternal() ? 'Included' : 'Left out') : r.ok ? 'Connected' : (r.key === 'tracking' ? 'Waiting for events' : 'Not set up');
+      // ANALYTICS_INTERNAL_IPS is optional, so the row says Uses only when it holds rules, and never Needs.
+      const envNote = !meta.env ? '' : r.key === 'internal' ? (r.rules || !r.ok ? `<span>Uses <code>${c.esc(meta.env)}</code></span>` : `<span>Optional <code>${c.esc(meta.env)}</code></span>`) : `<span>${r.ok ? 'Uses' : 'Needs'} <code>${c.esc(meta.env)}</code></span>`;
       return `<div class="pgs-item"><div class="name">${c.esc(meta.name)}</div><div class="pgs-side">${c.pill(r.ok ? 'good' : 'warn', state)}</div>
-        <div class="sub"><span>${c.esc(detail)}</span>${meta.env ? `<span>${r.ok ? 'Uses' : 'Needs'} <code>${c.esc(meta.env)}</code></span>` : ''}</div></div>`;
+        <div class="sub"><span>${c.esc(detail)}</span>${envNote}</div>${r.key === 'internal' ? internalControls(c) : ''}</div>`;
     }).join('');
     return c.card({ title: 'Connections', icon: 'pulse', body: `<div class="pgs-list">${rows}</div>${c.muted('Keys are kept in your hosting settings. This page shows only the name of each setting, never its value.')}` });
   }

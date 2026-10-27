@@ -17,7 +17,7 @@ Framework-free handlers for the analytics MVP. Each one is `(request: Request, e
 
 ## Env
 
-Read by name, values never logged: `DATABASE_URL`, `ANALYTICS_SECRET`, `ANALYTICS_ALLOWLIST`, `RESEND_API_KEY`, `ADMIN_EMAIL_FROM`, `ANALYTICS_TIMEZONE` (default `America/Chicago`), `VERCEL_ENV`. `migrate.mjs` also reads the optional `ANALYTICS_DEFAULT_FUNNEL` (JSON, see the comment in that file).
+Read by name, values never logged: `DATABASE_URL`, `ANALYTICS_SECRET`, `ANALYTICS_ALLOWLIST`, `RESEND_API_KEY`, `ADMIN_EMAIL_FROM`, `ANALYTICS_TIMEZONE` (default `America/Chicago`), `ANALYTICS_INTERNAL_IPS` (optional, see `internal.ts`), `VERCEL_ENV`. `migrate.mjs` also reads the optional `ANALYTICS_DEFAULT_FUNNEL` (JSON, see the comment in that file).
 
 The `env` object can also carry `site: { name, domain }` for `settings.site`. Without it the domain comes from the request host. The other lower-case keys on `Env` (`db`, `fetch`, `now`, `log`, `loginMinMs`) exist for tests; a site leaves them out.
 
@@ -94,7 +94,7 @@ Notes for the mount:
 - `me`: `200 { signedIn: true, email, env, canEditFunnels, people: [{ email, lastSignIn }] }` or `401 { signedIn: false }`. `canEditFunnels` is true for everyone signed in (see Funnels below); the dashboard shows New funnel, Edit and Delete only when it is true. `people` lists each allowlist entry (an `@domain` entry included as is) plus anyone who signed in through a domain rule. `lastSignIn` is printable, for example `Oct 21, 3:14 PM`, or empty. `env` is this deploy (`production`, `preview` or `development`, from `VERCEL_ENV`); the dashboard sends it back as `?env=` on data and status, so a Preview shows its own events.
 - `login`: `200 { ok: true, message }` for every well-formed address, allowed or not. `400` for a malformed address, `429` for the rate limit (5 per 15 minutes per IP and per address), `503` in production when email is not set up.
 - `verify`: `303` to `/admin/` with the cookie, or `303` to `/admin/?signin=expired`.
-- `status`: `{ env, lastEventAt, tracking: { ok, lastEventAt, lastTestEventAt }, database: { ok, detail? }, email: { ok, detail? }, timezone: { ok, zone, detail } }`. `timezone.ok` is false when `ANALYTICS_TIMEZONE` is missing or not a real IANA zone.
+- `status`: `{ env, lastEventAt, tracking: { ok, lastEventAt, lastTestEventAt }, database: { ok, detail? }, email: { ok, detail? }, timezone: { ok, zone, detail }, internal: { ok, rules, invalid, visitors28, detail } }`. `timezone.ok` is false when `ANALYTICS_TIMEZONE` is missing or not a real IANA zone. `internal.ok` is false when an `ANALYTICS_INTERNAL_IPS` entry cannot be read; the addresses themselves are never returned.
 - `funnels`: `POST` (create) answers `201 { ok: true, funnel: { id, name, target, pinned, stepDefs } }`, `PUT ?id=` (edit) `200` with the same, `DELETE ?id=` `200 { ok: true }`. A refusal is `{ ok: false, message, field? }` with `400` (the body breaks a rule; `field` is `name`, `target`, `steps` or `steps.N.value` and the like, N from 0), `401` signed out, `403` another site's Origin or not allowed to edit, `404` no such funnel, `409` the name is taken or the site already has 12 funnels, `413` over 8 KB, `415` not `application/json`.
 - `data`: the `Proto.data(p)` shape for `leads`, `traffic`, `ai` (no crawlers or page reads) and `settings.site`, plus `meta: { live, env, from, to, prevFrom, prevTo, lastEventAt, unit, buckets }`. Fields the MVP cannot compute are left out: `leads.formList` (no form starts are tracked), `leads.target`, the `search` and `improve` groups.
 
@@ -110,7 +110,7 @@ Saved funnels live in `a_funnels`. `migrate.mjs` seeds the pinned default; after
 ## How the figures are counted
 
 - Window: whole calendar days in `ANALYTICS_TIMEZONE`, through yesterday for `p`. `from` and `to` may end today, which is how the dashboard's Today period reads today so far. The previous window is the same length just before it.
-- Only `env = production` (or the `env` asked for) and `is_test = false`.
+- Only `env = production` (or the `env` asked for), `is_test = false`, and `is_internal = false` unless `?internal=1`. `meta.internal` gives the internal visitors and leads in the window either way.
 - Each visitor counts once, under the source of their first event in the window, and their leads in the window go to that same source. So sources, channels and mediums each add up to visitors and to leads.
 - Visitor bars put each visitor on the day of their first event in the window, so the bars add up to the visitor total (the prototype's rule).
 - Leads come only from `lead` events. A lead's page is the page it happened on; its landing page is the first page of its own visit.

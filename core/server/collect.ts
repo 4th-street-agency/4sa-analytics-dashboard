@@ -3,6 +3,7 @@
 // Server-side fields: ts, env, country, device, browser, channel. The raw IP is never stored:
 // it only feeds a keyed hash used as the rate limit key.
 import { browserOf, channelOf, deviceOf, isBot } from './classify.ts';
+import { internalReason, type InternalReason } from './internal.ts';
 import { clientIp, db, empty, eventEnv, guard, hit, keyedHash, nowOf, sameOrigin, text, type Env, type Query } from './shared.ts';
 
 export const MAX_BYTES = 4096;
@@ -28,6 +29,8 @@ export interface CleanEvent {
   lead_target: string | null;
   engaged_ms: number | null;
   is_test: boolean;
+  /** The tracker's device tag: someone on the team or at the client marked this browser as internal. */
+  internal: boolean;
 }
 
 const str = (v: unknown, max: number): string | null => {
@@ -81,7 +84,8 @@ export function parseEvent(input: unknown): CleanEvent | string {
     utm_term: str(o.utm_term, 100),
     utm_content: str(o.utm_content, 100),
     lead_kind, lead_target, engaged_ms,
-    is_test: o.test === true
+    is_test: o.test === true,
+    internal: o.internal === true
   };
 }
 
@@ -102,16 +106,24 @@ async function readLimited(request: Request): Promise<string | null> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-export async function insertEvent(q: Query, e: CleanEvent, extra: { ts: Date; env: string; channel: string; device: string; browser: string; country: string | null }): Promise<void> {
-  await q(
-    `INSERT INTO a_events (ts, env, visitor, session, type, path, title, referrer_host, utm_source, utm_medium, utm_campaign,
-       utm_term, utm_content, channel, device, browser, country, lead_kind, lead_target, engaged_ms, is_test)
-     VALUES ($1::timestamptz, $2::text, $3::text, $4::text, $5::text, $6::text, $7::text, $8::text, $9::text, $10::text, $11::text,
-       $12::text, $13::text, $14::text, $15::text, $16::text, $17::text, $18::text, $19::text, $20::int, $21::bool)`,
-    [extra.ts.toISOString(), extra.env, e.visitor, e.session, e.type, e.path, e.title, e.referrer_host, e.utm_source, e.utm_medium,
-      e.utm_campaign, e.utm_term, e.utm_content, extra.channel, extra.device, extra.browser, extra.country, e.lead_kind, e.lead_target,
-      e.engaged_ms, e.is_test]
-  );
+const COLS = `ts, env, visitor, session, type, path, title, referrer_host, utm_source, utm_medium, utm_campaign,
+       utm_term, utm_content, channel, device, browser, country, lead_kind, lead_target, engaged_ms, is_test`;
+const VALS = `$1::timestamptz, $2::text, $3::text, $4::text, $5::text, $6::text, $7::text, $8::text, $9::text, $10::text, $11::text,
+       $12::text, $13::text, $14::text, $15::text, $16::text, $17::text, $18::text, $19::text, $20::int, $21::bool`;
+// Postgres "undefined column": the site runs this code before the 0.6.0 migration added the internal columns.
+const missingColumn = (err: unknown) => (err as { code?: string })?.code === '42703' || /is_internal|internal_reason/.test(String((err as Error)?.message));
+
+export async function insertEvent(q: Query, e: CleanEvent, extra: { ts: Date; env: string; channel: string; device: string; browser: string; country: string | null; internal?: InternalReason | null }): Promise<void> {
+  const params = [extra.ts.toISOString(), extra.env, e.visitor, e.session, e.type, e.path, e.title, e.referrer_host, e.utm_source, e.utm_medium,
+    e.utm_campaign, e.utm_term, e.utm_content, extra.channel, extra.device, extra.browser, extra.country, e.lead_kind, e.lead_target,
+    e.engaged_ms, e.is_test];
+  try {
+    await q(`INSERT INTO a_events (${COLS}, is_internal, internal_reason) VALUES (${VALS}, $22::bool, $23::text)`, [...params, !!extra.internal, extra.internal || null]);
+  } catch (err) {
+    // Keep counting real visits until the migration runs: store the event without its internal tag.
+    if (!missingColumn(err)) throw err;
+    await q(`INSERT INTO a_events (${COLS}) VALUES (${VALS})`, params);
+  }
 }
 
 export async function collect(request: Request, env: Env): Promise<Response> {
@@ -137,14 +149,22 @@ export async function collect(request: Request, env: Env): Promise<Response> {
     if (Math.random() < 0.01) await q(`DELETE FROM a_rate WHERE window_start < $1::timestamptz`, [new Date(now.getTime() - 86_400_000).toISOString()]);
 
     const cc = (request.headers.get('x-vercel-ip-country') || '').toUpperCase();
+    const internal = internalReason(ev.internal, clientIp(request), env);
     await insertEvent(q, ev, {
       ts: now,
       env: eventEnv(env),
       channel: channelOf(ev),
       device: deviceOf(ua),
       browser: browserOf(ua),
-      country: /^[A-Z]{2}$/.test(cc) && cc !== 'XX' ? cc : null
+      country: /^[A-Z]{2}$/.test(cc) && cc !== 'XX' ? cc : null,
+      internal
     });
+    // A tagged device also tags its own earlier visits (same visitor id, this deploy), so the visits made
+    // before the tag was set drop out too. Only that visitor's rows; an address match never reaches back.
+    if (internal === 'device') {
+      await q(`UPDATE a_events SET is_internal = true, internal_reason = 'device' WHERE env = $1::text AND visitor = $2::text AND NOT is_internal`, [eventEnv(env), ev.visitor])
+        .catch(err => { if (!missingColumn(err)) throw err; });
+    }
     return empty(204);
   });
 }

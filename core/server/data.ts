@@ -111,8 +111,9 @@ export function windowOf(url: URL, now: Date, tz: string): Window | string {
   return { p, from, to, prevFrom, prevTo, today, yesterday };
 }
 
-// ---------- SQL. Parameters: $1 env, $2 first day, $3 last day, $4 time zone. ----------
-const WINDOW = `env = $1::text AND NOT is_test
+// ---------- SQL. Parameters: $1 env, $2 first day, $3 last day, $4 time zone, $5 include internal traffic. ----------
+// Internal traffic (the team's and the client's own visits) is left out unless $5 is true.
+const WINDOW = `env = $1::text AND NOT is_test AND (NOT is_internal OR $5::bool)
     AND ts >= (($2::date)::timestamp AT TIME ZONE $4::text)
     AND ts < ((($3::date) + 1)::timestamp AT TIME ZONE $4::text)`;
 
@@ -169,7 +170,7 @@ SELECT json_build_object(
   'exits', ${AGG(`SELECT exit AS k, count(*)::int AS n FROM se WHERE exit IS NOT NULL GROUP BY 1`)},
   'views', (SELECT count(*)::int FROM ev WHERE type = 'pageview'),
   'newVisitors', (SELECT count(*)::int FROM fv WHERE NOT EXISTS (
-      SELECT 1 FROM a_events o WHERE o.env = $1::text AND NOT o.is_test AND o.visitor = fv.visitor
+      SELECT 1 FROM a_events o WHERE o.env = $1::text AND NOT o.is_test AND (NOT o.is_internal OR $5::bool) AND o.visitor = fv.visitor
         AND o.ts < (($2::date)::timestamp AT TIME ZONE $4::text))),
   'leads', (SELECT coalesce(json_agg(t ORDER BY t.ts DESC, t.id DESC), '[]'::json) FROM ld t)
 ) AS j`;
@@ -190,8 +191,8 @@ interface WindowData {
 
 const parseJ = (v: unknown) => (typeof v === 'string' ? JSON.parse(v) : v);
 
-async function windowData(q: Query, envName: string, from: string, to: string, tz: string): Promise<WindowData> {
-  const rows = await q(WINDOW_SQL, [envName, from, to, tz]);
+async function windowData(q: Query, envName: string, from: string, to: string, tz: string, internal: boolean): Promise<WindowData> {
+  const rows = await q(WINDOW_SQL, [envName, from, to, tz, internal]);
   return parseJ(rows[0]?.j) as WindowData;
 }
 
@@ -223,13 +224,13 @@ export function funnelQuery(steps: FunnelStep[], base: unknown[]): { sql: string
   return { sql, params };
 }
 
-async function funnels(q: Query, envName: string, w: Window, tz: string) {
+async function funnels(q: Query, envName: string, w: Window, tz: string, internal: boolean) {
   const defs = await q(`SELECT id, name, steps, target, pinned FROM a_funnels ORDER BY pinned DESC, id`, []);
   return Promise.all(defs.map(async (f: Row) => {
     const steps = (parseJ(f.steps) as FunnelStep[]).slice(0, 6);
     let counts: number[] = steps.map(() => 0);
     if (steps.length) {
-      const { sql, params } = funnelQuery(steps, [envName, w.from, w.to, tz]);
+      const { sql, params } = funnelQuery(steps, [envName, w.from, w.to, tz, internal]);
       counts = parseJ((await q(sql, params))[0]?.j) as number[];
     }
     return {
@@ -416,12 +417,16 @@ export async function data(request: Request, env: Env): Promise<Response> {
     if (!['production', 'preview', 'development'].includes(envParam)) return json({ error: 'env must be production or preview.' }, 400);
     const w = windowOf(url, now, tz);
     if (typeof w === 'string') return json({ error: w }, 400);
+    // ?internal=1 counts the team's and the client's own visits too. Off by default.
+    const internal = url.searchParams.get('internal') === '1';
     const q = db(env);
-    const [cur, prev, fun, last] = await Promise.all([
-      windowData(q, envParam, w.from, w.to, tz),
-      windowData(q, envParam, w.prevFrom, w.prevTo, tz),
-      funnels(q, envParam, w, tz),
-      q(`SELECT max(ts) AS t FROM a_events WHERE env = $1::text AND NOT is_test`, [envParam])
+    const [cur, prev, fun, last, hidden] = await Promise.all([
+      windowData(q, envParam, w.from, w.to, tz, internal),
+      windowData(q, envParam, w.prevFrom, w.prevTo, tz, internal),
+      funnels(q, envParam, w, tz, internal),
+      q(`SELECT max(ts) AS t FROM a_events WHERE env = $1::text AND NOT is_test`, [envParam]),
+      q(`SELECT count(DISTINCT visitor)::int AS visitors, (count(*) FILTER (WHERE type = 'lead'))::int AS leads
+         FROM a_events WHERE ${WINDOW.replace('(NOT is_internal OR $5::bool)', 'is_internal')}`, [envParam, w.from, w.to, tz])
     ]);
     const d = build(w, tz, cur, prev);
     const lastT = last[0]?.t;
@@ -433,7 +438,9 @@ export async function data(request: Request, env: Env): Promise<Response> {
       settings: { site },
       meta: {
         live: true, env: envParam, from: w.from, to: w.to, prevFrom: w.prevFrom, prevTo: w.prevTo,
-        lastEventAt: lastT ? new Date(lastT as string).toISOString() : null, unit: d.unit, buckets: d.buckets
+        lastEventAt: lastT ? new Date(lastT as string).toISOString() : null, unit: d.unit, buckets: d.buckets,
+        // Internal visitors and leads in this period, whether or not they are counted above.
+        internal: { included: internal, visitors: Number(hidden[0]?.visitors || 0), leads: Number(hidden[0]?.leads || 0) }
       }
     });
   });

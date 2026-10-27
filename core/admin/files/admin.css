@@ -8,6 +8,9 @@
 @keyframes livePulse { 0% { transform: scale(1); opacity: .5; } 70%, 100% { transform: scale(2.8); opacity: 0; } }
 .livechip.off i { background: var(--ink-3); }
 .livechip.pre i, .livechip.pre i::after { background: var(--warn-ink); }
+a.livechip { text-decoration: none; min-height: 24px; }
+a.livechip:hover { color: var(--ink); }
+a.livechip:focus-visible { outline: 2px solid var(--ring, #3F4651); outline-offset: 2px; }
 
 /* Sidebar footer */
 .foot { flex-wrap: wrap; }

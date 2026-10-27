@@ -67,7 +67,9 @@ function mockApi(page, s) {
     if (ep === 'login') { s.logins.push(req.postDataJSON()); return json(route, 200, { ok: true }); }
     if (ep === 'logout') { s.logouts++; s.signedIn = false; return json(route, 200, { ok: true }); }
     if (ep === 'status') return json(route, 200, { tracking: { ok: true, lastEventAt: new Date(Date.now() - 4 * 60000).toISOString() }, database: { ok: true }, email: { ok: false },
-      timezone: s.tzUnset ? { ok: false, zone: 'America/Chicago', detail: 'Not set. Days are counted in America/Chicago until ANALYTICS_TIMEZONE is set.' } : { ok: true, zone: 'America/Chicago', detail: 'Days are counted in America/Chicago.' } });
+      timezone: s.tzUnset ? { ok: false, zone: 'America/Chicago', detail: 'Not set. Days are counted in America/Chicago until ANALYTICS_TIMEZONE is set.' } : { ok: true, zone: 'America/Chicago', detail: 'Days are counted in America/Chicago.' },
+      internal: s.internalBad ? { ok: false, rules: 1, invalid: 1, visitors28: 3, detail: '1 address rule in ANALYTICS_INTERNAL_IPS. 1 entry could not be read and is ignored.' }
+        : { ok: true, rules: 1, invalid: 0, visitors28: 3, detail: '1 address rule in ANALYTICS_INTERNAL_IPS. 3 internal visitors in the last 28 days.' } });
     if (ep === 'data') {
       if (!s.signedIn) return json(route, 401, { error: 'signed out' });
       if (s.dataStatus && s.dataStatus !== 200) return json(route, s.dataStatus, { error: 'boom' });
@@ -236,6 +238,40 @@ try {
     await pv.page.evaluate(() => { location.hash = '#/summary'; }); await pv.page.waitForSelector('.tiles .v'); await pv.page.waitForTimeout(400);
     await pv.page.locator('#top').screenshot({ path: path.join(OUT, 'header-preview.png') });
     await pv.ctx.close();
+
+    // Internal traffic: signing in tags this browser; Settings can stop the tag and count internal traffic in figures.
+    const si = { signedIn: true }; const it = await open(1440, 900, si);
+    await it.page.waitForSelector('.tiles .v');
+    ok('signing in tags this browser as internal (localStorage _4sa_i is 1)', await it.page.evaluate(() => localStorage.getItem('_4sa_i')) === '1');
+    ok('figures leave internal traffic out by default: no internal=1 on the data request, no chip', si.hits.includes('GET data?p=28') && !si.hits.some(h => h.includes('internal=1')) && await it.page.locator('#intchip').count() === 0, si.hits.join(' | '));
+    await it.page.evaluate(() => { location.hash = '#/settings/connections'; }); await it.page.waitForSelector('[data-int="show"]');
+    const ic = (await it.page.locator('.pgs-list').innerText()).replace(/\s+/g, ' ');
+    ok('Connections shows Internal traffic as Left out, with the rule count, Uses ANALYTICS_INTERNAL_IPS and this device tagged', /Internal traffic Left out/.test(ic) && /1 address rule/.test(ic) && /Uses ANALYTICS_INTERNAL_IPS/.test(ic) && /This device: tagged as internal/.test(ic) && /\?internal=1/.test(ic), ic);
+    await it.page.locator('[data-int="show"]').click();
+    await it.page.waitForSelector('#intchip');
+    const back = await it.page.waitForSelector('.pg-settings [data-int="show"][aria-checked="true"]', { state: 'visible', timeout: 5000 }).then(() => true, () => false);
+    await it.page.waitForTimeout(400);
+    const sw = back ? await it.page.locator('[data-int="show"]').getAttribute('aria-checked') : 'page did not come back';
+    const chip = await it.page.locator('#intchip').innerText();
+    await it.page.screenshot({ path: path.join(OUT, 'connections-internal-1440.png') });
+    await it.page.evaluate(() => { location.hash = '#/summary'; }); await it.page.waitForSelector('.tiles .v');
+    ok('Show internal traffic turns on, adds the Internal included chip, and the data request asks for internal=1', sw === 'true' && chip.trim() === 'Internal included' && si.hits.includes('GET data?p=28&internal=1'), `${sw} ${chip} ${si.hits.join(' | ')}`);
+    await it.page.evaluate(() => { location.hash = '#/settings/connections'; }); await it.page.waitForSelector('[data-int="device-off"]');
+    await it.page.locator('[data-int="device-off"]').click();
+    await it.page.waitForSelector('[data-int="device-on"]');
+    ok('Stop tagging this device clears the tag to 0 and keeps focus on the device control', await it.page.evaluate(() => localStorage.getItem('_4sa_i')) === '0' && /not tagged/.test(await it.page.locator('.pgs-int').first().innerText()) && await it.page.evaluate(() => document.activeElement && document.activeElement.dataset.int) === 'device-on');
+    await it.ctx.close();
+    const cleared = { signedIn: true }; const cl = await open(1440, 900, cleared, { init: () => { try { localStorage.setItem('_4sa_i', '0'); } catch (e) {} } });
+    await cl.page.waitForSelector('.tiles .v');
+    ok('a browser cleared on purpose is not tagged again at sign-in', await cl.page.evaluate(() => localStorage.getItem('_4sa_i')) === '0');
+    await cl.ctx.close();
+    const bad = { signedIn: true, internalBad: true }; const bd = await open(390, 844, bad, { url: BASE + '#/settings/connections' });
+    await bd.page.waitForSelector('[data-int="show"]');
+    const bc = (await bd.page.locator('.pgs-list').innerText()).replace(/\s+/g, ' ');
+    const over = await bd.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    ok('an unreadable address rule shows Check this, and the row fits a 390px phone', /Internal traffic Check this/.test(bc) && over <= 0, `${bc} overflow ${over}`);
+    await bd.page.screenshot({ path: path.join(OUT, 'connections-internal-390.png') });
+    await bd.ctx.close();
   }
 
   // 4. Loading state, then a 500 on data shows Retry on every card

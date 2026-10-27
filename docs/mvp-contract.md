@@ -25,10 +25,11 @@ Not in the MVP: Search (GSC, PageSpeed), AI crawlers and Pages AI reads, Improve
 - `ANALYTICS_ALLOWLIST` comma list of emails and `@domain` entries that may sign in. Required.
 - `RESEND_API_KEY`, `ADMIN_EMAIL_FROM` for magic links. Optional: without them the sign-in link is written to the server log (preview and local only; production refuses to start sign-in without them and says so).
 - `ANALYTICS_TIMEZONE` IANA zone, default `America/Chicago`.
+- `ANALYTICS_INTERNAL_IPS` optional: addresses and CIDR ranges (IPv4 and IPv6) whose events are tagged internal, separated by commas, semicolons or spaces.
 - `VERCEL_ENV` is read to tag each event as production or preview. The dashboard counts production only unless `?env=preview`.
 
 ## Tables (Postgres)
-- `a_events`: id bigserial, ts timestamptz, env text, visitor text (random id from the tracker, first-party localStorage), session text, type text (`pageview`, `engage`, `lead`), path text, title text, referrer_host text, utm_source, utm_medium, utm_campaign, utm_term, utm_content text, channel text, device text, browser text, country text, lead_kind text (`form`, `call`, `email`), lead_target text (the tel:, mailto: or form id), engaged_ms int, is_test bool default false.
+- `a_events`: id bigserial, ts timestamptz, env text, visitor text (random id from the tracker, first-party localStorage), session text, type text (`pageview`, `engage`, `lead`), path text, title text, referrer_host text, utm_source, utm_medium, utm_campaign, utm_term, utm_content text, channel text, device text, browser text, country text, lead_kind text (`form`, `call`, `email`), lead_target text (the tel:, mailto: or form id), engaged_ms int, is_test bool default false, is_internal bool default false, internal_reason text (`device` or `ip`).
 - `a_people`: email text primary key (lower case), added_at, added_by, last_sign_in.
 - `a_tokens`: hash text primary key (sha256 of the token), email, expires_at, used_at. Single use, 15 minutes.
 - `a_sessions`: hash text primary key, email, created_at, expires_at (12 hours).
@@ -43,16 +44,18 @@ Indexes on `a_events (env, ts)`, `(env, type, ts)`, `(env, session)`.
 - Channel from referrer and UTMs, following GA4's default groups plus "AI answers" (chatgpt.com, chat.openai.com, perplexity.ai, claude.ai, gemini.google.com, copilot.microsoft.com, or utm_source=chatgpt.com).
 - Rate limit per IP hash: 120 events per minute. Never stores the raw IP.
 - `is_test` events (sent with `"test": true`) are stored but excluded from every figure; they prove the pipeline without a fake lead.
+- `is_internal` events (the team's and the client's own visits) are stored and excluded from every figure unless the dashboard asks for them with `?internal=1`. An event is internal when the tracker sends `"internal": true` (a tagged device) or the sender's address matches `ANALYTICS_INTERNAL_IPS`. The address is compared on arrival and never stored. A tagged device also tags its earlier events (same visitor id, same env).
 
 ## Tracker rules
 - One small script (under 3 KB gzip), no cookies, no third parties. Visitor id in localStorage, session id in sessionStorage (new after 30 minutes idle).
 - Sends: pageview on load and on client-side navigation (Astro view transitions `astro:page-load`); engage (focused time) on hide; lead on a click of any `a[href^="tel:"]` or `a[href^="mailto:"]` (kind call or email); lead of kind form when the page dispatches `window.dispatchEvent(new CustomEvent('analytics:lead', { detail: { kind: 'form', target: '<form id>' } }))` after the server confirms the submit. Sites call that event; the tracker never guesses a submit.
 - Captures UTMs and the referrer host on the first pageview of a session and sends them with every event of that session.
 - Respects `navigator.globalPrivacyControl` by not storing the visitor id (events still counted per session).
+- Internal device tag: `?internal=1` on any page stores `_4sa_i = 1` in localStorage and every later event carries `"internal": true`; `?internal=0` stores `0` and stops it. The dashboard sets `1` when someone signs in, unless the browser holds `0`. Nothing else is stored for it.
 - Never runs under `/admin`.
 
 ## Data endpoint shape
-`/admin/api/data` returns exactly the shape of `Proto.data(p)` in `prototype/files/proto-data.js` for the MVP groups (`leads`, `traffic`, `ai` without crawlers and reads, `settings.site`), plus `meta: { live: true, env, from, to, prevFrom, prevTo, lastEventAt, unit, buckets }`. Every count is computed from `a_events` for the window; previous-period figures for deltas use the same window length just before. Delta pairs follow the prototype's form `[dir, text, 'small'?]` with the same small-sample rule (under 20 in either period). Fields the MVP cannot compute yet are omitted, and the UI hides what is missing.
+`/admin/api/data` returns exactly the shape of `Proto.data(p)` in `prototype/files/proto-data.js` for the MVP groups (`leads`, `traffic`, `ai` without crawlers and reads, `settings.site`), plus `meta: { live: true, env, from, to, prevFrom, prevTo, lastEventAt, unit, buckets, internal: { included, visitors, leads } }`. Every count is computed from `a_events` for the window; previous-period figures for deltas use the same window length just before. Delta pairs follow the prototype's form `[dir, text, 'small'?]` with the same small-sample rule (under 20 in either period). Fields the MVP cannot compute yet are omitted, and the UI hides what is missing.
 
 ## Admin UI rules
 - Loads `/admin/api/me`; signed out shows the sign-in card (email field, "Email me a sign-in link", same answer for allowed and unknown addresses).
