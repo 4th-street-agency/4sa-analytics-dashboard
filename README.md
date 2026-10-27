@@ -7,7 +7,7 @@
 - **Agents start here:** `AGENTS.md`.
 - **How the parts fit:** `docs/mvp-contract.md`.
 
-## What is in the box (0.2.0)
+## What is in the box
 
 | Folder | What it is |
 |---|---|
