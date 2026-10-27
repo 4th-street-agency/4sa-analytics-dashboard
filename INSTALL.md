@@ -143,10 +143,13 @@ Set `ANALYTICS_TIMEZONE` to the same zone in step 7. The two must match: the das
 | `ANALYTICS_ALLOWLIST` | Who can sign in, comma separated: full emails and `@domain` entries, for example `owner@client.com,@4thstreetagency.com` |
 | `ANALYTICS_TIMEZONE` | The zone from step 1, for example `America/Chicago` |
 | `ANALYTICS_DEFAULT_FUNNEL` | Optional, see step 3. Only when the main form is not on `/contact` |
+| `ANALYTICS_INTERNAL_IPS` | Optional. The office or home addresses of the team and the client, as single addresses or ranges such as `192.0.2.0/24`, comma separated. Their visits are tagged internal and left out of the figures |
 | `RESEND_API_KEY` | From the client's Resend account (see below) |
 | `ADMIN_EMAIL_FROM` | For example `<Site name> Analytics <analytics@mail.<domain>>` |
 
 **Email (Owner):** in the client's Resend account, add the domain `mail.<domain>`, add the DNS records Resend shows at the client's DNS host, and wait for Resend to say Verified. Until then, sign-in links work only on Preview, where they are written to the function log. Production refuses to send sign-in links without email and says so.
+
+**Internal traffic:** the team's and the client's own visits are left out of every figure. Anyone who signs in to `/admin` tags that browser automatically. For client staff who never sign in, give them the link `https://<domain>/?internal=1` to open once on each device. Settings > Connections shows the tag and a switch to count internal traffic.
 
 **Agent** checks the names, never the values: `vercel env ls`. Every name above must be present for Preview, and for Production before going live.
 

@@ -10,6 +10,12 @@
    Proto.sitePages()                 the site's own pages from its sitemap, for the funnel editor's page picker.
                                      Resolves once per page load to { paths, from } (from: the sitemap that listed them,
                                      null when none was found); never rejects.
+   Proto.showInternal()  Proto.setShowInternal(on)
+                                     whether this viewer counts internal traffic (the team's and the client's own
+                                     visits) in the figures. Off by default; kept per browser. Changing it drops the cache.
+   Proto.deviceInternal()  Proto.setDeviceInternal(on)  Proto.tagDevice()
+                                     the tracker's device tag on this site (localStorage _4sa_i, '1' or '0').
+                                     tagDevice() runs at sign-in and tags the browser unless it was cleared on purpose.
    Proto.saveFunnel(f, id)  Proto.deleteFunnel(id)
                                      POST or PUT /admin/api/funnels (?id= to edit), DELETE ?id=. Resolve to
                                      { ok, status, message, field, funnel }; they never reject.
@@ -35,7 +41,19 @@
     try { return await r.json(); } catch (err) { throw new HttpError(502); }
   }
 
-  const keyOf = P.keyOf = (p, range) => range ? `from=${range.from}&to=${range.to}` : `p=${p}`;
+  // Storage can be blocked (private windows, strict settings). Every read and write falls back quietly.
+  const store = {
+    get: k => { try { return G.localStorage.getItem(k); } catch (err) { return null; } },
+    set: (k, v) => { try { G.localStorage.setItem(k, v); } catch (err) { /* not kept */ } }
+  };
+  const SHOW_KEY = '_4sa_admin_internal', DEVICE_KEY = '_4sa_i';
+  P.showInternal = () => store.get(SHOW_KEY) === '1';
+  P.setShowInternal = on => { store.set(SHOW_KEY, on ? '1' : '0'); P.dropCache(); };
+  P.deviceInternal = () => store.get(DEVICE_KEY) === '1';
+  P.setDeviceInternal = on => store.set(DEVICE_KEY, on ? '1' : '0');
+  P.tagDevice = () => { if (store.get(DEVICE_KEY) !== '0') store.set(DEVICE_KEY, '1'); };
+
+  const keyOf = P.keyOf = (p, range) => (range ? `from=${range.from}&to=${range.to}` : `p=${p}`) + (P.showInternal() ? '&internal=1' : '');
   const day = s => String(s || '').slice(0, 10);
   const daysBetween = (a, z) => Math.round((new Date(z + 'T12:00:00Z') - new Date(a + 'T12:00:00Z')) / 864e5) + 1;
   const MONTH = { month: 'short', day: 'numeric' };
@@ -72,7 +90,7 @@
     return d;
   };
   P.data = p => {
-    const e = typeof p === 'number' ? [...cache.entries()].reverse().find(([k]) => k === `p=${p}`) : null;
+    const e = typeof p === 'number' ? [...cache.entries()].reverse().find(([k]) => k === keyOf(p)) : null;
     return e ? e[1].d : current;
   };
   P.dropCache = () => { cache.clear(); current = null; statusCache = null; };
@@ -112,6 +130,7 @@
       rows.push({ key: 'database', name: 'Database', ok: okOf(b.database), detail: detailOf(b.database) });
       rows.push({ key: 'email', name: 'Email', ok: okOf(b.email), detail: detailOf(b.email) });
       if (b.timezone && typeof b.timezone === 'object') rows.push({ key: 'timezone', name: 'Time zone', ok: okOf(b.timezone), detail: detailOf(b.timezone) });
+      if (b.internal && typeof b.internal === 'object') rows.push({ key: 'internal', name: 'Internal traffic', ok: okOf(b.internal), detail: detailOf(b.internal), rules: Number(b.internal.rules) || 0 });
     }
     return { connections: rows, people: Array.isArray(b.people) ? b.people : null };
   }

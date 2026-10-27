@@ -9,7 +9,15 @@
     var EP = (el && el.getAttribute('data-endpoint')) || '/api/a/collect';
     var IDLE = 18e5, CAP = 18e5, SK = '_4sa_s', VK = '_4sa_v';
     var now = Date.now, st = null, vid = null, lastKey = null;
-    var cur = { p: '', t: '' }, acc = 0, t0 = null, hasFocus = true;
+    var cur = { p: '', t: '' }, acc = 0, t0 = null, hasFocus = true, internal = false;
+
+    // Internal device tag: ?internal=1 marks this browser as the team's or the client's own, ?internal=0 clears it.
+    // The dashboard sets it when someone signs in. localStorage holds only '1' or '0' under _4sa_i.
+    try {
+      var iq = new URLSearchParams(w.location.search).get('internal');
+      if (iq === '1' || iq === '0') w.localStorage.setItem('_4sa_i', iq);
+      internal = w.localStorage.getItem('_4sa_i') === '1';
+    } catch (e) {}
 
     function safe(f) {
       return function () { try { return f.apply(this, arguments); } catch (e) {} };
@@ -66,6 +74,7 @@
     function send(o, wait) {
       o.visitor = visitor();
       o.session = st.id;
+      if (internal) o.internal = true;
       var k, u = st.u;
       for (k in u) o[k] = u[k];
       var body = JSON.stringify(o);

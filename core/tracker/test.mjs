@@ -259,6 +259,33 @@ console.log('test() and transport');
   await b.ctx.close(); await b2.ctx.close();
 }
 
+// 10b. Internal device tag: ?internal=1 tags this browser, ?internal=0 clears it, the tag persists across pages
+console.log('internal device tag');
+{
+  const { ctx, page, events, errors } = await open();
+  await page.goto(base + '/');
+  await sleep(250);
+  ok(events.length >= 1 && events.every((e) => !('internal' in e)), 'an untagged browser sends no internal flag', events);
+  await page.goto(base + '/?internal=1');
+  await sleep(250);
+  await page.goto(base + '/about');
+  await sleep(250);
+  const after = events.slice(1);
+  ok(after.length >= 2 && after.filter((e) => e.type === 'pageview').every((e) => e.internal === true), '?internal=1 tags this and later pageviews', after);
+  ok(await page.evaluate(() => localStorage.getItem('_4sa_i')) === '1', 'the tag is kept in localStorage as 1');
+  await page.click('#tel');
+  await sleep(150);
+  const lead = events.find((e) => e.type === 'lead');
+  ok(lead && lead.internal === true, 'leads from a tagged browser carry the flag', lead);
+  const n = events.length;
+  await page.goto(base + '/?internal=0');
+  await sleep(250);
+  ok(events.slice(n).filter((e) => e.type === 'pageview').every((e) => !('internal' in e)), '?internal=0 clears the tag', events.slice(n));
+  ok(await page.evaluate(() => localStorage.getItem('_4sa_i')) === '0', 'the cleared tag is kept as 0, so sign-in does not re-tag it');
+  ok(errors.length === 0, 'no page errors', errors);
+  await ctx.close();
+}
+
 // 11. Size
 console.log('size');
 {

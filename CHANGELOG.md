@@ -2,6 +2,22 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [Unreleased]
+
+### Added
+
+- **Internal traffic.** The team's and the client's own visits are tagged and left out of every figure, lead count and funnel by default. Nothing is deleted: Settings > Connections has a **Show internal traffic in figures** switch (kept per browser), and the header shows an "Internal included" chip while it is on.
+  - **Device tag:** signing in to `/admin` tags that browser. Anyone can tag a device by opening any page with `?internal=1`, and undo it with `?internal=0`. A tagged device also tags its own earlier visits on that deploy.
+  - **Addresses:** the optional `ANALYTICS_INTERNAL_IPS` setting takes single addresses and CIDR ranges, IPv4 and IPv6. Matches are tagged as they arrive and never reach back. Entries that cannot be read are ignored and shown as "Check this".
+  - Settings > Connections has an **Internal traffic** row: the number of address rules, internal visitors in the last 28 days, this device's tag, and the link for staff who never sign in.
+  - `/admin/api/data` takes `?internal=1` and returns `meta.internal: { included, visitors, leads }`. `/admin/api/status` returns `internal: { ok, rules, invalid, visitors28, detail }`.
+
+**Action needed:**
+
+- Run the migration (`INSTALL.md` step 3) for Preview and Production. It adds two columns to `a_events` (`is_internal`, `internal_reason`) and is safe to run again. Until it runs, tracking still stores every event (without the tag), but the dashboard pages cannot load.
+- Optional: the Owner adds `ANALYTICS_INTERNAL_IPS` for Production and Preview.
+- Privacy policy: the tracker can now store one more item in the browser's localStorage, `_4sa_i`, holding `1` (internal) or `0` (not internal). It is set only when someone signs in to the dashboard or opens a link with `?internal=1` or `?internal=0`. Visitor addresses are still never stored; a match only sets a yes/no tag and the reason (`device` or `ip`) on the event.
+
 ## [0.5.1] 2026-10-27: never print DATABASE_URL
 
 ### Security

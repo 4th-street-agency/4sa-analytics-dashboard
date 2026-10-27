@@ -22,6 +22,8 @@ export interface Env {
   RESEND_API_KEY?: string;
   ADMIN_EMAIL_FROM?: string;
   ANALYTICS_TIMEZONE?: string;
+  /** Optional: addresses and CIDR ranges whose events are tagged internal. See internal.ts. */
+  ANALYTICS_INTERNAL_IPS?: string;
   VERCEL_ENV?: string;
   /** Site name and domain for settings.site. The domain falls back to the request host. */
   site?: SiteConfig;

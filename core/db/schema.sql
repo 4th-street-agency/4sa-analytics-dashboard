@@ -29,6 +29,13 @@ CREATE TABLE IF NOT EXISTS a_events (
   is_test bool NOT NULL DEFAULT false
 );
 
+-- Internal traffic (0.6.0): the team's and the client's own visits. Tagged, never dropped, and left out of every
+-- figure unless the dashboard asks for them. internal_reason is 'device' (the tracker's device tag) or 'ip'
+-- (ANALYTICS_INTERNAL_IPS). The address itself is never stored.
+ALTER TABLE a_events ADD COLUMN IF NOT EXISTS is_internal bool NOT NULL DEFAULT false;
+
+ALTER TABLE a_events ADD COLUMN IF NOT EXISTS internal_reason text;
+
 CREATE INDEX IF NOT EXISTS a_events_env_ts ON a_events (env, ts);
 
 CREATE INDEX IF NOT EXISTS a_events_env_type_ts ON a_events (env, type, ts);

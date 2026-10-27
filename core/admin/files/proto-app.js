@@ -180,7 +180,7 @@
     }
     state.group = r.group; state.page = r.page; state.missing = r.missing;
     const first = !firstDone; prev = r;
-    setPeriodUI();
+    setPeriodUI(); markInternal();
     if (!auth.signedIn) { showSignIn(); return; }
     if (app.classList.contains('signedout')) { app.classList.add('notrans'); app.classList.remove('signedout'); requestAnimationFrame(() => requestAnimationFrame(() => app.classList.remove('notrans'))); }
     const my = ++seq, go = () => {
@@ -704,6 +704,21 @@
     chip.title = `This ${e === 'preview' ? 'Preview' : 'local'} deploy shows its own test traffic, not the live site.`;
   }
 
+  // When this viewer counts internal traffic, a second chip says so and links to the switch in Settings.
+  function markInternal() {
+    const on = !!(P.showInternal && P.showInternal()), live = $('#live');
+    let chip = $('#intchip');
+    if (!on) { if (chip) chip.remove(); return; }
+    if (!chip && live) {
+      chip = document.createElement('a');
+      chip.id = 'intchip'; chip.className = 'livechip pre';
+      chip.textContent = 'Internal included';
+      chip.title = 'Figures include internal traffic: the team\'s and the client\'s own visits. Change it in Settings, Connections.';
+      live.after(chip);
+    }
+    if (chip) chip.href = hrefFor('settings/connections');
+  }
+
   // Sidebar footer: who is signed in, and Sign out.
   function fillWho() {
     $('#who').innerHTML = auth.email ? `<b>Signed in</b>${c.esc(auth.email)}` : '<b>Signed in</b>';
@@ -763,6 +778,8 @@
     syncInert();
     try { const me = await P.me(); auth.signedIn = me.signedIn; auth.email = me.email; auth.people = me.people; }
     catch (err) { showMeError(); return; }
+    // Someone who signs in here is on the team or at the client, so this browser's visits to the site are internal.
+    if (auth.signedIn && P.tagDevice) P.tagDevice();
     fillWho(); markEnv();
     route();
   }
