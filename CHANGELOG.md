@@ -2,6 +2,18 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [Unreleased]
+
+### Security
+
+- `migrate.mjs` could print the full `DATABASE_URL`, password included. When the value was not a valid URL (for example with a stray `=` in front), the Neon driver's error quoted it and the script printed that error. The script now accepts only a `postgres://` or `postgresql://` value, strips a stray `DATABASE_URL=`, `=` or quotes first, and redacts any connection string and its password from everything it prints. The server handlers apply the same check, and redact the same way before writing an unexpected error to the server log.
+
+### Fixed
+
+- A `DATABASE_URL` that `vercel env pull` wrote as `[SENSITIVE]` now counts as not set, and the migration says what to do (the Owner runs it, INSTALL.md step 3). INSTALL.md step 3 no longer says the pulled value is always empty.
+
+**Action needed:** if a migration on your site printed a connection string, rotate that database password. Nothing else.
+
 ## [0.5.0] 2026-10-27: install fixes, Today, Time zone row, layout fixes
 
 Fixes the install gaps found on the first live install (issue #3).

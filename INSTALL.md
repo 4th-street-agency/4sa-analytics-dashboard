@@ -64,7 +64,7 @@ node --env-file=.env.local analytics/db/migrate.mjs
 
 The migration is idempotent. Run it again for Production when going live (`vercel env pull .env.production.local --environment=production`, then the same command with that file). Delete the pulled files afterwards.
 
-If a setting is marked **Sensitive** in Vercel, `vercel env pull` writes it as an empty value, and the migration cannot reach the database. Neon's integration usually marks `DATABASE_URL` this way. Then the **Owner** runs the migration on their own machine instead: from the site repo, `DATABASE_URL='<connection string from the Neon dashboard>' node analytics/db/migrate.mjs`. Never ask for the value in chat and never write it to a file.
+The pull does not work when a setting is marked **Sensitive** in Vercel, which is how Neon's integration marks `DATABASE_URL` by default. `vercel env pull` then writes a placeholder (empty, or the text `[SENSITIVE]` in recent CLI versions), and the migration stops with "DATABASE_URL is not set to a postgres:// or postgresql:// connection string". Then the **Owner** runs the migration on their own machine instead: from the site repo, `DATABASE_URL='<connection string from the Neon dashboard>' node analytics/db/migrate.mjs`. Paste only the value, starting with `postgresql://`. The migration strips a stray `DATABASE_URL=`, `=` or quotes, and never prints the value. Never ask for the value in chat and never write it to a file.
 
 ## 4. Mount the routes (Agent)
 
