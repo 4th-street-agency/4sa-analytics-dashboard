@@ -259,7 +259,10 @@ try {
     await it.page.evaluate(() => { location.hash = '#/settings/connections'; }); await it.page.waitForSelector('[data-int="device-off"]');
     await it.page.locator('[data-int="device-off"]').click();
     await it.page.waitForSelector('[data-int="device-on"]');
-    ok('Stop tagging this device clears the tag to 0 and keeps focus on the device control', await it.page.evaluate(() => localStorage.getItem('_4sa_i')) === '0' && /not tagged/.test(await it.page.locator('.pgs-int').first().innerText()) && await it.page.evaluate(() => document.activeElement && document.activeElement.dataset.int) === 'device-on');
+    // Focus moves to the redrawn control once the page has redrawn, so give it a moment.
+    const focused = await it.page.waitForFunction(() => document.activeElement && document.activeElement.dataset && document.activeElement.dataset.int === 'device-on', null, { timeout: 2000 }).then(() => true, () => false);
+    const devInfo = await it.page.evaluate(() => ({ tag: localStorage.getItem('_4sa_i'), active: document.activeElement ? document.activeElement.outerHTML.slice(0, 80) : null }));
+    ok('Stop tagging this device clears the tag to 0 and keeps focus on the device control', devInfo.tag === '0' && /not tagged/.test(await it.page.locator('.pgs-int').first().innerText()) && focused, JSON.stringify(devInfo));
     await it.ctx.close();
     const cleared = { signedIn: true }; const cl = await open(1440, 900, cleared, { init: () => { try { localStorage.setItem('_4sa_i', '0'); } catch (e) {} } });
     await cl.page.waitForSelector('.tiles .v');
