@@ -9,6 +9,7 @@ Fixes the install gaps found on the first live install (issue #3).
 ### Added
 
 - A **Today** period beside 7D, 28D and 90D: today so far, against all of yesterday. Custom still ends yesterday, so its days are complete.
+- Settings > Connections has a **Time zone** row. It says "Check this" when `ANALYTICS_TIMEZONE` is missing or is not a real IANA zone, and `/admin/api/status` returns `timezone: { ok, zone, detail }`.
 - A Preview deploy shows its own events. `/admin/api/me` now returns `env` (`production`, `preview` or `development`), and the dashboard asks data and status for it. On a Preview or a local run, the chip beside the title says "Preview data" or "Local data" instead of Live.
 
 ### Fixed
@@ -17,6 +18,8 @@ Fixes the install gaps found on the first live install (issue #3).
 - `check.mjs` reads the brand (name, logo, accent, monogram) from the folder's own `config.js`, so it passes on a branded install. It now also serves the dashboard at `/admin` with no trailing slash, and checks that every stylesheet and script loads.
 - Settings > Connections says "Uses DATABASE_URL" for a connected setting and "Needs ..." only when it is missing.
 - INSTALL.md step 8 checks 5 and 6 now match what the Preview shows (the Preview data chip, and Today for today's lead).
+- INSTALL.md also covers: checking trailing slashes in step 1; the Owner running the migration when Vercel marks `DATABASE_URL` as Sensitive; keeping `ANALYTICS_TIMEZONE` and `config.js` on the same zone; confirming the Preview's commit before checking; and Today on launch day.
+- The package and its tests no longer name the agency.
 
 No action needed for installed sites beyond the usual package update. A site that injects `<base href="/admin/">` into the copied `index.html` to work around the old relative paths can keep it, since it is harmless, or remove it.
 

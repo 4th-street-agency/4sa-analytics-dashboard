@@ -74,6 +74,14 @@ export function localDate(now: Date, tz: string): string {
 const validDay = (s: string | null): s is string => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s) && ofDay(toDay(s)) === s;
 const shortDay = (s: string) => `${MONTHS[+s.slice(5, 7) - 1]} ${+s.slice(8, 10)}`;
 
+/** For /status: whether ANALYTICS_TIMEZONE is set to a real zone, and the zone days are counted in. Never throws. */
+export function timezoneStatus(env: Env): { ok: boolean; zone: string; detail: string } {
+  const set = String(env.ANALYTICS_TIMEZONE || '').trim();
+  if (!set) return { ok: false, zone: DEFAULT_TZ, detail: `Not set. Days are counted in ${DEFAULT_TZ} until ANALYTICS_TIMEZONE is set.` };
+  try { new Intl.DateTimeFormat('en-US', { timeZone: set }); } catch { return { ok: false, zone: DEFAULT_TZ, detail: 'ANALYTICS_TIMEZONE is not a valid IANA time zone, such as America/Chicago. The data pages will not load until it is fixed.' }; }
+  return { ok: true, zone: set, detail: `Days are counted in ${set}.` };
+}
+
 export function timezone(env: Env): string {
   const tz = env.ANALYTICS_TIMEZONE || DEFAULT_TZ;
   try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); } catch { throw new ConfigError('ANALYTICS_TIMEZONE is not a valid IANA time zone.'); }

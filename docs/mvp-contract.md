@@ -65,7 +65,7 @@ Indexes on `a_events (env, ts)`, `(env, type, ts)`, `(env, session)`.
 - Beacon: one JSON object per request (an array is refused). Keys: type, visitor, session, path, title; referrer_host and utm_* when present; engaged_ms on engage (a delta, summed per session and path); lead_kind and lead_target on lead; `test: true` maps to is_test. Under Global Privacy Control, visitor equals session.
 - `GET /admin/api/me`: 200 `{ signedIn, email, env, canEditFunnels, people: [{ email, lastSignIn }] }`, or 401. `env` is the deploy (`production`, `preview` or `development`); the dashboard reads data and status for it.
 - `POST /admin/api/funnels`, `PUT` and `DELETE ?id=`: `{ ok: true, funnel }` or `{ ok: false, message, field? }`. Rules in `core/server/README.md`, "Funnels". `data` returns each funnel's definition as `traffic.funnels[].stepDefs`.
-- `GET /admin/api/status`: `{ tracking: { ok, lastEventAt, lastTestEventAt }, database: { ok, detail? }, email: { ok, detail? } }`.
+- `GET /admin/api/status`: `{ env, tracking: { ok, lastEventAt, lastTestEventAt }, database: { ok, detail? }, email: { ok, detail? }, timezone: { ok, zone, detail } }`.
 - `GET /admin/api/verify`: 303 to `/admin/`, or to `/admin/?signin=expired` on failure.
 - `POST /admin/api/login`: the same 200 body for any well-formed address, 429 for the rate limit, and a minimum response time of 700ms.
 - Collect and the POST admin routes refuse a cross-site Origin (403).
