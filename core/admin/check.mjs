@@ -268,6 +268,21 @@ try {
     await cl.page.waitForSelector('.tiles .v');
     ok('a browser cleared on purpose is not tagged again at sign-in', await cl.page.evaluate(() => localStorage.getItem('_4sa_i')) === '0');
     await cl.ctx.close();
+    // Both chips at once (Preview data and Internal included) must fit a phone: the title line wraps.
+    const wide = [];
+    for (const [w, env] of [[320, 'preview'], [360, 'preview'], [390, 'preview'], [320, 'production']]) {
+      for (const hash of ['#/summary', '#/settings/connections']) {
+        const sw2 = { signedIn: true, env }; const ch = await open(w, 800, sw2, { url: BASE + hash, init: () => { try { localStorage.setItem('_4sa_admin_internal', '1'); } catch (e) {} } });
+        await ch.page.waitForSelector('#intchip');
+        await ch.page.waitForTimeout(300);
+        const m = await ch.page.evaluate(() => { const r = document.querySelector('#intchip').getBoundingClientRect(), main = document.querySelector('main') || document.documentElement;
+          return { right: Math.round(r.right), win: innerWidth, page: document.documentElement.scrollWidth - document.documentElement.clientWidth, main: main.scrollWidth - main.clientWidth }; });
+        if (m.right > m.win || m.page > 0 || m.main > 0) wide.push({ w, env, hash, ...m });
+        if (w === 320 && env === 'preview' && hash === '#/summary') await ch.page.locator('#top').screenshot({ path: path.join(OUT, 'header-internal-preview-320.png') });
+        await ch.ctx.close();
+      }
+    }
+    ok('with Preview data and Internal included both showing, the header fits 320, 360 and 390px phones with no sideways scroll', wide.length === 0, JSON.stringify(wide));
     const bad = { signedIn: true, internalBad: true }; const bd = await open(390, 844, bad, { url: BASE + '#/settings/connections' });
     await bd.page.waitForSelector('[data-int="show"]');
     const bc = (await bd.page.locator('.pgs-list').innerText()).replace(/\s+/g, ' ');
