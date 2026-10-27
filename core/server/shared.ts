@@ -40,11 +40,33 @@ export interface Env {
 
 export class ConfigError extends Error {}
 
+// Same rules as connectionString and redact in core/db/migrate.mjs: strip a stray "DATABASE_URL=", "=" or quotes,
+// accept only postgres:// or postgresql://, and never let the value or its password reach a log.
+export function connectionString(raw: unknown): string | null {
+  let s = String(raw ?? '').trim().replace(/^DATABASE_URL\s*=/i, '').replace(/^=+/, '').trim();
+  if (s.length > 1 && (s[0] === '"' || s[0] === "'") && s.at(-1) === s[0]) s = s.slice(1, -1).trim();
+  return /^postgres(ql)?:\/\/\S+$/i.test(s) ? s : null;
+}
+
+export function redact(text: string, raw: unknown): string {
+  let out = String(text).replace(/postgres(ql)?:\/\/[^\s'"`)]+/gi, '[connection string]');
+  const url = connectionString(raw);
+  const secrets = [String(raw ?? '').trim(), url];
+  const m = /^[a-z]+:\/\/[^:/@\s]*:([^@\s]+)@/i.exec(url || '');
+  if (m?.[1]) {
+    secrets.push(m[1]);
+    try { secrets.push(decodeURIComponent(m[1])); } catch { /* keep the encoded form only */ }
+  }
+  for (const s of secrets) if (s && s.length >= 4) out = out.split(s).join('[redacted]');
+  return out;
+}
+
 const clients = new Map<string, Query>();
 export function db(env: Env): Query {
   if (env.db) return env.db;
-  const url = env.DATABASE_URL;
-  if (!url) throw new ConfigError('DATABASE_URL is not set.');
+  if (!String(env.DATABASE_URL ?? '').trim()) throw new ConfigError('DATABASE_URL is not set.');
+  const url = connectionString(env.DATABASE_URL);
+  if (!url) throw new ConfigError('DATABASE_URL is not a postgres:// or postgresql:// connection string.');
   let q = clients.get(url);
   if (!q) {
     const sql = neon(url);
@@ -97,7 +119,8 @@ export async function guard(fn: () => Promise<Response>): Promise<Response> {
     return await fn();
   } catch (err) {
     if (err instanceof ConfigError) return text(`The analytics server is not set up: ${err.message}`, 500);
-    console.error(`analytics: ${err instanceof Error ? err.name + ': ' + err.message : 'unknown error'}`);
+    // Errors from the database driver can quote the connection string, so it is redacted before logging.
+    console.error(redact(`analytics: ${err instanceof Error ? err.name + ': ' + err.message : 'unknown error'}`, process.env.DATABASE_URL));
     return text('Something went wrong on the analytics server.', 500);
   }
 }

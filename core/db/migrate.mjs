@@ -85,10 +85,37 @@ export async function migrate(query, { funnel = DEFAULT_FUNNEL } = {}) {
   return { statements: list.length, seededFunnels: seeded };
 }
 
+// A pasted value often carries a stray "DATABASE_URL=", "=" or quotes. Strip those, then accept only a
+// postgres:// or postgresql:// URL. Anything else, such as the "[SENSITIVE]" that `vercel env pull` writes
+// for a Sensitive setting, counts as not set, because neon() would echo the whole value in its error.
+export function connectionString(raw) {
+  let s = String(raw ?? '').trim().replace(/^DATABASE_URL\s*=/i, '').replace(/^=+/, '').trim();
+  if (s.length > 1 && (s[0] === '"' || s[0] === "'") && s.at(-1) === s[0]) s = s.slice(1, -1).trim();
+  return /^postgres(ql)?:\/\/\S+$/i.test(s) ? s : null;
+}
+
+// Removes any connection string, and the raw value and its password, from text about to be printed.
+export function redact(text, raw) {
+  let out = String(text).replace(/postgres(ql)?:\/\/[^\s'"`)]+/gi, '[connection string]');
+  const secrets = [String(raw ?? '').trim(), connectionString(raw)];
+  const m = /^[a-z]+:\/\/[^:/@\s]*:([^@\s]+)@/i.exec(connectionString(raw) || '');
+  if (m) secrets.push(m[1], decodeURIComponentSafe(m[1]));
+  for (const s of secrets) if (s && s.length >= 4) out = out.split(s).join('[redacted]');
+  return out;
+}
+
+function decodeURIComponentSafe(s) {
+  try { return decodeURIComponent(s); } catch { return s; }
+}
+
+const NOT_SET = 'DATABASE_URL is not set to a postgres:// or postgresql:// connection string. If `vercel env pull` wrote it, '
+  + 'the setting is probably marked Sensitive (Neon marks it that way) and the pulled value is a placeholder. '
+  + 'Then the Owner runs this command on their own machine with the value from the Neon dashboard (INSTALL.md step 3).';
+
 async function main() {
-  const url = process.env.DATABASE_URL;
+  const url = connectionString(process.env.DATABASE_URL);
   if (!url) {
-    console.error('DATABASE_URL is not set. Set it to the Neon connection string and run again.');
+    console.error(NOT_SET);
     process.exit(1);
   }
   const { neon } = await import('@neondatabase/serverless');
@@ -100,7 +127,7 @@ async function main() {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   main().catch(err => {
-    console.error(`Migration failed: ${err && err.message ? err.message : 'unknown error'}`);
+    console.error(redact(`Migration failed: ${err && err.message ? err.message : 'unknown error'}`, process.env.DATABASE_URL));
     process.exit(1);
   });
 }
