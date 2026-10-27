@@ -226,6 +226,8 @@
     return out;
   }
 
+  // Axis labels: compact (1.2K, 40K, 1.5M) so they stay on one line in the 30px gutter.
+  const AXIS = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
   const MONTH = { month: 'short', day: 'numeric' };
   const fmtDay = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', MONTH);
   function periodRange() {
@@ -515,7 +517,7 @@
     let top = step * Math.ceil(peak / step); if (top <= peak) top += step;
     const mx = top;
     const gl = el.querySelector('.gl');
-    gl.innerHTML = Array.from({ length: Math.round(top / step) + 1 }, (_, k) => { const v = k * step, y = 100 - v / top * 100; return `<i class="${k ? '' : 'base'}" style="top:${y.toFixed(2)}%"></i><span style="top:${y.toFixed(2)}%">${c.fmt(v)}</span>`; }).join('');
+    gl.innerHTML = Array.from({ length: Math.round(top / step) + 1 }, (_, k) => { const v = k * step, y = 100 - v / top * 100; return `<i class="${k ? '' : 'base'}" style="top:${y.toFixed(2)}%"></i><span style="top:${y.toFixed(2)}%">${AXIS.format(v)}</span>`; }).join('');
     const bars = el.querySelector('.bars');
     bars.innerHTML = totals.map((t, i) => `<div class="b">${stack.map((s, si) => `<i class="s${si}" style="height:${(s.values[i] / (t || 1) * 100).toFixed(2)}%"></i>`).join('')}</div>`).join('');
     const bs = [...bars.children];
@@ -687,7 +689,7 @@
   root.style.setProperty('--logo-ink', logoInk);
   const logoInner = CFG.logoUrl ? `<img src="${c.esc(CFG.logoUrl)}" alt="">` : c.esc(initials);
   $('#logo').innerHTML = logoInner; if (CFG.logoUrl) $('#logo').classList.add('has-img');
-  $('#brandname').textContent = CFG.name;
+  $('#brandname').textContent = CFG.name; $('#brandname').title = CFG.name;
   // Light or dark follows the visitor's system setting.
   const dark = matchMedia('(prefers-color-scheme: dark)');
   const syncDark = () => app.classList.toggle('dark', dark.matches);
