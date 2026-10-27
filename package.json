@@ -1,6 +1,6 @@
 {
   "name": "@4sa/analytics",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "4th Street Agency shared analytics dashboard package (core, theme and setup CLI).",
   "private": true,
   "type": "module",
