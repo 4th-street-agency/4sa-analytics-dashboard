@@ -17,7 +17,7 @@ Framework-free handlers for the analytics MVP. Each one is `(request: Request, e
 
 ## Env
 
-Read by name, values never logged: `DATABASE_URL`, `ANALYTICS_SECRET`, `ANALYTICS_ALLOWLIST`, `RESEND_API_KEY`, `ADMIN_EMAIL_FROM`, `ANALYTICS_TIMEZONE` (default `America/Chicago`), `ANALYTICS_INTERNAL_IPS` (optional, see `internal.ts`), `VERCEL_ENV`. `migrate.mjs` also reads the optional `ANALYTICS_DEFAULT_FUNNEL` (JSON, see the comment in that file).
+Read by name, values never logged: `DATABASE_URL`, `ANALYTICS_SECRET`, `ANALYTICS_ALLOWLIST`, `RESEND_API_KEY`, `ADMIN_EMAIL_FROM`, `ANALYTICS_TIMEZONE` (default `America/Chicago`), `ANALYTICS_INTERNAL_IPS` (optional, see `internal.ts`), `ANALYTICS_LEAD_KINDS` (optional, default `form,call,email`, see `leadKinds` in `data.ts`), `VERCEL_ENV`. `migrate.mjs` also reads the optional `ANALYTICS_DEFAULT_FUNNEL` (JSON, see the comment in that file).
 
 The `env` object can also carry `site: { name, domain }` for `settings.site`. Without it the domain comes from the request host. The other lower-case keys on `Env` (`db`, `fetch`, `now`, `log`, `loginMinMs`) exist for tests; a site leaves them out.
 

@@ -19,6 +19,8 @@ const page_html = (title) => `<!doctype html><html><head><title>${title}</title>
 <a id="tel" href="tel:+16145550123">Call</a>
 <a id="mail" href="mailto:hello@example.com?subject=Hi">Email</a>
 <a id="plain" href="/about">About</a>
+<a id="share" href="mailto:?subject=Video%20team&amp;body=Have%20a%20look">Send this page</a>
+<a id="share2" href="mailto:">Mail</a>
 <script src="/a.js" defer data-endpoint="/api/a/collect"></script>
 </body></html>`;
 
@@ -111,9 +113,12 @@ console.log('leads');
   await page.click('#tel');
   await page.click('#mail');
   await page.click('#plain');
+  await page.click('#share');
+  await page.click('#share2');
   await sleep(200);
   let leads = events.filter((e) => e.type === 'lead');
   ok(leads.length === 2, 'plain link gives no lead', leads);
+  ok(!leads.some((l) => l.lead_target === '' || String(l.lead_target).startsWith('?')), 'a mailto with no address (a share link) gives no lead', leads);
   ok(leads[0] && leads[0].lead_kind === 'call' && leads[0].lead_target === '+16145550123', 'tel click gives a call lead', leads[0]);
   ok(leads[1] && leads[1].lead_kind === 'email' && leads[1].lead_target === 'hello@example.com?subject=Hi', 'mailto click gives an email lead', leads[1]);
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('analytics:lead', { detail: { kind: 'form', target: 'contact' } })));

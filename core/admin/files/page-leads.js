@@ -50,6 +50,32 @@
 
   const TYPE = { Form: ['acc', 'Form'], Call: ['neutral', 'Call'], Email: ['neutral', 'Email'] };
   const NOUN = { Form: ['form submit', 'form submits'], Call: ['phone click', 'phone clicks'], Email: ['email click', 'email clicks'] };
+  // The lead kinds a site counts (d.leads.kinds, from ANALYTICS_LEAD_KINDS; all three when missing). The others are
+  // still recorded and shown on their own pages as clicks, but are not leads.
+  const KINDS = [
+    { kind: 'form', type: 'Form', key: 'forms', name: 'Form submits', icon: 'form', page: 'leads/forms', what: 'a form submit' },
+    { kind: 'call', type: 'Call', key: 'calls', name: 'Phone clicks', icon: 'phone', page: 'leads/calls', what: 'a tap on the phone number' },
+    { kind: 'email', type: 'Email', key: 'emails', name: 'Email clicks', icon: 'mail', page: 'leads/emails', what: 'a tap on an email link' }
+  ];
+  // Lead rate change in points, flagged as a small sample under 20 leads in either period (as the server does for counts).
+  const rateDelta = L => {
+    if (typeof L.ratePrev !== 'number') return null;
+    const diff = Math.round((L.rate - L.ratePrev) * 10) / 10;
+    const pair = !diff ? ['flat', 'Flat'] : [diff > 0 ? 'up' : 'down', `${diff > 0 ? 'Up' : 'Down'} ${Math.abs(diff)} pts`];
+    return L.total < SMALL || !L.prev || L.prev.total < SMALL ? pair.concat('small') : pair;
+  };
+  const isCounted = (L, kind) => !Array.isArray(L.kinds) || L.kinds.includes(kind);
+  const countedOf = L => KINDS.filter(k => isCounted(L, k.kind));
+  // "3 form submits, 2 phone clicks and 1 email click" for the counted kinds; '' when only one kind counts.
+  const breakdown = (L, ks) => ks.length > 1 ? and(ks.map(k => plural(L[k.key], NOUN[k.type][0], NOUN[k.type][1]))) : '';
+  // Under the Leads summary when a kind is left out: where those clicks are.
+  const notCountedNote = (c, L) => {
+    const out = KINDS.filter(k => !isCounted(L, k.kind));
+    if (!out.length) return '';
+    const only = countedOf(L).map(k => NOUN[k.type][1]);
+    const links = out.map((k, i) => `<a href="#/${k.page}">${i ? k.name.toLowerCase() : k.name}</a>`);
+    return c.note(`On this site only ${and(only)} count as leads. ${and(links)} are still recorded, and not counted as leads.`);
+  };
   const STYLE = `<style>
     .pg-leads-log .lseg { margin-top: 10px; max-width: 100%; overflow-x: auto; }
     .pg-leads-count { margin-top: 10px; }
@@ -96,10 +122,11 @@
     const hl = isCall
       ? (total ? `People tapped your phone number <strong>${plural(total, 'time')}</strong> in the last ${d.label}, ${total >= SMALL ? `<strong>${L.callsFromPhones || 0}%</strong> of them` : `<strong>${L.callsPhone || 0} of ${total}</strong>`} on a phone. ${b.phrase}` : `No one tapped your phone number in the last ${d.label}.`)
       : (total ? `People tapped an email link <strong>${plural(total, 'time')}</strong> in the last ${d.label}. ${from} ${b.phrase}` : `No one tapped an email link in the last ${d.label}.`);
+    const notLead = isCounted(L, kind) ? '' : ` ${isCall ? 'Phone' : 'Email'} clicks are not counted as leads on this site.`;
     const showShare = total >= SMALL;
     const cols = [{ label: 'Page', strong: true }, { label: isCall ? 'Phone clicks' : 'Email clicks', num: true, bar: true }].concat(showShare ? [{ label: 'Share', num: true }] : []);
     return wrap([
-      c.hl(hl),
+      c.hl(hl + notLead),
       c.tiles(tiles),
       c.row('21',
         c.card({ title: (isCall ? 'Phone clicks ' : 'Email clicks ') + c.byUnit(d.unit), right: d.label, body: total ? c.bars({ series, unit: d.unit, noun }) : c.empty(`No ${noun}s recorded yet.`) }),
@@ -115,14 +142,14 @@
 
   Proto.register('leads', {
     summary({ d, c }) {
-      const L = d.leads, T = d.traffic || {}, small = !L.dTotal || L.dTotal[2] === 'small';
-      const kinds = [['Form submits', 'forms'], ['Phone clicks', 'calls'], ['Email clicks', 'emails']].map(([name, k]) => [name, L[k] - L.prev[k]]);
+      const L = d.leads, T = d.traffic || {}, small = !L.dTotal || L.dTotal[2] === 'small', ks = countedOf(L);
+      const kinds = ks.map(k => [k.name, L[k.key] - L.prev[k.key]]);
       const change = L.total - L.prev.total;
       const up = kinds.slice().sort((a, b) => b[1] - a[1])[0], down = kinds.slice().sort((a, b) => a[1] - b[1])[0];
       const vs = small
         ? `, against ${plural(L.prev.total, 'lead')} in the ${d.label} before.`
-        : change > 0 ? `, up ${change.toLocaleString('en-US')} from the ${d.label} before.${up[1] > 0 ? ` ${up[0]} drove most of it, <strong>up ${up[1].toLocaleString('en-US')}</strong>.` : ''}`
-        : change < 0 ? `, down ${(-change).toLocaleString('en-US')} from the ${d.label} before.${down[1] < 0 ? ` ${down[0]} fell the most, down ${(-down[1]).toLocaleString('en-US')}.` : ''}`
+        : change > 0 ? `, up ${change.toLocaleString('en-US')} from the ${d.label} before.${ks.length > 1 && up[1] > 0 ? ` ${up[0]} drove most of it, <strong>up ${up[1].toLocaleString('en-US')}</strong>.` : ''}`
+        : change < 0 ? `, down ${(-change).toLocaleString('en-US')} from the ${d.label} before.${ks.length > 1 && down[1] < 0 ? ` ${down[0]} fell the most, down ${(-down[1]).toLocaleString('en-US')}.` : ''}`
         : `, the same as the ${d.label} before.`;
       const srcLeads = (T.sources || []).filter(s => s[2] > 0).sort((a, b) => b[2] - a[2]);
       const pageLeads = (T.pages || []).filter(r => r[5] > 0).sort((a, b) => b[5] - a[5]).map(r => [r[0], r[5], r[2] >= SMALL ? `${Math.round(r[5] / r[2] * 1000) / 10}% of its ${plural(r[2], 'visitor')} became a lead` : `${plural(r[2], 'visitor')}`]);
@@ -132,21 +159,23 @@
         : `<div class="big2">${phone}<small>of ${plural(L.total, 'lead')} came from phones</small></div>`;
       const pf = pinned(d);
       const noLeads = !L.total && !(L.prev && L.prev.total);
-      const leadsChart = c.card({ title: 'Leads ' + c.byUnit(d.unit), right: d.label, body: L.total ? c.bars({ series: L.byDay, unit: d.unit, noun: 'lead', stack: [{ name: 'Form submits', values: L.formsByDay }, { name: 'Phone clicks', values: L.callsByDay }, { name: 'Email clicks', values: L.emailsByDay }] }) : c.empty('No leads recorded yet.') });
+      const SERIES = { forms: L.formsByDay, calls: L.callsByDay, emails: L.emailsByDay }, DELTA = { forms: L.dForms, calls: L.dCalls, emails: L.dEmails };
+      const stack = ks.length > 1 ? ks.map(k => ({ name: k.name, values: SERIES[k.key] })) : null;
+      const leadsChart = c.card({ title: 'Leads ' + c.byUnit(d.unit), right: d.label, body: L.total ? c.bars(Object.assign({ series: L.byDay, unit: d.unit, noun: 'lead' }, stack ? { stack } : {})) : c.empty('No leads recorded yet.') });
+      const first = ks[0], rest = ks.slice(1);
+      const split = ks.length > 1 ? ` <strong>${plural(L[first.key], `was a ${NOUN[first.type][0]}`, `were ${NOUN[first.type][1]}`)}</strong>${rest.length ? (rest.length > 1 ? ', ' : ' and ') + and(rest.map(k => plural(L[k.key], NOUN[k.type][0], NOUN[k.type][1]))) : ''}.` : '';
       return wrap([
-        c.hl(noLeads ? `No leads recorded yet in the last ${d.label}. A lead is a form submit, a tap on the phone number or a tap on an email link.` : `You got <strong>${plural(L.total, 'lead')}</strong> in the last ${d.label}${vs} <strong>${plural(L.forms, 'was a form submit', 'were form submits')}</strong>, ${plural(L.calls, 'phone click')} and ${plural(L.emails, 'email click')}.`),
-        c.tiles([
-          c.tile({ label: 'Leads', icon: 'leads', value: L.total, delta: L.dTotal, spark: L.byDay }),
-          c.tile({ label: 'Form submits', icon: 'form', value: L.forms, delta: L.dForms, spark: L.formsByDay, go: 'leads/forms' }),
-          c.tile({ label: 'Phone clicks', icon: 'phone', value: L.calls, delta: L.dCalls, spark: L.callsByDay, go: 'leads/calls' }),
-          c.tile({ label: 'Email clicks', icon: 'mail', value: L.emails, delta: L.dEmails, spark: L.emailsByDay, go: 'leads/emails' })
-        ]),
+        c.hl(noLeads ? `No leads recorded yet in the last ${d.label}. A lead is ${ks.length > 1 ? and(ks.map(k => k.what)).replace(/ and (?=[^,]*$)/, ' or ') : first.what}.` : `You got <strong>${plural(L.total, 'lead')}</strong> in the last ${d.label}${vs}${split}`),
+        c.tiles([c.tile({ label: 'Leads', icon: 'leads', value: L.total, delta: L.dTotal, spark: L.byDay })]
+          .concat(ks.length > 1 ? ks.map(k => c.tile({ label: k.name, icon: k.icon, value: L[k.key], delta: DELTA[k.key], spark: SERIES[k.key], go: k.page }))
+            : typeof L.rate === 'number' ? [c.tile({ label: 'Lead rate', icon: 'traffic', value: L.rate, unit: '% of visitors', delta: rateDelta(L) })] : [])),
         pf ? c.row('21', leadsChart, c.card({ title: 'Target', go: 'traffic/funnels', link: 'Funnels', body: targetCard(c, pf) })) : c.row('1', leadsChart),
         c.row('111',
           c.card({ title: 'Where leads came from', icon: 'traffic', go: 'traffic/sources', link: 'Sources', body: srcLeads.length ? c.list(srcLeads.map(s => [s[0], s[2], `${plural(s[1], 'visitor')}, ${shareOr(s[2], L.total, 'leads')}`]), { max: 5 }) : c.empty('No leads in this period.') }),
           c.card({ title: 'Pages that bring leads', icon: 'eye', go: 'traffic/pages', link: 'Pages', body: pageLeads.length ? c.list(pageLeads, { max: 5 }) : c.empty('No leads in this period.') }),
           c.card({ title: 'Leads by device', icon: 'device', body: L.total ? deviceHead + c.list(L.byDevice.map(([n, v]) => [n, v, shareOr(v, L.total, 'leads')])) : c.empty('No leads in this period.') })
-        )
+        ),
+        notCountedNote(c, L)
       ]);
     },
 
@@ -161,13 +190,12 @@
         }).replace(/<button class="more" data-showmore>[^<]*<\/button>/, `<button class="more" data-leads-more>Show ${Math.min(PAGE, rows.length - PAGE)} more</button>`) : c.empty('No leads of this type in this period.');
         const count = (shown, of, nouns) => `Showing ${shown.toLocaleString('en-US')} of ${plural(of, nouns[0], nouns[1])}, newest first.`;
         const pane = (key, rows, nouns) => `<div data-pane="type:${key}" data-total="${rows.length}" data-one="${nouns[0]}" data-many="${nouns[1]}">${tbl(rows)}${rows.length ? `<p class="muted pg-leads-count" aria-live="polite">${count(Math.min(PAGE, rows.length), rows.length, nouns)}</p>` : ''}</div>`;
-        const byType = t => log.filter(r => r.type === t);
+        const byType = t => log.filter(r => r.type === t), ks = countedOf(L), split = breakdown(L, ks);
         return wrap([
-          c.hl(`<strong>${plural(L.total, 'lead')}</strong> in the last ${d.label}: ${plural(L.forms, 'form submit')}, ${plural(L.calls, 'phone click')} and ${plural(L.emails, 'email click')}.${log[0] ? ` The newest came in on <strong>${c.esc(log[0].when)}</strong>.` : ''}`),
-          c.card({ title: 'Lead log', icon: 'leads', right: d.label, cls: 'pg-leads-log', body:
-            c.seg('type', [['all', 'All'], ['Form', 'Form'], ['Call', 'Call'], ['Email', 'Email']], 'all') +
-            pane('all', log, ['lead', 'leads']) +
-            ['Form', 'Call', 'Email'].map(t => pane(t, byType(t), NOUN[t])).join('') }),
+          c.hl(`<strong>${plural(L.total, 'lead')}</strong> in the last ${d.label}${split ? ': ' + split : ''}.${log[0] ? ` The newest came in on <strong>${c.esc(log[0].when)}</strong>.` : ''}`),
+          c.card({ title: 'Lead log', icon: 'leads', right: d.label, cls: 'pg-leads-log', body: ks.length > 1
+            ? c.seg('type', [['all', 'All']].concat(ks.map(k => [k.type, k.type])), 'all') + pane('all', log, ['lead', 'leads']) + ks.map(k => pane(k.type, byType(k.type), NOUN[k.type])).join('')
+            : pane('all', log, ['lead', 'leads']) }),
           c.note('Only Google Ads passes the search keyword into the link (utm_term), so only paid leads show one. Google does not pass the keyword for organic searches. The dashboard stores the lead event (when, which page, where the visitor came from), not what the visitor typed. Names, emails and messages stay in your inbox.')
         ]);
       },

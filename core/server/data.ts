@@ -82,6 +82,17 @@ export function timezoneStatus(env: Env): { ok: boolean; zone: string; detail: s
   return { ok: true, zone: set, detail: `Days are counted in ${set}.` };
 }
 
+/** The lead kinds a site counts as leads. Every kind is still recorded; the others show as clicks, not leads. */
+export const LEAD_KINDS = ['form', 'call', 'email'] as const;
+export type LeadKind = typeof LEAD_KINDS[number];
+/** ANALYTICS_LEAD_KINDS, for example "form" or "form,call". Plurals are read as singular and unknown words are ignored.
+ *  Unset, or with no kind in it, all three count. */
+export function leadKinds(env: Env): LeadKind[] {
+  const words = new Set(String(env.ANALYTICS_LEAD_KINDS ?? '').toLowerCase().split(/[,;\s]+/).map(x => x.replace(/s$/, '')));
+  const out = LEAD_KINDS.filter(k => words.has(k));
+  return out.length ? out : [...LEAD_KINDS];
+}
+
 export function timezone(env: Env): string {
   const tz = env.ANALYTICS_TIMEZONE || DEFAULT_TZ;
   try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); } catch { throw new ConfigError('ANALYTICS_TIMEZONE is not a valid IANA time zone.'); }
@@ -111,11 +122,14 @@ export function windowOf(url: URL, now: Date, tz: string): Window | string {
   return { p, from, to, prevFrom, prevTo, today, yesterday };
 }
 
-// ---------- SQL. Parameters: $1 env, $2 first day, $3 last day, $4 time zone, $5 include internal traffic. ----------
+// ---------- SQL. Parameters: $1 env, $2 first day, $3 last day, $4 time zone, $5 include internal traffic, $6 counted lead kinds. ----------
 // Internal traffic (the team's and the client's own visits) is left out unless $5 is true.
+// A mailto link with no address before the "?" (mailto:?subject=...) shares the page; it never reached the business,
+// so it is not an email lead and is left out of every read, including rows stored before the tracker skipped them.
 const WINDOW = `env = $1::text AND NOT is_test AND (NOT is_internal OR $5::bool)
     AND ts >= (($2::date)::timestamp AT TIME ZONE $4::text)
-    AND ts < ((($3::date) + 1)::timestamp AT TIME ZONE $4::text)`;
+    AND ts < ((($3::date) + 1)::timestamp AT TIME ZONE $4::text)
+    AND NOT (type = 'lead' AND lead_kind = 'email' AND btrim(split_part(coalesce(lead_target, ''), '?', 1)) = '')`;
 
 const AGG = (inner: string) => `(SELECT coalesce(json_agg(t), '[]'::json) FROM (${inner}) t)`;
 
@@ -164,7 +178,7 @@ SELECT json_build_object(
   'pages', ${AGG(`SELECT path, (count(*) FILTER (WHERE type = 'pageview'))::int AS views,
       (count(DISTINCT visitor) FILTER (WHERE type = 'pageview'))::int AS visitors,
       coalesce(sum(engaged_ms) FILTER (WHERE type = 'engage'), 0)::float8 AS ems,
-      (count(*) FILTER (WHERE type = 'lead'))::int AS leads
+      (count(*) FILTER (WHERE type = 'lead' AND lead_kind = ANY($6::text[])))::int AS leads
     FROM ev WHERE path IS NOT NULL GROUP BY 1`)},
   'entries', ${AGG(`SELECT entry AS k, count(*)::int AS n FROM se WHERE entry IS NOT NULL GROUP BY 1`)},
   'exits', ${AGG(`SELECT exit AS k, count(*)::int AS n FROM se WHERE exit IS NOT NULL GROUP BY 1`)},
@@ -191,8 +205,8 @@ interface WindowData {
 
 const parseJ = (v: unknown) => (typeof v === 'string' ? JSON.parse(v) : v);
 
-async function windowData(q: Query, envName: string, from: string, to: string, tz: string, internal: boolean): Promise<WindowData> {
-  const rows = await q(WINDOW_SQL, [envName, from, to, tz, internal]);
+async function windowData(q: Query, envName: string, from: string, to: string, tz: string, internal: boolean, kinds: LeadKind[]): Promise<WindowData> {
+  const rows = await q(WINDOW_SQL, [envName, from, to, tz, internal, kinds]);
   return parseJ(rows[0]?.j) as WindowData;
 }
 
@@ -200,8 +214,9 @@ export interface FunnelStep { kind: 'page' | 'event'; value: string; match?: 'is
 export const stepName = (st: FunnelStep) => st.kind === 'event' ? (EVENT_LABEL[st.value] || st.value)
   : st.value === '*' ? 'Visited the site' : `Viewed ${st.value}${st.match === 'starts' ? ' pages' : ''}`;
 
-/** Visitors who reach each step in order inside the window. Every value is a bound parameter. */
-export function funnelQuery(steps: FunnelStep[], base: unknown[]): { sql: string; params: unknown[] } {
+/** Visitors who reach each step in order inside the window. Every value is a bound parameter. "Became a lead (any kind)"
+ *  means a lead of a kind the site counts. */
+export function funnelQuery(steps: FunnelStep[], base: unknown[], kinds: readonly LeadKind[] = LEAD_KINDS): { sql: string; params: unknown[] } {
   const params = [...base];
   const bind = (v: unknown) => { params.push(v); return `$${params.length}::text`; };
   const cond = (st: FunnelStep): string => {
@@ -212,7 +227,9 @@ export function funnelQuery(steps: FunnelStep[], base: unknown[]): { sql: string
     }
     if (!(st.value in EVENT_KIND)) return 'false';
     const kind = EVENT_KIND[st.value];
-    return kind ? `e.type = 'lead' AND e.lead_kind = ${bind(kind)}` : `e.type = 'lead'`;
+    if (kind) return `e.type = 'lead' AND e.lead_kind = ${bind(kind)}`;
+    params.push([...kinds]);
+    return `e.type = 'lead' AND e.lead_kind = ANY($${params.length}::text[])`;
   };
   const ctes = [`ev AS (SELECT visitor, ts, type, path, lead_kind FROM a_events WHERE ${WINDOW})`];
   steps.forEach((st, i) => {
@@ -224,13 +241,13 @@ export function funnelQuery(steps: FunnelStep[], base: unknown[]): { sql: string
   return { sql, params };
 }
 
-async function funnels(q: Query, envName: string, w: Window, tz: string, internal: boolean) {
+async function funnels(q: Query, envName: string, w: Window, tz: string, internal: boolean, kinds: LeadKind[]) {
   const defs = await q(`SELECT id, name, steps, target, pinned FROM a_funnels ORDER BY pinned DESC, id`, []);
   return Promise.all(defs.map(async (f: Row) => {
     const steps = (parseJ(f.steps) as FunnelStep[]).slice(0, 6);
     let counts: number[] = steps.map(() => 0);
     if (steps.length) {
-      const { sql, params } = funnelQuery(steps, [envName, w.from, w.to, tz, internal]);
+      const { sql, params } = funnelQuery(steps, [envName, w.from, w.to, tz, internal], kinds);
       counts = parseJ((await q(sql, params))[0]?.j) as number[];
     }
     return {
@@ -278,7 +295,7 @@ const countryName = (cc: string) => {
   try { regionNames = regionNames || new Intl.DisplayNames(['en'], { type: 'region' }); return regionNames.of(cc) || cc; } catch { return cc; }
 };
 
-export function build(w: Window, tz: string, cur: WindowData, prev: WindowData) {
+export function build(w: Window, tz: string, cur: WindowData, prev: WindowData, kinds: readonly LeadKind[] = LEAD_KINDS) {
   const p = w.p, unit = p > 60 ? 'week' : 'day', buckets = p > 60 ? Math.ceil(p / 7) : p;
   // d counts days from the window start; the prototype's day counts back from the last day.
   const bucketOf = (d: number) => { const day = p - 1 - d; return p > 60 ? Math.ceil(p / 7) - 1 - Math.floor(day / 7) : p - 1 - day; };
@@ -289,17 +306,22 @@ export function build(w: Window, tz: string, cur: WindowData, prev: WindowData) 
   };
 
   // ---- Leads, from lead events only ----
+  // Every recorded form submit, phone click and email click (E), and the leads: the ones of a kind this site counts (L).
+  // forms, calls and emails always count their own events; total, the log, sources, pages, devices and AI count leads.
+  const kindOf: Record<string, LeadKind> = { Form: 'form', Call: 'call', Email: 'email' };
   const leadsOf = (W: WindowData) => W.leads.map(l => ({ ...l, a: attr(l), type: KIND_NAME[l.lead_kind] || 'Form' }));
-  const L = leadsOf(cur), LP = leadsOf(prev);
+  const E = leadsOf(cur), EP = leadsOf(prev);
+  const counted = (l: { type: string }) => kinds.includes(kindOf[l.type]!);
+  const L = E.filter(counted), LP = EP.filter(counted);
   const count = (list: typeof L, t: string) => list.filter(l => l.type === t).length;
-  const forms = count(L, 'Form'), calls = count(L, 'Call'), emails = count(L, 'Email');
-  const pForms = count(LP, 'Form'), pCalls = count(LP, 'Call'), pEmails = count(LP, 'Email');
-  const total = forms + calls + emails, prevTotal = pForms + pCalls + pEmails;
-  const formsByDay = series(L.filter(l => l.type === 'Form'), l => l.d);
-  const callsByDay = series(L.filter(l => l.type === 'Call'), l => l.d);
-  const emailsByDay = series(L.filter(l => l.type === 'Email'), l => l.d);
+  const forms = count(E, 'Form'), calls = count(E, 'Call'), emails = count(E, 'Email');
+  const pForms = count(EP, 'Form'), pCalls = count(EP, 'Call'), pEmails = count(EP, 'Email');
+  const total = L.length, prevTotal = LP.length;
+  const formsByDay = series(E.filter(l => l.type === 'Form'), l => l.d);
+  const callsByDay = series(E.filter(l => l.type === 'Call'), l => l.d);
+  const emailsByDay = series(E.filter(l => l.type === 'Email'), l => l.d);
   const address = (t: string | null) => (t || '').split('?')[0]!.trim().toLowerCase();
-  const callList = L.filter(l => l.type === 'Call'), mailList = L.filter(l => l.type === 'Email');
+  const callList = E.filter(l => l.type === 'Call'), mailList = E.filter(l => l.type === 'Email');
   const callsPhone = callList.filter(l => l.device === 'Phone').length;
 
   // ---- Visitors, each under the source of their first event in the window ----
@@ -357,10 +379,12 @@ export function build(w: Window, tz: string, cur: WindowData, prev: WindowData) 
     p, label: `${p} ${p === 1 ? 'day' : 'days'}`, unit, buckets, end: w.to,
     freshness: w.to === w.yesterday ? 'Through yesterday.' : w.to === w.today ? 'Through today so far.' : `Through ${shortDay(w.to)}.`,
     leads: {
+      // The kinds this site counts as leads (ANALYTICS_LEAD_KINDS). The others are clicks, outside total.
+      kinds: [...kinds],
       total, forms, calls, emails,
       prev: { total: prevTotal, forms: pForms, calls: pCalls, emails: pEmails },
       dTotal: cmp(total, prevTotal, 'both'), dForms: cmp(forms, pForms), dCalls: cmp(calls, pCalls), dEmails: cmp(emails, pEmails),
-      byDay: formsByDay.map((v, i) => v + callsByDay[i]! + emailsByDay[i]!), formsByDay, callsByDay, emailsByDay,
+      byDay: series(L, l => l.d), formsByDay, callsByDay, emailsByDay,
       rate: rate1(total, visitors), ratePrev: rate1(prevTotal, prevVisitors),
       byDevice: DEVICES.map(x => [x, L.filter(l => l.device === x).length]),
       // Every lead in the period, newest first. source, channel, medium, campaign and keyword are the visitor's
@@ -419,16 +443,16 @@ export async function data(request: Request, env: Env): Promise<Response> {
     if (typeof w === 'string') return json({ error: w }, 400);
     // ?internal=1 counts the team's and the client's own visits too. Off by default.
     const internal = url.searchParams.get('internal') === '1';
-    const q = db(env);
+    const q = db(env), kinds = leadKinds(env);
     const [cur, prev, fun, last, hidden] = await Promise.all([
-      windowData(q, envParam, w.from, w.to, tz, internal),
-      windowData(q, envParam, w.prevFrom, w.prevTo, tz, internal),
-      funnels(q, envParam, w, tz, internal),
+      windowData(q, envParam, w.from, w.to, tz, internal, kinds),
+      windowData(q, envParam, w.prevFrom, w.prevTo, tz, internal, kinds),
+      funnels(q, envParam, w, tz, internal, kinds),
       q(`SELECT max(ts) AS t FROM a_events WHERE env = $1::text AND NOT is_test`, [envParam]),
-      q(`SELECT count(DISTINCT visitor)::int AS visitors, (count(*) FILTER (WHERE type = 'lead'))::int AS leads
-         FROM a_events WHERE ${WINDOW.replace('(NOT is_internal OR $5::bool)', 'is_internal')}`, [envParam, w.from, w.to, tz])
+      q(`SELECT count(DISTINCT visitor)::int AS visitors, (count(*) FILTER (WHERE type = 'lead' AND lead_kind = ANY($5::text[])))::int AS leads
+         FROM a_events WHERE ${WINDOW.replace('(NOT is_internal OR $5::bool)', 'is_internal')}`, [envParam, w.from, w.to, tz, kinds])
     ]);
-    const d = build(w, tz, cur, prev);
+    const d = build(w, tz, cur, prev, kinds);
     const lastT = last[0]?.t;
     const host = [...requestHosts(request)][0] || '';
     const site = { name: env.site?.name || env.site?.domain || host, domain: env.site?.domain || host, timezone: tz, ...(env.site?.color ? { color: env.site.color } : {}) };

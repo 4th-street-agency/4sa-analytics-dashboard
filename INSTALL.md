@@ -143,6 +143,7 @@ Set `ANALYTICS_TIMEZONE` to the same zone in step 7. The two must match: the das
 | `ANALYTICS_ALLOWLIST` | Who can sign in, comma separated: full emails and `@domain` entries, for example `owner@client.com,@4thstreetagency.com` |
 | `ANALYTICS_TIMEZONE` | The zone from step 1, for example `America/Chicago` |
 | `ANALYTICS_DEFAULT_FUNNEL` | Optional, see step 3. Only when the main form is not on `/contact` |
+| `ANALYTICS_LEAD_KINDS` | Optional. Which lead kinds count as leads: `form`, `call`, `email`, comma separated. Default all three. Set `form` when the site's phone or email links are not real enquiries; those taps are still shown on Calls and Emails, as clicks |
 | `ANALYTICS_INTERNAL_IPS` | Optional. The office or home addresses of the team and the client, as single addresses or ranges such as `192.0.2.0/24`, comma separated. Their visits are tagged internal and left out of the figures |
 | `RESEND_API_KEY` | From the client's Resend account (see below) |
 | `ADMIN_EMAIL_FROM` | For example `<Site name> Analytics <analytics@mail.<domain>>` |

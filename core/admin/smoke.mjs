@@ -61,5 +61,23 @@ for (const [vname, make] of variants({ data: sample })) {
   if (vname === 'zero' && !team.includes('Visit') && !team.includes(d.traffic.funnels[0].name)) { console.log(`FAIL traffic/funnels zero: saved funnels are not listed with no visits`); fail++; }
 }
 console.log(`${fail > failBefore ? 'FAIL' : 'ok  '} traffic/funnels: edit controls only when canEditFunnels, in 4 shapes`);
+// Lead kinds: with only some kinds counted (ANALYTICS_LEAD_KINDS), the Leads pages name only those as leads, list the
+// others as clicks, and never print a broken value.
+const failKinds = fail;
+for (const kinds of [['form'], ['form', 'call']]) for (const [vname, make] of variants({ data: sample })) {
+  const d = ctx.Proto.normalize(make(28), 28); d.leads.kinds = kinds;
+  const L = pages.leads, args = id => ({ p: 28, d, c: ctx.Proto.c, role: 'team', group: 'leads', page: id, query: {}, status, me: MES[0] });
+  const out = { summary: L.summary(args(null)), all: L.pages.all(args('all')), calls: L.pages.calls(args('calls')), emails: L.pages.emails(args('emails')) };
+  runs += 4;
+  const why = [];
+  for (const [k, html] of Object.entries(out)) for (const x of ['undefined', 'NaN', '[object Object]', '—', '–']) if (html.includes(x)) why.push(`${k} contains ${x}`);
+  if (out.summary.includes('label="Email clicks"') || /data-go="leads\/emails"/.test(out.summary)) why.push('summary shows an Email clicks tile');
+  if (kinds.length === 1 && /data-go="leads\/(calls|forms)"/.test(out.summary)) why.push('summary shows a kind tile with one kind counted');
+  if (!out.summary.includes('count as leads')) why.push('summary has no note about the kinds left out');
+  if (!out.emails.includes('not counted as leads')) why.push('Emails page does not say email clicks are not leads');
+  if (kinds.length === 1 && out.all.includes('data-seg="type"')) why.push('All leads shows a type filter with one kind counted');
+  if (why.length) { console.log(`FAIL leads with kinds ${kinds} ${vname}: ${why.join('; ')}`); fail++; }
+}
+console.log(`${fail > failKinds ? 'FAIL' : 'ok  '} leads: only the counted kinds are leads, in 4 shapes x 2 settings`);
 console.log(`${runs} page builds, ${fail} failures`);
 process.exit(fail ? 1 : 0);

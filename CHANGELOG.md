@@ -2,6 +2,21 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [Unreleased]
+
+### Added
+
+- **Which lead kinds count.** The optional `ANALYTICS_LEAD_KINDS` setting (`form`, `call`, `email`, comma separated; default all three) decides what is a lead. Set to `form`, only form submits count: the Leads number, Highlights, Leads by day, sources, pages, devices, the lead log, the Summary figures, AI search leads and the "Became a lead (any kind)" funnel step. Phone and email taps are still recorded and shown on Calls and Emails as clicks, with a line saying they are not counted as leads. It applies to every period, past rows included. `/admin/api/data` returns `leads.kinds`.
+
+### Fixed
+
+- A `mailto:` link with no address, such as a "send this page to a colleague" share button (`mailto:?subject=...`), was counted as an email lead. The tracker no longer records it, and every read leaves out rows stored before this release, so past counts drop too.
+
+**Action needed:**
+
+- Update `/a.js` with the package (the usual copy step) so the tracker fix ships.
+- Optional: the Owner adds `ANALYTICS_LEAD_KINDS` for Production and Preview, for example `form`. No migration.
+
 ## [0.6.0] 2026-10-27: internal traffic
 
 ### Added

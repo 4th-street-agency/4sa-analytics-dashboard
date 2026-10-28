@@ -133,8 +133,10 @@
     d.addEventListener('click', safe(function (e) {
       var a = e.target && e.target.closest && e.target.closest('a[href^="tel:"],a[href^="mailto:"]');
       if (!a) { act(); return; }
-      var h = a.getAttribute('href');
-      lead(h.charAt(0).toLowerCase() === 't' ? 'call' : 'email', h.replace(/^[a-z]+:/i, ''));
+      var h = a.getAttribute('href'), t = h.replace(/^[a-z]+:/i, ''), call = h.charAt(0).toLowerCase() === 't';
+      // mailto:?subject=... has no address: it shares the page, so it is not an email lead.
+      if (!call && !t.split('?')[0].trim()) { act(); return; }
+      lead(call ? 'call' : 'email', t);
     }), true);
     ['keydown', 'scroll', 'pointerdown'].forEach(function (n) {
       d.addEventListener(n, safe(act), { capture: true, passive: true });

@@ -568,6 +568,28 @@ try {
       await t.ctx.close();
     }
   }
+
+  // 10. Lead kinds (ANALYTICS_LEAD_KINDS=form): Leads names only form submits as leads, and the clicks pages say they are not leads.
+  {
+    const formsOnly = d => { d.leads.kinds = ['form']; };
+    for (const w of [1440, 390, 320]) {
+      const k = await open(w, 900, { signedIn: true, mutate: formsOnly }, { url: BASE + '#/leads?p=28' });
+      await k.page.waitForSelector('.pg-leads .tiles .v');
+      const m = await k.page.evaluate(() => ({
+        tiles: [...document.querySelectorAll('.pg-leads .tiles .lab > span')].map(x => x.textContent.trim()),
+        note: (document.querySelector('.pg-leads .note:last-child') || {}).textContent || '',
+        doc: document.documentElement.scrollWidth, vw: innerWidth
+      }));
+      ok(`at ${w}px, with only forms counted, Leads shows Leads and Lead rate, the note about clicks, and no sideways scroll`,
+        JSON.stringify(m.tiles) === JSON.stringify(['Leads', 'Lead rate']) && /only form submits count as leads/.test(m.note) && m.doc <= m.vw, JSON.stringify(m));
+      if (w !== 320) await k.page.screenshot({ path: path.join(OUT, `leads-forms-only-${w}.png`) });
+      await k.ctx.close();
+    }
+    const e = await open(1440, 900, { signedIn: true, mutate: formsOnly }, { url: BASE + '#/leads/emails?p=28' });
+    await e.page.waitForSelector('.pg-leads .card.hl');
+    ok('with only forms counted, the Emails page says email clicks are not counted as leads', /not counted as leads/.test(await e.page.locator('.pg-leads .card.hl').innerText()));
+    await e.ctx.close();
+  }
 } finally {
   await browser.close(); server.close();
 }

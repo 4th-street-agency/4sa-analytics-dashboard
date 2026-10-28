@@ -24,6 +24,8 @@ export interface Env {
   ANALYTICS_TIMEZONE?: string;
   /** Optional: addresses and CIDR ranges whose events are tagged internal. See internal.ts. */
   ANALYTICS_INTERNAL_IPS?: string;
+  /** Optional: the lead kinds that count as leads, such as "form". Default form, call and email. See data.ts leadKinds. */
+  ANALYTICS_LEAD_KINDS?: string;
   VERCEL_ENV?: string;
   /** Site name and domain for settings.site. The domain falls back to the request host. */
   site?: SiteConfig;
