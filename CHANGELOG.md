@@ -2,6 +2,15 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [Unreleased]
+
+### Fixed
+
+- With both Preview data and Internal included showing, the title line now wraps on phones. In 0.6.0 the second chip ran off the screen at 320 to 390px and the page scrolled sideways.
+- After Tag this device or Stop tagging this device, keyboard focus stays on the button. In 0.6.0 it was sometimes lost while the page redrew.
+
+No action needed beyond the usual package update.
+
 ## [0.6.0] 2026-10-27: internal traffic
 
 ### Added
