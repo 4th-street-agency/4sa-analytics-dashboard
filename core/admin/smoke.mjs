@@ -9,6 +9,7 @@
 // It fails on a throw, a non-string, "undefined", "NaN", "[object Object]", a dash, "Sample data", or a missing sub page.
 import fs from 'node:fs'; import path from 'node:path'; import vm from 'node:vm'; import { fileURLToPath } from 'node:url';
 import { variants } from './tests/variants.mjs';
+import { promptShapes } from './tests/prompts-fixture.mjs';
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const files = path.join(dir, 'files');
 const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
@@ -19,7 +20,7 @@ vm.runInContext(fs.readFileSync(path.join(dir, 'fixtures', 'sample-data.js'), 'u
 const sample = ctx.Proto.data; // admin-data.js replaces Proto.data with the live getter
 for (const f of ['config.js', 'files/admin-data.js']) vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), ctx, { filename: f });
 for (const s of scripts) vm.runInContext(fs.readFileSync(path.join(dir, s), 'utf8'), ctx, { filename: s });
-const SUBS = { summary: [], leads: ['all', 'forms', 'calls', 'emails'], traffic: ['sources', 'pages', 'funnels', 'audience'], ai: ['referrals'], settings: ['people', 'connections'] };
+const SUBS = { summary: [], leads: ['all', 'forms', 'calls', 'emails'], traffic: ['sources', 'pages', 'funnels', 'audience'], ai: ['referrals', 'prompts'], settings: ['people', 'connections'] };
 const status = { connections: [{ key: 'tracking', name: 'Tracking', ok: true, lastEventAt: '2026-10-21T15:00:00Z', detail: '' }, { key: 'database', name: 'Database', ok: true, detail: '' }, { key: 'email', name: 'Email', ok: false, detail: '' }], people: null };
 
 // Read only and a funnel editor, so both versions of every page are built.
@@ -79,5 +80,25 @@ for (const kinds of [['form'], ['form', 'call']]) for (const [vname, make] of va
   if (why.length) { console.log(`FAIL leads with kinds ${kinds} ${vname}: ${why.join('; ')}`); fail++; }
 }
 console.log(`${fail > failKinds ? 'FAIL' : 'ok  '} leads: only the counted kinds are leads, in 4 shapes x 2 settings`);
+// Target prompts: the AI search summary and the Target prompts page with every /admin/api/prompts shape, and with
+// none (a failed read). Configured pages show the four tiles; the page without a key shows the locked card.
+const failPrompts = fail;
+for (const [pname, P] of [['none', null], ...promptShapes()]) for (const [vname, make] of variants({ data: sample })) {
+  const d = ctx.Proto.normalize(make(28), 28), A = pages.ai;
+  const args = id => ({ p: 28, d, c: ctx.Proto.c, role: 'team', group: 'ai', page: id, query: {}, status, me: MES[0], prompts: P });
+  const out = { summary: A.summary(args(null)), prompts: A.pages.prompts(args('prompts')) };
+  runs += 2;
+  const why = [];
+  for (const [k, html] of Object.entries(out)) for (const x of ['undefined', 'NaN', '[object Object]', '—', '–', 'null']) if (html.includes(x)) why.push(`${k} contains ${x}`);
+  if (!P && !out.prompts.includes('data-retry')) why.push('a failed read has no Retry');
+  if (P && !P.configured && !out.prompts.includes('MONID_API_KEY')) why.push('no key, but the page does not say to add MONID_API_KEY');
+  if (P && P.configured && (out.prompts.match(/class="card go|class="card /g) || []).length < 4) why.push('the page is missing cards');
+  if (P && P.configured && !out.prompts.includes('Spent this month')) why.push('no spend tile');
+  if (pname === 'live' && !/Cited, #2/.test(out.prompts)) why.push('a cited answer does not show its place');
+  if (pname === 'live' && !out.summary.includes('data-go="ai/prompts"')) why.push('the summary has no way to Target prompts');
+  if (pname === 'capped' && !out.prompts.includes('cap is reached')) why.push('the capped month is not explained');
+  if (why.length) { console.log(`FAIL ai/prompts ${pname} ${vname}: ${why.join('; ')}`); fail++; }
+}
+console.log(`${fail > failPrompts ? 'FAIL' : 'ok  '} ai/prompts: 7 answers x 4 shapes`);
 console.log(`${runs} page builds, ${fail} failures`);
 process.exit(fail ? 1 : 0);

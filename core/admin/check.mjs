@@ -5,6 +5,7 @@
 // New funnel, Edit and Delete otherwise, by keyboard, with axe in light and dark, at phone width and with reduced motion). Playwright and axe-core load from ANALYTICS_TEST_MODULES (a node_modules folder), else from this repo's own node_modules.
 import { createRequire } from 'node:module'; import vm from 'node:vm'; import fs from 'node:fs'; import path from 'node:path'; import http from 'node:http'; import os from 'node:os'; import { fileURLToPath } from 'node:url';
 import { loadSample, mvp, zero, metaFor } from './tests/variants.mjs';
+import { liveAnswer, detailOf, promptShapes } from './tests/prompts-fixture.mjs';
 const MODULES = process.env.ANALYTICS_TEST_MODULES || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'node_modules');
 const require = createRequire(path.join(MODULES, 'x.js'));
 const { chromium } = require('playwright');
@@ -71,12 +72,32 @@ function mockApi(page, s) {
       if (b.removed) s.removedLeads.add(id); else s.removedLeads.delete(id);
       return json(route, 200, { ok: true, removed: b.removed });
     }
+    if (ep === 'prompts') {
+      const id = url.searchParams.get('id'), action = url.searchParams.get('action'), m = req.method();
+      let b = null; try { b = req.postDataJSON(); } catch (err) { /* GET and DELETE have no body */ }
+      s.pr = s.pr || JSON.parse(JSON.stringify(s.prompts || liveAnswer()));
+      if (m !== 'GET') (s.promptWrites = s.promptWrites || []).push({ method: m, id, action, body: b });
+      if (s.promptsStatus) return json(route, s.promptsStatus, { ok: false, message: 'Target prompts need the database migration.' });
+      const find = () => s.pr.prompts.find(x => x.id === id);
+      if (m === 'GET' && id) { const d = detailOf(id); return json(route, 200, { ...d, prompt: { ...d.prompt, ...find(), latest: undefined, trend: undefined, instead: undefined } }); }
+      if (m === 'GET') return json(route, 200, s.pr);
+      if (m === 'POST' && action === 'run') { await new Promise(r => setTimeout(r, 300)); return json(route, 200, { ok: true, results: find().engines.map(e => ({ engine: e, state: 'cited', error: null })), capped: 0 }); }
+      if (m === 'POST') {
+        const p = { id: 'pnew' + s.pr.prompts.length + 'abcd', text: b.text.trim(), topic: b.topic || '', engines: b.engines, active: true, createdBy: 'owner@sample.test', createdAt: new Date().toISOString(), latest: {}, lastCheckedAt: null, trend: [], instead: [] };
+        s.pr.prompts.push(p); return json(route, 201, { ok: true, prompt: p });
+      }
+      if (m === 'PUT' && action === 'settings') { const st = s.pr.settings; Object.assign(st, { brands: String(b.brands).split(',').map(x => x.trim()).filter(Boolean), country: b.country.toUpperCase(), cadence: b.cadence }); return json(route, 200, { ok: true, settings: st }); }
+      if (m === 'PUT') { const p = find(); Object.assign(p, b); return json(route, 200, { ok: true, prompt: p }); }
+      if (m === 'DELETE') { s.pr.prompts = s.pr.prompts.filter(x => x.id !== id); return json(route, 200, { ok: true }); }
+    }
     if (ep === 'login') { s.logins.push(req.postDataJSON()); return json(route, 200, { ok: true }); }
     if (ep === 'logout') { s.logouts++; s.signedIn = false; return json(route, 200, { ok: true }); }
     if (ep === 'status') return json(route, 200, { tracking: { ok: true, lastEventAt: new Date(Date.now() - 4 * 60000).toISOString() }, database: { ok: true }, email: { ok: false },
       timezone: s.tzUnset ? { ok: false, zone: 'America/Chicago', detail: 'Not set. Days are counted in America/Chicago until ANALYTICS_TIMEZONE is set.' } : { ok: true, zone: 'America/Chicago', detail: 'Days are counted in America/Chicago.' },
       internal: s.internalBad ? { ok: false, rules: 1, invalid: 1, visitors28: 3, detail: '1 address rule in ANALYTICS_INTERNAL_IPS. 1 entry could not be read and is ignored.' }
-        : { ok: true, rules: 1, invalid: 0, visitors28: 3, detail: '1 address rule in ANALYTICS_INTERNAL_IPS. 3 internal visitors in the last 28 days.' } });
+        : { ok: true, rules: 1, invalid: 0, visitors28: 3, detail: '1 address rule in ANALYTICS_INTERNAL_IPS. 3 internal visitors in the last 28 days.' },
+      monid: s.monidOff ? { ok: false, configured: false, balance: null, spentMonth: 0, cap: 5, detail: 'Off. Add MONID_API_KEY, the site\'s own Monid key, to check target prompts in AI answers.' }
+        : { ok: true, configured: true, balance: 2.5, spentMonth: 0.42, cap: 5, detail: '$0.42 of the $5.00 monthly cap spent this month. Wallet balance $2.50.' } });
     if (ep === 'data') {
       if (!s.signedIn) return json(route, 401, { error: 'signed out' });
       if (s.dataStatus && s.dataStatus !== 200) return json(route, s.dataStatus, { error: 'boom' });
@@ -787,6 +808,135 @@ try {
       const m = await p.page.evaluate(() => ({ minH: Math.min(...[...document.querySelectorAll('[data-lead-remove]')].filter(b => b.getClientRects().length).map(b => b.getBoundingClientRect().height)), doc: document.documentElement.scrollWidth, vw: innerWidth }));
       ok(`at ${w}px, Remove buttons are at least 24px tall and the page does not scroll sideways`, m.minH >= 24 && m.doc <= m.vw, JSON.stringify(m));
       if (w === 390) await p.page.screenshot({ path: path.join(OUT, 'leads-remove-390.png') });
+      await p.ctx.close();
+    }
+  }
+  // 12. Target prompts (AI search > Target prompts): the page, Add, the prompt sheet (Run now, Edit, Pause, Delete),
+  //     what the checks look for, the locked state without a key, a missing migration, the AI summary tile and the
+  //     Settings row, axe in light and dark, phones.
+  {
+    const PR = BASE + '#/ai/prompts';
+    const axeAll = async (page, sel = null) => { await page.addScriptTag({ content: AXE }); return page.evaluate(async s => (await axe.run(s ? document.querySelector(s) : document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'] } })).violations.map(x => `${x.id}: ${x.nodes.map(n => n.target.join(' ')).slice(0, 3).join(' | ')}`), sel); };
+    const s = { signedIn: true };
+    const { ctx, page } = await open(1440, 900, s, { url: PR });
+    await page.waitForSelector('.pg-pr .tiles');
+    const m0 = await page.evaluate(() => ({ tiles: [...document.querySelectorAll('.pg-pr .tiles .lab > span')].map(x => x.textContent.trim()), cited: !!document.querySelector('.pg-pr .pill.good') && /Cited, #2/.test(document.querySelector('.pg-pr .tbl').innerText),
+      period: !document.querySelector('#period').hidden, fresh: !document.querySelector('#fresh').hidden, data: performance.getEntriesByType('resource').some(r => /\/admin\/api\/data/.test(r.name)) }));
+    ok('Target prompts shows Cited, Named, Prompts checked and Spent this month, a cited answer with its place, and no period or freshness line',
+      JSON.stringify(m0.tiles) === JSON.stringify(['Cited in AI answers', 'Named in AI answers', 'Prompts checked', 'Spent this month']) && m0.cited && !m0.period && !m0.fresh, JSON.stringify(m0));
+    ok('Target prompts does not load the period data', !s.hits.some(h => / data\?/.test(h)), s.hits.join(', '));
+    await page.screenshot({ path: path.join(OUT, 'prompts-1440.png'), fullPage: true });
+    let v = await axeAll(page);
+    ok('axe on Target prompts, light: 0 violations', v.length === 0, v.join('; '));
+
+    // Add a prompt, by keyboard.
+    await page.locator('[data-pr-add]').focus(); await page.keyboard.press('Enter');
+    let dlg = page.getByRole('dialog', { name: 'Add a prompt' }); await dlg.waitFor(); await page.waitForTimeout(450);
+    ok('Add a prompt opens a sheet with the question field focused and the three default engines on',
+      await page.evaluate(() => document.activeElement.id) === 'pr-text' && await dlg.locator('[data-eng][aria-pressed="true"]').count() === 3);
+    await page.keyboard.press('Tab'); await page.keyboard.press('Tab');
+    await dlg.getByRole('button', { name: 'Add prompt' }).click();
+    ok('saving with no question marks the field and sends nothing', await page.evaluate(() => document.querySelector('#pr-text').getAttribute('aria-invalid')) === 'true' && !(s.promptWrites || []).length);
+    await page.locator('#pr-text').fill('Best video studio for a product launch');
+    await page.keyboard.press('Tab'); await page.keyboard.type('Launch');
+    await dlg.locator('[data-eng="copilot"]').focus(); await page.keyboard.press('Space');
+    const cost = await dlg.locator('#pr-cost').innerText();
+    await dlg.getByRole('button', { name: 'Add prompt' }).focus(); await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-pr-open="pnew3abcd"]');
+    await page.waitForTimeout(100);
+    const w0 = s.promptWrites[0];
+    ok('Add sends POST { text, topic, engines }, the prompt is listed, and focus moves to it',
+      w0.method === 'POST' && w0.body.text === 'Best video studio for a product launch' && w0.body.topic === 'Launch' && JSON.stringify(w0.body.engines) === JSON.stringify(['chatgpt', 'perplexity', 'ai-mode', 'copilot'])
+      && await page.evaluate(() => document.activeElement.dataset.prOpen) === 'pnew3abcd' && /a month/.test(cost), JSON.stringify({ w0, cost }));
+
+    // The prompt sheet.
+    await page.locator('[data-pr-open="pk1a2b3c4d"]').click();
+    dlg = page.getByRole('dialog', { name: 'Target prompt' }); await dlg.waitFor(); await dlg.locator('.pg-pr-eng').first().waitFor(); await page.waitForTimeout(450);
+    const d0 = await dlg.evaluate(el => ({ you: [...el.querySelectorAll('.pg-pr-src li')].some(li => /sample\.test/.test(li.textContent) && /You/.test(li.textContent)), none: /left out of both shares/.test(el.innerText), hist: el.querySelectorAll('.tbl tbody tr').length,
+      ext: [...el.querySelectorAll('.pg-pr-src a')].every(a => a.target === '_blank' && /noopener/.test(a.rel)) }));
+    ok('the prompt sheet lists each engine\'s sources with your site marked, a failed call as left out, the history, and safe outside links', d0.you && d0.none && d0.hist === 4 && d0.ext, JSON.stringify(d0));
+    await page.screenshot({ path: path.join(OUT, 'prompts-sheet-1440.png') });
+    v = await axeAll(page, '.fx');
+    ok('axe on the prompt sheet: 0 violations', v.length === 0, v.join('; '));
+    await dlg.getByRole('button', { name: 'Run now' }).click();
+    await page.waitForFunction(() => /Checked\./.test(document.querySelector('.fx .pg-pr-status').textContent));
+    ok('Run now sends POST ?action=run, says it is running, then Checked, and keeps focus on Run now',
+      s.promptWrites.some(w => w.method === 'POST' && w.action === 'run' && w.id === 'pk1a2b3c4d') && await page.evaluate(() => document.activeElement.textContent.trim()) === 'Run now');
+    await dlg.getByRole('button', { name: 'Pause' }).click();
+    await page.waitForFunction(() => /Paused\./.test(document.querySelector('.fx .pg-pr-status').textContent));
+    ok('Pause sends PUT { active: false } and the sheet offers Resume', s.promptWrites.some(w => w.method === 'PUT' && w.id === 'pk1a2b3c4d' && w.body.active === false) && await dlg.getByRole('button', { name: 'Resume' }).count() === 1);
+    await dlg.getByRole('button', { name: 'Edit' }).click();
+    const ed = page.getByRole('dialog', { name: 'Edit prompt' }); await ed.waitFor(); await page.waitForTimeout(450);
+    await page.locator('#pr-text').fill('Who makes the best corporate films near me');
+    await ed.getByRole('button', { name: 'Save' }).click();
+    await page.waitForFunction(() => /corporate films/.test(document.querySelector('.fx .pg-pr-q').textContent));
+    ok('Edit sends PUT with the new text and the prompt sheet shows it', s.promptWrites.some(w => w.method === 'PUT' && w.body.text === 'Who makes the best corporate films near me'));
+    await page.keyboard.press('Escape'); await page.waitForTimeout(350);
+    ok('Escape closes the prompt sheet and focus returns to the prompt', await dlg.count() === 0 && await page.evaluate(() => document.activeElement.dataset.prOpen) === 'pk1a2b3c4d');
+    await page.locator('[data-pr-open="pk1a2b3c4d"]').click(); await dlg.waitFor(); await dlg.locator('.pg-pr-eng').first().waitFor(); await page.waitForTimeout(450);
+    await dlg.getByRole('button', { name: 'Delete' }).click();
+    const cf = page.getByRole('dialog', { name: 'Delete this prompt?' }); await cf.waitFor(); await page.waitForTimeout(450);
+    await cf.getByRole('button', { name: 'Delete prompt' }).click();
+    await page.waitForFunction(() => !document.querySelector('[data-pr-open="pk1a2b3c4d"]') && !document.querySelector('.fx-host:not(.fx-closing)'));
+    ok('Delete asks first, sends DELETE, closes both sheets and removes the row', s.promptWrites.some(w => w.method === 'DELETE' && w.id === 'pk1a2b3c4d'));
+
+    // What the checks look for.
+    await page.locator('[data-pr-settings]').click();
+    const st = page.getByRole('dialog', { name: 'What the checks look for' }); await st.waitFor(); await page.waitForTimeout(450);
+    await page.locator('#pr-brands').fill('Sample Co, SampleCo');
+    await page.locator('#pr-country').fill('ca');
+    await st.locator('[data-cad="daily"]').click();
+    v = await axeAll(page, '.fx');
+    await st.getByRole('button', { name: 'Save' }).click();
+    await page.waitForFunction(() => /SampleCo/.test(document.querySelector('.pg-pr-kv').textContent));
+    const sw = s.promptWrites.find(w => w.action === 'settings');
+    ok('the settings sheet sends PUT ?action=settings with names, country and cadence, and the card shows them; axe 0 violations',
+      sw && sw.body.brands === 'Sample Co, SampleCo' && sw.body.country === 'ca' && sw.body.cadence === 'daily' && /Every day/.test(await page.locator('.pg-pr-kv').innerText()) && v.length === 0, JSON.stringify({ sw, v }));
+    await ctx.close();
+
+    // Dark mode.
+    const dk = await open(1440, 900, { signedIn: true }, { url: PR, scheme: 'dark' });
+    await dk.page.waitForSelector('.pg-pr .tiles'); await dk.page.waitForTimeout(450);
+    v = await axeAll(dk.page);
+    ok('axe on Target prompts, dark: 0 violations', v.length === 0, v.join('; '));
+    await dk.ctx.close();
+
+    // No key yet, a missing migration, and the summary tile.
+    const shapes = Object.fromEntries(promptShapes());
+    const off = await open(1440, 900, { signedIn: true, prompts: shapes.off, monidOff: true }, { url: PR });
+    await off.page.waitForSelector('.pg-pr .locked');
+    ok('without MONID_API_KEY the page says how to turn checks on, lists the written prompts and still offers Add a prompt',
+      /MONID_API_KEY/.test(await off.page.locator('.pg-pr .locked').innerText()) && await off.page.locator('[data-pr-open]').count() === 2 && await off.page.locator('[data-pr-add]').count() === 1);
+    v = await axeAll(off.page);
+    ok('axe on Target prompts without a key: 0 violations', v.length === 0, v.join('; '));
+    await off.page.goto(BASE + '#/settings/connections'); await off.page.waitForSelector('.pg-settings .pgs-item');
+    const row = await off.page.evaluate(() => [...document.querySelectorAll('.pgs-item')].find(x => /Monid/.test(x.querySelector('.name').textContent)).innerText);
+    ok('Settings > Connections shows Monid as Off and the key as optional', /Off/.test(row) && /Optional MONID_API_KEY/.test(row.replace(/\s+/g, ' ')), row);
+    await off.ctx.close();
+    const mig = await open(1440, 900, { signedIn: true, promptsStatus: 503 }, { url: PR });
+    await mig.page.waitForSelector('.pg-pr .locked');
+    ok('before the migration the page says to run it', /database update/.test(await mig.page.locator('.pg-pr').innerText()));
+    await mig.ctx.close();
+    const sum = await open(1440, 900, { signedIn: true }, { url: BASE + '#/ai?p=28' });
+    await sum.page.waitForSelector('.tiles [data-go="ai/prompts"]');
+    ok('the AI search summary has a Cited in AI answers tile that leads to Target prompts', /Cited in AI answers/.test(await sum.page.locator('.tiles [data-go="ai/prompts"]').innerText()));
+    await sum.page.goto(BASE + '#/settings/connections'); await sum.page.waitForSelector('.pg-settings .pgs-item');
+    const row2 = await sum.page.evaluate(() => [...document.querySelectorAll('.pgs-item')].find(x => /Monid/.test(x.querySelector('.name').textContent)).innerText);
+    ok('with a key, Settings > Connections shows Monid as Connected with the spend and the balance', /Connected/.test(row2) && /\$0\.42 of the \$5\.00/.test(row2), row2);
+    await sum.ctx.close();
+
+    // Phones.
+    for (const w of [390, 320]) {
+      const p = await open(w, 800, { signedIn: true }, { url: PR });
+      await p.page.waitForSelector('.pg-pr .tiles');
+      const m = await p.page.evaluate(() => ({ doc: document.documentElement.scrollWidth, vw: innerWidth, minH: Math.min(...[...document.querySelectorAll('.pg-pr .btn, .pg-pr-open')].filter(b => b.getClientRects().length).map(b => b.getBoundingClientRect().height)) }));
+      ok(`at ${w}px, Target prompts does not scroll sideways and its controls are at least 24px tall`, m.doc <= m.vw && m.minH >= 24, JSON.stringify(m));
+      if (w === 390) await p.page.screenshot({ path: path.join(OUT, 'prompts-390.png'), fullPage: true });
+      await p.page.locator('[data-pr-open="pk5e6f7g8h"]').click();
+      const sh = p.page.getByRole('dialog', { name: 'Target prompt' }); await sh.waitFor(); await sh.locator('.pg-pr-eng').first().waitFor(); await p.page.waitForTimeout(450);
+      const f = await p.page.evaluate(() => { const b = document.querySelector('.fx-body'); return { sideways: b.scrollWidth > b.clientWidth + 1, doc: document.documentElement.scrollWidth, vw: innerWidth }; });
+      ok(`at ${w}px, the prompt sheet fits the width`, !f.sideways && f.doc <= f.vw, JSON.stringify(f));
+      if (w === 390) await p.page.screenshot({ path: path.join(OUT, 'prompts-sheet-390.png') });
       await p.ctx.close();
     }
   }

@@ -1,4 +1,5 @@
-/* Settings, MVP: People (who can sign in) and Connections (tracking, database, email, time zone, internal traffic).
+/* Settings, MVP: People (who can sign in) and Connections (tracking, database, email, time zone, internal traffic,
+   and Monid, the optional key that checks target prompts).
    Internal traffic has the only controls here: this device's tag, and whether figures count internal traffic.
    Agent access, Email digest and Data are not part of this build.
    Settings reads ctx.status (from /admin/api/status, see Proto.status) and ctx.me (from /admin/api/me), not the period data. */
@@ -49,7 +50,8 @@
     database: { name: 'Database', env: 'DATABASE_URL' },
     email: { name: 'Email', env: 'RESEND_API_KEY and ADMIN_EMAIL_FROM' },
     timezone: { name: 'Time zone', env: 'ANALYTICS_TIMEZONE' },
-    internal: { name: 'Internal traffic', env: 'ANALYTICS_INTERNAL_IPS' }
+    internal: { name: 'Internal traffic', env: 'ANALYTICS_INTERNAL_IPS' },
+    monid: { name: 'Monid', env: 'MONID_API_KEY' }
   };
 
   // Internal traffic: the team's and the client's own visits. They are tagged, never dropped, and left out of
@@ -91,10 +93,13 @@
       if (r.key === 'tracking') detail = r.lastEventAt ? `Last event ${ago(r.lastEventAt)}` : (r.ok ? 'Ready. No events yet.' : 'No events yet. Check that the tracking script is on the site.');
       if (r.key === 'email' && !detail) detail = r.ok ? 'Sign-in links are sent by email.' : 'Not set up. Sign-in links are only written to the server log until it is.';
       if (r.key === 'database' && !detail) detail = r.ok ? 'Events and sign-ins are stored here.' : 'Not reachable.';
-      const state = r.key === 'timezone' ? (r.ok ? 'Set' : 'Check this') : r.key === 'internal' ? (!r.ok ? 'Check this' : Proto.showInternal && Proto.showInternal() ? 'Included' : 'Left out') : r.ok ? 'Connected' : (r.key === 'tracking' ? 'Waiting for events' : 'Not set up');
-      // ANALYTICS_INTERNAL_IPS is optional, so the row says Uses only when it holds rules, and never Needs.
-      const envNote = !meta.env ? '' : r.key === 'internal' ? (r.rules || !r.ok ? `<span>Uses <code>${c.esc(meta.env)}</code></span>` : `<span>Optional <code>${c.esc(meta.env)}</code></span>`) : `<span>${r.ok ? 'Uses' : 'Needs'} <code>${c.esc(meta.env)}</code></span>`;
-      return `<div class="pgs-item"><div class="name">${c.esc(meta.name)}</div><div class="pgs-side">${c.pill(r.ok ? 'good' : 'warn', state)}</div>
+      const off = r.key === 'monid' && !r.configured;
+      const state = r.key === 'timezone' ? (r.ok ? 'Set' : 'Check this') : r.key === 'internal' ? (!r.ok ? 'Check this' : Proto.showInternal && Proto.showInternal() ? 'Included' : 'Left out')
+        : r.key === 'monid' ? (off ? 'Off' : r.ok ? 'Connected' : 'Check this') : r.ok ? 'Connected' : (r.key === 'tracking' ? 'Waiting for events' : 'Not set up');
+      // ANALYTICS_INTERNAL_IPS and MONID_API_KEY are optional, so those rows say Uses only when set, and never Needs.
+      const envNote = !meta.env ? '' : r.key === 'internal' ? (r.rules || !r.ok ? `<span>Uses <code>${c.esc(meta.env)}</code></span>` : `<span>Optional <code>${c.esc(meta.env)}</code></span>`)
+        : r.key === 'monid' ? `<span>${off ? 'Optional' : 'Uses'} <code>${c.esc(meta.env)}</code></span>` : `<span>${r.ok ? 'Uses' : 'Needs'} <code>${c.esc(meta.env)}</code></span>`;
+      return `<div class="pgs-item"><div class="name">${c.esc(meta.name)}</div><div class="pgs-side">${c.pill(off ? 'neutral' : r.ok ? 'good' : 'warn', state)}</div>
         <div class="sub"><span>${c.esc(detail)}</span>${envNote}</div>${r.key === 'internal' ? internalControls(c) : ''}</div>`;
     }).join('');
     return c.card({ title: 'Connections', icon: 'pulse', body: `<div class="pgs-list">${rows}</div>${c.muted('Keys are kept in your hosting settings. This page shows only the name of each setting, never its value.')}` });

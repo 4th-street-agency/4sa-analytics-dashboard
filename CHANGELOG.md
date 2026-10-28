@@ -2,6 +2,24 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [Unreleased]
+
+### Added
+
+- **Target prompts** (AI search > Target prompts). The questions a site wants AI answers to cite it for, put to ChatGPT, Perplexity and Google AI Mode (Copilot and Google AI Overviews optional, per prompt) through Monid, on the client's own `MONID_API_KEY`. Off until the key is set; prompts can be written before.
+  - For each prompt and engine: Cited (the site's domain or a subdomain is among the answer's sources, with its place), Named (a brand name appears in the text), Not found, or No answer (a timeout or a provider error, including a 503 inside a completed run). No answer is left out of both shares, and the two shares are never averaged.
+  - The page: Cited and Named shares with the change since the previous check, prompts checked, this month's spend against the cap, a table of prompts with a trend and who is cited instead, the sites cited most across all prompts, and what the checks look for (domain, brand names, country, weekly or daily). Each prompt opens a sheet with every engine's answer excerpt and sources, Run now, Edit, Pause and Delete.
+  - Checks run from a daily Vercel Cron on `/admin/api/prompts`, a batch of 12 at a time, weekly by default. Google surfaces get 3 tries and the others 2. Spending stops at `ANALYTICS_MONID_MONTHLY_CAP` (default $5) for the rest of the month.
+  - The AI search summary gains a **Cited in AI answers** tile. Settings > Connections gains a **Monid** row with this month's spend, the cap and the wallet balance.
+  - New route `GET, POST, PUT, DELETE /admin/api/prompts`. `/admin/api/status` returns `monid: { ok, configured, balance, spentMonth, cap, detail }`.
+
+**Action needed:**
+
+- Run the migration (`INSTALL.md` step 3) for Preview and Production. It adds `a_prompts`, `a_prompt_runs` and `a_prompt_settings` and is safe to run again. Until it runs, Target prompts says so; every other page works.
+- Add the route file `src/pages/admin/api/prompts.ts` exporting `GET`, `POST`, `PUT` and `DELETE`, and let it run up to 300 seconds (`INSTALL.md` step 4).
+- Add the cron to `vercel.json` (`INSTALL.md` step 4).
+- Optional, to turn it on: the Owner adds `MONID_API_KEY` (the client's own Monid account) and `CRON_SECRET`, and optionally `ANALYTICS_MONID_MONTHLY_CAP`, for Production and Preview.
+
 ## [0.7.0] 2026-10-28: site pages, lead kinds, remove a lead
 
 ### Added

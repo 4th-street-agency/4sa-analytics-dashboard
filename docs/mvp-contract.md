@@ -4,7 +4,7 @@ The lead owns this file. Lanes build to it; change it only through the lead.
 
 ## What ships
 A working dashboard at `/admin` on a client's site, with its own tracking and the client's own Postgres.
-Pages: Summary, Leads (summary, All leads, Forms, Calls, Emails), Traffic (summary, Sources, Pages, Audience, Funnels with the pinned funnel), AI search (summary, AI referrals), Settings (People, Connections status). Everyone signed in sees everything (no roles). One write permission, `canEditFunnels` in `core/server/permissions.ts`: everyone signed in creates, edits and deletes saved funnels (the client has the same access as the team).
+Pages: Summary, Leads (summary, All leads, Forms, Calls, Emails), Traffic (summary, Sources, Pages, Audience, Funnels with the pinned funnel), AI search (summary, AI referrals, Target prompts), Settings (People, Connections status). Everyone signed in sees everything (no roles). One write permission, `canEditFunnels` in `core/server/permissions.ts`: everyone signed in creates, edits and deletes saved funnels (the client has the same access as the team).
 Not in the MVP: Search (GSC, PageSpeed), AI crawlers and Pages AI reads, Improve (ideas, tests, heatmaps, recordings), the Site group, the digest, pinning a funnel by hand (the seeded default is pinned; deleting it pins the oldest one left).
 
 ## Layout in this repo (`core/`)
@@ -25,6 +25,7 @@ Not in the MVP: Search (GSC, PageSpeed), AI crawlers and Pages AI reads, Improve
 - `ANALYTICS_ALLOWLIST` comma list of emails and `@domain` entries that may sign in. Required.
 - `RESEND_API_KEY`, `ADMIN_EMAIL_FROM` for magic links. Optional: without them the sign-in link is written to the server log (preview and local only; production refuses to start sign-in without them and says so).
 - `ANALYTICS_TIMEZONE` IANA zone, default `America/Chicago`.
+- `MONID_API_KEY` optional: the client's own Monid key. Target prompts are checked only when it is set. `ANALYTICS_MONID_MONTHLY_CAP` optional, in US dollars, default 5. `CRON_SECRET` set by the Owner with the key; the scheduled sweep must carry it.
 - `ANALYTICS_LEAD_KINDS` optional: the lead kinds that count as leads (`form`, `call`, `email`), comma separated. Default all three. Other kinds are still stored and reported as clicks, outside the lead totals.
 - `ANALYTICS_INTERNAL_IPS` optional: addresses and CIDR ranges (IPv4 and IPv6) whose events are tagged internal, separated by commas, semicolons or spaces.
 - `VERCEL_ENV` is read to tag each event as production or preview. The dashboard counts production only unless `?env=preview`.
@@ -35,6 +36,9 @@ Not in the MVP: Search (GSC, PageSpeed), AI crawlers and Pages AI reads, Improve
 - `a_tokens`: hash text primary key (sha256 of the token), email, expires_at, used_at. Single use, 15 minutes.
 - `a_sessions`: hash text primary key, email, created_at, expires_at (12 hours).
 - `a_rate`: key text, window_start timestamptz, count int, primary key (key, window_start). Sign-in: 5 per 15 minutes per IP and per email.
+- `a_prompts`: id, text, topic, engines (text[]), active, created_by, created_at, deleted_at (a deleted prompt keeps its row, so its checks still count toward the month's spend).
+- `a_prompt_runs`: one row per engine per check: prompt_id, engine, checked_at, ok, error, cited, named, position, sources (jsonb: domain, url, title, in order), brands (jsonb), excerpt (up to 600 characters), cost_micro, monid_run_id, attempts. ok false is a failed call: "no answer", never "not found".
+- `a_prompt_settings`: the one row (id 1) of domain, brand_names, country, cadence (weekly or daily), and the sweep lease.
 - `a_lead_removals`: event_id (the lead's `a_events.id`), removed_by, removed_at, note. A lead listed here is left out of every lead figure; `/admin/api/data` lists the period's removed leads in `leads.removed`, and `PUT /admin/api/leads?id=` adds or clears a row.
 - `a_funnels`: id, name, steps jsonb, target numeric, pinned bool. Seeded with one default funnel per site from config; the team adds more (at most 12) through `/admin/api/funnels`.
 Indexes on `a_events (env, ts)`, `(env, type, ts)`, `(env, session)`.

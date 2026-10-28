@@ -80,6 +80,7 @@ Create these files in the site. Each exports `prerender = false` so it runs as a
 | `GET /admin/api/data` | `src/pages/admin/api/data.ts` | data |
 | `POST, PUT, DELETE /admin/api/funnels` | `src/pages/admin/api/funnels.ts` | funnels (export all three methods) |
 | `PUT /admin/api/leads` | `src/pages/admin/api/leads.ts` | leads |
+| `GET, POST, PUT, DELETE /admin/api/prompts` | `src/pages/admin/api/prompts.ts` | prompts (export all four methods) |
 | `GET /admin/api/status` | `src/pages/admin/api/status.ts` | status |
 
 Each file follows this pattern (names from the server README):
@@ -97,6 +98,13 @@ Serve the static parts:
 - The dashboard at `/admin/`: copy `analytics/admin/` to `public/admin/` the same way. Vercel serves `/admin/` from the static files and `/admin/api/*` from the functions.
 - If the site has security headers (CSP), allow `'self'` for `script-src` and `connect-src` on these paths. The dashboard loads no third-party code.
 - Keep `/admin` out of search: add `Disallow: /admin` to `robots.txt` and do not list it in the sitemap. The dashboard also sends `noindex`.
+- Target prompts are checked by a daily Vercel Cron. Add it to `vercel.json`, and give the prompts route up to 300 seconds, since one sweep waits on several AI answers:
+
+  ```json
+  { "crons": [{ "path": "/admin/api/prompts", "schedule": "0 13 * * *" }] }
+  ```
+
+  Vercel calls the path with `Authorization: Bearer <CRON_SECRET>`; nothing is checked until `MONID_API_KEY` is set (step 7). Projects with Fluid compute (the default on new Vercel projects) already allow 300 seconds. Otherwise set `maxDuration: 300` in the Vercel adapter options in `astro.config.*`, or, on plain Vercel functions, for that file under `functions` in `vercel.json`.
 
 ## 5. Brand the dashboard (Agent)
 
@@ -147,6 +155,9 @@ Set `ANALYTICS_TIMEZONE` to the same zone in step 7. The two must match: the das
 | `ANALYTICS_TIMEZONE` | The zone from step 1, for example `America/Chicago` |
 | `ANALYTICS_DEFAULT_FUNNEL` | Optional, see step 3. Only when the main form is not on `/contact` |
 | `ANALYTICS_LEAD_KINDS` | Optional. Which lead kinds count as leads: `form`, `call`, `email`, comma separated. Default all three. Set `form` when the site's phone or email links are not real enquiries; those taps are still shown on Calls and Emails, as clicks |
+| `MONID_API_KEY` | Optional. The client's own Monid key, from their account at app.monid.ai. It turns on Target prompts: each prompt is put to the AI engines on a schedule, billed to that account. Twenty prompts on ChatGPT, Perplexity and Google AI Mode, weekly, cost about $0.90 a month |
+| `ANALYTICS_MONID_MONTHLY_CAP` | Optional. The most the checks may spend in a calendar month, in US dollars. Default `5` |
+| `CRON_SECRET` | Needed with `MONID_API_KEY`: a random value (`openssl rand -base64 32`). Vercel sends it with each cron call, and the prompts route refuses a sweep without it |
 | `ANALYTICS_INTERNAL_IPS` | Optional. The office or home addresses of the team and the client, as single addresses or ranges such as `192.0.2.0/24`, comma separated. Their visits are tagged internal and left out of the figures |
 | `RESEND_API_KEY` | From the client's Resend account (see below) |
 | `ADMIN_EMAIL_FROM` | For example `<Site name> Analytics <analytics@mail.<domain>>` |

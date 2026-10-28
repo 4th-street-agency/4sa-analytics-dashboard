@@ -18,7 +18,14 @@
                                      tagDevice() runs at sign-in and tags the browser unless it was cleared on purpose.
    Proto.saveFunnel(f, id)  Proto.deleteFunnel(id)  Proto.setLeadRemoved(id, removed, note)
                                      POST or PUT /admin/api/funnels (?id= to edit), DELETE ?id=. Resolve to
-                                     { ok, status, message, field, funnel }; they never reject.
+                                     { ok, status, message, field, funnel, body }; they never reject.
+   Proto.prompts({ force })  Proto.promptsNow()  Proto.promptsFresh()  Proto.promptsError()
+                                     /admin/api/prompts, the target prompts (kept for 30 seconds). prompts() rejects
+                                     like load(); promptsNow() is the last answer, or null after a failure, whose
+                                     HTTP status promptsError() gives (503 means the migration has not run).
+   Proto.promptDetail(id)            one prompt and its checks. Rejects with an HttpError.
+   Proto.savePrompt(p, id)  Proto.deletePrompt(id)  Proto.runPrompt(id)  Proto.savePromptSettings(s)
+                                     the target prompt writes, resolving like saveFunnel. Each one drops the cache.
    Failures reject with an HttpError: status 401 means signed out, 0 means the network failed.
 
    Endpoint shapes follow docs/mvp-contract.md. Where the contract is open, this file accepts the likely forms and
@@ -93,7 +100,7 @@
     const e = typeof p === 'number' ? [...cache.entries()].reverse().find(([k]) => k === keyOf(p)) : null;
     return e ? e[1].d : current;
   };
-  P.dropCache = () => { cache.clear(); current = null; statusCache = null; };
+  P.dropCache = () => { cache.clear(); current = null; statusCache = null; promptsCache = null; };
 
   // /admin/api/me: signed in when the answer is ok and carries an email. Accepts { email }, { signedIn, email } and { user: { email } }.
   // People who can sign in may come back as me.people (strings or [email, ...] rows).
@@ -131,6 +138,7 @@
       rows.push({ key: 'email', name: 'Email', ok: okOf(b.email), detail: detailOf(b.email) });
       if (b.timezone && typeof b.timezone === 'object') rows.push({ key: 'timezone', name: 'Time zone', ok: okOf(b.timezone), detail: detailOf(b.timezone) });
       if (b.internal && typeof b.internal === 'object') rows.push({ key: 'internal', name: 'Internal traffic', ok: okOf(b.internal), detail: detailOf(b.internal), rules: Number(b.internal.rules) || 0 });
+      if (b.monid && typeof b.monid === 'object') rows.push({ key: 'monid', name: 'Monid', ok: okOf(b.monid), detail: detailOf(b.monid), configured: !!b.monid.configured });
     }
     return { connections: rows, people: Array.isArray(b.people) ? b.people : null };
   }
@@ -159,7 +167,7 @@
     try { b = await r.json(); } catch (err) { /* no body */ }
     b = b && typeof b === 'object' ? b : {};
     const fallback = r.status === 401 ? 'You are signed out. Sign in again to save.' : r.status === 403 ? `You cannot change ${what}.` : 'Could not save. Try again.';
-    return { ok: r.ok && b.ok !== false, status: r.status, message: typeof b.message === 'string' ? b.message : (r.ok ? '' : fallback), field: typeof b.field === 'string' ? b.field : '', funnel: b.funnel || null };
+    return { ok: r.ok && b.ok !== false, status: r.status, message: typeof b.message === 'string' ? b.message : (r.ok ? '' : fallback), field: typeof b.field === 'string' ? b.field : '', funnel: b.funnel || null, body: b };
   }
   // The sitemap: AdminConfig.sitemap when set, else the Sitemap lines in robots.txt, else /sitemap.xml and
   // /sitemap-index.xml. Sitemap indexes are followed. Every <loc> becomes a path on this host, so a Preview
@@ -195,5 +203,21 @@
   P.deleteFunnel = id => send('DELETE', `funnels?id=${encodeURIComponent(id)}`);
   // Leave a lead out of the figures (removed: true, with an optional note) or count it again (removed: false).
   P.setLeadRemoved = (id, removed, note) => send('PUT', `leads?id=${encodeURIComponent(id)}`, note ? { removed, note } : { removed }, 'leads');
+  // Target prompts. A failed read keeps its status, so the page can tell a missing migration from a network error.
+  let promptsCache = null;
+  P.prompts = async ({ force = false } = {}) => {
+    if (!force && P.promptsFresh()) return promptsCache.v;
+    try { const v = await getJson(`${API}/prompts`); promptsCache = { v, at: Date.now(), err: 0 }; return v; }
+    catch (err) { promptsCache = { v: null, at: Date.now(), err: err.status || 0 }; throw err; }
+  };
+  P.promptsFresh = () => !!promptsCache && !!promptsCache.v && Date.now() - promptsCache.at < 30000;
+  P.promptsNow = () => promptsCache ? promptsCache.v : null;
+  P.promptsError = () => promptsCache ? promptsCache.err : 0;
+  P.promptDetail = id => getJson(`${API}/prompts?id=${encodeURIComponent(id)}`);
+  const dropPrompts = r => r.then(x => { promptsCache = null; return x; });
+  P.savePrompt = (p, id) => dropPrompts(id ? send('PUT', `prompts?id=${encodeURIComponent(id)}`, p, 'target prompts') : send('POST', 'prompts', p, 'target prompts'));
+  P.deletePrompt = id => dropPrompts(send('DELETE', `prompts?id=${encodeURIComponent(id)}`, undefined, 'target prompts'));
+  P.runPrompt = id => dropPrompts(send('POST', `prompts?id=${encodeURIComponent(id)}&action=run`, undefined, 'target prompts'));
+  P.savePromptSettings = st => dropPrompts(send('PUT', 'prompts?action=settings', st, 'target prompts'));
   P.fmtDay = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', MONTH);
 })(globalThis);

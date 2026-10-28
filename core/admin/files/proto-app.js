@@ -7,7 +7,7 @@
     { id: 'summary', icon: 'sum', label: 'Summary' },
     { id: 'leads', icon: 'leads', label: 'Leads', kids: [['all', 'All leads', 'acc'], ['forms', 'Forms'], ['calls', 'Calls'], ['emails', 'Emails']] },
     { id: 'traffic', icon: 'traffic', label: 'Traffic', kids: [['sources', 'Sources'], ['pages', 'Pages'], ['funnels', 'Funnels', 'warn'], ['audience', 'Audience']] },
-    { id: 'ai', icon: 'ai', label: 'AI search', kids: [['referrals', 'AI referrals']] },
+    { id: 'ai', icon: 'ai', label: 'AI search', kids: [['referrals', 'AI referrals'], ['prompts', 'Target prompts']] },
     'sep',
     { id: 'settings', icon: 'gear', label: 'Settings', kids: [['people', 'People'], ['connections', 'Connections']] }
   ];
@@ -177,7 +177,10 @@
   // Who is signed in. Set once at boot from /admin/api/me and cleared on a 401 or Sign out.
   const auth = { signedIn: false, email: '', people: null };
   let prev = null, seq = 0, firstDone = false;
-  const needsData = () => !state.missing && state.group !== 'settings' && !siteOf(state.group);
+  // Pages that read their own endpoint, not the period's data, so they have no period and no freshness line.
+  const TIMELESS = new Set(['ai/prompts']);
+  const timelessPage = () => TIMELESS.has(state.group + '/' + state.page);
+  const needsData = () => !state.missing && state.group !== 'settings' && !siteOf(state.group) && !timelessPage();
 
   // Site page scripts: loaded once each, on the first visit to a page that uses them. A failed load is forgotten, so Retry loads it again.
   const siteMods = {}, siteLoads = {};
@@ -266,6 +269,8 @@
     if (needsData() && (force || !P.cached(state.p, state.range))) jobs.push(P.load(state.p, state.range, { force }));
     else if (needsData()) P.load(state.p, state.range); // a cached period: makes it the current one
     if (state.group === 'settings' && !state.missing) jobs.push(P.status({ force }).catch(err => { if (err.status === 401) throw err; return null; }));
+    // AI search reads the target prompts too (the summary tile and the Target prompts page). A failure is shown on the page.
+    if (state.group === 'ai' && !state.missing && (force || !P.promptsFresh())) jobs.push(P.prompts({ force }).catch(err => { if (err.status === 401) throw err; return null; }));
     if (!jobs.length) { go(); return; }
     renderChrome(); showSkeleton(false, !first && !samePage && !(site && site.full));
     Promise.all(jobs).then(go, fail);
@@ -328,7 +333,7 @@
     document.title = `${$('#title').textContent}, ${CFG.name} analytics`;
     const site = !missing && siteOf(group);
     app.classList.toggle('fullpage', !!(site && site.full));
-    const timeless = group === 'settings' || missing || !!site;
+    const timeless = group === 'settings' || missing || !!site || timelessPage();
     $('#period').hidden = timeless || !!page; $('#fresh').hidden = timeless;
     const r = periodRange(), days = `${state.p} ${state.p === 1 ? 'day' : 'days'}`;
     if (d && d.meta) {
@@ -405,7 +410,7 @@
     content.removeAttribute('aria-busy');
 
     P.periodEnd = d && d.meta && d.meta.to ? String(d.meta.to).slice(0, 10) : state.range ? state.range.to : YDAY;
-    const ctx = { p: state.p, d: d || {}, c, role: 'team', group, page, query: P.query || {}, status: P.statusNow(), me: auth };
+    const ctx = { p: state.p, d: d || {}, c, role: 'team', group, page, query: P.query || {}, status: P.statusNow(), me: auth, prompts: group === 'ai' ? P.promptsNow() : null };
     if (d) {
       const counts = badgeCounts(ctx);
       tree.querySelectorAll('[data-badge]').forEach(b => { const v = counts[b.dataset.badge]; b.hidden = !v; b.textContent = v ? c.fmt(v) : ''; });
