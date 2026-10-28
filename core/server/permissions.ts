@@ -9,3 +9,8 @@
 export function canEditFunnels(email: string): boolean {
   return email.trim().length > 0;
 }
+
+/** True when this signed-in email may remove a lead from the figures and restore it: everyone who can sign in. */
+export function canRemoveLeads(email: string): boolean {
+  return email.trim().length > 0;
+}

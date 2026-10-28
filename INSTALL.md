@@ -79,6 +79,7 @@ Create these files in the site. Each exports `prerender = false` so it runs as a
 | `GET /admin/api/me` | `src/pages/admin/api/me.ts` | auth (me) |
 | `GET /admin/api/data` | `src/pages/admin/api/data.ts` | data |
 | `POST, PUT, DELETE /admin/api/funnels` | `src/pages/admin/api/funnels.ts` | funnels (export all three methods) |
+| `PUT /admin/api/leads` | `src/pages/admin/api/leads.ts` | leads |
 | `GET /admin/api/status` | `src/pages/admin/api/status.ts` | status |
 
 Each file follows this pattern (names from the server README):

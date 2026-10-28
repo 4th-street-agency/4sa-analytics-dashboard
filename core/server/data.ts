@@ -126,10 +126,19 @@ export function windowOf(url: URL, now: Date, tz: string): Window | string {
 // Internal traffic (the team's and the client's own visits) is left out unless $5 is true.
 // A mailto link with no address before the "?" (mailto:?subject=...) shares the page; it never reached the business,
 // so it is not an email lead and is left out of every read, including rows stored before the tracker skipped them.
+// A lead someone removed in the dashboard (a_lead_removals) is left out the same way, until it is restored.
+const DAYS = `ts >= (($2::date)::timestamp AT TIME ZONE $4::text)
+    AND ts < ((($3::date) + 1)::timestamp AT TIME ZONE $4::text)`;
 const WINDOW = `env = $1::text AND NOT is_test AND (NOT is_internal OR $5::bool)
-    AND ts >= (($2::date)::timestamp AT TIME ZONE $4::text)
-    AND ts < ((($3::date) + 1)::timestamp AT TIME ZONE $4::text)
-    AND NOT (type = 'lead' AND lead_kind = 'email' AND btrim(split_part(coalesce(lead_target, ''), '?', 1)) = '')`;
+    AND ${DAYS}
+    AND NOT (type = 'lead' AND lead_kind = 'email' AND btrim(split_part(coalesce(lead_target, ''), '?', 1)) = '')
+    AND NOT (type = 'lead' AND id IN (SELECT event_id FROM a_lead_removals))`;
+// The removed leads in the window, newest first, so they can be restored. $1 env, $2 to $4 as above, $5 internal.
+const REMOVED_SQL = `SELECT e.id, to_char(e.ts AT TIME ZONE $4::text, 'YYYY-MM-DD HH24:MI') AS local, e.path, e.lead_kind,
+    r.removed_by, to_char(r.removed_at AT TIME ZONE $4::text, 'YYYY-MM-DD HH24:MI') AS removed_local, r.note
+  FROM a_lead_removals r JOIN a_events e ON e.id = r.event_id
+  WHERE e.env = $1::text AND NOT e.is_test AND (NOT e.is_internal OR $5::bool) AND e.type = 'lead' AND ${DAYS.replace(/\bts\b/g, 'e.ts')}
+  ORDER BY e.ts DESC, e.id DESC LIMIT 200`;
 
 const AGG = (inner: string) => `(SELECT coalesce(json_agg(t), '[]'::json) FROM (${inner}) t)`;
 
@@ -392,7 +401,7 @@ export function build(w: Window, tz: string, cur: WindowData, prev: WindowData, 
       log: L.map(l => {
         const [date, time] = l.local.split(' ') as [string, string];
         return {
-          when: whenText(l.local, w.to.slice(0, 4)), t: Date.parse(l.ts), day: p - 1 - l.d, hour: +time.slice(0, 2), min: +time.slice(3, 5),
+          id: String(l.id), when: whenText(l.local, w.to.slice(0, 4)), t: Date.parse(l.ts), day: p - 1 - l.d, hour: +time.slice(0, 2), min: +time.slice(3, 5),
           date, type: l.type, page: l.path || '', source: l.a.source, channel: l.a.channel, medium: l.a.medium, campaign: l.a.campaign,
           keyword: l.utm_term || '', device: l.device || '', landing: l.landing || l.path || '', address: l.type === 'Email' ? address(l.lead_target) : ''
         };
@@ -444,20 +453,28 @@ export async function data(request: Request, env: Env): Promise<Response> {
     // ?internal=1 counts the team's and the client's own visits too. Off by default.
     const internal = url.searchParams.get('internal') === '1';
     const q = db(env), kinds = leadKinds(env);
-    const [cur, prev, fun, last, hidden] = await Promise.all([
+    const [cur, prev, fun, last, hidden, removed] = await Promise.all([
       windowData(q, envParam, w.from, w.to, tz, internal, kinds),
       windowData(q, envParam, w.prevFrom, w.prevTo, tz, internal, kinds),
       funnels(q, envParam, w, tz, internal, kinds),
       q(`SELECT max(ts) AS t FROM a_events WHERE env = $1::text AND NOT is_test`, [envParam]),
       q(`SELECT count(DISTINCT visitor)::int AS visitors, (count(*) FILTER (WHERE type = 'lead' AND lead_kind = ANY($5::text[])))::int AS leads
-         FROM a_events WHERE ${WINDOW.replace('(NOT is_internal OR $5::bool)', 'is_internal')}`, [envParam, w.from, w.to, tz, kinds])
+         FROM a_events WHERE ${WINDOW.replace('(NOT is_internal OR $5::bool)', 'is_internal')}`, [envParam, w.from, w.to, tz, kinds]),
+      q(REMOVED_SQL, [envParam, w.from, w.to, tz, internal])
     ]);
     const d = build(w, tz, cur, prev, kinds);
+    const year = w.to.slice(0, 4);
+    // Leads removed in the dashboard, with who removed them, so the lead log can restore them.
+    const removedLeads = removed.map(r => ({
+      id: String(r.id), when: whenText(String(r.local), year), type: KIND_NAME[String(r.lead_kind)] || 'Form', page: String(r.path || ''),
+      removedBy: String(r.removed_by), removedWhen: whenText(String(r.removed_local), year), note: r.note ? String(r.note) : ''
+    }));
     const lastT = last[0]?.t;
     const host = [...requestHosts(request)][0] || '';
     const site = { name: env.site?.name || env.site?.domain || host, domain: env.site?.domain || host, timezone: tz, ...(env.site?.color ? { color: env.site.color } : {}) };
     return json({
       ...d,
+      leads: { ...d.leads, removed: removedLeads },
       traffic: { ...d.traffic, funnels: fun },
       settings: { site },
       meta: {

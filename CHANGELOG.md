@@ -7,6 +7,7 @@ All notable changes to this package are documented here. The format follows [Kee
 ### Added
 
 - **Which lead kinds count.** The optional `ANALYTICS_LEAD_KINDS` setting (`form`, `call`, `email`, comma separated; default all three) decides what is a lead. Set to `form`, only form submits count: the Leads number, Highlights, Leads by day, sources, pages, devices, the lead log, the Summary figures, AI search leads and the "Became a lead (any kind)" funnel step. Phone and email taps are still recorded and shown on Calls and Emails as clicks, with a line saying they are not counted as leads. It applies to every period, past rows included. `/admin/api/data` returns `leads.kinds`.
+- **Remove a lead.** Each row of All leads has a Remove button: a confirm step with an optional note, then the lead is left out of every lead figure, for everyone. Nothing is deleted. A **Removed from leads** card lists who removed each one and when, with Restore. Everyone who can sign in can remove and restore, as with funnels. New route `PUT /admin/api/leads?id=` (`{ removed, note? }`); `/admin/api/data` returns `leads.log[].id` and `leads.removed`.
 
 ### Fixed
 
@@ -15,7 +16,9 @@ All notable changes to this package are documented here. The format follows [Kee
 **Action needed:**
 
 - Update `/a.js` with the package (the usual copy step) so the tracker fix ships.
-- Optional: the Owner adds `ANALYTICS_LEAD_KINDS` for Production and Preview, for example `form`. No migration.
+- Run the migration (`INSTALL.md` step 3) for Preview and Production. It adds the `a_lead_removals` table and is safe to run again. Until it runs, the dashboard pages cannot load; tracking is not affected.
+- Add the route file `src/pages/admin/api/leads.ts` exporting `PUT` (`INSTALL.md` step 4).
+- Optional: the Owner adds `ANALYTICS_LEAD_KINDS` for Production and Preview, for example `form`.
 
 ## [0.6.0] 2026-10-27: internal traffic
 
