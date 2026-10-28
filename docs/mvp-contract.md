@@ -35,6 +35,7 @@ Not in the MVP: Search (GSC, PageSpeed), AI crawlers and Pages AI reads, Improve
 - `a_tokens`: hash text primary key (sha256 of the token), email, expires_at, used_at. Single use, 15 minutes.
 - `a_sessions`: hash text primary key, email, created_at, expires_at (12 hours).
 - `a_rate`: key text, window_start timestamptz, count int, primary key (key, window_start). Sign-in: 5 per 15 minutes per IP and per email.
+- `a_lead_removals`: event_id (the lead's `a_events.id`), removed_by, removed_at, note. A lead listed here is left out of every lead figure; `/admin/api/data` lists the period's removed leads in `leads.removed`, and `PUT /admin/api/leads?id=` adds or clears a row.
 - `a_funnels`: id, name, steps jsonb, target numeric, pinned bool. Seeded with one default funnel per site from config; the team adds more (at most 12) through `/admin/api/funnels`.
 Indexes on `a_events (env, ts)`, `(env, type, ts)`, `(env, session)`.
 

@@ -16,7 +16,7 @@
    Proto.deviceInternal()  Proto.setDeviceInternal(on)  Proto.tagDevice()
                                      the tracker's device tag on this site (localStorage _4sa_i, '1' or '0').
                                      tagDevice() runs at sign-in and tags the browser unless it was cleared on purpose.
-   Proto.saveFunnel(f, id)  Proto.deleteFunnel(id)
+   Proto.saveFunnel(f, id)  Proto.deleteFunnel(id)  Proto.setLeadRemoved(id, removed, note)
                                      POST or PUT /admin/api/funnels (?id= to edit), DELETE ?id=. Resolve to
                                      { ok, status, message, field, funnel }; they never reject.
    Failures reject with an HttpError: status 401 means signed out, 0 means the network failed.
@@ -150,7 +150,7 @@
   P.logout = async () => { const r = await post('logout'); P.dropCache(); lastMe = null; return r; };
 
   // Funnel writes. The answer carries the server's message and the field it names, for the editor to show.
-  async function send(method, path, body) {
+  async function send(method, path, body, what = 'funnels') {
     let r;
     try {
       r = await fetch(`${API}/${path}`, { method, credentials: 'same-origin', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -158,7 +158,7 @@
     let b = {};
     try { b = await r.json(); } catch (err) { /* no body */ }
     b = b && typeof b === 'object' ? b : {};
-    const fallback = r.status === 401 ? 'You are signed out. Sign in again to save.' : r.status === 403 ? 'You cannot change funnels.' : 'Could not save. Try again.';
+    const fallback = r.status === 401 ? 'You are signed out. Sign in again to save.' : r.status === 403 ? `You cannot change ${what}.` : 'Could not save. Try again.';
     return { ok: r.ok && b.ok !== false, status: r.status, message: typeof b.message === 'string' ? b.message : (r.ok ? '' : fallback), field: typeof b.field === 'string' ? b.field : '', funnel: b.funnel || null };
   }
   // The sitemap: AdminConfig.sitemap when set, else the Sitemap lines in robots.txt, else /sitemap.xml and
@@ -193,5 +193,7 @@
 
   P.saveFunnel = (f, id) => id ? send('PUT', `funnels?id=${encodeURIComponent(id)}`, f) : send('POST', 'funnels', f);
   P.deleteFunnel = id => send('DELETE', `funnels?id=${encodeURIComponent(id)}`);
+  // Leave a lead out of the figures (removed: true, with an optional note) or count it again (removed: false).
+  P.setLeadRemoved = (id, removed, note) => send('PUT', `leads?id=${encodeURIComponent(id)}`, note ? { removed, note } : { removed }, 'leads');
   P.fmtDay = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', MONTH);
 })(globalThis);

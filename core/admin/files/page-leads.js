@@ -82,6 +82,7 @@
     .pg-leads .tiles .v { overflow-wrap: break-word; }
     @container (max-width: 480px) { .pg-leads .tiles.n3 .v { font-size: 18px; } }
     .pg-leads .rows .r > span { min-width: 0; overflow-wrap: anywhere; }
+    .pg-leads .lead-x { min-height: 28px; padding: 4px 10px; font-size: 12.5px; white-space: nowrap; }
   </style>`;
   const wrap = parts => `${STYLE}<div class="pg-leads" style="display:flex;flex-direction:column;gap:12px;min-width:0">${parts.join('')}</div>`;
 
@@ -140,6 +141,52 @@
     ]);
   }
 
+  // Leads someone removed (a test, spam, a share click): out of every figure, listed here so they can be restored.
+  function removedCard(c, list) {
+    if (!Array.isArray(list) || !list.length) return '';
+    return c.card({ title: 'Removed from leads', icon: 'leads', right: plural(list.length, 'lead'), cls: 'pg-leads-removed', body: c.table({
+      cols: [{ label: 'When' }, { label: 'Type' }, { label: 'Page', strong: true }, { label: 'Removed by' }, { label: 'Note' }, { label: 'Restore', srOnly: true }],
+      rows: list.map(r => [r.when, { html: c.pill(TYPE[r.type][0], TYPE[r.type][1]), sort: r.type }, r.page, { html: `${c.esc(r.removedBy)}<span class="muted" style="display:block;font-size:12px">${c.esc(r.removedWhen)}</span>`, sort: r.removedBy },
+        r.note ? r.note : { html: '<span class="muted">None</span>', sort: '' },
+        { html: `<button type="button" class="btn quiet lead-x" data-lead-restore="${c.esc(r.id)}" aria-label="Restore the ${c.esc(r.type.toLowerCase())} lead from ${c.esc(r.when)}">Restore</button>`, sort: '' }])
+    }) + c.muted('These are left out of every lead figure. Restore one to count it again.') });
+  }
+
+  // After a remove or restore: fetch the period again, draw the page, and put focus on the nearest control.
+  async function refresh(focusSels) {
+    const st = Proto.state || {};
+    try { Proto.dropCache(); await Proto.load(st.p, st.range, { force: true }); }
+    catch (err) { window.dispatchEvent(new HashChangeEvent('hashchange')); return; } // the shell's own loading, error and sign-in paths
+    Proto.rerender();
+    for (const sel of focusSels) {
+      const el = [...document.querySelectorAll(sel)].find(x => x.getClientRects().length && !x.disabled);
+      if (el) { el.focus(); return; }
+    }
+  }
+
+  function confirmRemove(opener, row) {
+    const c = Proto.c;
+    let busy = false;
+    const s = Proto.sheet({ opener, title: 'Remove this lead?', saveLabel: 'Remove lead', rerender: false, onSave: ({ err }) => {
+      if (busy) return false;
+      const note = s.body.querySelector('#lead-note').value.trim();
+      if (note.length > 200) { err('Keep the note to 200 characters.', s.body.querySelector('#lead-note')); return false; }
+      busy = true; save.textContent = 'Removing'; save.setAttribute('aria-disabled', 'true');
+      Proto.setLeadRemoved(row.id, true, note).then(r => {
+        busy = false; save.textContent = 'Remove lead'; save.removeAttribute('aria-disabled');
+        if (!r.ok) { err(r.message || 'Could not remove it. Try again.'); return; }
+        s.close();
+        refresh([`[data-lead-remove]`, '[data-lead-restore]']);
+      });
+      return false;
+    } });
+    const save = s.host.querySelector('[data-save]');
+    s.host.querySelector('.fx').classList.add('fx-small');
+    save.classList.remove('primary'); save.classList.add('danger');
+    s.body.innerHTML = `<p style="font-size:14px;line-height:1.5">The ${c.esc(row.type.toLowerCase())} lead from <strong>${c.esc(row.when)}</strong> on ${c.esc(row.page || 'this site')} is left out of every lead figure, for everyone who signs in. The visit stays in Traffic, and you can restore it under Removed from leads.</p>
+      <label class="fl" for="lead-note" style="margin-top:12px">Why (optional)</label><input id="lead-note" type="text" maxlength="200" placeholder="For example: a test, spam, or a share button">`;
+  }
+
   Proto.register('leads', {
     summary({ d, c }) {
       const L = d.leads, T = d.traffic || {}, small = !L.dTotal || L.dTotal[2] === 'small', ks = countedOf(L);
@@ -182,10 +229,11 @@
     pages: {
       all({ d, c }) {
         const L = d.leads, log = L.log; // every lead in the period, newest first
+        const rm = r => ({ html: `<button type="button" class="btn quiet lead-x" data-lead-remove="${c.esc(r.id || '')}" aria-label="Remove the ${c.esc(r.type.toLowerCase())} lead from ${c.esc(r.when)}"${r.id ? '' : ' disabled'}>Remove</button>`, sort: '' });
         const kw = r => r.keyword ? { html: `${c.esc(r.keyword)}<span class="muted" style="display:block;font-size:12px">${c.esc(r.campaign)}</span>`, sort: r.keyword } : { html: '<span class="muted">None</span>', sort: '' };
         const tbl = rows => rows.length ? c.table({
-          cols: [{ label: 'When' }, { label: 'Type' }, { label: 'Page', strong: true }, { label: 'Source' }, { label: 'Campaign or keyword' }],
-          rows: rows.map(r => [{ html: c.esc(r.when), sort: r.t }, { html: c.pill(TYPE[r.type][0], TYPE[r.type][1]), sort: r.type }, r.page, r.source, kw(r)]),
+          cols: [{ label: 'When' }, { label: 'Type' }, { label: 'Page', strong: true }, { label: 'Source' }, { label: 'Campaign or keyword' }, { label: 'Remove', srOnly: true }],
+          rows: rows.map(r => [{ html: c.esc(r.when), sort: r.t }, { html: c.pill(TYPE[r.type][0], TYPE[r.type][1]), sort: r.type }, r.page, r.source, kw(r), rm(r)]),
           max: PAGE
         }).replace(/<button class="more" data-showmore>[^<]*<\/button>/, `<button class="more" data-leads-more>Show ${Math.min(PAGE, rows.length - PAGE)} more</button>`) : c.empty('No leads of this type in this period.');
         const count = (shown, of, nouns) => `Showing ${shown.toLocaleString('en-US')} of ${plural(of, nouns[0], nouns[1])}, newest first.`;
@@ -196,6 +244,7 @@
           c.card({ title: 'Lead log', icon: 'leads', right: d.label, cls: 'pg-leads-log', body: ks.length > 1
             ? c.seg('type', [['all', 'All']].concat(ks.map(k => [k.type, k.type])), 'all') + pane('all', log, ['lead', 'leads']) + ks.map(k => pane(k.type, byType(k.type), NOUN[k.type])).join('')
             : pane('all', log, ['lead', 'leads']) }),
+          removedCard(c, L.removed),
           c.note('Only Google Ads passes the search keyword into the link (utm_term), so only paid leads show one. Google does not pass the keyword for organic searches. The dashboard stores the lead event (when, which page, where the visitor came from), not what the visitor typed. Names, emails and messages stay in your inbox.')
         ]);
       },
@@ -231,7 +280,26 @@
     },
 
     // Lead log paging: 25 rows, then Show more adds 25 at a time. Sorting keeps the same number of rows showing.
-    hydrate(root) {
+    hydrate(root, ctx) {
+      const pg = root.querySelector('.pg-leads');
+      if (pg && !pg.dataset.leadActions) {
+        pg.dataset.leadActions = '1';
+        pg.addEventListener('click', e => {
+          const rmBtn = e.target.closest('[data-lead-remove]'), back = e.target.closest('[data-lead-restore]');
+          if (rmBtn) {
+            e.stopPropagation();
+            const row = ((ctx && ctx.d && ctx.d.leads && ctx.d.leads.log) || []).find(r => r.id === rmBtn.dataset.leadRemove);
+            if (row) confirmRemove(rmBtn, row);
+          } else if (back && back.getAttribute('aria-disabled') !== 'true') {
+            e.stopPropagation();
+            back.setAttribute('aria-disabled', 'true'); back.textContent = 'Restoring';
+            Proto.setLeadRemoved(back.dataset.leadRestore, false).then(r => {
+              if (!r.ok) { back.removeAttribute('aria-disabled'); back.textContent = 'Restore'; back.title = r.message || 'Could not restore it. Try again.'; return; }
+              refresh(['[data-lead-restore]', '[data-lead-remove]']);
+            });
+          }
+        });
+      }
       root.querySelectorAll('.pg-leads-log [data-pane]').forEach(pane => {
         const table = pane.querySelector('table'), btn = pane.querySelector('[data-leads-more]'), note = pane.querySelector('.pg-leads-count');
         if (!table) return;

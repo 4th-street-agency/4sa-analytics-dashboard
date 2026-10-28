@@ -64,6 +64,13 @@ function mockApi(page, s) {
       if (req.method() === 'PUT') { s.edits[id] = b; return json(route, 200, { ok: true, funnel: { id, ...b, pinned: id === 'default', stepDefs: b.steps } }); }
       if (req.method() === 'DELETE') { s.deleted.push(id); s.saved = s.saved.filter(f => f.id !== id); return json(route, 200, { ok: true }); }
     }
+    if (ep === 'leads') {
+      const id = url.searchParams.get('id'), b = req.postDataJSON();
+      (s.leadWrites = s.leadWrites || []).push({ method: req.method(), id, ...b });
+      s.removedLeads = s.removedLeads || new Set();
+      if (b.removed) s.removedLeads.add(id); else s.removedLeads.delete(id);
+      return json(route, 200, { ok: true, removed: b.removed });
+    }
     if (ep === 'login') { s.logins.push(req.postDataJSON()); return json(route, 200, { ok: true }); }
     if (ep === 'logout') { s.logouts++; s.signedIn = false; return json(route, 200, { ok: true }); }
     if (ep === 'status') return json(route, 200, { tracking: { ok: true, lastEventAt: new Date(Date.now() - 4 * 60000).toISOString() }, database: { ok: true }, email: { ok: false },
@@ -735,6 +742,53 @@ try {
     await e.page.waitForSelector('.pg-leads .card.hl');
     ok('with only forms counted, the Emails page says email clicks are not counted as leads', /not counted as leads/.test(await e.page.locator('.pg-leads .card.hl').innerText()));
     await e.ctx.close();
+  }
+
+  // 11. Removing a lead: Remove on a lead log row, a confirm sheet with an optional note, the Removed card, Restore.
+  {
+    // The mock gives each lead an id and applies the removals the page sent, as the server would.
+    const withIds = s => d => {
+      d.leads.log.forEach((l, i) => { l.id = String(i + 1); });
+      const out = d.leads.log.filter(l => s.removedLeads && s.removedLeads.has(l.id));
+      d.leads.log = d.leads.log.filter(l => !out.includes(l));
+      d.leads.total -= out.length;
+      d.leads.removed = out.map(l => ({ id: l.id, when: l.when, type: l.type, page: l.page, removedBy: 'owner@sample.test', removedWhen: 'Oct 28, 9:00 AM', note: 'A test' }));
+    };
+    const s = { signedIn: true }; s.mutate = withIds(s);
+    const { ctx, page } = await open(1440, 900, s, { url: BASE + '#/leads/all?p=28' });
+    await page.waitForSelector('.pg-leads-log [data-lead-remove]');
+    const total0 = await page.evaluate(() => document.querySelector('.pg-leads .card.hl strong').textContent);
+    const first = page.locator('.pg-leads-log [data-pane]:not([hidden]) [data-lead-remove]').first();
+    const label = await first.getAttribute('aria-label');
+    await first.click();
+    const dlg = page.getByRole('dialog', { name: 'Remove this lead?' }); await dlg.waitFor(); await page.waitForTimeout(450);
+    ok('Remove opens a confirm sheet that names the lead and focuses the note field', /left out of every lead figure/.test(await dlg.innerText()) && await page.evaluate(() => document.activeElement.id) === 'lead-note', label);
+    await page.keyboard.type('A test');
+    await dlg.getByRole('button', { name: 'Remove lead' }).click();
+    await page.waitForSelector('.pg-leads-removed');
+    const after = await page.evaluate(() => ({ total: document.querySelector('.pg-leads .card.hl strong').textContent, rows: document.querySelectorAll('.pg-leads-removed tbody tr').length, focus: document.activeElement && (document.activeElement.dataset.leadRemove || document.activeElement.dataset.leadRestore || document.activeElement.tagName) }));
+    ok('removing sends PUT { removed: true, note }, lists the lead under Removed from leads, lowers the count and keeps focus on a lead control',
+      JSON.stringify(s.leadWrites) === JSON.stringify([{ method: 'PUT', id: '1', removed: true, note: 'A test' }]) && after.rows === 1 && after.total !== total0 && /^\d+$/.test(after.focus), JSON.stringify({ total0, after, writes: s.leadWrites }));
+    await page.locator('.pg-leads-removed').scrollIntoViewIfNeeded(); await page.screenshot({ path: path.join(OUT, 'leads-removed-1440.png') });
+    await page.addScriptTag({ content: AXE });
+    const v = await page.evaluate(async () => (await axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'] } })).violations.map(x => `${x.id}: ${x.nodes.map(n => n.target.join(' ')).slice(0, 3).join(' | ')}`));
+    ok('axe on All leads with a removed lead: 0 violations', v.length === 0, v.join('; '));
+    await page.getByRole('button', { name: /^Restore the / }).click();
+    await page.waitForFunction(() => !document.querySelector('.pg-leads-removed'));
+    ok('Restore sends PUT { removed: false } and the lead is counted again', s.leadWrites[1] && s.leadWrites[1].removed === false && s.leadWrites[1].id === '1' && await page.evaluate(() => document.querySelector('.pg-leads .card.hl strong').textContent) === total0, JSON.stringify(s.leadWrites));
+    await first.click(); await dlg.waitFor(); await page.waitForTimeout(450);
+    await page.keyboard.press('Escape'); await page.waitForTimeout(300);
+    ok('Escape closes the sheet without removing anything', s.leadWrites.length === 2 && await dlg.count() === 0);
+    await ctx.close();
+    for (const w of [390, 320]) {
+      const ps = { signedIn: true }; ps.mutate = withIds(ps);
+      const p = await open(w, 800, ps, { url: BASE + '#/leads/all?p=28' });
+      await p.page.waitForSelector('.pg-leads-log [data-lead-remove]');
+      const m = await p.page.evaluate(() => ({ minH: Math.min(...[...document.querySelectorAll('[data-lead-remove]')].filter(b => b.getClientRects().length).map(b => b.getBoundingClientRect().height)), doc: document.documentElement.scrollWidth, vw: innerWidth }));
+      ok(`at ${w}px, Remove buttons are at least 24px tall and the page does not scroll sideways`, m.minH >= 24 && m.doc <= m.vw, JSON.stringify(m));
+      if (w === 390) await p.page.screenshot({ path: path.join(OUT, 'leads-remove-390.png') });
+      await p.ctx.close();
+    }
   }
 } finally {
   await browser.close(); server.close();

@@ -11,6 +11,7 @@ Framework-free handlers for the analytics MVP. Each one is `(request: Request, e
 | `auth.ts` `me` | `/admin/api/me` | GET | answers 401 when signed out |
 | `data.ts` | `/admin/api/data?p=28` or `?from=YYYY-MM-DD&to=YYYY-MM-DD`, optional `&env=preview` | GET | yes |
 | `funnels.ts` | `/admin/api/funnels` (create), `/admin/api/funnels?id=` (edit, delete) | POST, PUT, DELETE | yes, and `canEditFunnels` |
+| `leads.ts` | `/admin/api/leads?id=` (remove a lead from the figures, or restore it) | PUT | yes, and `canRemoveLeads` |
 | `status.ts` | `/admin/api/status`, optional `?env=preview` | GET | yes |
 
 `index.ts` re-exports every handler. `permissions.ts` holds the one rule for who may change funnels (see "Funnels" below).
@@ -31,7 +32,7 @@ The client is `@neondatabase/serverless` over HTTP (`neon(url).query(text, param
 
 `INSTALL.md` copies `core/` into the site as `analytics/`, so the handlers live at `analytics/server/`. The site installs the driver (`npm install @neondatabase/serverless`) and adds one file per route, as in the table in `INSTALL.md` step 4. Each route must be on demand, so each file has `export const prerender = false`.
 
-The export names are `collect`, `login`, `verify`, `logout`, `me`, `data`, `funnels` and `status`. Pass `process.env` as `env`; `site: { name, domain }` is optional (without it `settings.site` uses the request host).
+The export names are `collect`, `login`, `verify`, `logout`, `me`, `data`, `funnels`, `leads` and `status`. Pass `process.env` as `env`; `site: { name, domain }` is optional (without it `settings.site` uses the request host).
 
 `src/pages/api/a/collect.ts`
 
@@ -71,6 +72,15 @@ export const PUT: APIRoute = ({ request }) => funnels(request, process.env);
 export const DELETE: APIRoute = ({ request }) => funnels(request, process.env);
 ```
 
+`src/pages/admin/api/leads.ts`
+
+```ts
+import type { APIRoute } from 'astro';
+import { leads } from '../../../../analytics/server/leads.ts';
+export const prerender = false;
+export const PUT: APIRoute = ({ request }) => leads(request, process.env);
+```
+
 | Route | Method | Import |
 |---|---|---|
 | `/api/a/collect` | `POST` | `collect` from `analytics/server/collect.ts` |
@@ -80,6 +90,7 @@ export const DELETE: APIRoute = ({ request }) => funnels(request, process.env);
 | `/admin/api/me` | `GET` | `me` from `analytics/server/auth.ts` |
 | `/admin/api/data` | `GET` | `data` from `analytics/server/data.ts` |
 | `/admin/api/funnels` | `POST`, `PUT`, `DELETE` | `funnels` from `analytics/server/funnels.ts` |
+| `/admin/api/leads` | `PUT` | `leads` from `analytics/server/leads.ts` |
 | `/admin/api/status` | `GET` | `status` from `analytics/server/status.ts` |
 
 Notes for the mount:
@@ -95,6 +106,7 @@ Notes for the mount:
 - `login`: `200 { ok: true, message }` for every well-formed address, allowed or not. `400` for a malformed address, `429` for the rate limit (5 per 15 minutes per IP and per address), `503` in production when email is not set up.
 - `verify`: `303` to `/admin/` with the cookie, or `303` to `/admin/?signin=expired`.
 - `status`: `{ env, lastEventAt, tracking: { ok, lastEventAt, lastTestEventAt }, database: { ok, detail? }, email: { ok, detail? }, timezone: { ok, zone, detail }, internal: { ok, rules, invalid, visitors28, detail } }`. `timezone.ok` is false when `ANALYTICS_TIMEZONE` is missing or not a real IANA zone. `internal.ok` is false when an `ANALYTICS_INTERNAL_IPS` entry cannot be read; the addresses themselves are never returned.
+- `leads`: `PUT ?id=` with `{ removed: true, note? }` leaves that lead out of every lead figure, and `{ removed: false }` counts it again; `200 { ok: true, removed }`. Nothing is deleted: `a_lead_removals` records who removed it, when, and the note (up to 200 characters). A refusal is `{ ok: false, message }` with `400` (bad id or body), `401` signed out, `403` another site's Origin, `404` no such lead, `413` over 2 KB, `415` not `application/json`.
 - `funnels`: `POST` (create) answers `201 { ok: true, funnel: { id, name, target, pinned, stepDefs } }`, `PUT ?id=` (edit) `200` with the same, `DELETE ?id=` `200 { ok: true }`. A refusal is `{ ok: false, message, field? }` with `400` (the body breaks a rule; `field` is `name`, `target`, `steps` or `steps.N.value` and the like, N from 0), `401` signed out, `403` another site's Origin or not allowed to edit, `404` no such funnel, `409` the name is taken or the site already has 12 funnels, `413` over 8 KB, `415` not `application/json`.
 - `data`: the `Proto.data(p)` shape for `leads`, `traffic`, `ai` (no crawlers or page reads) and `settings.site`, plus `meta: { live, env, from, to, prevFrom, prevTo, lastEventAt, unit, buckets }`. Fields the MVP cannot compute are left out: `leads.formList` (no form starts are tracked), `leads.target`, the `search` and `improve` groups.
 

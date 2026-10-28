@@ -80,3 +80,12 @@ CREATE TABLE IF NOT EXISTS a_funnels (
   target numeric NOT NULL,
   pinned bool NOT NULL DEFAULT false
 );
+
+-- Leads someone removed in the dashboard (for example a test, a spam form or a share click). The event stays in
+-- a_events; a row here leaves it out of every lead figure until it is restored.
+CREATE TABLE IF NOT EXISTS a_lead_removals (
+  event_id bigint PRIMARY KEY,
+  removed_by text NOT NULL,
+  removed_at timestamptz NOT NULL DEFAULT now(),
+  note text
+);
