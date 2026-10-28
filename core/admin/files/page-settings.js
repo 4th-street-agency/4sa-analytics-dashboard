@@ -70,9 +70,17 @@
     const what = b.dataset.int;
     if (what === 'show') Proto.setShowInternal(!Proto.showInternal());
     else Proto.setDeviceInternal(what === 'device-on');
-    // Draw the page again with the new state, and keep focus on the same control.
+    // Draw the page again with the new state, and keep focus on the same control. The page can show a loading
+    // placeholder before it redraws, so wait (up to about a second) for the redrawn control, not the old one.
     window.dispatchEvent(new HashChangeEvent('hashchange'));
-    requestAnimationFrame(() => { const again = document.querySelector(`.pg-settings [data-int="${what === 'show' ? 'show' : what === 'device-on' ? 'device-off' : 'device-on'}"]`); if (again) again.focus(); });
+    const sel = `.pg-settings [data-int="${what === 'show' ? 'show' : what === 'device-on' ? 'device-off' : 'device-on'}"]`;
+    let tries = 0;
+    const refocus = () => {
+      const again = document.querySelector(sel);
+      if (again && again !== b && again.isConnected) { again.focus(); return; }
+      if (++tries < 60) requestAnimationFrame(refocus);
+    };
+    requestAnimationFrame(refocus);
   });
   function connectionsCard(ctx) {
     const { c, status } = ctx;
