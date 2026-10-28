@@ -14,3 +14,8 @@ export function canEditFunnels(email: string): boolean {
 export function canRemoveLeads(email: string): boolean {
   return email.trim().length > 0;
 }
+
+/** True when this signed-in email may add, edit, pause, delete and run target prompts, and change what they look for. */
+export function canEditPrompts(email: string): boolean {
+  return email.trim().length > 0;
+}

@@ -1,10 +1,12 @@
 // GET /admin/api/status (signed in only): connections and the last event time. Optional &env=preview.
 //   { env, tracking: { ok, lastEventAt, lastTestEventAt }, database: { ok, detail }, email: { ok, detail? }, timezone: { ok, zone, detail },
-//     internal: { ok, rules, invalid, visitors28, detail } }
-// This is the shape core/admin/files/admin-data.js reads. Nothing here calls an outside service,
-// and no setting value is ever returned.
+//     internal: { ok, rules, invalid, visitors28, detail }, monid: { ok, configured, balance, spentMonth, cap, detail } }
+// This is the shape core/admin/files/admin-data.js reads. The one outside call is Monid's wallet balance, made only
+// when MONID_API_KEY is set and given 3 seconds. No setting value is ever returned.
 import { timezoneStatus } from './data.ts';
 import { internalStatus } from './internal.ts';
+import { balance } from './monid.ts';
+import { capMicro, configured, spentMicro } from './prompts.ts';
 import { db, guard, isProduction, json, nowOf, sessionEmail, signedOut, text, type Env } from './shared.ts';
 
 export async function status(request: Request, env: Env): Promise<Response> {
@@ -15,10 +17,11 @@ export async function status(request: Request, env: Env): Promise<Response> {
     if (!['production', 'preview', 'development'].includes(envParam)) return json({ error: 'env must be production or preview.' }, 400);
     const q = db(env);
     const since = new Date(nowOf(env).getTime() - 28 * 86_400_000).toISOString();
-    const [rows, size, internal] = await Promise.all([
+    const [rows, size, internal, monid] = await Promise.all([
       q(`SELECT max(ts) FILTER (WHERE NOT is_test) AS last, max(ts) FILTER (WHERE is_test) AS last_test FROM a_events WHERE env = $1::text`, [envParam]),
       q(`SELECT pg_database_size(current_database())::float8 AS bytes`, []).catch(() => []),
-      q(`SELECT count(DISTINCT visitor)::int AS n FROM a_events WHERE env = $1::text AND NOT is_test AND is_internal AND ts >= $2::timestamptz`, [envParam, since])
+      q(`SELECT count(DISTINCT visitor)::int AS n FROM a_events WHERE env = $1::text AND NOT is_test AND is_internal AND ts >= $2::timestamptz`, [envParam, since]),
+      monidStatus(env, q)
     ]);
     const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
     const lastEventAt = iso(rows[0]?.last), lastTestEventAt = iso(rows[0]?.last_test);
@@ -37,9 +40,23 @@ export async function status(request: Request, env: Env): Promise<Response> {
           : 'Not set up. Sign-in links are only written to the server log until it is.'
       },
       timezone: timezoneStatus(env),
-      internal: internalStatus(env, Number(internal[0]?.n || 0))
+      internal: internalStatus(env, Number(internal[0]?.n || 0)),
+      monid
     });
   });
+}
+
+const usd = (n: number) => `$${n.toFixed(2)}`;
+/** The Monid row: optional, so "not set up" is ok: false with configured: false, and the page shows it as Off. */
+async function monidStatus(env: Env, q: ReturnType<typeof db>) {
+  const cap = capMicro(env) / 1e6;
+  if (!configured(env)) return { ok: false, configured: false, balance: null, spentMonth: 0, cap, detail: 'Off. Add MONID_API_KEY, the site\'s own Monid key, to check target prompts in AI answers.' };
+  // Before the 0.8.0 migration there is no a_prompt_runs table; the row still answers.
+  const [bal, spent] = await Promise.all([balance(env), spentMicro(q, env).then(n => n / 1e6).catch(() => 0)]);
+  const capped = spent >= cap;
+  const detail = `${usd(spent)} of the ${usd(cap)} monthly cap spent this month.${capped ? ' Checks are paused until the 1st.' : ''}` +
+    (bal === null ? ' The wallet balance could not be read.' : ` Wallet balance ${usd(bal)}.${bal < 1 ? ' Add funds at app.monid.ai.' : ''}`);
+  return { ok: !capped && bal !== null && bal > 0, configured: true, balance: bal, spentMonth: spent, cap, detail };
 }
 
 export default status;

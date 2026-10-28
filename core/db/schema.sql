@@ -89,3 +89,55 @@ CREATE TABLE IF NOT EXISTS a_lead_removals (
   removed_at timestamptz NOT NULL DEFAULT now(),
   note text
 );
+
+-- Target prompts (0.8.0): the questions the site wants AI answers to cite it for, checked through Monid on the site's
+-- own key (MONID_API_KEY). A deleted prompt keeps its row (deleted_at) so its checks still count toward the month's spend.
+CREATE TABLE IF NOT EXISTS a_prompts (
+  id text PRIMARY KEY,
+  text text NOT NULL,
+  topic text,
+  engines text[] NOT NULL,
+  active bool NOT NULL DEFAULT true,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  deleted_at timestamptz
+);
+
+-- One row per engine per check. ok false is a failed call (timeout, provider error, empty wallet): "no answer",
+-- never "not found". cited and named are null when ok is false; named is also null when no brand names are set.
+CREATE TABLE IF NOT EXISTS a_prompt_runs (
+  id bigserial PRIMARY KEY,
+  prompt_id text NOT NULL,
+  engine text NOT NULL,
+  checked_at timestamptz NOT NULL DEFAULT now(),
+  ok bool NOT NULL,
+  error text,
+  cited bool,
+  named bool,
+  position int,
+  sources jsonb,
+  brands jsonb,
+  excerpt text,
+  cost_micro int NOT NULL DEFAULT 0,
+  monid_run_id text,
+  attempts int NOT NULL DEFAULT 1
+);
+
+CREATE INDEX IF NOT EXISTS a_prompt_runs_prompt ON a_prompt_runs (prompt_id, engine, checked_at);
+
+CREATE INDEX IF NOT EXISTS a_prompt_runs_checked ON a_prompt_runs (checked_at);
+
+-- The one settings row for target prompts: what to look for in the answers, where the engines ask from, how often,
+-- and the lease that keeps two scheduled sweeps from running at once.
+CREATE TABLE IF NOT EXISTS a_prompt_settings (
+  id int PRIMARY KEY CHECK (id = 1),
+  domain text,
+  brand_names text[] NOT NULL DEFAULT '{}',
+  country text NOT NULL DEFAULT 'US',
+  cadence text NOT NULL DEFAULT 'weekly' CHECK (cadence IN ('weekly', 'daily')),
+  updated_by text,
+  updated_at timestamptz,
+  sweep_until timestamptz
+);
+
+INSERT INTO a_prompt_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING;

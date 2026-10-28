@@ -26,6 +26,12 @@ export interface Env {
   ANALYTICS_INTERNAL_IPS?: string;
   /** Optional: the lead kinds that count as leads, such as "form". Default form, call and email. See data.ts leadKinds. */
   ANALYTICS_LEAD_KINDS?: string;
+  /** Optional: the site's own Monid key. Target prompts are checked only when it is set. See prompts.ts. */
+  MONID_API_KEY?: string;
+  /** Optional: the most target prompt checks may spend in a calendar month, in US dollars. Default 5. */
+  ANALYTICS_MONID_MONTHLY_CAP?: string;
+  /** Set by Vercel on a project with crons; the scheduled sweep of target prompts must carry it. */
+  CRON_SECRET?: string;
   VERCEL_ENV?: string;
   /** Site name and domain for settings.site. The domain falls back to the request host. */
   site?: SiteConfig;
@@ -37,6 +43,8 @@ export interface Env {
   now?: () => Date;
   /** Where the sign-in link goes when email is not set up outside production. Defaults to console.log. */
   log?: (message: string) => void;
+  /** Wait used while an async Monid run finishes. Defaults to a timer. */
+  sleep?: (ms: number) => Promise<void>;
   /** Minimum time a sign-in request takes, so allowed and unknown addresses answer alike. Default 700 ms. */
   loginMinMs?: number;
   [key: string]: unknown;
