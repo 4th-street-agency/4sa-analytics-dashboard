@@ -6,7 +6,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Fixed
 
-- All leads scrolled sideways at some widths (about 700 to 760px) when the Removed from leads table was wider than its card. The table's hidden "Restore" column label sat outside the table's own scroll box. Every table now keeps such labels inside it.
+- All leads could scroll sideways (seen at 721px) when the Removed from leads table was wider than its card. The table's hidden "Restore" column label sat outside the table's own scroll box. Every table now keeps such labels inside it.
 - The links in the "not counted as leads" note on Leads (Phone clicks, email clicks) showed in the browser's default blue. Links in notes now use the dashboard's accent ink, like the period link.
 - `admin/check.mjs` timed out in the site pages section when `config.js` set a `logoUrl`. The check mocked the site page scripts only after the page loaded, and a logo delays the load event, so the dashboard could ask for a script before the mock was in place. The mocks are now in place first. The dashboard itself is unaffected.
 
