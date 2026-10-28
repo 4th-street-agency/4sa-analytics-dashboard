@@ -60,3 +60,18 @@ a.livechip:focus-visible { outline: 2px solid var(--ring, #3F4651); outline-offs
 
 /* Three tiles on a phone: two across, the last one full width. */
 @container (max-width: 720px) { .tiles.n3 { grid-template-columns: 1fr 1fr; } .tiles.n3 > :last-child { grid-column: 1 / -1; } }
+
+/* Site pages (AdminConfig.pages). layout 'full' gives the page all of main below the header: no padding on the right or
+   bottom, no page scroll, so a canvas can fill it. The page element is the only thing in #content. */
+.site-page { min-width: 0; }
+.app.fullpage .main { display: flex; flex-direction: column; overflow: hidden; padding-right: 0; padding-bottom: 0; }
+.app.fullpage .top { flex: none; padding-right: 30px; }
+.app.fullpage #content { flex: 1 1 auto; min-height: 0; margin-top: 14px; }
+.app.fullpage .site-page { flex: 1 1 auto; min-height: 0; position: relative; overflow: hidden; }
+.app.fullpage #content > .card { margin: 0 30px 30px 0; }
+.app.fullpage #content > .card.site-skel { flex: 1 1 auto; }
+@container (max-width: 720px) {
+  .app.fullpage .main, .app.fullpage.rail .main { padding: 54px 0 0; }
+  .app.fullpage .top { padding: 0 16px; }
+  .app.fullpage #content > .card { margin: 0 16px 16px; }
+}
