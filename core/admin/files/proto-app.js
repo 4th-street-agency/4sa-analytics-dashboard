@@ -11,8 +11,23 @@
     'sep',
     { id: 'settings', icon: 'gear', label: 'Settings', kids: [['people', 'People'], ['connections', 'Connections']] }
   ];
-  const GROUPS = TREE.filter(n => n !== 'sep');
   const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
+  // Site pages: top-level items a site declares in config.js (AdminConfig.pages), listed before the separator. Each one
+  // loads its own script on first visit; the script calls Proto.sitePage(id, { mount }). See core/admin/README.md.
+  const sameOrigin = s => { try { return typeof s === 'string' && !!s && new URL(s, location.href).origin === location.origin; } catch (err) { return false; } };
+  const SITE = new Map();
+  (Array.isArray(CFG.pages) ? CFG.pages : []).forEach(sp => {
+    const id = sp && sp.id;
+    const why = !/^[a-z][a-z0-9-]{0,39}$/.test(typeof id === 'string' ? id : '') ? 'an id of lowercase letters, digits and hyphens'
+      : TREE.some(n => n.id === id) || SITE.has(id) ? 'an id no other page uses'
+      : !(typeof sp.label === 'string' && sp.label.trim()) ? 'a label'
+      : !sameOrigin(sp.script) ? 'a script on this site' : '';
+    if (why) { console.warn(`AdminConfig.pages: ${JSON.stringify(id)} is left out. It needs ${why}.`); return; }
+    SITE.set(id, { id, label: sp.label.trim(), icon: own(P.ICONS, sp.icon) ? sp.icon : 'page', script: sp.script, full: sp.layout === 'full' });
+  });
+  TREE.splice(TREE.indexOf('sep'), 0, ...[...SITE.values()].map(sp => ({ id: sp.id, icon: sp.icon, label: sp.label, site: true })));
+  const GROUPS = TREE.filter(n => n !== 'sep');
+  const siteOf = id => (id && SITE.get(id)) || null;
   const PRESETS = [7, 28, 90];
   // Dates are plain YYYY-MM-DD strings; day math runs in UTC so the browser's own zone never shifts a date.
   const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
@@ -52,8 +67,8 @@
   const chevSvg = '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6"/></svg>';
   tree.innerHTML = TREE.map(n => {
     if (n === 'sep') return '<div class="sep" role="separator"></div>';
-    const icon = c.icon(n.icon, 'ic');
-    if (!n.kids) return `<div class="grp" data-grp="${n.id}"><a class="item" data-nav="${n.id}" data-tip="${n.label}" href="#/${n.id}">${icon}<span class="lbl">${n.label}</span></a></div>`;
+    const icon = c.icon(n.icon, 'ic'), label = c.esc(n.label);
+    if (!n.kids) return `<div class="grp" data-grp="${n.id}"><a class="item" data-nav="${n.id}" data-tip="${label}" href="#/${n.id}">${icon}<span class="lbl">${label}</span></a></div>`;
     const head = `<div class="item head" data-tip="${n.label}"><a class="ilink" data-nav="${n.id}" href="#/${n.id}">${icon}<span class="lbl">${n.label}</span></a><button type="button" class="chevbtn" data-chev aria-expanded="false" aria-controls="kids-${n.id}" aria-label="${n.label} pages">${chevSvg}</button></div>`;
     const kids = n.kids.map(([id, l, b]) => `<li data-kid="${n.id}/${id}"><a class="item" data-nav="${n.id}/${id}" href="#/${n.id}/${id}"><span class="lbl">${l}</span>${b ? `<span class="badge ${b}" data-badge="${n.id}/${id}" hidden></span>` : ''}</a></li>`).join('');
     return `<div class="grp" data-grp="${n.id}">${head}<div class="kids" id="kids-${n.id}" inert><div><ul>${kids}</ul></div></div></div>`;
@@ -144,11 +159,12 @@
     return null;
   }
   const periodParams = () => state.range ? { from: state.range.from, to: state.range.to } : { p: String(state.p) };
-  // A hash for a path that may carry its own query; the current period is added unless the path sets one.
+  // A hash for a path that may carry its own query; the current period is added unless the path sets one or is a site page.
   function hrefFor(path) {
     const qi = path.indexOf('?'), base = (qi < 0 ? path : path.slice(0, qi)).replace(/^#?\/?/, ''), sp = new URLSearchParams(qi < 0 ? '' : path.slice(qi + 1));
-    if (!sp.has('p') && !sp.has('from')) Object.entries(periodParams()).forEach(([k, v]) => sp.set(k, v));
-    return '#/' + base + '?' + sp.toString();
+    if (!siteOf(base.split('/')[0]) && !sp.has('p') && !sp.has('from')) Object.entries(periodParams()).forEach(([k, v]) => sp.set(k, v));
+    const q = sp.toString();
+    return '#/' + base + (q ? '?' + q : '');
   }
   function currentPath() {
     const base = state.missing ? location.hash.replace(/^#\/?/, '').split('?')[0] : (state.page ? state.group + '/' + state.page : state.group);
@@ -161,7 +177,54 @@
   // Who is signed in. Set once at boot from /admin/api/me and cleared on a 401 or Sign out.
   const auth = { signedIn: false, email: '', people: null };
   let prev = null, seq = 0, firstDone = false;
-  const needsData = () => !state.missing && state.group !== 'settings';
+  const needsData = () => !state.missing && state.group !== 'settings' && !siteOf(state.group);
+
+  // Site page scripts: loaded once each, on the first visit to a page that uses them. A failed load is forgotten, so Retry loads it again.
+  const siteMods = {}, siteLoads = {};
+  P.sitePage = (id, mod) => {
+    if (mod && typeof mod.mount === 'function') siteMods[id] = mod;
+    else console.error(`Proto.sitePage("${id}") needs an object with mount(el, ctx).`);
+  };
+  function loadSite(sp) {
+    if (own(siteMods, sp.id)) return Promise.resolve();
+    const load = siteLoads[sp.script] || (siteLoads[sp.script] = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = sp.script; s.async = true;
+      s.onload = () => resolve();
+      s.onerror = () => { s.remove(); reject(new Error(`Could not load ${sp.script}.`)); };
+      document.head.appendChild(s);
+    }));
+    return load.then(() => { if (!own(siteMods, sp.id)) throw new Error(`${sp.script} did not call Proto.sitePage("${sp.id}", ...).`); })
+      .catch(err => { delete siteLoads[sp.script]; console.error(err.message); throw err; });
+  }
+  // The mounted site page, if any. Unmounting aborts ctx.signal, then calls the unmount function mount returned.
+  let mounted = null;
+  function unmountSite() {
+    const m = mounted; if (!m) return;
+    mounted = null; m.ac.abort();
+    if (m.unmount) { try { m.unmount(); } catch (err) { console.error(err); } }
+  }
+  const siteError = () => `<div class="card err"><div class="errmsg"><span>Could not load this.</span><button type="button" class="btn" data-retry>Retry</button></div></div>`;
+  function mountSite(sp) {
+    const el = document.createElement('div'), ac = new AbortController();
+    el.className = 'site-page'; el.dataset.sitePage = sp.id;
+    content.replaceChildren(el);
+    mounted = { id: sp.id, full: sp.full, ac, unmount: null };
+    const ctx = {
+      id: sp.id, me: { email: auth.email, people: auth.people }, api: CFG.api || '/admin/api', config: CFG,
+      theme: app.classList.contains('dark') ? 'dark' : 'light', query: Object.assign({}, P.query), signal: ac.signal, navigate,
+      // For a 401 from the site's own API route: back to the sign-in card, as the core pages do.
+      signedOut: () => { auth.signedIn = false; P.dropCache(); showSignIn(); }
+    };
+    try {
+      const out = siteMods[sp.id].mount(el, ctx);
+      if (typeof out === 'function') { if (mounted && mounted.ac === ac) mounted.unmount = out; else out(); }
+    } catch (err) {
+      console.error(err);
+      if (mounted && mounted.ac === ac) unmountSite();
+      content.innerHTML = siteError();
+    }
+  }
 
   function route(opts) {
     const force = !!(opts && opts.force);
@@ -198,12 +261,13 @@
       if (err && err.status === 401) { auth.signedIn = false; P.dropCache(); showSignIn(); return; }
       renderChrome(); showSkeleton(true);
     };
-    const jobs = [];
+    const jobs = [], site = !state.missing && siteOf(state.group);
+    if (site && !own(siteMods, site.id)) jobs.push(loadSite(site));
     if (needsData() && (force || !P.cached(state.p, state.range))) jobs.push(P.load(state.p, state.range, { force }));
     else if (needsData()) P.load(state.p, state.range); // a cached period: makes it the current one
     if (state.group === 'settings' && !state.missing) jobs.push(P.status({ force }).catch(err => { if (err.status === 401) throw err; return null; }));
     if (!jobs.length) { go(); return; }
-    renderChrome(); showSkeleton(false, !first && !samePage);
+    renderChrome(); showSkeleton(false, !first && !samePage && !(site && site.full));
     Promise.all(jobs).then(go, fail);
   }
   window.addEventListener('hashchange', () => route());
@@ -262,7 +326,9 @@
     else crumb.outerHTML = `<div class="crumb" id="crumb">${c.esc(CFG.name)}</div>`;
     $('#title').textContent = missing ? 'Not found' : group === 'summary' ? 'Summary' : titleOf(group, page);
     document.title = `${$('#title').textContent}, ${CFG.name} analytics`;
-    const timeless = group === 'settings' || missing;
+    const site = !missing && siteOf(group);
+    app.classList.toggle('fullpage', !!(site && site.full));
+    const timeless = group === 'settings' || missing || !!site;
     $('#period').hidden = timeless || !!page; $('#fresh').hidden = timeless;
     const r = periodRange(), days = `${state.p} ${state.p === 1 ? 'day' : 'days'}`;
     if (d && d.meta) {
@@ -287,6 +353,7 @@
     const tile = () => wrapCard(`<div class="lab">${sk('', '70px')}</div>${sk('val')}${sk('', '56px')}`);
     const big = () => wrapCard(`<div class="lab">${sk('', '110px')}</div><div class="cbody">${sk('chart')}</div>`);
     const list = () => wrapCard(`<div class="lab">${sk('', '110px')}</div><div class="cbody">${sk('line')}${sk('line')}${sk('line')}${sk('line', '60%')}</div>`);
+    if (!state.missing && siteOf(state.group)) return failed ? siteError() : '<p class="sr-only" role="status">Loading</p>' + wrapCard(`<div class="cbody">${sk('chart')}</div>`, 'site-skel');
     const summaryLike = !state.page && state.group !== 'settings';
     const body = summaryLike
       ? hl + `<div class="tiles">${tile()}${tile()}${tile()}${tile()}</div><div class="row l21">${big()}${list()}</div><div class="row l111">${list()}${list()}${list()}</div>`
@@ -294,7 +361,8 @@
     return (failed ? '' : '<p class="sr-only" role="status">Loading</p>') + body;
   }
   function showSkeleton(failed, fade) {
-    const g = fade ? ghost() : null;
+    const g = fade && !(mounted && mounted.full) ? ghost() : null;
+    unmountSite();
     content.className = ''; content.setAttribute('aria-busy', failed ? 'false' : 'true');
     content.innerHTML = skeletonHtml(failed);
     if (g) settle(g);
@@ -326,8 +394,12 @@
 
   function render(dir, { top = false } = {}) {
     const { group, page, missing } = state;
-    const g = top && dir !== 'first' ? ghost() : null;
+    const site = !missing && siteOf(group);
+    // A full-layout site page neither crossfades in nor out: it may hold a large canvas.
+    const still = !!(site && site.full) || !!(mounted && mounted.full);
+    const g = top && dir !== 'first' && !still ? ghost() : null;
     const restore = content.contains(document.activeElement) ? focusKey(document.activeElement) : null;
+    unmountSite();
     const d = needsData() ? P.data() : null;
     renderChrome(d);
     content.removeAttribute('aria-busy');
@@ -337,6 +409,14 @@
     if (d) {
       const counts = badgeCounts(ctx);
       tree.querySelectorAll('[data-badge]').forEach(b => { const v = counts[b.dataset.badge]; b.hidden = !v; b.textContent = v ? c.fmt(v) : ''; });
+    }
+    if (site) {
+      content.className = '';
+      if (top) main.scrollTop = 0;
+      mountSite(site);
+      if (!still && dir !== 'first') { void content.offsetWidth; content.className = 'in-' + dir; }
+      if (g) settle(g);
+      return;
     }
     const mod = !missing && own(P.pages, group) ? P.pages[group] : null;
     let html;
@@ -737,8 +817,8 @@
   let expiredNote = new URLSearchParams(location.search).get('signin') === 'expired';
   if (expiredNote) { const u = new URL(location.href); u.searchParams.delete('signin'); history.replaceState(null, '', u.pathname + u.search + u.hash); }
   function showSignIn() {
-    closeSheets(); closeDrawer(false);
-    app.classList.add('signedout');
+    closeSheets(); closeDrawer(false); unmountSite();
+    app.classList.add('signedout'); app.classList.remove('fullpage');
     $('#title').textContent = 'Sign in'; document.title = `Sign in, ${CFG.name} analytics`;
     content.className = ''; content.removeAttribute('aria-busy');
     const note = expiredNote ? EXPIRED : ''; expiredNote = false;
@@ -769,7 +849,8 @@
   }
   // The sign-in card is also the answer when the first call to /admin/api/me fails for another reason: say so, with Retry.
   function showMeError() {
-    app.classList.add('signedout');
+    unmountSite();
+    app.classList.add('signedout'); app.classList.remove('fullpage');
     content.innerHTML = `<div class="card err signin"><div class="errmsg"><span>Could not load this.</span><button type="button" class="btn" id="me-retry">Retry</button></div></div>`;
     $('#me-retry').onclick = boot;
   }

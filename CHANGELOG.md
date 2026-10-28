@@ -6,10 +6,14 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Added
 
+- **Site pages.** A site can add its own pages to the dashboard menu, between AI search and Settings, with `pages` in `config.js`: `{ id, label, icon, script, layout }`. The dashboard loads the site's script once, on the first visit to `#/<id>`, and the script calls `Proto.sitePage(id, { mount(el, ctx) })`. `ctx` carries the person signed in, the API base, the theme, the hash query, an `AbortSignal` that is aborted on the way out, `navigate` and `signedOut`. `mount` may return an unmount function. `layout: 'full'` fills everything below the header with no page scroll and no crossfade, for a canvas. A script that fails to load, or a `mount` that throws, shows the error card with Retry. The contract is in `core/admin/README.md`, "Site pages".
+- Two icons for site pages: `map` and `page`.
 - **Which lead kinds count.** The optional `ANALYTICS_LEAD_KINDS` setting (`form`, `call`, `email`, comma separated; default all three) decides what is a lead. Set to `form`, only form submits count: the Leads number, Highlights, Leads by day, sources, pages, devices, the lead log, the Summary figures, AI search leads and the "Became a lead (any kind)" funnel step. Phone and email taps are still recorded and shown on Calls and Emails as clicks, with a line saying they are not counted as leads. It applies to every period, past rows included. `/admin/api/data` returns `leads.kinds`.
 
 ### Fixed
 
+- With both Preview data and Internal included showing, the title line now wraps on phones. In 0.6.0 the second chip ran off the screen at 320 to 390px and the page scrolled sideways.
+- After Tag this device or Stop tagging this device, keyboard focus stays on the button. In 0.6.0 it was sometimes lost while the page redrew.
 - A `mailto:` link with no address, such as a "send this page to a colleague" share button (`mailto:?subject=...`), was counted as an email lead. The tracker no longer records it, and every read leaves out rows stored before this release, so past counts drop too.
 
 **Action needed:**
