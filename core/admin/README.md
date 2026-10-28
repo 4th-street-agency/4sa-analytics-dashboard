@@ -21,8 +21,81 @@ The install step reads these values from the site's own config and writes them i
 | `domain` | `location.hostname` | The site's domain, without a scheme. |
 | `api` | `"/admin/api"` | Optional base path of the data API. |
 | `sitemap` | auto | Optional path, or list of paths, of the sitemap the funnel editor's page picker lists pages from. When unset, the picker reads the `Sitemap:` lines in `/robots.txt`, then tries `/sitemap.xml` and `/sitemap-index.xml`. Sitemap indexes are followed, and every URL becomes a path on the current host, so a Preview reads its own copy. |
+| `pages` | none | The site's own pages, added to the menu. See "Site pages" below. |
+
+## Site pages
+
+A site can add its own pages to the dashboard, for example a page map. Each one gets an item in the menu, between AI search and Settings, and the hash route `#/<id>`. Its code lives in the site, outside `analytics/`, so package updates never touch it.
+
+Declare each page in `config.js`, in the `defaults` object:
+
+```js
+pages: [
+  { id: 'page-map', label: 'Page map', icon: 'map', script: '/admin/site/page-map.js', layout: 'full' }
+]
+```
+
+| Field | What it does |
+| --- | --- |
+| `id` | Lowercase letters, digits and hyphens, up to 40 characters, starting with a letter. It becomes `#/<id>`. It cannot be a core page id (`summary`, `leads`, `traffic`, `ai`, `settings`). |
+| `label` | The menu item and the page title. |
+| `icon` | A core icon name (`map`, `page`, `search`, `eye` and the rest of `Proto.ICONS` in `files/proto-components.js`). Default `page`. |
+| `script` | A path on this site. It must be same origin. Serve it from outside `analytics/`, and from somewhere the build does not wipe: for example keep the source in the site's own folder and copy it to `public/admin/site/` in the same prebuild step that copies `analytics/admin/`. |
+| `layout` | `'full'` or `'page'` (the default). |
+
+An entry that breaks a rule is left out of the menu, with a console warning that names it. Nothing else breaks.
+
+### The script
+
+The dashboard loads the script once, the first time someone opens the page, and only when they are signed in. The script registers the page:
+
+```js
+Proto.sitePage('page-map', {
+  mount(el, ctx) {
+    // Build the page inside el. Fetch your data from your own route, gated with the package's session check.
+    fetch(ctx.api + '/page-map', { signal: ctx.signal }).then(r => {
+      if (r.status === 401) return ctx.signedOut();
+      return r.json();
+    }).then(data => { /* draw */ }).catch(() => {});
+    window.addEventListener('wheel', onWheel, { capture: true, passive: false, signal: ctx.signal });
+    return () => { /* optional: anything ctx.signal does not clean up */ };
+  }
+});
+```
+
+`mount(el, ctx)` is called every time the page is shown. `el` is an empty element, the only thing in the content area. `ctx` holds:
+
+| Field | What it is |
+| --- | --- |
+| `id` | The page id. |
+| `me` | `{ email, people }` for the person signed in. |
+| `api` | The data API base, `config.api` or `/admin/api`. |
+| `config` | The whole `AdminConfig`. |
+| `theme` | `'light'` or `'dark'` when the page mounts. The page follows later changes on its own if it styles with the dashboard's CSS variables (`--card`, `--ink`, `--ink-2`, `--line`, `--raised`, `--accent` and the rest). |
+| `query` | The hash's query, for example `{ q: 'pricing' }` for `#/page-map?q=pricing`. |
+| `signal` | An `AbortSignal`, aborted when the page is unmounted. Pass it to every `fetch` and every `addEventListener` on `window` or `document`, and they clean up on their own. |
+| `navigate(path)` | Go to another dashboard page, for example `ctx.navigate('traffic/pages')`. |
+| `signedOut()` | Call it on a 401 from your own route. It shows the sign-in card, as the core pages do. |
+
+`mount` may return an unmount function. The dashboard aborts `ctx.signal` and then calls it whenever the page leaves the screen: another page opens, the person signs out, or a session expires. A page is mounted again on its next visit, without loading the script again.
+
+If the script cannot be loaded, does not call `Proto.sitePage` with its id, or `mount` throws, the page shows the dashboard's error card with Retry. Retry loads the script again.
+
+### Layouts
+
+- `'page'`: the content area as on every core page, with its padding, scrolling the whole main column.
+- `'full'`: the element fills everything below the header, to the right and bottom edges, and main does not scroll. Use it for a canvas. The page does not crossfade in or out.
+
+Both layouts hide the period control and the freshness line, and leave the period out of the page's URL. The dashboard's own period is kept for when the person goes back to a core page.
+
+### Keyboard and wheel
+
+The dashboard listens for keys only while the phone menu or a sheet (a dialog) is open: Escape and Tab. It has no wheel handler and no other shortcuts, so a page's own keys and wheel do not fight it. Two rules keep a page from fighting the dashboard:
+
+- Skip your keys when the target is an input, a textarea or a select, and when a dialog is open (`document.querySelector('.fx-host')`).
+- On `window` wheel listeners, act only when `el.contains(event.target)`, so the menu still scrolls.
 
 ## Checks
 
 - `node core/admin/smoke.mjs` builds every page at 7, 28 and 90 days against the fixture (trimmed to the MVP shape, the full fixture, an all-zero one and an all-empty one), as a client and as a funnel editor.
-- `node core/admin/check.mjs [screenshot dir]` serves this folder at `/admin` (no trailing slash), reads the brand from this folder's `config.js` (so it also runs as `node analytics/admin/check.mjs` on a branded site), mocks `/admin/api/*` with Playwright and checks sign-in, the monogram, Summary, period refetch, error and empty states, page errors and axe in light and dark, and the funnel editor (keyboard, axe light and dark, phone width, reduced motion). Playwright and axe-core load from the `node_modules` folder named by `ANALYTICS_TEST_MODULES`, else from the repo's own `node_modules`. Screenshots go to the folder you pass, else to a temp folder.
+- `node core/admin/check.mjs [screenshot dir]` serves this folder at `/admin` (no trailing slash), reads the brand from this folder's `config.js` (so it also runs as `node analytics/admin/check.mjs` on a branded site), mocks `/admin/api/*` with Playwright and checks sign-in, the monogram, Summary, period refetch, error and empty states, page errors and axe in light and dark, the funnel editor (keyboard, axe light and dark, phone width, reduced motion), and site pages (a dummy canvas page: menu item, one script load, mount and unmount, full layout geometry at 1440, 390 and 320, error and Retry). Playwright and axe-core load from the `node_modules` folder named by `ANALYTICS_TEST_MODULES`, else from the repo's own `node_modules`. Screenshots go to the folder you pass, else to a temp folder.

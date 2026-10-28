@@ -266,12 +266,30 @@ try {
     await it.page.evaluate(() => { location.hash = '#/settings/connections'; }); await it.page.waitForSelector('[data-int="device-off"]');
     await it.page.locator('[data-int="device-off"]').click();
     await it.page.waitForSelector('[data-int="device-on"]');
-    ok('Stop tagging this device clears the tag to 0 and keeps focus on the device control', await it.page.evaluate(() => localStorage.getItem('_4sa_i')) === '0' && /not tagged/.test(await it.page.locator('.pgs-int').first().innerText()) && await it.page.evaluate(() => document.activeElement && document.activeElement.dataset.int) === 'device-on');
+    // Focus moves to the redrawn control once the page has redrawn, so give it a moment.
+    const focused = await it.page.waitForFunction(() => document.activeElement && document.activeElement.dataset && document.activeElement.dataset.int === 'device-on', null, { timeout: 2000 }).then(() => true, () => false);
+    const devInfo = await it.page.evaluate(() => ({ tag: localStorage.getItem('_4sa_i'), active: document.activeElement ? document.activeElement.outerHTML.slice(0, 80) : null }));
+    ok('Stop tagging this device clears the tag to 0 and keeps focus on the device control', devInfo.tag === '0' && /not tagged/.test(await it.page.locator('.pgs-int').first().innerText()) && focused, JSON.stringify(devInfo));
     await it.ctx.close();
     const cleared = { signedIn: true }; const cl = await open(1440, 900, cleared, { init: () => { try { localStorage.setItem('_4sa_i', '0'); } catch (e) {} } });
     await cl.page.waitForSelector('.tiles .v');
     ok('a browser cleared on purpose is not tagged again at sign-in', await cl.page.evaluate(() => localStorage.getItem('_4sa_i')) === '0');
     await cl.ctx.close();
+    // Both chips at once (Preview data and Internal included) must fit a phone: the title line wraps.
+    const wide = [];
+    for (const [w, env] of [[320, 'preview'], [360, 'preview'], [390, 'preview'], [320, 'production']]) {
+      for (const hash of ['#/summary', '#/settings/connections']) {
+        const sw2 = { signedIn: true, env }; const ch = await open(w, 800, sw2, { url: BASE + hash, init: () => { try { localStorage.setItem('_4sa_admin_internal', '1'); } catch (e) {} } });
+        await ch.page.waitForSelector('#intchip');
+        await ch.page.waitForTimeout(300);
+        const m = await ch.page.evaluate(() => { const r = document.querySelector('#intchip').getBoundingClientRect(), main = document.querySelector('main') || document.documentElement;
+          return { right: Math.round(r.right), win: innerWidth, page: document.documentElement.scrollWidth - document.documentElement.clientWidth, main: main.scrollWidth - main.clientWidth }; });
+        if (m.right > m.win || m.page > 0 || m.main > 0) wide.push({ w, env, hash, ...m });
+        if (w === 320 && env === 'preview' && hash === '#/summary') await ch.page.locator('#top').screenshot({ path: path.join(OUT, 'header-internal-preview-320.png') });
+        await ch.ctx.close();
+      }
+    }
+    ok('with Preview data and Internal included both showing, the header fits 320, 360 and 390px phones with no sideways scroll', wide.length === 0, JSON.stringify(wide));
     const bad = { signedIn: true, internalBad: true }; const bd = await open(390, 844, bad, { url: BASE + '#/settings/connections' });
     await bd.page.waitForSelector('[data-int="show"]');
     const bc = (await bd.page.locator('.pgs-list').innerText()).replace(/\s+/g, ' ');
@@ -574,6 +592,134 @@ try {
       ok(`at ${w}px, table sort headers are at least 24px tall`, th >= 24, `min ${th}px`);
       await t.ctx.close();
     }
+  }
+
+  // 9. Site pages (AdminConfig.pages): a site's own sidebar item, its script loaded once, mounted into the content area
+  //    and unmounted on the way out. A dummy canvas page stands in for a real one.
+  {
+    const PAGES = [
+      { id: 'site-check', label: 'Site check', icon: 'map', script: '/admin/site/site-check.js', layout: 'full' },
+      { id: 'site-notes', label: 'Site notes', script: '/admin/site/site-notes.js' },
+      { id: 'site-broken', label: 'Site broken', script: '/admin/site/site-broken.js', layout: 'full' },
+      { id: 'site-throws', label: 'Site throws', script: '/admin/site/site-throws.js' },
+      { id: 'leads', label: 'Taken id', script: '/admin/site/x.js' },
+      { id: 'site-away', label: 'Site away', script: 'https://example.org/x.js' },
+      { id: 'Bad Id', label: 'Bad id', script: '/admin/site/x.js' }
+    ];
+    // The dummy canvas: a wheel listener on window (capture, not passive) that only acts inside its element, a document
+    // keydown listener removed through ctx.signal, and an unmount that removes the wheel listener.
+    const CANVAS = `Proto.sitePage('site-check', { mount(el, ctx) {
+      const t = window.__site = window.__site || { mounts: 0, unmounts: 0, wheel: 0, keys: 0 };
+      t.mounts++; t.ctx = { id: ctx.id, email: ctx.me.email, api: ctx.api, theme: ctx.theme, signal: ctx.signal instanceof AbortSignal, aborted: ctx.signal.aborted };
+      t.signal = ctx.signal;
+      el.innerHTML = '<div class="cv" style="position:absolute;inset:0;background:var(--raised)"><button type="button" id="cv-fit">Fit</button></div>';
+      const onWheel = e => { if (el.contains(e.target)) { e.preventDefault(); t.wheel++; } };
+      window.addEventListener('wheel', onWheel, { capture: true, passive: false });
+      document.addEventListener('keydown', e => { if (e.key === 'f') t.keys++; }, { signal: ctx.signal });
+      return () => { t.unmounts++; window.removeEventListener('wheel', onWheel, { capture: true }); };
+    } });`;
+    const NOTES = `Proto.sitePage('site-notes', { mount(el) { el.innerHTML = '<div class="card"><p id="notes-p">Notes from the site.</p></div>'; } });`;
+    const THROWS = `Proto.sitePage('site-throws', { mount() { throw new Error('site check: this page throws'); } });`;
+    const sitePage = async (w, h, url, opts = {}) => {
+      const s = { signedIn: true, siteHits: {} };
+      const init = `window.AdminConfig = { pages: ${JSON.stringify(PAGES)} }; window.__warns = []; { const w = console.warn; console.warn = (...a) => { window.__warns.push(a.join(' ')); w.apply(console, a); }; }`;
+      const o = await open(w, h, s, { url, init, ...opts });
+      await o.page.route('**/admin/site/*.js', r => {
+        const f = new URL(r.request().url()).pathname.split('/').pop();
+        s.siteHits[f] = (s.siteHits[f] || 0) + 1;
+        const body = { 'site-check.js': CANVAS, 'site-notes.js': NOTES, 'site-throws.js': THROWS }[f];
+        if (f === 'site-broken.js' && !s.brokenFixed) return r.fulfill({ status: 404, body: 'not found' });
+        return r.fulfill({ status: 200, contentType: 'text/javascript', body: f === 'site-broken.js' ? CANVAS.replace("'site-check'", "'site-broken'") : body });
+      });
+      return { ...o, s };
+    };
+    const geo = page => page.evaluate(() => {
+      const el = document.querySelector('.site-page'), m = document.querySelector('#main'), r = el && el.getBoundingClientRect(), mr = m.getBoundingClientRect();
+      return { el: !!el, top: r && Math.round(r.top), bottom: r && Math.round(r.bottom), right: r && Math.round(r.right), left: r && Math.round(r.left), h: r && Math.round(r.height),
+        mainBottom: Math.round(mr.bottom), mainRight: Math.round(mr.right), vw: innerWidth, vh: innerHeight, mainScrolls: m.scrollHeight > m.clientHeight + 1, doc: document.documentElement.scrollWidth,
+        full: document.querySelector('#app').classList.contains('fullpage'), period: !document.querySelector('#period').hidden, fresh: !document.querySelector('#fresh').hidden,
+        ghost: !!document.querySelector('#main .ghost'), anim: document.querySelector('#content').className };
+    });
+    const { ctx, page, s } = await sitePage(1440, 900, BASE + '#/summary?p=28');
+    await page.waitForSelector('.tiles .v');
+    const nav = await page.evaluate(() => [...document.querySelectorAll('#tree > *')].map(n => n.matches('.sep') ? '|' : n.querySelector('a[data-nav]').textContent.trim() + ' ' + n.querySelector('a[data-nav]').getAttribute('href')));
+    const want = ['Summary', 'Leads', 'Traffic', 'AI search', 'Site check', 'Site notes', 'Site broken', 'Site throws', '|', 'Settings'];
+    ok('site pages are listed before the separator, with a hash link that carries no period, and invalid entries are left out',
+      JSON.stringify(nav.map(x => x.split(' #')[0])) === JSON.stringify(want) && nav.includes('Site check #/site-check') && !nav.some(x => /Taken id|Site away|Bad id/.test(x)), JSON.stringify(nav));
+    ok('no site script loads before its page is opened', Object.keys(s.siteHits).length === 0, JSON.stringify(s.siteHits));
+    await page.getByRole('link', { name: 'Site check' }).click();
+    await page.waitForFunction(() => window.__site && window.__site.mounts === 1);
+    const g1 = await geo(page);
+    const t1 = await page.evaluate(() => window.__site.ctx);
+    ok('opening a site page loads its script and calls mount with me, the API base, the theme and a live signal',
+      s.siteHits['site-check.js'] === 1 && t1.id === 'site-check' && t1.email === 'owner@sample.test' && t1.api === '/admin/api' && t1.theme === 'light' && t1.signal && !t1.aborted, JSON.stringify({ hits: s.siteHits, t1 }));
+    ok('the title is the site page label, the hash has no period, and the period control and freshness line are hidden',
+      await page.locator('#title').innerText() === 'Site check' && await page.evaluate(() => location.hash) === '#/site-check' && !g1.period && !g1.fresh, JSON.stringify(g1));
+    ok('a full layout page fills main to its right and bottom edges, and main does not scroll',
+      g1.full && g1.el && g1.bottom === g1.mainBottom && g1.right === g1.mainRight && g1.h >= g1.vh - 140 && !g1.mainScrolls, JSON.stringify(g1));
+    ok('a full layout page does not crossfade in', !g1.ghost && !/in-/.test(g1.anim), JSON.stringify(g1));
+    await page.screenshot({ path: path.join(OUT, 'site-page-full-1440.png') });
+    const box = await page.locator('.site-page').boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.wheel(0, 400);
+    await page.locator('#cv-fit').focus(); await page.keyboard.press('f');
+    const t2 = await page.evaluate(() => ({ wheel: window.__site.wheel, keys: window.__site.keys, scroll: document.querySelector('#main').scrollTop }));
+    ok('the page gets its own wheel and keys, and main stays put', t2.wheel >= 1 && t2.keys === 1 && t2.scroll === 0, JSON.stringify(t2));
+    await page.getByRole('link', { name: 'Summary' }).click();
+    await page.waitForSelector('.tiles .v');
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.wheel(0, 200);
+    await page.locator('#title').focus(); await page.keyboard.press('f');
+    const t3 = await page.evaluate(() => ({ unmounts: window.__site.unmounts, aborted: window.__site.signal.aborted, wheel: window.__site.wheel, keys: window.__site.keys, full: document.querySelector('#app').classList.contains('fullpage'), period: !document.querySelector('#period').hidden, gone: !document.querySelector('.site-page') }));
+    ok('leaving the page unmounts it once, aborts its signal, and its window and document listeners stop',
+      t3.unmounts === 1 && t3.aborted && t3.wheel === t2.wheel && t3.keys === 1 && !t3.full && t3.period && t3.gone, JSON.stringify(t3));
+    await page.getByRole('link', { name: 'Site check' }).click();
+    await page.waitForFunction(() => window.__site.mounts === 2);
+    ok('coming back mounts again without loading the script again', s.siteHits['site-check.js'] === 1, JSON.stringify(s.siteHits));
+    await page.getByRole('link', { name: 'Site notes' }).click();
+    await page.waitForSelector('#notes-p');
+    const g2 = await geo(page);
+    const pad = await page.evaluate(() => getComputedStyle(document.querySelector('#main')).paddingRight);
+    ok('moving to another site page unmounts the first, and a page layout keeps the normal padding with no period control',
+      await page.evaluate(() => window.__site.unmounts) === 2 && !g2.full && pad === '30px' && !g2.period && await page.locator('#title').innerText() === 'Site notes', JSON.stringify({ g2, pad }));
+    // The hash changes before hashchange fires, so wait for this page's title as well as an error card.
+    const errFor = (h, t) => page.waitForFunction(([x, y]) => location.hash === x && document.querySelector('#title').textContent === y && !!document.querySelector('#content .card.err [data-retry]'), [h, t]);
+    await page.getByRole('link', { name: 'Site throws' }).click();
+    await errFor('#/site-throws', 'Site throws');
+    ok('a site page whose mount throws shows the error card with Retry', (await page.locator('#content').innerText()).includes('Could not load this.'));
+    await page.getByRole('link', { name: 'Site broken' }).click();
+    await errFor('#/site-broken', 'Site broken');
+    const g3 = await geo(page);
+    ok('a site script that fails to load shows the error card with Retry, in the full layout', g3.full && (await page.locator('#content').innerText()).includes('Could not load this.'), JSON.stringify(g3));
+    s.brokenFixed = true;
+    await page.locator('#content [data-retry]').click();
+    await page.waitForSelector('.site-page[data-site-page="site-broken"] #cv-fit');
+    ok('Retry loads the script again and mounts the page', s.siteHits['site-broken.js'] === 2 && g3.full, JSON.stringify(s.siteHits));
+    const warnings = await page.evaluate(() => window.__warns);
+    ok('each invalid entry is named in a console warning', ['"leads"', '"site-away"', '"Bad Id"'].every(id => warnings.some(w => w.includes(id))), JSON.stringify(warnings));
+    await ctx.close();
+    for (const scheme of ['light', 'dark']) {
+      const a = await sitePage(1440, 900, BASE + '#/site-check', { scheme });
+      await a.page.waitForFunction(() => window.__site && window.__site.mounts === 1); await a.page.waitForTimeout(450); await a.page.addScriptTag({ content: AXE });
+      const v = await a.page.evaluate(async () => (await axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'] } })).violations.map(x => `${x.id}: ${x.nodes.map(n => n.target.join(' ')).slice(0, 3).join(' | ')}`));
+      const theme = await a.page.evaluate(() => window.__site.ctx.theme);
+      ok(`axe on a full layout site page, ${scheme}: 0 violations, and ctx.theme is ${scheme}`, v.length === 0 && theme === scheme, `${theme} ${v.join('; ')}`);
+      await a.ctx.close();
+    }
+
+    // Phones: the full page spans the width, the header keeps its gutter, and nothing scrolls sideways.
+    for (const w of [320, 390]) {
+      const p = await sitePage(w, 760, BASE + '#/site-check');
+      await p.page.waitForFunction(() => window.__site && window.__site.mounts === 1);
+      const g = await geo(p.page);
+      const top = await p.page.evaluate(() => Math.round(document.querySelector('#menu').getBoundingClientRect().left));
+      ok(`at ${w}px, a full layout site page spans the width to the bottom edge, and nothing scrolls sideways`,
+        g.left === 0 && g.right === g.vw && g.bottom === g.mainBottom && !g.mainScrolls && g.doc <= g.vw && top >= 8, JSON.stringify({ ...g, menuLeft: top }));
+      if (w === 390) await p.page.screenshot({ path: path.join(OUT, 'site-page-full-390.png') });
+      await p.page.locator('#menu').click(); await p.page.waitForTimeout(450);
+      ok(`at ${w}px, the menu opens over a site page and lists it as the current page`, await p.page.locator('#side a[aria-current="page"]').innerText() === 'Site check');
+      await p.ctx.close();
+    }
+    // The expected errors from the throwing and missing pages are not page faults.
+    for (let i = errors.length - 1; i >= 0; i--) if (/site check: this page throws|site-broken\.js/.test(errors[i])) errors.splice(i, 1);
   }
 
   // 10. Lead kinds (ANALYTICS_LEAD_KINDS=form): Leads names only form submits as leads, and the clicks pages say they are not leads.
