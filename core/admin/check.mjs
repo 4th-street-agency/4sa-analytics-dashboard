@@ -741,6 +741,14 @@ try {
       if (w !== 320) await k.page.screenshot({ path: path.join(OUT, `leads-forms-only-${w}.png`) });
       await k.ctx.close();
     }
+    for (const scheme of ['light', 'dark']) {
+      const n = await open(1440, 900, { signedIn: true, mutate: formsOnly }, { url: BASE + '#/leads?p=28', scheme });
+      await n.page.waitForSelector('.pg-leads .note a'); await n.page.waitForTimeout(450);
+      const c = await n.page.evaluate(() => { const a = document.querySelector('.pg-leads .note a'), probe = document.createElement('span');
+        probe.style.color = 'var(--acc-ink)'; a.parentNode.appendChild(probe); const want = getComputedStyle(probe).color; probe.remove(); return { got: getComputedStyle(a).color, want }; });
+      ok(`the links in the lead kinds note use the accent ink, ${scheme}`, c.got === c.want, JSON.stringify(c));
+      await n.ctx.close();
+    }
     const e = await open(1440, 900, { signedIn: true, mutate: formsOnly }, { url: BASE + '#/leads/emails?p=28' });
     await e.page.waitForSelector('.pg-leads .card.hl');
     ok('with only forms counted, the Emails page says email clicks are not counted as leads', /not counted as leads/.test(await e.page.locator('.pg-leads .card.hl').innerText()));
@@ -783,6 +791,25 @@ try {
     await page.keyboard.press('Escape'); await page.waitForTimeout(300);
     ok('Escape closes the sheet without removing anything', s.leadWrites.length === 2 && await dlg.count() === 0);
     await ctx.close();
+    // A table's visually hidden column label (Restore) is positioned absolutely; it must stay inside the table's scroll box.
+    {
+      // Long landing page paths, as on a real site, make the Removed table wider than its card.
+      const ws = { signedIn: true, removedLeads: new Set(['1', '2']) };
+      ws.mutate = d => { withIds(ws)(d); d.leads.removed.forEach(r => { r.page = '/lp/corporate-videos-for-growing-teams-near-you'; r.removedBy = 'someone.with.a.long.address@an-agency-name.example'; r.note = 'A share button on the landing page, not a real enquiry'; }); };
+      const bad = [], seen = [];
+      for (const w of [700, 721, 760, 800, 900]) {
+        const t = await open(w, 900, ws, { url: BASE + '#/leads/all?p=28' });
+        await t.page.waitForSelector('.pg-leads-removed tbody tr');
+        const m = await t.page.evaluate(() => { const mn = document.querySelector('#main'), wrap = document.querySelector('.pg-leads-removed .tblwrap');
+          return { doc: document.documentElement.scrollWidth, vw: innerWidth, main: mn.scrollWidth, mainBox: mn.clientWidth, wrap: [wrap.clientWidth, wrap.scrollWidth] }; });
+        seen.push(`${w}: ${JSON.stringify(m)}`);
+        if (m.doc > m.vw || m.main > m.mainBox) bad.push(`${w}: ${JSON.stringify(m)}`);
+        await t.ctx.close();
+      }
+      // The case only exists when the table is wider than its scroll box, so that is checked too.
+      const overflows = seen.some(x => { const m = JSON.parse(x.slice(x.indexOf('{'))); return m.wrap[1] > m.wrap[0] + 1; });
+      ok('from 700 to 900px, All leads with removed lead rows wider than their box does not scroll sideways', !bad.length && overflows, (bad.length ? bad : seen).join(' | '));
+    }
     for (const w of [390, 320]) {
       const ps = { signedIn: true }; ps.mutate = withIds(ps);
       const p = await open(w, 800, ps, { url: BASE + '#/leads/all?p=28' });
