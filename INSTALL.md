@@ -113,6 +113,8 @@ const defaults = {
 
 The header comment in that file describes each field.
 
+A site can also add its own pages to the dashboard menu, such as a page map, with `pages` in the same object. The script for each lives in the site, outside `analytics/`. See "Site pages" in `analytics/admin/README.md`.
+
 Set `ANALYTICS_TIMEZONE` to the same zone in step 7. The two must match: the dashboard's Today and "yesterday" come from `config.js`, and the server counts days in `ANALYTICS_TIMEZONE`. If that setting is missing or misspelled, Settings > Connections shows a Time zone row that says "Check this".
 
 ## 6. Add tracking to the site (Agent)

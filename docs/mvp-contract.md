@@ -61,6 +61,7 @@ Indexes on `a_events (env, ts)`, `(env, type, ts)`, `(env, session)`.
 - Loads `/admin/api/me`; signed out shows the sign-in card (email field, "Email me a sign-in link", same answer for allowed and unknown addresses).
 - Replaces the SAMPLE data with `/admin/api/data`, keeps the period in the URL, shows "Live" instead of "Sample data", and a loading state per card while fetching.
 - Hides every group and page not in the MVP. Hides the prototype's control bar.
+- Site pages: a site may declare its own menu items in `config.js` (`pages`). Each loads a site script that calls `Proto.sitePage(id, { mount })`; the contract is in `core/admin/README.md`, "Site pages".
 - Empty states say what is missing in plain words ("No visits recorded yet. Tracking started Oct 21.").
 
 ## As built (backend, 2026-10-21)

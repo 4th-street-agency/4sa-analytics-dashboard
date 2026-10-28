@@ -9,7 +9,12 @@
      domain    the site's domain, without a scheme. Default: location.hostname.
      api       optional base path of the data API. Default "/admin/api".
      sitemap   optional path (or list of paths) of the sitemap the funnel editor lists pages from. Default: the
-               Sitemap lines in /robots.txt, else /sitemap.xml and /sitemap-index.xml. */
+               Sitemap lines in /robots.txt, else /sitemap.xml and /sitemap-index.xml.
+     pages     optional list of the site's own pages, added to the menu before Settings. Each is
+               { id, label, icon, script, layout }: id in lowercase letters, digits and hyphens (the hash route is
+               #/<id>), label as shown, icon a core icon name such as 'map' (default 'page'), script a path on this
+               site that calls Proto.sitePage(id, { mount }), and layout 'full' to fill the content area or 'page'
+               (the default). See "Site pages" in admin/README.md. Default: none. */
 (function (G) {
   const defaults = {
     name: 'Your site',

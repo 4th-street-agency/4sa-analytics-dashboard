@@ -2,6 +2,15 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [Unreleased]
+
+### Added
+
+- **Site pages.** A site can add its own pages to the dashboard menu, between AI search and Settings, with `pages` in `config.js`: `{ id, label, icon, script, layout }`. The dashboard loads the site's script once, on the first visit to `#/<id>`, and the script calls `Proto.sitePage(id, { mount(el, ctx) })`. `ctx` carries the person signed in, the API base, the theme, the hash query, an `AbortSignal` that is aborted on the way out, `navigate` and `signedOut`. `mount` may return an unmount function. `layout: 'full'` fills everything below the header with no page scroll and no crossfade, for a canvas. A script that fails to load, or a `mount` that throws, shows the error card with Retry. The contract is in `core/admin/README.md`, "Site pages".
+- Two icons for site pages: `map` and `page`.
+
+No action needed. Sites without `pages` see no change.
+
 ## [0.6.0] 2026-10-27: internal traffic
 
 ### Added
