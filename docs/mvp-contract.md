@@ -25,6 +25,7 @@ Not in the MVP: Search (GSC, PageSpeed), AI crawlers and Pages AI reads, Improve
 - `ANALYTICS_ALLOWLIST` comma list of emails and `@domain` entries that may sign in. Required.
 - `RESEND_API_KEY`, `ADMIN_EMAIL_FROM` for magic links. Optional: without them the sign-in link is written to the server log (preview and local only; production refuses to start sign-in without them and says so).
 - `ANALYTICS_TIMEZONE` IANA zone, default `America/Chicago`.
+- `ANALYTICS_LEAD_KINDS` optional: the lead kinds that count as leads (`form`, `call`, `email`), comma separated. Default all three. Other kinds are still stored and reported as clicks, outside the lead totals.
 - `ANALYTICS_INTERNAL_IPS` optional: addresses and CIDR ranges (IPv4 and IPv6) whose events are tagged internal, separated by commas, semicolons or spaces.
 - `VERCEL_ENV` is read to tag each event as production or preview. The dashboard counts production only unless `?env=preview`.
 
