@@ -101,13 +101,15 @@ function mockApi(page, s) {
 const results = []; const errors = [];
 const ok = (name, pass, info = '') => { results.push([pass ? 'PASS' : 'FAIL', name, info]); };
 const browser = await chromium.launch();
-async function open(w, h, state, { scheme = 'light', url = BASE, motion = 'no-preference', init = null } = {}) {
+// routes(page) adds a test's own page.route mocks before the page loads, so the page never asks for them first.
+async function open(w, h, state, { scheme = 'light', url = BASE, motion = 'no-preference', init = null, routes = null } = {}) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: scheme, reducedMotion: motion });
   if (init) await ctx.addInitScript(init);
   const page = await ctx.newPage();
   page.on('pageerror', e => errors.push(`pageerror: ${e.message}`));
   page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(`console: ${m.text()}`); });
   await mockApi(page, state);
+  if (routes) await routes(page);
   await page.goto(url);
   return { ctx, page };
 }
@@ -623,14 +625,15 @@ try {
     const sitePage = async (w, h, url, opts = {}) => {
       const s = { signedIn: true, siteHits: {} };
       const init = `window.AdminConfig = { pages: ${JSON.stringify(PAGES)} }; window.__warns = []; { const w = console.warn; console.warn = (...a) => { window.__warns.push(a.join(' ')); w.apply(console, a); }; }`;
-      const o = await open(w, h, s, { url, init, ...opts });
-      await o.page.route('**/admin/site/*.js', r => {
+      // The site scripts are mocked before the page loads. Mocked after, a page whose load event waits on something
+      // else (a site's logo, say) can ask for its script first and get the test server's 404.
+      const o = await open(w, h, s, { url, init, ...opts, routes: page => page.route('**/admin/site/*.js', r => {
         const f = new URL(r.request().url()).pathname.split('/').pop();
         s.siteHits[f] = (s.siteHits[f] || 0) + 1;
         const body = { 'site-check.js': CANVAS, 'site-notes.js': NOTES, 'site-throws.js': THROWS }[f];
         if (f === 'site-broken.js' && !s.brokenFixed) return r.fulfill({ status: 404, body: 'not found' });
         return r.fulfill({ status: 200, contentType: 'text/javascript', body: f === 'site-broken.js' ? CANVAS.replace("'site-check'", "'site-broken'") : body });
-      });
+      }) });
       return { ...o, s };
     };
     const geo = page => page.evaluate(() => {
