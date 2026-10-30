@@ -22,6 +22,7 @@ import { json, type Env } from './shared.ts';
 // Workstream 5 (AI extras, score, index) imports.
 import { answers } from './answers.ts';
 import { summary } from './score.ts';
+import './content-index.ts';
 
 // Workstream 6 (Agent access) imports.
 
