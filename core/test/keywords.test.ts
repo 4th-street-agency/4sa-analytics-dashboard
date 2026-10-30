@@ -341,3 +341,12 @@ test('content/keywords: locked without DataForSEO, signed in only, writes need J
   assert.ok(Array.isArray(res.body.ideas));
   assert.equal((await go('POST', '?action=research', { seed: '' })).status, 400);
 });
+
+test('the 28 days end on the newest stored Search Console day, not today, and the anonymized query is never a target', async () => {
+  const { q, env } = await setup(SCRIPT);
+  // Data that stopped 20 days ago (a lagging or paused sync) is still the window; rows older than 28 days before that are not.
+  await gsc(q, [[20, 'garage door repair', 'https://sample.test/repair', 50, 8], [60, 'too old for that window', 'https://sample.test/x', 80, 9], [21, '', 'https://sample.test/y', 99, 9]]);
+  await refreshTargets(q, env);
+  const keys = (await listTargets(q, env)).filter(t => t.action === 'improve').map(t => t.keyword);
+  assert.deepEqual(keys, ['garage door repair']);
+});

@@ -15,9 +15,9 @@
 // Search Console impressions for in the last 28 days. Brand names, street addresses and a rival's portfolio pages are left out.
 // A refresh checks that it can afford each competitor (2 calls) before it starts it, and stops at the monthly limit
 // (ANALYTICS_DATAFORSEO_MONTHLY_CALLS), so a competitor is never half paid for. A wrong login ends the pull at the first refusal.
-import { localDate, timezone } from './data.ts';
+
 import { AUTHORITY_CALLS, bareHost, bulkAuthority, domainOverview, lastFailure, rankedKeywords, usage, type Authority, type Ranked } from './dataforseo.ts';
-import { brandTerms, canEditKeywords } from './keywords.ts';
+import { brandTerms, canEditKeywords, windowStart } from './keywords.ts';
 import { configured } from './keys.ts';
 import { citedAt, namedIn, type Source } from './monid.ts';
 import { db, guard, json, nowOf, requestHosts, sameOrigin, sessionEmail, signedOut, text, type Env, type Query } from './shared.ts';
@@ -180,7 +180,9 @@ export function gapsOf(top: Ranked[], siteKeywords: Set<string>, brands: string[
 }
 
 async function siteKeywords(q: Query, env: Env): Promise<Set<string>> {
-  const since = localDate(new Date(nowOf(env).getTime() - 28 * 86_400_000), timezone(env));
+  void env;
+  const since = await windowStart(q);
+  if (!since) return new Set();
   return new Set((await q(`SELECT DISTINCT lower(query) AS k FROM a_gsc_rows WHERE day >= $1::date AND query <> '' AND impressions > 0`, [since])).map(r => String(r.k)));
 }
 

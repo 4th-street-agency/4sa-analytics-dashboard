@@ -12,7 +12,7 @@
 // and never its status.
 // A refresh that DataForSEO refuses (a wrong login, the monthly limit) still keeps the Search Console targets, says why,
 // and never shows the missing volumes as zero.
-import { localDate, timezone } from './data.ts';
+
 import { cachedKeywords, cleanKeyword, keywordData, keywordSuggestions, lastFailure, remaining, usage, type KeywordRow } from './dataforseo.ts';
 import { configured } from './keys.ts';
 import { db, guard, json, nowOf, sameOrigin, sessionEmail, signedOut, text, type Env, type Query } from './shared.ts';
@@ -46,24 +46,32 @@ interface Pick { keyword: string; action: Action; page: string | null; position:
 export const canEditKeywords = (email: string): boolean => email.trim().length > 0;
 
 const missingTable = (err: unknown) => !!err && typeof err === 'object' && (err as { code?: string }).code === '42P01';
-const cutoff = (env: Env, days: number) => localDate(new Date(nowOf(env).getTime() - days * 86_400_000), timezone(env));
+/** First day of the window: the 28 days ending on the newest stored day, since Search Console data ends about 3 days back. Null when nothing is stored. */
+export async function windowStart(q: Query): Promise<string | null> {
+  const r = (await q(`SELECT (max(day) - ${WINDOW_DAYS - 1})::text AS d FROM a_gsc_rows`, []))[0];
+  return r?.d ? String(r.d).slice(0, 10) : null;
+}
 
 // ---------- Search Console, last 28 days ----------
 
 /** Every query the site showed for in the window: impressions, the average position weighted by impressions, and the top page. */
 export async function gscQueries(q: Query, env: Env): Promise<Gsc[]> {
+  void env;
+  const start = await windowStart(q);
+  if (!start) return [];
   const rows = await q(
     `WITH p AS (
        SELECT lower(query) AS keyword, page, sum(impressions)::int AS imp, sum(position * impressions)::float8 AS pw
        FROM a_gsc_rows WHERE day >= $1::date AND query <> '' GROUP BY 1, 2 HAVING sum(impressions) > 0)
      SELECT keyword, sum(imp)::int AS impressions, (sum(pw) / sum(imp))::float8 AS position, (array_agg(page ORDER BY imp DESC, page))[1] AS page
      FROM p GROUP BY keyword ORDER BY sum(imp) DESC, keyword LIMIT 5000`,
-    [cutoff(env, WINDOW_DAYS)]);
+    [start]);
   return rows.map(r => ({ keyword: String(r.keyword), impressions: Number(r.impressions), position: Number(r.position), page: String(r.page) }));
 }
 
 export async function hasSearchData(q: Query, env: Env): Promise<boolean> {
-  return (await q(`SELECT 1 FROM a_gsc_rows WHERE day >= $1::date LIMIT 1`, [cutoff(env, WINDOW_DAYS)])).length > 0;
+  void env;
+  return (await windowStart(q)) !== null;
 }
 
 /** The site's own names, so a brand term is never a seed or an idea: it expands into other people's brands. */
