@@ -1,0 +1,222 @@
+// What the target prompts' answers say beyond cited and named: which competitors an answer names or cites, the
+// prompts where the AI engines disagree, prompt ideas, and the tone of an answer. Read only: nothing here checks a
+// prompt or spends Monid money (prompts.ts does that).
+//   competitorsIn(text, sources, competitors)   the competitors one answer names (name or alias as whole words) or cites
+//                                               (their domain or a subdomain is a source): [{ domain, named, cited }]
+//   listCompetitors(q)                          a_competitors, or none before the rollup migration
+//   latestOk(q, endIso?)                        the latest ok answer for each active prompt and engine, optionally as of a time
+//   divergence(q)                               prompts one engine cites the site for and another does not
+//   promptIdeas(q, env)                         question-shaped Search Console queries with impressions, and open keyword
+//                                               targets, minus what is already tracked. No AI call.
+//   tone(env, text, brand?)                     'positive' | 'neutral' | 'negative' through the site's own OpenAI or Gemini
+//                                               key, or null ("Not checked") without a key or when the call fails
+//   answers                                     GET /admin/api/ai/answers?view=divergence|ideas
+// A failed answer (ok = false) is "no answer": it is left out of every one of these, never read as "not cited".
+import { createHash } from 'node:crypto';
+import { addDays, localDate, timezone } from './data.ts';
+import { configured } from './keys.ts';
+import { citedAt, ENGINES, namedIn, type Source } from './monid.ts';
+import { db, guard, json, nowOf, sessionEmail, signedOut, text as plain, type Env, type Query, type Row } from './shared.ts';
+
+const missingTable = (err: unknown) => !!err && typeof err === 'object' && (err as { code?: string }).code === '42P01';
+/** Runs a read that may come before the rollup migration: a missing table reads as nothing. */
+async function orEmpty<T>(run: () => Promise<T>, empty: T): Promise<T> {
+  try { return await run(); } catch (err) { if (missingTable(err)) return empty; throw err; }
+}
+
+// ---------- Competitors in an answer ----------
+
+export interface Competitor { domain: string; name: string; aliases: string[] }
+export interface CompetitorHit { domain: string; named: boolean; cited: boolean }
+
+export function competitorsIn(answerText: string, sources: Source[], competitors: Competitor[]): CompetitorHit[] {
+  const out: CompetitorHit[] = [];
+  for (const c of competitors) {
+    const names = [c.name, ...(c.aliases || [])].filter(n => typeof n === 'string' && n.trim());
+    const named = namedIn(answerText || '', names) === true;
+    const cited = citedAt(sources || [], c.domain) !== null;
+    if (named || cited) out.push({ domain: c.domain, named, cited });
+  }
+  return out;
+}
+
+export async function listCompetitors(q: Query): Promise<Competitor[]> {
+  const rows = await orEmpty(() => q(`SELECT domain, name, aliases FROM a_competitors ORDER BY domain`, []), [] as Row[]);
+  return rows.map(r => ({ domain: String(r.domain), name: String(r.name), aliases: Array.isArray(r.aliases) ? (r.aliases as unknown[]).map(String) : [] }));
+}
+
+// ---------- The latest ok answers ----------
+
+export interface LatestAnswer { promptId: string; text: string; engine: string; cited: boolean; named: boolean | null; checkedAt: string }
+/**
+ * The latest ok answer for each active prompt and each engine the prompt still uses. A failed check is skipped, so an
+ * earlier ok answer stays the latest. asOf: only answers checked before that time.
+ */
+export async function latestOk(q: Query, asOf?: string): Promise<LatestAnswer[]> {
+  const rows = await q(
+    `SELECT DISTINCT ON (r.prompt_id, r.engine) r.prompt_id, p.text, r.engine, r.cited, r.named, r.checked_at
+     FROM a_prompt_runs r
+     JOIN a_prompts p ON p.id = r.prompt_id AND p.deleted_at IS NULL AND p.active AND r.engine = ANY(p.engines)
+     WHERE r.ok AND r.cited IS NOT NULL AND ($1::timestamptz IS NULL OR r.checked_at < $1::timestamptz)
+     ORDER BY r.prompt_id, r.engine, r.checked_at DESC, r.id DESC`,
+    [asOf ?? null]
+  );
+  return rows.map(r => ({ promptId: String(r.prompt_id), text: String(r.text), engine: String(r.engine), cited: !!r.cited,
+    named: r.named == null ? null : !!r.named, checkedAt: new Date(r.checked_at as string).toISOString() }));
+}
+
+// ---------- Engines that disagree ----------
+
+export interface Divergence { promptId: string; cited: string[]; notCited: string[] }
+const engineRank = (id: string) => { const i = ENGINES.findIndex(e => e.id === id); return i < 0 ? 99 : i; };
+
+/** Prompts where some engines cite the site and others do not, from the latest ok answer of each engine. */
+export async function divergence(q: Query): Promise<Divergence[]> {
+  const byPrompt = new Map<string, { cited: string[]; notCited: string[] }>();
+  for (const a of await latestOk(q)) {
+    const e = byPrompt.get(a.promptId) || { cited: [], notCited: [] };
+    (a.cited ? e.cited : e.notCited).push(a.engine);
+    byPrompt.set(a.promptId, e);
+  }
+  const out: Divergence[] = [];
+  for (const [promptId, e] of byPrompt) {
+    if (!e.cited.length || !e.notCited.length) continue;
+    out.push({ promptId, cited: e.cited.sort((a, b) => engineRank(a) - engineRank(b)), notCited: e.notCited.sort((a, b) => engineRank(a) - engineRank(b)) });
+  }
+  return out.sort((a, b) => b.cited.length + b.notCited.length - a.cited.length - a.notCited.length || a.promptId.localeCompare(b.promptId));
+}
+
+// ---------- Prompt ideas ----------
+
+export const IDEAS_MAX = 10;
+const IDEA_DAYS = 90;
+const QUESTION = /^(who|whom|whose|what|what's|whats|where|when|why|how|which|can|could|does|do|did|is|are|was|were|should|will|would|has|have)\b/i;
+const normal = (s: string) => s.toLowerCase().replace(/['’]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+function asQuestion(s: string): string {
+  const t = s.trim().replace(/\s+/g, ' ').replace(/[?.!]+$/, '');
+  return t.charAt(0).toUpperCase() + t.slice(1) + '?';
+}
+
+/**
+ * Questions worth tracking, with no AI call: the Search Console queries people typed as questions, most impressions
+ * first, then the open keyword targets. Anything already tracked, naming the brand, or too long is left out.
+ */
+export async function promptIdeas(q: Query, env: Env): Promise<string[]> {
+  const since = addDays(localDate(nowOf(env), timezone(env)), -IDEA_DAYS);
+  const [queries, targets, tracked, settings] = await Promise.all([
+    orEmpty(() => q(`SELECT query, sum(impressions)::int AS impressions FROM a_gsc_rows WHERE day >= $1::date
+                     GROUP BY query HAVING sum(impressions) > 0 ORDER BY 2 DESC, query LIMIT 500`, [since]), [] as Row[]),
+    orEmpty(() => q(`SELECT keyword FROM a_keyword_targets WHERE status = 'open' ORDER BY impressions DESC NULLS LAST, keyword LIMIT 100`, []), [] as Row[]),
+    orEmpty(() => q(`SELECT text FROM a_prompts WHERE deleted_at IS NULL`, []), [] as Row[]),
+    orEmpty(() => q(`SELECT brand_names FROM a_prompt_settings WHERE id = 1`, []), [] as Row[])
+  ]);
+  const brands = [...(Array.isArray(settings[0]?.brand_names) ? settings[0]!.brand_names as string[] : []), String(env.site?.name || '')].filter(Boolean);
+  const known = new Set(tracked.map(r => normal(String(r.text))));
+  const out: string[] = [];
+  const add = (raw: string) => {
+    const t = asQuestion(raw), k = normal(t);
+    if (out.length >= IDEAS_MAX || t.length < 4 || t.length > 300 || known.has(k)) return;
+    if (/[\u0000-\u001f\u007f]/.test(t) || namedIn(t, brands) === true) return;
+    known.add(k); out.push(t);
+  };
+  for (const r of queries) {
+    const s = String(r.query).trim();
+    if (QUESTION.test(s) || s.endsWith('?')) add(s);
+  }
+  for (const r of targets) {
+    const k = String(r.keyword).trim();
+    if (QUESTION.test(k) || k.endsWith('?')) add(k); else if (k) add(`Who offers the best ${k}`);
+  }
+  return out;
+}
+
+// ---------- Tone ----------
+
+export type Tone = 'positive' | 'neutral' | 'negative';
+const OPENAI_CHAT = 'https://api.openai.com/v1/chat/completions';
+const GEMINI_CHAT = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+const TONE_TIMEOUT_MS = 20_000;
+const TONES_MAX = 500;
+const tones = new Map<string, Tone>();
+const toneKey = (brand: string, text: string) => createHash('sha1').update(brand + '\n' + text).digest('hex');
+
+/** A tone already read in this process, or null. Lists use this so reading a page never makes an AI call. */
+export function toneIfKnown(text: string, brand = ''): Tone | null { return tones.get(toneKey(brand, String(text || '').trim().slice(0, 4000))) ?? null; }
+
+function instruction(brand: string): string {
+  return `You read one AI assistant answer and say how it speaks about ${brand ? `"${brand}"` : 'the business it recommends'}. ` +
+    'Reply with JSON only: {"tone": "positive" | "neutral" | "negative"}. Use neutral when the business is not mentioned.';
+}
+function readTone(body: string): Tone | null {
+  const m = /\{[\s\S]*\}/.exec(body);
+  if (!m) return null;
+  try {
+    const v = JSON.parse(m[0]) as { tone?: unknown; sentiment?: unknown }, t = String(v.tone ?? v.sentiment ?? '').toLowerCase();
+    return t === 'positive' || t === 'neutral' || t === 'negative' ? t : null;
+  } catch { return null; }
+}
+
+/**
+ * The tone of one answer, on the site's own OpenAI (first) or Gemini key. Null means "Not checked": no key, or the call
+ * failed. It is never guessed. There is no Monid spend here, since the call uses the client's own key.
+ */
+export async function tone(env: Env, text: string, brand = ''): Promise<Tone | null> {
+  const body = String(text || '').trim().slice(0, 4000);
+  if (!body || !configured(env, 'embeddings')) return null;
+  const k = toneKey(brand, body), known = tones.get(k);
+  if (known) return known;
+  const f = env.fetch || fetch;
+  const ac = new AbortController(), timer = setTimeout(() => ac.abort(), TONE_TIMEOUT_MS);
+  try {
+    let content = '';
+    if (String(env.OPENAI_API_KEY || '').trim()) {
+      const res = await f(OPENAI_CHAT, { method: 'POST', signal: ac.signal,
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${String(env.OPENAI_API_KEY).trim()}` },
+        body: JSON.stringify({ model: 'gpt-4o-mini', temperature: 0, max_tokens: 30, messages: [{ role: 'system', content: instruction(brand) }, { role: 'user', content: body }] }) });
+      if (!res.ok) return null;
+      content = String(((await res.json()) as { choices?: Array<{ message?: { content?: string } }> }).choices?.[0]?.message?.content ?? '');
+    } else {
+      const res = await f(GEMINI_CHAT, { method: 'POST', signal: ac.signal,
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': String(env.GEMINI_API_KEY).trim() },
+        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: `${instruction(brand)}\n\nAnswer:\n${body}` }] }] }) });
+      if (!res.ok) return null;
+      content = (((await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> }).candidates?.[0]?.content?.parts ?? []).map(p => p.text ?? '').join('');
+    }
+    const t = readTone(content);
+    if (t) { if (tones.size >= TONES_MAX) tones.delete(tones.keys().next().value as string); tones.set(k, t); }
+    return t;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ---------- GET /admin/api/ai/answers ----------
+
+const refuse = (status: number, message: string) => json({ ok: false, message }, status);
+
+/**
+ *   GET ?view=divergence   200 { ok, view, divergence: [{ promptId, text, cited: [engine ids], notCited: [engine ids] }] }
+ *   GET ?view=ideas        200 { ok, view, ideas: [question, ...] }
+ */
+export async function answers(request: Request, env: Env): Promise<Response> {
+  return guard(async () => {
+    if (request.method !== 'GET') return plain('Use GET.', 405, { allow: 'GET' });
+    if (!(await sessionEmail(request, env))) return signedOut();
+    const view = new URL(request.url).searchParams.get('view') || '';
+    if (view !== 'divergence' && view !== 'ideas') return refuse(400, 'Say which view, as ?view=divergence or ?view=ideas.');
+    const q = db(env);
+    try {
+      if (view === 'ideas') return json({ ok: true, view, ideas: await promptIdeas(q, env) });
+      const latest = await latestOk(q), text = new Map(latest.map(a => [a.promptId, a.text]));
+      return json({ ok: true, view, divergence: (await divergence(q)).map(x => ({ promptId: x.promptId, text: text.get(x.promptId) || '', cited: x.cited, notCited: x.notCited })) });
+    } catch (err) {
+      if (missingTable(err)) return refuse(503, 'This needs the database migration. Run it (INSTALL.md step 3), then reload.');
+      throw err;
+    }
+  });
+}
+
+export default answers;

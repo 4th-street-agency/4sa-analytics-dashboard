@@ -2,7 +2,8 @@
 // One route, /admin/api/prompts (signed in, and canEditPrompts in permissions.ts for every write):
 //   GET                              the prompts with their latest check per engine, trends, who is cited instead,
 //                                    the month's spend and the settings. 200 { ok: true, configured, ... } (see list())
-//   GET    ?id=ID                    one prompt and its checks, newest first, with the answer excerpt and its sources
+//   GET    ?id=ID                    one prompt and its checks, newest first, with the answer excerpt and its sources, the
+//                                    tracked competitors each answer names or cites, and the tone of each engine's latest answer
 //   POST                             { text, topic?, engines? }   adds a prompt. 201 { ok: true, prompt }
 //   PUT    ?id=ID                    { text?, topic?, engines?, active? }   edits, pauses or resumes it. 200 { ok: true, prompt }
 //   DELETE ?id=ID                    deletes it. Its checks stay, so the month's spend does not drop. 200 { ok: true }
@@ -17,6 +18,7 @@
 import { randomBytes } from 'node:crypto';
 import { localDate, timezone } from './data.ts';
 import { check, citedAt, DEFAULT_ENGINES, ENGINES, engineOf, namedIn, type Check, type Engine, type Source } from './monid.ts';
+import { competitorsIn, listCompetitors, tone, toneIfKnown, type CompetitorHit } from './answers.ts';
 import { canEditPrompts } from './permissions.ts';
 import { db, guard, hit, json, nowOf, requestHosts, sameOrigin, sessionEmail, signedOut, text, type Env, type Query, type Row } from './shared.ts';
 import { registerJob, type JobContext } from './jobs.ts';
@@ -178,18 +180,19 @@ function promptOut(r: Row) {
 
 async function list(request: Request, env: Env, q: Query): Promise<Response> {
   const tz = timezone(env), now = nowOf(env);
-  const [s, prompts, spent] = await Promise.all([
+  const [s, prompts, spent, tracked] = await Promise.all([
     readSettings(q, env, request),
     q(`SELECT id, text, topic, engines, active, created_by, created_at FROM a_prompts WHERE deleted_at IS NULL ORDER BY created_at, id`, []),
-    spentMicro(q, env)
+    spentMicro(q, env),
+    listCompetitors(q)
   ]);
   const runs = await q(
-    `SELECT r.prompt_id, r.engine, r.checked_at, r.ok, r.error, r.cited, r.named, r.position, r.sources
+    `SELECT r.prompt_id, r.engine, r.checked_at, r.ok, r.error, r.cited, r.named, r.position, r.sources, r.brands, r.excerpt
      FROM a_prompt_runs r JOIN a_prompts p ON p.id = r.prompt_id AND p.deleted_at IS NULL
      WHERE r.checked_at >= $1::timestamptz ORDER BY r.checked_at DESC, r.id DESC LIMIT 6000`,
     [new Date(now.getTime() - HISTORY_DAYS * DAY).toISOString()]
   );
-  const own = s.domain;
+  const own = s.domain, toneBrand = s.brands[0] || s.domain;
   const isOwn = (d: string) => !!own && (d === own || d.endsWith('.' + own));
   const byPair = new Map<string, Row[]>();
   for (const r of runs) { const k = `${r.prompt_id}|${r.engine}`; (byPair.get(k) || byPair.set(k, []).get(k)!).push(r); }
@@ -199,11 +202,12 @@ async function list(request: Request, env: Env, q: Query): Promise<Response> {
   const comp = new Map<string, { answers: number; prompts: Set<string> }>();
   const out = prompts.map(p => {
     const po = promptOut(p), latest: Record<string, unknown> = {}, instead = new Map<string, number>();
+    const rivals = new Map<string, CompetitorHit>();
     const days = new Map<string, { cited: number; named: number; ok: number }>();
     for (const e of po.engines) {
       const rs = byPair.get(`${po.id}|${e}`) || [];
       const last = rs[0];
-      if (last) latest[e] = { state: stateOf(last), checkedAt: iso(last.checked_at), position: last.position == null ? null : Number(last.position), error: last.ok ? null : String(last.error || 'No answer.') };
+      if (last) latest[e] = { state: stateOf(last), checkedAt: iso(last.checked_at), position: last.position == null ? null : Number(last.position), error: last.ok ? null : String(last.error || 'No answer.'), tone: null };
       const oks = rs.filter(r => r.ok);
       const [a, b] = oks;
       if (a && po.active) {
@@ -212,6 +216,14 @@ async function list(request: Request, env: Env, q: Query): Promise<Response> {
         if (b) { prevChecks++; if (b.cited) prevCited++; }
       }
       if (a) {
+        // The competitors the team tracks, named in the answer's text or among its sources (answers.ts). The text is the
+        // stored excerpt plus the brands the engine listed, since the full answer is not kept.
+        const srcs = parsed<Source[]>(a.sources, []);
+        for (const h of competitorsIn(`${a.excerpt || ''} ${parsed<string[]>(a.brands, []).join(' ')}`, srcs, tracked)) {
+          const o = rivals.get(h.domain);
+          rivals.set(h.domain, { domain: h.domain, named: !!o?.named || h.named, cited: !!o?.cited || h.cited });
+        }
+        if (last === a && latest[e]) (latest[e] as Record<string, unknown>).tone = a.excerpt ? toneIfKnown(String(a.excerpt), toneBrand) : null;
         const seen = new Set<string>();
         for (const src of parsed<Source[]>(a.sources, [])) {
           if (isOwn(src.domain) || seen.has(src.domain)) continue;
@@ -232,6 +244,7 @@ async function list(request: Request, env: Env, q: Query): Promise<Response> {
     const checkedAt = po.engines.map(e => (latest[e] as { checkedAt?: string } | undefined)?.checkedAt || '').sort().pop() || null;
     return {
       ...po, latest, lastCheckedAt: checkedAt,
+      competitors: [...rivals.values()].sort((x, y) => x.domain.localeCompare(y.domain)),
       trend: [...days.entries()].sort((x, y) => x[0].localeCompare(y[0])).slice(-8).map(([day, t]) => ({ day, cited: t.cited, named: t.named, of: t.ok })),
       instead: [...instead.entries()].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0])).slice(0, 3).map(x => x[0])
     };
@@ -246,23 +259,38 @@ async function list(request: Request, env: Env, q: Query): Promise<Response> {
     summary: { checks, cited, citedShare: share(cited, checks), namedChecks, named, namedShare: share(named, namedChecks),
       prevChecks, prevCitedShare: share(prevCited, prevChecks), lastCheckedAt },
     prompts: out,
+    trackedCompetitors: tracked.length,
     competitors: [...comp.entries()].sort((x, y) => y[1].answers - x[1].answers || x[0].localeCompare(y[0])).slice(0, 12).map(([d, c]) => [d, c.answers, c.prompts.size]),
     maxPrompts: MAX_PROMPTS
   });
 }
 
-async function detail(q: Query, id: string): Promise<Response> {
+async function detail(request: Request, env: Env, q: Query, id: string): Promise<Response> {
   const p = (await q(`SELECT id, text, topic, engines, active, created_by, created_at FROM a_prompts WHERE id = $1::text AND deleted_at IS NULL`, [id]))[0];
   if (!p) return refuse(404, 'That prompt no longer exists. Reload the page.');
-  const runs = await q(
-    `SELECT id, engine, checked_at, ok, error, cited, named, position, sources, brands, excerpt, cost_micro, attempts
-     FROM a_prompt_runs WHERE prompt_id = $1::text ORDER BY checked_at DESC, id DESC LIMIT 60`, [id]);
-  return json({ ok: true, prompt: promptOut(p), runs: runs.map(r => ({
-    id: String(r.id), engine: String(r.engine), checkedAt: iso(r.checked_at), state: stateOf(r), ok: !!r.ok, error: r.ok ? null : String(r.error || 'No answer.'),
-    cited: r.cited == null ? null : !!r.cited, named: r.named == null ? null : !!r.named, position: r.position == null ? null : Number(r.position),
-    sources: parsed<Source[]>(r.sources, []), brands: parsed<string[]>(r.brands, []), excerpt: r.excerpt ? String(r.excerpt) : '',
-    cost: Number(r.cost_micro || 0) / 1e6, attempts: Number(r.attempts || 1)
-  })) });
+  const [runs, tracked, s] = await Promise.all([
+    q(`SELECT id, engine, checked_at, ok, error, cited, named, position, sources, brands, excerpt, cost_micro, attempts
+       FROM a_prompt_runs WHERE prompt_id = $1::text ORDER BY checked_at DESC, id DESC LIMIT 60`, [id]),
+    listCompetitors(q),
+    readSettings(q, env, request)
+  ]);
+  // The tone of each engine's latest ok answer, on the site's own OpenAI or Gemini key (answers.ts). It is read here, once
+  // per answer text (kept in memory), and is null, "Not checked", without a key. Older checks are not read.
+  const brand = s.brands[0] || s.domain, latestOk = new Map<string, Row>();
+  for (const r of runs) if (r.ok && r.excerpt && !latestOk.has(String(r.engine))) latestOk.set(String(r.engine), r);
+  const tones = new Map<string, Awaited<ReturnType<typeof tone>>>();
+  await Promise.all([...latestOk.values()].map(async r => { tones.set(String(r.id), await tone(env, String(r.excerpt), brand)); }));
+  return json({ ok: true, prompt: promptOut(p), runs: runs.map(r => {
+    const srcs = parsed<Source[]>(r.sources, []), brands = parsed<string[]>(r.brands, []);
+    return {
+      id: String(r.id), engine: String(r.engine), checkedAt: iso(r.checked_at), state: stateOf(r), ok: !!r.ok, error: r.ok ? null : String(r.error || 'No answer.'),
+      cited: r.cited == null ? null : !!r.cited, named: r.named == null ? null : !!r.named, position: r.position == null ? null : Number(r.position),
+      sources: srcs, brands, excerpt: r.excerpt ? String(r.excerpt) : '',
+      competitors: r.ok ? competitorsIn(`${r.excerpt || ''} ${brands.join(' ')}`, srcs, tracked) : [],
+      tone: tones.get(String(r.id)) ?? null,
+      cost: Number(r.cost_micro || 0) / 1e6, attempts: Number(r.attempts || 1)
+    };
+  }) });
 }
 
 // ---------- Writing ----------
@@ -417,7 +445,7 @@ async function route(request: Request, env: Env): Promise<Response> {
   const q = db(env);
   const id = url.searchParams.get('id') || '', action = url.searchParams.get('action') || '';
   if (id && !ID.test(id)) return refuse(400, 'Say which prompt, as ?id=.');
-  if (method === 'GET') return id ? detail(q, id) : list(request, env, q);
+  if (method === 'GET') return id ? detail(request, env, q, id) : list(request, env, q);
   if (!canEditPrompts(email)) return refuse(403, 'You cannot change target prompts.');
   if (method === 'DELETE') {
     if (!id) return refuse(400, 'Say which prompt, as ?id=.');
