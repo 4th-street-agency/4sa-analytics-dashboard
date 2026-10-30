@@ -6,9 +6,10 @@
 //                                     measured yet gets a verdict, stored once in a_gaps.verdict and a_gaps.impact
 //
 // The comparison, for the suggestion's page (its path, else the path of its published address), in a_gsc_rows:
-//   before   the WINDOW_DAYS days before the publish day (site time zone)
-//   after    the WINDOW_DAYS days up to the day measure_after falls on (the plan's window: measure_after - 28 to
-//            measure_after, so with a 21 day delay it starts 7 days before the publish day)
+//   before   the WINDOW_DAYS days before the publish day (site time zone): publish day - 28 to publish day - 1
+//   after    the WINDOW_DAYS days from the publish day: publish day to publish day + 27. The two never overlap.
+//   measure_after is published_at + MEASURE_DELAY_DAYS (31): the 28 day after window plus Google's 3 day lag, so the
+//   whole after window is in Search Console when it is due (the Search Dashboard's windows).
 // Verdict, weighing clicks first, then position, then impressions (the Search Dashboard's judge):
 //   inconclusive  under MIN_IMPRESSIONS impressions before, or no page to compare
 //   improved / declined   clicks moved MATERIAL_CHANGE (10%) or more; else position moved MATERIAL_POSITION places or
@@ -21,8 +22,8 @@ import { registerJob, type Job } from './jobs.ts';
 import { ready } from './keys.ts';
 import { nowOf, type Env, type Query, type Row } from './shared.ts';
 
-/** Days after publishing before the change is measured. */
-export const MEASURE_DELAY_DAYS = 21;
+/** Days after publishing before the change is measured: the 28 day after window plus Google's 3 day lag. */
+export const MEASURE_DELAY_DAYS = 31;
 /** Days compared on each side. */
 export const WINDOW_DAYS = 28;
 /** Impressions the before window needs for a verdict to mean anything. */
@@ -117,8 +118,8 @@ export async function measureGap(q: Query, env: Env, gap: Row, latestGscDay: str
     impact = { path: null, windows: null, before: EMPTY, after: EMPTY, delta: { impressions: 0, clicks: 0, ctr: 0, position: 0 },
       note: 'This suggestion has no page path, so there is no page to compare in Search Console.' };
   } else {
-    const pubDay = localDate(new Date(gap.published_at as string), tz), mDay = localDate(new Date(gap.measure_after as string), tz);
-    const windows = { before: { from: addDays(pubDay, -WINDOW_DAYS), to: addDays(pubDay, -1) }, after: { from: addDays(mDay, -WINDOW_DAYS), to: addDays(mDay, -1) } };
+    const pubDay = localDate(new Date(gap.published_at as string), tz);
+    const windows = { before: { from: addDays(pubDay, -WINDOW_DAYS), to: addDays(pubDay, -1) }, after: { from: pubDay, to: addDays(pubDay, WINDOW_DAYS - 1) } };
     const late = now.getTime() - new Date(gap.measure_after as string).getTime() > GIVE_UP_DAYS * DAY_MS;
     if ((!latestGscDay || latestGscDay < windows.after.to) && !late) return null;
     const before = await metricsFor(q, path, windows.before.from, windows.before.to);

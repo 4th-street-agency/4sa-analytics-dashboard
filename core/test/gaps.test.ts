@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { detectAll, detectJob, raise, MIN_IMPRESSIONS, MIN_POSITION_DROP, RANK_CEILING } from '../server/detect.ts';
 import { briefFor, slugOf } from '../server/brief.ts';
 import { calendar, createGap, suggestions } from '../server/gaps.ts';
-import { MATERIAL_CHANGE, MATERIAL_POSITION, MEASURE_DELAY_DAYS, MIN_IMPRESSIONS as MEASURE_MIN_IMPRESSIONS, measureJob, WINDOW_DAYS } from '../server/measure.ts';
+import { MATERIAL_CHANGE, MATERIAL_POSITION, MEASURE_DELAY_DAYS, MIN_IMPRESSIONS as MEASURE_MIN_IMPRESSIONS, measureAfterOf, measureJob, WINDOW_DAYS } from '../server/measure.ts';
 import type { Env, Query } from '../server/shared.ts';
 import { makeEnv, newDb, NOW, signIn, SITE, type Clock } from './helpers.ts';
 
@@ -194,7 +194,7 @@ export function caller(env: Env, cookie: string): Call {
 }
 const DAY = 86_400_000;
 
-test('a manual suggestion moves through the statuses and publishing sets the measure date 21 days on', async () => {
+test('a manual suggestion moves through the statuses and publishing sets the measure date 31 days on', async () => {
   const { q } = await newDb();
   const clock: Clock = { now: new Date(NOW) };
   const env = makeEnv(q, {}, clock);
@@ -212,7 +212,7 @@ test('a manual suggestion moves through the statuses and publishing sets the mea
   const pub = await call('PUT', `content/suggestions?id=${g.id}`, { status: 'published', published_url: 'https://sample.test/widget-rental' });
   assert.equal(pub.body.gap.status, 'published');
   assert.equal(pub.body.gap.publishedAt, clock.now.toISOString());
-  assert.equal(pub.body.gap.measureAfter, new Date(clock.now.getTime() + 21 * DAY).toISOString());
+  assert.equal(pub.body.gap.measureAfter, new Date(clock.now.getTime() + 31 * DAY).toISOString());
   assert.equal(pub.body.gap.publishedUrl, 'https://sample.test/widget-rental');
   // Saving it as published again keeps the first publish date.
   clock.now = new Date(NOW.getTime() + 5 * DAY);
@@ -322,45 +322,56 @@ test('the calendar month lists target dates in the site time zone', async () => 
 });
 
 // ---------- Impact measurement (Task 2.3) ----------
-// Published Sep 1 (Chicago), measured after Sep 22. Before: Aug 4 to Aug 31. After: the 28 days to Sep 21, Aug 25 to
-// Sep 21. Rows are seeded in three spans: Aug 4 to 24 (before only), Aug 25 to 31 (both), Sep 1 to 21 (after only).
+// Published Sep 1 (Chicago), measured after Oct 2 (31 days on). Before: the 28 days before publishing, Aug 4 to Aug 31.
+// After: the 28 days from the publish day, Sep 1 to Sep 28. The windows never overlap, so each span counts once.
 const GOOGLE = { GOOGLE_OAUTH_CLIENT_ID: 'client-id', GOOGLE_OAUTH_CLIENT_SECRET: 'client-secret' };
 async function measured(spans: Array<[number, number]>, opts: { path?: string | null; google?: boolean } = {}) {
   const { q } = await newDb();
   const env = makeEnv(q, opts.google === false ? {} : GOOGLE);
   if (opts.google !== false) await q(`UPDATE a_google SET grant_sealed = 'sealed', property = 'sc-domain:sample.test' WHERE id = 1`);
   const page = 'https://sample.test/guide/';
-  const [[ia, ca], [ib, cb], [ic, cc]] = spans as [[number, number], [number, number], [number, number]];
-  await gscDays(q, 'widget guide', page, '2026-08-04', '2026-08-24', ia, 5, ca);
-  await gscDays(q, 'widget guide', page, '2026-08-25', '2026-08-31', ib, 5, cb);
-  await gscDays(q, 'widget guide', page, '2026-09-01', '2026-09-21', ic, 5, cc);
+  const [[ib, cb], [ia, ca]] = spans as [[number, number], [number, number]];
+  await gscDays(q, 'widget guide', page, '2026-08-04', '2026-08-31', ib, 5, cb);
+  await gscDays(q, 'widget guide', page, '2026-09-01', '2026-09-28', ia, 5, ca);
   // Another page's rows never count.
-  await gscDays(q, 'other', 'https://sample.test/other', '2026-08-04', '2026-09-21', 5000, 3, 900);
+  await gscDays(q, 'other', 'https://sample.test/other', '2026-08-04', '2026-09-28', 5000, 3, 900);
   const id = Number((await q(`INSERT INTO a_gaps (kind, title, summary, status, path, published_at, measure_after, created_by)
-    VALUES ('manual', 'A guide', '', 'published', $1, '2026-09-01T17:00:00Z', '2026-09-22T17:00:00Z', 'person@sample.test') RETURNING id`, [opts.path === undefined ? '/guide' : opts.path]))[0]!.id);
+    VALUES ('manual', 'A guide', '', 'published', $1, '2026-09-01T17:00:00Z', '2026-10-02T17:00:00Z', 'person@sample.test') RETURNING id`, [opts.path === undefined ? '/guide' : opts.path]))[0]!.id);
   const run = () => measureJob.run({ q, env, request: new Request(`${SITE}/admin/api/cron`), deadline: Date.now() + 60_000 });
   const read = async () => (await q(`SELECT verdict, impact, measured_at FROM a_gaps WHERE id = $1`, [id]))[0]!;
   return { q, env, id, run, read };
 }
 
-test('the measurement constants are the Search Dashboard\'s', () => {
-  assert.deepEqual([MEASURE_DELAY_DAYS, WINDOW_DAYS, MEASURE_MIN_IMPRESSIONS, MATERIAL_CHANGE, MATERIAL_POSITION], [21, 28, 30, 0.1, 1.0]);
+test('the measurement constants: 28 day windows, measured 31 days after publishing (28 days plus Google\'s 3 day lag)', () => {
+  assert.deepEqual([MEASURE_DELAY_DAYS, WINDOW_DAYS, MEASURE_MIN_IMPRESSIONS, MATERIAL_CHANGE, MATERIAL_POSITION], [31, 28, 30, 0.1, 1.0]);
+  assert.equal(measureAfterOf(new Date('2026-09-01T17:00:00Z')).toISOString(), '2026-10-02T17:00:00.000Z');
+});
+
+test('impact windows: before is the 28 days before publishing, after is the 28 days from publishing, with no overlap', async () => {
+  // Every impression and click before publishing is in the before window only; every one from the publish day on is in
+  // the after window only. An after window that reached back before the publish day would count before rows twice.
+  const m = await measured([[280, 28], [560, 84]]);
+  await m.run();
+  const impact = (await m.read()).impact as any;
+  assert.deepEqual(impact.windows, { before: { from: '2026-08-04', to: '2026-08-31' }, after: { from: '2026-09-01', to: '2026-09-28' } });
+  assert.deepEqual([impact.before.impressions, impact.before.clicks], [280, 28]);
+  assert.deepEqual([impact.after.impressions, impact.after.clicks], [560, 84]);
 });
 
 test('a page whose clicks rose 20% with 100 impressions before is improved', async () => {
-  // Before: 75 + 25 impressions and 15 + 5 clicks. After: 25 + 75 impressions and 5 + 19 clicks.
-  const m = await measured([[75, 15], [25, 5], [75, 19]]);
+  // Before: 100 impressions and 20 clicks. After: 100 impressions and 24 clicks.
+  const m = await measured([[100, 20], [100, 24]]);
   const r = await m.run();
   assert.match(r.note || '', /Measured 1 suggestion/);
   const g = await m.read(), impact = g.impact as any;
   assert.equal(g.verdict, 'improved');
   assert.deepEqual([impact.before.impressions, impact.before.clicks, impact.after.impressions, impact.after.clicks], [100, 20, 100, 24]);
-  assert.deepEqual(impact.windows, { before: { from: '2026-08-04', to: '2026-08-31' }, after: { from: '2026-08-25', to: '2026-09-21' } });
+  assert.deepEqual(impact.windows, { before: { from: '2026-08-04', to: '2026-08-31' }, after: { from: '2026-09-01', to: '2026-09-28' } });
   assert.match(impact.note, /Clicks up 20% \(20 to 24\)/);
 });
 
 test('a 5% change is no change', async () => {
-  const m = await measured([[75, 15], [25, 5], [75, 16]]);
+  const m = await measured([[100, 20], [100, 21]]);
   await m.run();
   const g = await m.read();
   assert.equal(g.verdict, 'no_change');
@@ -368,7 +379,7 @@ test('a 5% change is no change', async () => {
 });
 
 test('under 30 impressions before is inconclusive', async () => {
-  const m = await measured([[20, 4], [5, 1], [200, 60]]);
+  const m = await measured([[25, 5], [200, 60]]);
   await m.run();
   const g = await m.read();
   assert.equal(g.verdict, 'inconclusive');
@@ -376,7 +387,7 @@ test('under 30 impressions before is inconclusive', async () => {
 });
 
 test('a measured gap is not measured again', async () => {
-  const m = await measured([[75, 15], [25, 5], [75, 19]]);
+  const m = await measured([[100, 20], [100, 24]]);
   await m.run();
   const first = await m.read();
   await m.q(`UPDATE a_gsc_rows SET clicks = 0 WHERE page = 'https://sample.test/guide/'`);
@@ -388,19 +399,19 @@ test('a measured gap is not measured again', async () => {
 });
 
 test('measuring waits for Search Console, and a suggestion with no page is inconclusive', async () => {
-  const off = await measured([[75, 15], [25, 5], [75, 19]], { google: false });
+  const off = await measured([[100, 20], [100, 24]], { google: false });
   const r = await off.run();
   assert.match(r.note || '', /Search Console/);
   assert.equal((await off.read()).verdict, null, 'nothing is judged without Search Console');
-  const nopath = await measured([[75, 15], [25, 5], [75, 19]], { path: null });
+  const nopath = await measured([[100, 20], [100, 24]], { path: null });
   await nopath.run();
   const g = await nopath.read();
   assert.equal(g.verdict, 'inconclusive');
   assert.match((g.impact as any).note, /no page/i);
   // Search Console has not sent the last days of the after window yet: wait for them.
-  const early = await measured([[75, 15], [25, 5], [75, 19]]);
+  const early = await measured([[100, 20], [100, 24]]);
   await early.q(`DELETE FROM a_gsc_rows WHERE day > '2026-09-18'`);
-  await early.q(`UPDATE a_gaps SET measure_after = '2026-10-19T17:00:00Z', published_at = '2026-09-28T17:00:00Z'`);
+  await early.q(`UPDATE a_gaps SET measure_after = '2026-10-19T17:00:00Z', published_at = '2026-09-18T17:00:00Z'`);
   await early.run();
   assert.equal((await early.read()).verdict, null, 'waits while Search Console lags');
 });
@@ -440,7 +451,30 @@ test('a ranking-drop brief names the query, the page, its before and after numbe
   assert.doesNotMatch(md, /other\.example/, 'only this site\'s pages');
   assert.match(md, /widget repair prices/, 'the page\'s other searches');
   assert.ok(seen.includes('https://sample.test/sitemap.xml'), seen.join(', '));
+  assert.match(md, /31 days after it is published, Search Console compares the page: the 28 days before publishing against the 28 days from the day it was published\./, 'done means names the windows as measured');
   assert.equal((await q(`SELECT brief_md FROM a_gaps WHERE id = $1`, [id]))[0]!.brief_md, md, 'stored with the suggestion');
+});
+
+test('a brief reads the sitemap the robots.txt Sitemap lines name, on this host', async () => {
+  const { q } = await newDb();
+  const seen: string[] = [];
+  const pages = `<?xml version="1.0"?><urlset><url><loc>https://sample.test/services/widget-repair-guide</loc></url><url><loc>https://sample.test/about</loc></url></urlset>`;
+  const env = makeEnv(q, { fetch: (async (input: RequestInfo | URL) => {
+    const u = String(input instanceof Request ? input.url : input);
+    seen.push(u);
+    if (u.endsWith('/robots.txt')) return new Response('User-agent: *\nAllow: /\n\nSitemap: https://cdn.other.example/maps/pages.xml\n', { status: 200 });
+    if (u === 'https://sample.test/maps/pages.xml') return new Response(pages, { status: 200, headers: { 'content-type': 'application/xml' } });
+    return new Response('not found', { status: 404 });
+  }) as typeof fetch });
+  await gscDays(q, 'widget repair', 'https://sample.test/services', ...PRIOR, 60, 5, 6);
+  await gscDays(q, 'widget repair', 'https://sample.test/services', ...WEEK, 60, 9, 2);
+  await raise(q, env, await detectAll(q, env));
+  const id = Number((await q(`SELECT id FROM a_gaps`))[0]!.id);
+  const md = await briefFor(q, env, id, 'https://sample.test');
+  assert.match(md, /\/services\/widget-repair-guide/, 'a page from the sitemap robots.txt names');
+  assert.ok(seen.includes('https://sample.test/maps/pages.xml'), seen.join(', '));
+  assert.ok(!seen.some(u => u.includes('other.example')), 'nothing is fetched from another host');
+  assert.ok(!seen.includes('https://sample.test/sitemap.xml'), 'the robots.txt sitemap is used instead of the default path');
 });
 
 test('a brief never contains an em or en dash', async () => {

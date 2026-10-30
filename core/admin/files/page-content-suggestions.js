@@ -165,7 +165,7 @@
       ${notionBar(c, X.notion)}
       <div class="pg-sg-board">${cols}</div>
       ${disBtn ? `<div class="pg-sg-more">${disBtn}</div>` : ''}${disList}
-      ${c.note('Publishing a suggestion starts its measurement: 21 days later the dashboard compares its page in Search Console, the 28 days before publishing against the 28 days up to that day, and records whether it improved. A result of no change is a real result.')}
+      ${c.note('Publishing a suggestion starts its measurement: 31 days later the dashboard compares its page in Search Console, the 28 days before publishing against the 28 days from the day it was published, and records whether it improved. A result of no change is a real result.')}
     </div>`;
   }
 
@@ -305,7 +305,7 @@
     return c.btn('Push to Notion', { attrs: 'type="button" data-k="push" data-sg-push' });
   }
 
-  const SAID = { in_progress: 'Started.', published: 'Marked published. It will be measured in 21 days.', suggested: 'Moved to suggested.', dismissed: 'Dismissed. It is under Show dismissed.' };
+  const SAID = { in_progress: 'Started.', published: 'Marked published. It will be measured in 31 days.', suggested: 'Moved to suggested.', dismissed: 'Dismissed. It is under Show dismissed.' };
 
   function openDetail(opener, id, { scheduling = false } = {}) {
     const c = c0();

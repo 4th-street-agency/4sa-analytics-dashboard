@@ -8,8 +8,8 @@
 //   briefFor(q, env, gapId, origin?)   builds the brief, stores it in a_gaps.brief_md and returns it. Throws
 //                                      GapNotFound when the suggestion does not exist.
 //   slugOf(title, id)                  the file name part: brief-<slug>.md
-// Pages to link come from the site's own sitemap (fetched through env.fetch from origin) and from similar() in
-// content-index.ts, best first.
+// Pages to link come from the site's own sitemap (robots.txt Sitemap lines first, fetched through env.fetch from
+// origin) and from similar() in content-index.ts, best first.
 import { similar } from './content-index.ts';
 import { localDate, timezone } from './data.ts';
 import { engineOf } from './monid.ts';
@@ -56,28 +56,44 @@ function pathOf(v: unknown): string | null {
 // ---------- The site's pages ----------
 const hostKey = (h: string) => h.toLowerCase().replace(/^www\./, '');
 
-async function fetchText(env: Env, url: string): Promise<string | null> {
+async function fetchText(env: Env, url: string, accept = 'application/xml, text/xml'): Promise<string | null> {
   const f = env.fetch || fetch;
   try {
-    const res = await f(url, { headers: { accept: 'application/xml, text/xml' }, signal: AbortSignal.timeout(SITEMAP_MS) });
+    const res = await f(url, { headers: { accept }, signal: AbortSignal.timeout(SITEMAP_MS) });
     if (!res.ok) return null;
     return (await res.text()).slice(0, SITEMAP_BYTES);
   } catch { return null; }
 }
 const locs = (xml: string) => [...xml.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)].map(m => m[1]!.replace(/&amp;/g, '&'));
+const SITEMAP_FILES = 5;
 
-/** The site's page paths from /sitemap.xml (or /sitemap-index.xml), one level of sitemap index, this host only. */
+/**
+ * The site's page paths from its sitemap, this host only: the Sitemap lines in /robots.txt when it has any (as the
+ * funnel editor reads them, admin-data.js sitePages), else /sitemap.xml, else /sitemap-index.xml. One level of sitemap
+ * index is followed. Every sitemap is read from this origin, at the path it is listed under, so nothing is fetched from
+ * another host. Null when no sitemap could be read.
+ */
 export async function sitemapPaths(env: Env, origin: string): Promise<string[] | null> {
   let base: URL;
   try { base = new URL(origin); } catch { return null; }
-  let xml: string | null = null;
-  for (const p of ['/sitemap.xml', '/sitemap-index.xml']) { xml = await fetchText(env, new URL(p, base).href); if (xml) break; }
-  if (!xml) return null;
-  let urls = locs(xml);
-  if (/<sitemapindex/i.test(xml)) {
-    const kids = urls.filter(u => { try { return hostKey(new URL(u).host) === hostKey(base.host); } catch { return false; } }).slice(0, 5);
-    urls = [];
-    for (const k of kids) { const x = await fetchText(env, k); if (x) urls.push(...locs(x)); }
+  const here = (u: string) => { try { const x = new URL(u.trim(), base); return new URL(x.pathname + x.search, base).href; } catch { return null; } };
+  const robots = await fetchText(env, new URL('/robots.txt', base).href, 'text/plain');
+  const listed = robots ? [...new Set([...robots.matchAll(/^\s*sitemap:\s*(\S+)/gim)].map(m => here(m[1]!)).filter((u): u is string => !!u))].slice(0, SITEMAP_FILES) : [];
+  const files: string[] = [];
+  if (listed.length) { for (const u of listed) { const x = await fetchText(env, u); if (x) files.push(x); } }
+  else for (const p of ['/sitemap.xml', '/sitemap-index.xml']) { const x = await fetchText(env, new URL(p, base).href); if (x) { files.push(x); break; } }
+  if (!files.length) return null;
+  const urls: string[] = [];
+  let kidsRead = 0;
+  for (const xml of files) {
+    if (!/<sitemapindex/i.test(xml)) { urls.push(...locs(xml)); continue; }
+    const kids = locs(xml).filter(u => { try { return hostKey(new URL(u).host) === hostKey(base.host); } catch { return false; } });
+    for (const k of kids) {
+      if (kidsRead >= SITEMAP_FILES) break;
+      kidsRead++;
+      const x = await fetchText(env, k);
+      if (x) urls.push(...locs(x));
+    }
   }
   const out = new Set<string>();
   for (const u of urls) {
@@ -218,7 +234,7 @@ export async function briefFor(q: Query, env: Env, gapId: number, origin?: strin
     'It is linked from at least one existing page on the site.',
     'It follows the site repo\'s AGENTS.md and CLAUDE.md, and uses no em dashes or en dashes.',
     'Every fact on it comes from section 6.',
-    promptText ? `The prompt is checked again after the page is published, and ${engineName(ev.engine)} cites the site.` : '21 days after it is published, Search Console compares the page: the 28 days before publishing against the 28 days up to that day.',
+    promptText ? `The prompt is checked again after the page is published, and ${engineName(ev.engine)} cites the site.` : '31 days after it is published, Search Console compares the page: the 28 days before publishing against the 28 days from the day it was published.',
     'The suggestion is marked published on the dashboard (or set to Published in Notion), which starts the measurement.'
   ];
 

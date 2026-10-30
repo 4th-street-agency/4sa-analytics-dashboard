@@ -54,7 +54,7 @@ export function mock(ep, req, url, s, answer) {
   if (!g) return answer(404, { ok: false, message: 'That suggestion no longer exists. Reload the page.' });
   if (m === 'DELETE') { g.status = 'dismissed'; return answer(200, { ok: true, gap: g }); }
   if (m === 'PUT') {
-    if (b.status === 'published' && g.status !== 'published') { g.publishedAt = new Date().toISOString(); g.measureAfter = new Date(Date.now() + 21 * 864e5).toISOString(); }
+    if (b.status === 'published' && g.status !== 'published') { g.publishedAt = new Date().toISOString(); g.measureAfter = new Date(Date.now() + 31 * 864e5).toISOString(); }
     else if (b.status && b.status !== 'published' && g.status === 'published' && !g.measuredAt) { g.publishedAt = null; g.measureAfter = null; }
     if (b.status) g.status = b.status;
     if ('target_date' in b) g.targetDate = b.target_date || null;

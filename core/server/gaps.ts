@@ -9,7 +9,7 @@
 //   POST                         { title, summary?, path?, priority?, kind?, evidence? }   201 { ok, gap }. kind is manual
 //                                (the default) or competitor-gap; evidence is an object, for a gap another page raises.
 //   PUT    ?id=N                 any of { status, priority, title, summary, path, target_date, published_url }
-//                                200 { ok, gap }. Published sets published_at and measure_after 21 days on (measure.ts).
+//                                200 { ok, gap }. Published sets published_at and measure_after 31 days on (measure.ts).
 //   DELETE ?id=N                 dismisses it (status dismissed). 200 { ok, gap }
 //   GET    ?notion=1             { ok, configured, databases: [{ id, title, url }], notion }   what the integration sees
 //   PUT    ?notion=1             { database }   a link or id: picks it and maps its properties (notion.ts). { ok, notion }

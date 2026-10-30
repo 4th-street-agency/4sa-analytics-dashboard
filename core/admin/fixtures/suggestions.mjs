@@ -23,10 +23,10 @@ export function sampleGaps(today) {
       evidence: { keyword: 'widget maintenance checklist', query: 'widget maintenance checklist', volume: 880, difficulty: 23 } }),
     g(5, { status: 'in_progress', priority: 'p1', title: 'A page comparing repair and replacement', path: '/repair-or-replace', targetDate: addDays(today, -3),
       notionPageId: '0a1b2c3d-0000-4000-8000-00000000abcd', notionUrl: 'https://www.notion.so/0a1b2c3d000040008000000000000abcd', createdBy: 'owner@example.com', summary: 'Buyers ask this on every call.' }),
-    g(6, { kind: 'site-issue', status: 'published', title: 'Fix the broken page on /old-offer', path: '/old-offer', publishedAt: stamp(addDays(today, -4)), measureAfter: stamp(addDays(today, 17)),
+    g(6, { kind: 'site-issue', status: 'published', title: 'Fix the broken page on /old-offer', path: '/old-offer', publishedAt: stamp(addDays(today, -4)), measureAfter: stamp(addDays(today, 27)),
       summary: 'Site health found a high severity broken page on this page.', evidence: { issue: 'broken-page', url: 'https://www.example.com/old-offer' } }),
-    g(7, { status: 'published', title: 'A guide to widget sizes', path: '/guides/widget-sizes', publishedAt: stamp(addDays(today, -40)), measureAfter: stamp(addDays(today, -19)),
-      measuredAt: stamp(addDays(today, -18)), verdict: 'improved', impact: { note: 'Clicks up 24% (82 to 102).' }, createdBy: 'owner@example.com' }),
+    g(7, { status: 'published', title: 'A guide to widget sizes', path: '/guides/widget-sizes', publishedAt: stamp(addDays(today, -40)), measureAfter: stamp(addDays(today, -9)),
+      measuredAt: stamp(addDays(today, -8)), verdict: 'improved', impact: { note: 'Clicks up 24% (82 to 102).' }, createdBy: 'owner@example.com' }),
     g(8, { status: 'dismissed', priority: 'p3', title: 'An idea that was dropped', createdBy: 'owner@example.com' })
   ];
 }

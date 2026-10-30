@@ -195,7 +195,7 @@ test('a page set to Published in Notion moves the gap to published once', async 
   const rows = await q(`SELECT id, status, published_at, measure_after, published_url FROM a_gaps ORDER BY id`);
   assert.deepEqual(rows.map(x => x.status), ['published', 'suggested', 'published']);
   assert.equal(new Date(rows[0]!.published_at as string).toISOString(), clock.now.toISOString());
-  assert.equal(new Date(rows[0]!.measure_after as string).toISOString(), new Date(clock.now.getTime() + 21 * 86_400_000).toISOString());
+  assert.equal(new Date(rows[0]!.measure_after as string).toISOString(), new Date(clock.now.getTime() + 31 * 86_400_000).toISOString());
   assert.equal(rows[0]!.published_url, 'https://sample.test/goes-live');
   clock.now = new Date(NOW.getTime() + 2 * 86_400_000);
   await run();
