@@ -181,12 +181,12 @@
   const auth = { signedIn: false, email: '', people: null };
   let prev = null, seq = 0, firstDone = false;
   // Pages that read their own endpoint, not the period's data, so they have no period and no freshness line: Target
-  // prompts, the AI audit and every Content page. The Content summary still reads the period data (engaged visits).
+  // prompts, the AI audit and every Content page. The Content summary reads content/summary, whose score already
+  // holds the engaged-visit part, so it needs no period data either.
   const TIMELESS = new Set(['ai/prompts', 'ai/audit']);
-  const DATA_TOO = new Set(['content']);
   const navKeyOf = () => state.page ? state.group + '/' + state.page : state.group;
   const timelessPage = () => state.group === 'content' || TIMELESS.has(navKeyOf());
-  const needsData = () => !state.missing && state.group !== 'settings' && !siteOf(state.group) && (!timelessPage() || DATA_TOO.has(navKeyOf()));
+  const needsData = () => !state.missing && state.group !== 'settings' && !siteOf(state.group) && !timelessPage();
 
   // Page loaders (Proto.addPages load): the answer for each page, kept until the next visit asks again. Proto.get keeps
   // each read for 30 seconds, so going back and forth does not refetch. token drops an answer that arrives late.
@@ -443,7 +443,9 @@
     renderChrome(d);
     content.removeAttribute('aria-busy');
 
-    P.periodEnd = d && d.meta && d.meta.to ? String(d.meta.to).slice(0, 10) : state.range ? state.range.to : YDAY;
+    // Charts on a page with a period end on the period's last day. A timeless page (Content, Target prompts, the AI
+    // audit) has no period, so its charts end on the day each one carries (c.bars end, data-end).
+    P.periodEnd = missing || timelessPage() ? null : d && d.meta && d.meta.to ? String(d.meta.to).slice(0, 10) : state.range ? state.range.to : YDAY;
     const ctx = { p: state.p, d: d || {}, c, role: 'team', group, page, query: P.query || {}, status: P.statusNow(), me: auth, prompts: group === 'ai' ? P.promptsNow() : null, x: missing ? null : loadedX() };
     // Badges counted from the period data change only when it is here; a module's own count (a Content badge from
     // Proto.peek, say) is shown on any page.
@@ -517,11 +519,14 @@
     };
     fit();
     if (opener) { const o = opener.getBoundingClientRect(), r = dlg.getBoundingClientRect(); dlg.style.transformOrigin = `${o.left + o.width / 2 - r.left}px ${o.top - r.top}px`; }
+    // Focus goes back to the opener when it is where focus may go now: inside the sheet that is on top (a sheet opened
+    // from inside another one returns into that one), or on the page when no sheet is left open.
     const restoreFocus = () => {
-      const el = back();
-      if (el && !el.closest('.fx-host:not(:last-child)') && !(el.closest('.fx-host') && el.closest('.fx-host').classList.contains('fx-closing'))) { el.focus({ preventScroll: true }); return; }
-      if (parentHost && parentHost.__restore) { parentHost.__restore(); return; }
-      const topSheet = sheets[sheets.length - 1];
+      const el = back(), topSheet = sheets[sheets.length - 1];
+      const home = el && el.closest('.fx-host');
+      if (el && (home ? home === topSheet : !topSheet)) { el.focus({ preventScroll: true }); return; }
+      // The parent sheet closed too: go where it would have sent focus.
+      if (parentHost && parentHost.__restore && !sheets.includes(parentHost)) { parentHost.__restore(); return; }
       if (topSheet) { const f = topSheet.querySelector('.fx-body ' + FOCUSABLE) || topSheet.querySelector('[data-save]'); if (f) { f.focus(); return; } }
       focusTitle();
     };

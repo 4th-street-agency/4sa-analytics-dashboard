@@ -3,7 +3,7 @@
    as ctx.x; the range is in the URL (#/content/search?days=90), so the page loader reads it from Proto.query.
      not set up      a locked card that names GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET and what else it needs
      not connected   the same card with Connect Search Console (a link to /admin/api/google/connect)
-     connected       highlights, the range, four tiles, clicks by day, devices, queries, pages, movers, and Disconnect
+     connected       highlights, the range, Sync now, four tiles, clicks by day, devices, queries, pages, movers, and Disconnect
    A grant or sync that fails shows Google's message above the figures; a failed read shows the server's own message.
    After Connect, Google sends the person back here, with ?google=<reason> when it did not finish. */
 (function () {
@@ -17,6 +17,10 @@
     .pg-gsc .tbl td.k-id, .pg-gsc .pg-gsc-wrap { overflow-wrap: anywhere; word-break: break-word; }
     .pg-gsc .hl .hl-act { max-width: 100%; }
     .pg-gsc-fresh { font-size: 12.5px; color: var(--ink-3); margin: 0; line-height: 1.45; }
+    .pg-gsc-sync { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; }
+    .pg-gsc-sync .pg-gsc-fresh { flex: 1 1 260px; }
+    .pg-gsc-sync-msg { flex: 1 0 100%; font-size: 13px; color: var(--ink-2); margin: 0; overflow-wrap: anywhere; }
+    .pg-gsc-sync-msg:empty { display: none; }
     .pg-gsc-alert p { font-size: 13.5px; line-height: 1.5; color: var(--ink-2); margin: 0 0 10px; overflow-wrap: anywhere; }
     .pg-gsc-foot { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; }
     .pg-gsc-foot span { flex: 1 1 260px; }
@@ -91,6 +95,12 @@
     return `${range}Google's final figures, about 3 days behind. ${sync}${x.syncing ? ' The 16 month backfill continues with the next run.' : ''}`;
   }
 
+  // The freshness line with Sync now: one batch of the daily sync, under its lease, so a second click while one runs
+  // does nothing on the server and says so here.
+  function syncRow(c, x) {
+    return `<div class="pg-gsc-sync"><p class="pg-gsc-fresh">${c.esc(freshLine(x))}</p>${c.btn('Sync now', { icon: 'pulse', attrs: 'type="button" data-gsc-sync' })}<p class="pg-gsc-sync-msg" role="status" aria-live="polite"></p></div>`;
+  }
+
   function footer(c, x) {
     const who = x.property ? `Reads <strong class="pg-gsc-wrap">${c.esc(x.property)}</strong>. ` : '';
     return c.note(`<div class="pg-gsc-foot"><span>${who}Position is weighted by impressions. A query Google keeps private counts in the totals but is not listed. Disconnect removes the stored Google access; the data already synced stays.</span>${c.btn('Disconnect', { kind: 'quiet', attrs: 'type="button" data-gsc-disconnect' })}</div>`);
@@ -140,7 +150,7 @@
       const line = x.lastSyncAt ? `No search data for ${c.esc(x.property || 'this property')} in the last ${fmt(days)} days yet.`
         : 'Connected. The first sync runs with the next daily run and backfills 16 months of Search Console data.';
       parts.push(c.hl(line, 'Highlights', seg));
-      parts.push(`<p class="pg-gsc-fresh">${c.esc(freshLine(x))}</p>`);
+      parts.push(syncRow(c, x));
       parts.push(c.card({ body: c.empty('No clicks or impressions yet. A new site can take a few weeks to show up in Google search.') }));
       parts.push(footer(c, x));
       return STYLE + `<div class="pg-gsc">${parts.join('')}</div>`;
@@ -149,7 +159,7 @@
     const vs = !d ? '' : d[0] === 'flat' ? `, about the same as the ${fmt(days)} days before` : `, ${d[1].toLowerCase()} from the ${fmt(days)} days before`;
     const line = `<strong>${fmt(T.clicks)} ${T.clicks === 1 ? 'click' : 'clicks'}</strong> from Google search in the last ${fmt(days)} days${vs}, from ${fmt(T.impressions)} impressions.${T.position != null ? ` Average position <strong>${one(T.position)}</strong>.` : ''}`;
     parts.push(c.hl(line, 'Highlights', seg));
-    parts.push(`<p class="pg-gsc-fresh">${c.esc(freshLine(x))}</p>`);
+    parts.push(syncRow(c, x));
     parts.push(c.tiles([
       c.tile({ label: 'Clicks', icon: 'cursor', value: T.clicks, delta: pctDelta(T.clicks, P.clicks) }),
       c.tile({ label: 'Impressions', icon: 'eye', value: T.impressions, delta: pctDelta(T.impressions, P.impressions) }),
@@ -174,11 +184,22 @@
 
   function hydrate(root, ctx) {
     if (ctx.group !== 'content' || ctx.page !== 'search' || !ctx.x) return;
-    // The chart's dates end on the last day of Search Console data, not yesterday.
-    const chart = root.querySelector('.pg-gsc-chart');
-    if (chart && ctx.x.to) { const keep = Proto.periodEnd; Proto.periodEnd = ctx.x.to; Proto.hydrate(chart); Proto.periodEnd = keep; }
+    // The chart's dates end on the last day of Search Console data (its end, x.to), which the app reads on a page with no period.
     const seg = root.querySelector('.lseg[data-seg="gsc-days"]');
     if (seg) seg.addEventListener('segchange', e => { if (e.detail && DAYS.includes(String(e.detail.value))) Proto.navigate(`content/search?days=${e.detail.value}`); });
+    const sync = root.querySelector('[data-gsc-sync]');
+    if (sync) sync.addEventListener('click', async () => {
+      const msg = root.querySelector('.pg-gsc-sync-msg');
+      const first = !sync.dataset.running;
+      if (first) { sync.dataset.running = '1'; sync.lastChild.textContent = 'Syncing'; if (msg) msg.textContent = 'Syncing with Search Console. This can take a few minutes.'; }
+      const r = await Proto.write('POST', 'content/search?action=sync', {});
+      // A second click while the first runs: the server says a sync is already running, and the first carries on.
+      if (!first) { if (msg && !r.ok) msg.textContent = r.message || 'A sync is already running.'; return; }
+      delete sync.dataset.running;
+      if (!r.ok) { sync.lastChild.textContent = 'Sync now'; if (msg) msg.textContent = r.message || 'Could not sync. Try again.'; return; }
+      flash = r.body && r.body.more ? 'Synced a batch. More is left: the daily run carries on, or select Sync now again.' : 'Synced. The figures below are up to date.';
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
     const off = root.querySelector('[data-gsc-disconnect]');
     if (off) off.addEventListener('click', () => Proto.confirm({
       opener: off, title: 'Disconnect Search Console?', confirmLabel: 'Disconnect',

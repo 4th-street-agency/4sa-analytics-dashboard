@@ -32,9 +32,10 @@
                                      field, body } and never rejects. Drops every cached get under the same first two
                                      path segments, so 'content/suggestions?id=3' drops 'content/suggestions'.
    Proto.peek(path)                  the last cached get answer for that path, of any age, or null. For menu badges.
-   Proto.addPages(group, { summary, pages, hydrate, load })
+   Proto.addPages(group, { summary, pages, hydrate, load, badges })
                                      adds page builders to a group; several files may add to one group, and every
-                                     hydrate they give runs. load(page) returns the data promise for a page the same
+                                     hydrate they give runs. badges(ctx) => { pageId: count } sets menu badges; every
+                                     one given to the group is merged. load(page) returns the data promise for a page the same
                                      call adds (null for none). The app awaits it, passes the answer as ctx.x, and
                                      after a failure ctx.x is null and Proto.loadError(group, page) is the HTTP status
                                      (503 means the migration has not run, or the route is not built yet).
@@ -277,6 +278,11 @@
       // The first hydrate on the module (a P.register module has one) stays first, then each added one, in order.
       if (!mod.__hydrates) { mod.__hydrates = typeof mod.hydrate === 'function' ? [mod.hydrate] : []; mod.hydrate = (root, ctx) => mod.__hydrates.forEach(h => { try { h(root, ctx); } catch (err) { console.error(err); } }); }
       mod.__hydrates.push(def.hydrate);
+    }
+    if (typeof def.badges === 'function') {
+      // Menu badges: every badges(ctx) given to the group counts, merged in order (a later file wins on the same page).
+      if (!mod.__badges) { mod.__badges = typeof mod.badges === 'function' ? [mod.badges] : []; mod.badges = ctx => Object.assign({}, ...mod.__badges.map(b => { try { return b(ctx) || {}; } catch (err) { console.error(err); return {}; } })); }
+      mod.__badges.push(def.badges);
     }
     if (typeof def.load === 'function') {
       if (typeof def.summary === 'function') loaders.set(group + '/', def.load);

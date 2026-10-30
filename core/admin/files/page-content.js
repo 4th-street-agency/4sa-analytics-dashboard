@@ -1,12 +1,180 @@
-/* Content: the summary page of the Content group (Search Dashboard rollup). A stub until Workstream 7 builds it: the
-   visibility score and its history, open suggestions, and what was published and what it did. It reads the period
-   data (engaged visits) as well as content/summary, through a load function given to Proto.addPages.
-   The Content pages are added to the same group by page-content-search.js, page-content-keywords.js,
-   page-content-health.js and page-content-suggestions.js. */
+/* Content: the summary page of the Content group (Search Dashboard rollup). Reads GET /admin/api/content/summary
+   (core/server/score.ts) as ctx.x, through the load function given to Proto.addPages:
+     the visibility score with its history chart and its parts (search, AI answers, engagement),
+     open suggestions with the top three, what was published and what it did,
+     and one card per area linking to its page. An area whose key is not set is a locked card that names the setting.
+   A brand new site shows every card with what is missing and no broken value. The other Content pages are added to the
+   same group by page-content-search.js, page-content-keywords.js, page-content-health.js and page-content-suggestions.js. */
 (function () {
-  // Workstream 0 stub: renders cleanly with no data and no request, so the menu and the checks work before the page exists.
-  const notBuilt = (c, stub, what) => `<div class="pg-stub" data-stub="${stub}">${c.card({ body: c.locked({ title: 'Not built yet', body: c.esc(what), level: 2 }) })}</div>`;
+  // Local styles. Only proto.css tokens, scoped under .pg-cs.
+  const STYLE = `<style>
+    .pg-cs { display: flex; flex-direction: column; gap: 12px; }
+    .pg-cs-parts, .pg-cs-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+    .pg-cs-parts li, .pg-cs-items li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+    .pg-cs-parts li:first-child, .pg-cs-items li:first-child { border-top: 0; padding-top: 2px; }
+    .pg-cs-parts b, .pg-cs-items b { font-weight: 600; color: var(--ink); font-size: 13.5px; line-height: 1.4; overflow-wrap: anywhere; min-width: 0; flex: 1 1 200px; }
+    .pg-cs-parts .v { font-variant-numeric: tabular-nums; font-weight: 650; color: var(--ink); font-size: 13.5px; }
+    .pg-cs-sub { flex: 1 0 100%; font-size: 12.5px; color: var(--ink-3); line-height: 1.45; overflow-wrap: anywhere; }
+    .pg-cs-area p { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--ink-2); overflow-wrap: anywhere; }
+    .pg-cs-area p + p { margin-top: 6px; }
+    .pg-cs-area .big { font-size: 22px; font-weight: 650; color: var(--ink); font-variant-numeric: tabular-nums; line-height: 1.2; }
+    .pg-cs-area code, .pg-cs code { font-size: 12px; overflow-wrap: anywhere; }
+    .pg-cs-off p { color: var(--ink-3); }
+    .pg-cs-more { display: inline-block; margin-top: 10px; font-size: 13px; font-weight: 600; color: var(--ink); min-height: 24px; line-height: 24px; }
+  </style>`;
+
+  const fmt = n => Number(n || 0).toLocaleString('en-US');
+  const plural = (n, one, many) => `${fmt(n)} ${n === 1 ? one : many || one + 's'}`;
+  const tz = () => (globalThis.AdminConfig || {}).timezone;
+  const day = ymd => (Proto.fmtDay ? Proto.fmtDay(ymd) : ymd);
+  const when = isoStamp => { try { return new Date(isoStamp).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: tz() }); } catch (err) { return ''; } };
+  const PRIORITY = { p1: ['bad', 'High'], p2: ['warn', 'Medium'], p3: ['neutral', 'Low'] };
+  const STATUS = { suggested: 'Suggested', in_progress: 'In progress' };
+  const VERDICT = { improved: ['good', 'Improved'], no_change: ['neutral', 'No change'], declined: ['bad', 'Declined'], inconclusive: ['neutral', 'Inconclusive'] };
+  const code = (c, names) => names.map(n => `<code>${c.esc(n)}</code>`).join(' and ');
+
+  function failed(c) {
+    const body = Proto.loadError('content', '') === 503
+      ? c.card({ body: c.locked({ title: 'The Content summary needs a database update', body: 'Run the database migration (INSTALL.md step 3), then reload this page.', level: 2 }) })
+      : '<div class="card err"><div class="errmsg"><span>Could not load the Content summary.</span><button type="button" class="btn" data-retry>Retry</button></div></div>';
+    return STYLE + `<div class="pg-cs">${body}</div>`;
+  }
+
+  // The score history: the latest run of days that all have a score (up to 90), so every bar is a real score. Up to
+  // 45 days it is one bar a day; beyond that, one bar a week, the average of its days, the last week ending on the last day.
+  function history(byDay) {
+    const list = Array.isArray(byDay) ? byDay.filter(r => r && typeof r.day === 'string' && typeof r.score === 'number') : [];
+    if (!list.length) return null;
+    const run = [list[list.length - 1]];
+    for (let i = list.length - 2; i >= 0; i--) {
+      const gap = Math.round((Date.parse(run[0].day + 'T12:00:00Z') - Date.parse(list[i].day + 'T12:00:00Z')) / 864e5);
+      if (gap !== 1) break;
+      run.unshift(list[i]);
+    }
+    const end = run[run.length - 1].day, scores = run.map(r => r.score);
+    if (scores.length <= 45) return { unit: 'day', series: scores, end, days: scores.length };
+    const n = Math.ceil(scores.length / 7), sums = Array(n).fill(0), counts = Array(n).fill(0);
+    scores.forEach((v, i) => { const k = n - 1 - Math.floor((scores.length - 1 - i) / 7); sums[k] += v; counts[k]++; });
+    return { unit: 'week', series: sums.map((s, k) => Math.round(s / counts[k])), end, days: scores.length };
+  }
+
+  function scoreDelta(S) {
+    if (S.prev28 == null || S.today == null) return null;
+    const d = S.today - S.prev28;
+    return d > 0 ? ['up', `Up ${fmt(d)} from 28 days before`] : d < 0 ? ['down', `Down ${fmt(-d)} from 28 days before`] : ['flat', 'Same as 28 days before'];
+  }
+  const pctDelta = (cur, prev) => {
+    if (prev == null || !prev) return null;
+    const d = Math.round((cur - prev) / prev * 100);
+    return d > 0 ? ['up', `Up ${fmt(d)}%`] : d < 0 ? ['down', `Down ${fmt(-d)}%`] : ['flat', 'No change'];
+  };
+
+  function partsCard(c, P) {
+    P = P || {};
+    const pct = v => `${Math.round(Number(v || 0) * 100)}`;
+    const w = p => `${Math.round(Number(p.weight || 0) * 100)}% of the score`;
+    const rows = [
+      ['Search', P.search, p => `Ranking strength on ${plural(p.queries, 'query', 'queries')} with impressions, average position ${Number(p.position || 0).toLocaleString('en-US', { maximumFractionDigits: 1 })}.`, 'Not counted: no Search Console data yet.'],
+      ['AI answers', P.ai, p => `${fmt(p.cited)} of the ${plural(p.answers, 'latest answer')} to target prompts cite the site.`, 'Not counted: no target prompt answers yet.'],
+      ['Engagement', P.engagement, p => `${fmt(p.engaged)} of ${plural(p.sessions, 'visit')} that day were engaged.`, 'Not counted: no tracked visits that day.']
+    ].map(([name, p, line, none]) => p
+      ? `<li><b>${name}</b><span class="v">${pct(p.value)} of 100</span><span class="pg-cs-sub">${c.esc(line(p))} ${c.esc(w(p))}.</span></li>`
+      : `<li><b>${name}</b><span class="pg-cs-sub">${c.esc(none)}</span></li>`).join('');
+    return c.card({ title: 'What makes the score', icon: 'idea', body: `<ul class="pg-cs-parts">${rows}</ul>${c.muted('Search counts for half, AI answers for 35% and engagement for 15%. A part with no data is left out and the others share its weight, so it never counts as 0. The score compares only with this site\'s own past.')}` });
+  }
+
+  function scoreCard(c, S) {
+    const h = history(S.byDay);
+    if (!h) return c.card({ title: 'Visibility score', icon: 'rank', body: c.empty('No score yet. The first one is worked out the day after Search Console, target prompts or the site\'s own tracking has a day of data.') });
+    const right = h.unit === 'day' ? `${plural(h.days, 'day')}` : `${plural(h.days, 'day')}, by week`;
+    return `<div class="pg-cs-chart">${c.card({ title: `Visibility score ${c.byUnit(h.unit)}`, icon: 'rank', right: c.esc(right), body: c.bars({ series: h.series, unit: h.unit, noun: 'point', end: h.end }) })}</div>`;
+  }
+
+  function suggestionsCard(c, G) {
+    const top = Array.isArray(G.top) ? G.top : [];
+    const body = top.length
+      ? `<ul class="pg-cs-items">${top.map(g => {
+          const pr = PRIORITY[g.priority] || PRIORITY.p2;
+          const sub = [STATUS[g.status] || '', g.targetDate ? `Target ${day(g.targetDate)}` : '', g.path || ''].filter(Boolean).join('. ');
+          return `<li><b>${c.esc(g.title)}</b>${c.pill(pr[0], pr[1])}${sub ? `<span class="pg-cs-sub">${c.esc(sub)}</span>` : ''}</li>`;
+        }).join('')}</ul>`
+      : c.empty('No open suggestions. The detectors raise them from Search Console, target prompts, site health and keyword targets, and anyone can add one.');
+    const n = G.open || 0;
+    return c.card({ title: 'Open suggestions', icon: 'idea', right: n ? c.esc(`${fmt(n)} open`) : '', body: body + `<a class="pg-cs-more" href="#/content/suggestions">${n > top.length ? `All ${plural(n, 'open suggestion')}` : 'Suggestions'}</a>` });
+  }
+
+  function publishedCard(c, list) {
+    list = Array.isArray(list) ? list : [];
+    const body = list.length
+      ? `<ul class="pg-cs-items">${list.map(g => {
+          const v = VERDICT[g.verdict];
+          const tag = v ? c.pill(v[0], v[1]) : c.pill('acc', 'Measuring');
+          const sub = v ? (g.note || '') : g.measureAfter ? `Published ${when(g.publishedAt)}. Measured after ${when(g.measureAfter)}, against the 28 days before it went live.` : `Published ${when(g.publishedAt)}.`;
+          return `<li><b>${c.esc(g.title)}</b>${tag}${sub ? `<span class="pg-cs-sub">${c.esc(sub)}</span>` : ''}</li>`;
+        }).join('')}</ul>`
+      : c.empty('Nothing published or measured in the last 28 days. Mark a suggestion published and it is measured 31 days later.');
+    return c.card({ title: 'Published and what it did', icon: 'check', right: 'Last 28 days', body: body + '<a class="pg-cs-more" href="#/content/calendar">Calendar</a>' });
+  }
+
+  // One card per area. go makes the whole card a link to the area's page; an area that is off says which setting turns it on.
+  function area(c, { title, icon, go, off, body }) {
+    if (off) return c.card({ title, icon: 'lock', go, link: 'Set up', cls: 'pg-cs-area pg-cs-off', body: `<p>${off}</p>` });
+    return c.card({ title, icon, go, link: 'Open', cls: 'pg-cs-area', body });
+  }
+  function areas(c, x) {
+    const M = x.modules || {}, G = M.google || {}, S = x.search || {}, H = x.health || {}, K = x.keywords || {}, sg = x.suggestions || {}, counts = sg.counts || {};
+    const searchBody = !G.connected ? '<p>Set up. Select Connect Search Console on its page, with a Google user that has access to the property.</p>'
+      : !S.to ? '<p>Connected. The first sync backfills 16 months of data with the next daily run, or with Sync now.</p>'
+      : `<p class="big">${fmt(S.clicks)}</p><p>${S.clicks === 1 ? 'click' : 'clicks'} from Google search in the 28 days to ${c.esc(day(S.to))}${S.prev != null ? `, against ${fmt(S.prev)} the 28 days before` : ''}.</p>`;
+    const kwBody = (K.write || K.improve)
+      ? `<p class="big">${fmt(K.write + K.improve)}</p><p>keyword targets: ${fmt(K.write)} to write, ${fmt(K.improve)} to improve.</p>`
+      : '<p>No keyword targets yet. Refresh targets on its page; each refresh costs DataForSEO calls, named first.</p>';
+    const hlBody = !H.checkedAt ? '<p>Not checked yet. The first crawl runs with the next weekly run, or with Run now.</p>'
+      : `<p class="big">${fmt(H.open)}</p><p>open ${H.open === 1 ? 'issue' : 'issues'}${H.high ? `, ${fmt(H.high)} high severity` : ''}. Checked ${c.esc(when(H.checkedAt))}.</p>`;
+    const sgBody = `<p class="big">${fmt(sg.open || 0)}</p><p>open: ${fmt(counts.suggested || 0)} suggested, ${fmt(counts.in_progress || 0)} in progress.</p>${M.notion ? '' : `<p>Push to Notion is off until ${code(c, ['NOTION_TOKEN'])} is set.</p>`}`;
+    const cpBody = `<p>Who AI answers cite instead of this site, free from target prompts${M.dataforseo ? ', and each competitor\'s keywords and authority from DataForSEO' : ''}.</p>${M.dataforseo ? '' : `<p>Keywords and authority are off until ${code(c, ['DATAFORSEO_LOGIN', 'DATAFORSEO_PASSWORD'])} are set.</p>`}`;
+    const calBody = `<p class="big">${fmt(counts.published || 0)}</p><p>published in all. The calendar shows target dates and publish days, by month.</p>`;
+    const cards = [
+      area(c, { title: 'Search Console', icon: 'search', go: 'content/search', body: searchBody,
+        off: G.configured ? '' : `Off until ${code(c, ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET'])} are set, from the site's own Google OAuth app.` }),
+      area(c, { title: 'Keywords', icon: 'rank', go: 'content/keywords', body: kwBody,
+        off: M.dataforseo ? '' : `Off until ${code(c, ['DATAFORSEO_LOGIN', 'DATAFORSEO_PASSWORD'])} are set, on the site's own DataForSEO account.` }),
+      area(c, { title: 'Competitors', icon: 'users', go: 'content/competitors', body: cpBody,
+        off: M.dataforseo || M.monid ? '' : `Off until ${code(c, ['MONID_API_KEY'])} is set for AI share, or ${code(c, ['DATAFORSEO_LOGIN', 'DATAFORSEO_PASSWORD'])} for keywords and authority.` }),
+      area(c, { title: 'Site health', icon: 'pulse', go: 'content/health', body: hlBody,
+        off: M.firecrawl ? '' : `Off until ${code(c, ['FIRECRAWL_API_KEY'])} is set, on the site's own Firecrawl account.` }),
+      area(c, { title: 'Suggestions', icon: 'idea', go: 'content/suggestions', body: sgBody }),
+      area(c, { title: 'Calendar', icon: 'clock', go: 'content/calendar', body: calBody })
+    ];
+    return c.row('111', ...cards.slice(0, 3)) + c.row('111', ...cards.slice(3));
+  }
+
+  function summaryPage({ c, x }) {
+    if (!x || typeof x !== 'object') return failed(c);
+    const S = x.score || {}, sg = x.suggestions || {}, M = x.modules || {}, Se = x.search || {}, H = x.health || {};
+    const has = typeof S.today === 'number';
+    const d = scoreDelta(S);
+    const open = sg.open || 0;
+    const line = has
+      ? `Visibility score <strong>${fmt(S.today)}</strong> on ${c.esc(day(S.day))}${d ? `, ${c.esc(d[1].charAt(0).toLowerCase() + d[1].slice(1))}` : ''}. ${open ? `<strong>${plural(open, 'open suggestion')}</strong> to work through.` : 'No open suggestions.'}`
+      : `No visibility score yet. It starts the day after Search Console, target prompts or the site's own tracking has a day of data. ${open ? `<strong>${plural(open, 'open suggestion')}</strong> to work through.` : ''}`;
+    const tiles = [
+      c.tile({ label: 'Visibility score', icon: 'rank', value: has ? S.today : 'None yet', unit: has ? 'of 100' : '', delta: d }),
+      c.tile({ label: 'Open suggestions', icon: 'idea', value: open, go: 'content/suggestions' })
+    ];
+    if (M.google && M.google.connected && Se.to) tiles.push(c.tile({ label: 'Search clicks, 28 days', icon: 'cursor', value: Se.clicks, delta: pctDelta(Se.clicks, Se.prev), go: 'content/search' }));
+    if (M.firecrawl && H.checkedAt) tiles.push(c.tile({ label: 'Open site issues', icon: 'pulse', value: H.open, go: 'content/health' }));
+    return STYLE + `<div class="pg-cs">${[
+      c.hl(line.trim()),
+      c.tiles(tiles),
+      c.row('21', scoreCard(c, S), partsCard(c, x.parts)),
+      c.row('11', suggestionsCard(c, sg), publishedCard(c, x.published28)),
+      areas(c, x)
+    ].join('')}</div>`;
+  }
+
   Proto.addPages('content', {
-    summary: ({ c }) => notBuilt(c, 'content', 'The visibility score, open suggestions and what was published will show here.')
+    summary: summaryPage,
+    load: page => (page ? null : Proto.get('content/summary'))
   });
 })();

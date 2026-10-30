@@ -1,7 +1,8 @@
 /* AI search: visits from AI answers (summary and AI referrals), and Target prompts: the questions the site wants AI
    answers to cite it for, checked through Monid on the site's own key. The MVP has no AI crawler or page read data,
    so those cards are not here. A card whose data field is missing is left out.
-   Target prompts read ctx.prompts (Proto.prompts(), /admin/api/prompts), not the period data. */
+   Target prompts read ctx.prompts (Proto.prompts(), /admin/api/prompts), not the period data. The summary also reads
+   content/summary as ctx.x, for the AI part of the visibility score and the newest AI audit. */
 (function () {
   const SPOT = {
     ChatGPT: 'chatgpt.com, or a link ChatGPT tagged',
@@ -23,6 +24,8 @@
     .pg-ai-def h2 { font-size: 13px; font-weight: 650; color: var(--ink); margin: 0 0 2px; }
     .pg-ai-def p { font-size: 12.5px; line-height: 1.45; color: var(--ink-2); margin: 0; }
     .pg-ai-foot { margin-top: 12px; }
+    .pg-ai-p { font-size: 13.5px; line-height: 1.5; color: var(--ink-2); margin: 0; overflow-wrap: anywhere; }
+    .pg-ai-p code { font-size: 12px; }
     @container (max-width: 720px) { .pg-ai-cell .muted { white-space: normal; } }
     .pg-pr { display: flex; flex-direction: column; gap: 12px; }
     .pg-pr-open { all: unset; box-sizing: border-box; cursor: pointer; display: block; min-height: 24px; padding: 3px 0; font-weight: 600; color: var(--ink); line-height: 1.35; overflow-wrap: anywhere; border-radius: 4px; }
@@ -388,15 +391,37 @@
     return c.card({ title: 'Target prompts', icon: 'ai', go: 'ai/prompts', link: 'Target prompts', body: c.muted(body) });
   }
 
-  Proto.register('ai', {
-    summary({ d, c, prompts: PR }) {
-      const A = d.ai; if (!A) return STYLE + c.card({ body: c.empty('No AI data yet.') }) + promptsCard(c, PR);
+  // The AI search summary's view of content/summary (ctx.x, null when it could not be read): the AI part of the
+  // visibility score as a tile, and the newest AI audit as a card. Both leave out what is not known yet.
+  function aiScoreTile(c, X) {
+    const ai = X && X.parts && X.parts.ai;
+    if (!ai || typeof ai.value !== 'number') return null;
+    return c.tile({ label: 'AI part of the score', icon: 'rank', value: Math.round(ai.value * 100), unit: 'of 100', go: 'content' });
+  }
+  function auditCard(c, X) {
+    if (!X || typeof X !== 'object') return '';
+    const A = X.audit, M = X.modules || {};
+    let body;
+    if (!A && !M.firecrawl) body = `<p class="pg-ai-p">Off until <code>FIRECRAWL_API_KEY</code> is set, on the site's own Firecrawl account. The AI visibility part also needs <code>MONID_API_KEY</code>.</p>`;
+    else if (!A) body = '<p class="pg-ai-p">No audit yet. Start one on the AI audit page: it grades how ready the site is for AI answers, page by page.</p>';
+    else if (A.status === 'done' && typeof A.score === 'number') {
+      const finished = A.finishedAt ? (() => { try { return new Date(A.finishedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: (globalThis.AdminConfig || {}).timezone }); } catch (err) { return ''; } })() : '';
+      body = `<p class="pg-ai-p"><strong>${c.esc(A.domain)}</strong> scored <strong>${c.fmt(A.score)}</strong> of 100${A.grade ? `, grade ${c.esc(A.grade)}` : ''}${finished ? `, on ${c.esc(finished)}` : ''}.</p>`;
+    } else if (A.status === 'failed') body = `<p class="pg-ai-p">The last audit of ${c.esc(A.domain)} did not finish. See the AI audit page.</p>`;
+    else body = `<p class="pg-ai-p">An audit of ${c.esc(A.domain)} is ${A.status === 'queued' ? 'waiting to start' : 'running'}. The page updates as it goes.</p>`;
+    return c.card({ title: 'AI audit', icon: A || M.firecrawl ? 'search' : 'lock', go: 'ai/audit', link: 'AI audit', body });
+  }
+
+  function aiSummary({ d, c, prompts: PR, x: X }) {
+      const sTile = aiScoreTile(c, X), audit = auditCard(c, X);
+      const A = d.ai; if (!A) return STYLE + c.card({ body: c.empty('No AI data yet.') }) + promptsCard(c, PR) + (sTile ? c.tiles([sTile]) : '') + audit;
       const plats = platformsOf(A), top = plats[0], pTile = promptsTile(c, PR);
-      if (!A.visits) return empty(c) + (pTile ? c.tiles([pTile]) : promptsCard(c, PR));
+      if (!A.visits) { const t = [pTile, sTile].filter(Boolean); return empty(c) + (t.length ? c.tiles(t) : '') + (pTile ? '' : promptsCard(c, PR)) + audit; }
       const lead = top && top[1] > 0 ? ` ${c.esc(top[0])} leads with <strong>${plural(top[1], 'visit')}</strong>.` : '';
       const tiles = [c.tile({ label: 'Visits from AI answers', icon: 'ai', value: A.visits, delta: A.dVisits, spark: A.byDay, go: 'ai/referrals' })];
       if (A.leads != null) tiles.push(c.tile({ label: 'Leads from AI', icon: 'leads', value: A.leads, delta: A.dLeads }));
       if (pTile) tiles.push(pTile);
+      if (sTile) tiles.push(sTile);
       return STYLE + [
         c.hl(`<strong>${plural(A.visits, 'visit')}</strong> came from AI answers in the last ${d.label}${vs(A.dVisits, d.label)}.${lead}`),
         c.tiles(tiles),
@@ -405,12 +430,17 @@
           Array.isArray(A.platforms) ? c.card({ title: 'By platform', go: 'ai/referrals', link: 'AI referrals', body: c.list(plats.map(([name, v, eng, l]) => [name, v, v ? `${eng}% engaged, ${plural(l || 0, 'lead')}` : 'No visits yet'])) }) : ''
         ),
         pTile ? '' : promptsCard(c, PR),
+        audit,
         c.card({ title: 'What this means', icon: 'idea', body: `<div class="pg-ai-defs">
           <div class="pg-ai-def"><span class="ico">${c.icon('ai', '')}</span><div><h2>Visits from AI answers</h2><p>People who clicked through to your site from ChatGPT, Perplexity, Gemini, Claude or Copilot.</p></div></div>
           ${pTile ? `<div class="pg-ai-def"><span class="ico">${c.icon('check', '')}</span><div><h2>Cited in AI answers</h2><p>Of the latest answers to your target prompts, the share whose sources link to your site.</p></div></div>` : ''}
+          ${sTile ? `<div class="pg-ai-def"><span class="ico">${c.icon('rank', '')}</span><div><h2>AI part of the score</h2><p>The cited share on the day of the latest visibility score, which counts for 35% of that score on the Content summary.</p></div></div>` : ''}
         </div>` })
       ].join('');
-    },
+  }
+
+  Proto.register('ai', {
+    summary: aiSummary,
 
     pages: {
       referrals({ d, c }) {
@@ -465,5 +495,12 @@
         else openDetail(b, b.dataset.prOpen);
       });
     }
+  });
+
+  // The AI search summary also reads content/summary (the AI part of the score, the newest audit). A failed read leaves
+  // those two out and the rest of the page as it was; only a 401 goes back to sign in.
+  Proto.addPages('ai', {
+    summary: aiSummary,
+    load: page => (page ? null : Proto.get('content/summary').catch(err => { if (err && err.status === 401) throw err; return null; }))
   });
 })();

@@ -412,22 +412,10 @@
     return notionButton(c, g);
   }
 
-  // A sheet opened from inside another sheet: when it closes, focus goes back to the control that opened it (the
-  // shell would send it to the first sheet's own opener, which is under that sheet).
-  function returnFocus(s, opener) {
-    if (!opener || !opener.closest || !opener.closest('.fx-host')) return;
-    const mo = new MutationObserver(() => {
-      if (!s.host.classList.contains('fx-closing')) return;
-      mo.disconnect();
-      setTimeout(() => { if (opener.isConnected && !opener.closest('[inert]')) opener.focus(); }, 0);
-    });
-    mo.observe(s.host, { attributes: true, attributeFilter: ['class'] });
-  }
-
+  // Opened from inside a suggestion's sheet, the shell returns focus to the Brief button there when this closes.
   function openBrief(opener, id) {
     const s = Proto.sheet({ opener, title: 'Brief', saveLabel: 'Done', rerender: false, onSave: () => true });
     s.host.querySelector('.fx-foot .quiet').hidden = true;
-    returnFocus(s, opener);
     let B = null;
     const draw = msg => Proto.redraw(s.body, briefBody(B, msg));
     s.body.innerHTML = '<p class="muted" role="status">Building the brief</p>';
@@ -503,8 +491,14 @@
   // Month navigation keeps focus on the button that was pressed, across the reload.
   let focusAfter = null;
 
-  const content = Proto.addPages('content', {
+  Proto.addPages('content', {
     pages: { suggestions: suggestionsPage, calendar: calendarPage },
+    // The menu's Suggestions badge: the open count (suggested and in progress), from the last board read.
+    badges: () => {
+      const L = Proto.peek ? Proto.peek(LIST) : null;
+      if (isList(L) && L.counts) return { suggestions: (L.counts.suggested || 0) + (L.counts.in_progress || 0) };
+      return {};
+    },
     load: page => {
       const path = page === 'calendar' ? calPath() : page === 'suggestions' ? LIST : null;
       if (!path) return null;
@@ -543,10 +537,4 @@
       });
     }
   });
-  // The menu's Suggestions badge. Set on the module, since addPages does not carry badges over (admin-data.js).
-  content.badges = () => {
-    const L = Proto.peek ? Proto.peek(LIST) : null;
-    if (isList(L) && L.counts) return { suggestions: (L.counts.suggested || 0) + (L.counts.in_progress || 0) };
-    return {};
-  };
 })();
