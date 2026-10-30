@@ -1,0 +1,38 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { handle, ROUTES } from '../server/router.ts';
+import * as index from '../server/index.ts';
+import { makeEnv, newDb, signIn, SITE } from './helpers.ts';
+
+// The paths each workstream fills in. Until then each answers 503 Not built yet.
+const STUBS = ['google/connect', 'google/callback', 'content/search', 'content/suggestions', 'content/calendar', 'content/keywords',
+  'content/competitors', 'content/health', 'content/summary', 'ai/audit', 'ai/answers', 'mcp'];
+
+test('known paths reach their handler, unknown paths are 404, and a nested path such as google/callback resolves', async () => {
+  const { q } = await newDb();
+  const env = makeEnv(q, { CRON_SECRET: 'cron-secret-value' });
+  const cookie = await signIn(env);
+  const call = async (path: string, init: RequestInit = {}) => {
+    const res = await handle(new Request(`${SITE}${path}`, init), env);
+    return { status: res.status, body: await res.json() as any };
+  };
+  assert.deepEqual(Object.keys(ROUTES).sort(), ['cron', 'prompts', ...STUBS].sort(), 'every route the plan names, and no others');
+  for (const p of STUBS) {
+    const r = await call(`/admin/api/${p}?x=1`);
+    assert.deepEqual([r.status, r.body], [503, { ok: false, message: 'Not built yet.' }], p);
+  }
+  assert.equal((await call('/admin/api/google/callback?code=abc&state=xyz')).status, 503, 'a nested path resolves');
+  const cron = await call('/admin/api/cron', { headers: { authorization: 'Bearer cron-secret-value' } });
+  assert.deepEqual([cron.status, cron.body.ok], [200, true], 'cron reaches the job runner');
+  assert.equal((await call('/admin/api/cron')).status, 401);
+  const pr = await call('/admin/api/prompts', { headers: { cookie } });
+  assert.deepEqual([pr.status, pr.body.ok, Array.isArray(pr.body.prompts)], [200, true, true], 'prompts reaches its handler');
+  assert.equal((await call('/admin/api/prompts/', { headers: { cookie } })).status, 200, 'a trailing slash is the same path');
+  assert.equal((await call('/api/admin/content/health')).status, 503, 'a plain Vercel function behind a rewrite reads the same path');
+  for (const p of ['/admin/api/nope', '/admin/api/', '/admin/api/content', '/admin/api/content/search/extra', '/admin/api/constructor', '/admin/api/__proto__', '/other/api/cron', '/x/admin/api/cron']) {
+    const r = await call(p);
+    assert.deepEqual([r.status, r.body], [404, { ok: false, message: 'No such route.' }], p);
+  }
+  assert.equal(index.handle, handle, 'index.ts exports handle');
+  assert.equal(typeof index.cron, 'function');
+});

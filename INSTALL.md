@@ -82,6 +82,7 @@ Create these files in the site. Each exports `prerender = false` so it runs as a
 | `PUT /admin/api/leads` | `src/pages/admin/api/leads.ts` | leads |
 | `GET, POST, PUT, DELETE /admin/api/prompts` | `src/pages/admin/api/prompts.ts` | prompts (export all four methods) |
 | `GET /admin/api/status` | `src/pages/admin/api/status.ts` | status |
+| `GET, POST, PUT, DELETE /admin/api/*` (every other path) | `src/pages/admin/api/[...path].ts` | handle (export all four methods) |
 
 Each file follows this pattern (names from the server README):
 
@@ -92,19 +93,35 @@ export const prerender = false;
 export const POST: APIRoute = ({ request }) => handleCollect(request, process.env);
 ```
 
+The last row is one catch-all file for every path in `analytics/server/router.ts` (`ROUTES`): the cron, the Content pages, the AI audit, Search Console's connect and callback, and the agent endpoint. New routes in later releases go through it, so they need no new file. A specific file above wins over the catch-all, so the existing files keep working as they are.
+
+```ts
+// src/pages/admin/api/[...path].ts
+import type { APIRoute } from 'astro';
+import { handle } from '../../../../analytics/server/router.ts';
+export const prerender = false;
+const route: APIRoute = ({ request }) => handle(request, process.env);
+export const GET = route;
+export const POST = route;
+export const PUT = route;
+export const DELETE = route;
+```
+
+On a site with plain Vercel functions instead of Astro, the same body goes in `api/admin/[...path].ts`, exporting `GET`, `POST`, `PUT` and `DELETE` that each return `handle(request, process.env)`, with a rewrite in `vercel.json` from `/admin/api/:path*` to `/api/admin/:path*`. `handle` reads the path after `/admin/api/` (or `/api/admin/`), so it answers the same either way.
+
 Serve the static parts:
 
 - The tracker at `/a.js`: copy `analytics/tracker/tracker.js` to `public/a.js` (add the copy to the build, for example a `prebuild` script, so updates flow through).
 - The dashboard at `/admin/`: copy `analytics/admin/` to `public/admin/` the same way. Vercel serves `/admin/` from the static files and `/admin/api/*` from the functions.
 - If the site has security headers (CSP), allow `'self'` for `script-src` and `connect-src` on these paths. The dashboard loads no third-party code.
 - Keep `/admin` out of search: add `Disallow: /admin` to `robots.txt` and do not list it in the sitemap. The dashboard also sends `noindex`.
-- Target prompts are checked by a daily Vercel Cron. Add it to `vercel.json`, and give the prompts route up to 300 seconds, since one sweep waits on several AI answers:
+- Scheduled work (target prompts, and the Search Console sync, suggestions, site health and the rest as they are turned on) runs from one daily Vercel Cron on the catch-all route. Add it to `vercel.json`, and give the catch-all up to 300 seconds, since one run waits on outside services:
 
   ```json
-  { "crons": [{ "path": "/admin/api/prompts", "schedule": "0 13 * * *" }] }
+  { "crons": [{ "path": "/admin/api/cron", "schedule": "0 13 * * *" }] }
   ```
 
-  Vercel calls the path with `Authorization: Bearer <CRON_SECRET>`; nothing is checked until `MONID_API_KEY` is set (step 7). Projects with Fluid compute (the default on new Vercel projects) already allow 300 seconds. Otherwise set `maxDuration: 300` in the Vercel adapter options in `astro.config.*`, or, on plain Vercel functions, for that file under `functions` in `vercel.json`.
+  Vercel calls the path with `Authorization: Bearer <CRON_SECRET>`. Each job runs only once its key is set (step 7), and a job with work left calls the route again, up to 12 times a day. Projects with Fluid compute (the default on new Vercel projects) already allow 300 seconds. Otherwise set `maxDuration: 300` in the Vercel adapter options in `astro.config.*`, or, on plain Vercel functions, for that file under `functions` in `vercel.json`. A site that had the cron on `/admin/api/prompts` moves it to `/admin/api/cron`: the prompts route no longer runs the sweep.
 
 ## 5. Brand the dashboard (Agent)
 
@@ -157,7 +174,7 @@ Set `ANALYTICS_TIMEZONE` to the same zone in step 7. The two must match: the das
 | `ANALYTICS_LEAD_KINDS` | Optional. Which lead kinds count as leads: `form`, `call`, `email`, comma separated. Default all three. Set `form` when the site's phone or email links are not real enquiries; those taps are still shown on Calls and Emails, as clicks |
 | `MONID_API_KEY` | Optional. The client's own Monid key, from their account at app.monid.ai. It turns on Target prompts: each prompt is put to the AI engines on a schedule, billed to that account. Twenty prompts on ChatGPT, Perplexity and Google AI Mode, weekly, cost about $0.90 a month |
 | `ANALYTICS_MONID_MONTHLY_CAP` | Optional. The most the checks may spend in a calendar month, in US dollars. Default `5` |
-| `CRON_SECRET` | Needed with `MONID_API_KEY`: a random value (`openssl rand -base64 32`). Vercel sends it with each cron call, and the prompts route refuses a sweep without it |
+| `CRON_SECRET` | Needed with `MONID_API_KEY`: a random value (`openssl rand -base64 32`). Vercel sends it with each cron call, and the cron route (`/admin/api/cron`) refuses a call without it |
 | `ANALYTICS_INTERNAL_IPS` | Optional. The office or home addresses of the team and the client, as single addresses or ranges such as `192.0.2.0/24`, comma separated. Their visits are tagged internal and left out of the figures |
 | `RESEND_API_KEY` | From the client's Resend account (see below) |
 | `ADMIN_EMAIL_FROM` | For example `<Site name> Analytics <analytics@mail.<domain>>` |

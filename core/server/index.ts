@@ -3,8 +3,11 @@ export { collect } from './collect.ts';
 export { login, verify, logout, me } from './auth.ts';
 export { data } from './data.ts';
 export { funnels } from './funnels.ts';
+export { cron } from './jobs.ts';
 export { leads } from './leads.ts';
 export { canEditFunnels, canEditPrompts, canRemoveLeads } from './permissions.ts';
 export { prompts } from './prompts.ts';
+// The catch-all for /admin/api/*: every route in router.ts ROUTES, the cron and the rollup routes among them.
+export { handle } from './router.ts';
 export { status } from './status.ts';
 export type { Env, Query, SiteConfig } from './shared.ts';

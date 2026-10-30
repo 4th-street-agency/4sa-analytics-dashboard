@@ -1,0 +1,73 @@
+// One API route for everything the rollup adds. A site mounts handle() once, as a catch-all under /admin/api/
+// (INSTALL.md step 4), and every path in ROUTES works without another route file. A specific route file the site
+// already has (data, status, prompts and so on) wins over the catch-all, so nothing that works today changes.
+//   ROUTES   keyed by the path after /admin/api/, for example 'content/search' or 'google/callback'
+//   handle   finds the handler for the request's path; 404 { ok: false, message: 'No such route.' } when there is none
+//
+// How a workstream fills in its routes: import its handler in its own block below and replace its notBuilt entries.
+// Importing a module also registers its jobs (jobs.ts), so a module with a job and no route is imported here too.
+// Nothing else in this file changes.
+import { cron } from './jobs.ts';
+import { prompts } from './prompts.ts';
+import { json, type Env } from './shared.ts';
+
+// Workstream 1 (Search Console) imports.
+
+// Workstream 2 (Suggestions) imports.
+
+// Workstream 3 (Keywords and competitors) imports.
+
+// Workstream 4 (Health and audit) imports.
+
+// Workstream 5 (AI extras, score, index) imports.
+
+// Workstream 6 (Agent access) imports.
+
+export type Handler = (request: Request, env: Env) => Promise<Response>;
+
+/** The answer for a route whose workstream has not landed yet. */
+const notBuilt: Handler = async () => json({ ok: false, message: 'Not built yet.' }, 503);
+
+export const ROUTES: Record<string, Handler> = {
+  cron,
+  prompts,
+
+  // Workstream 1
+  'google/connect': notBuilt,
+  'google/callback': notBuilt,
+  'content/search': notBuilt,
+
+  // Workstream 2
+  'content/suggestions': notBuilt,
+  'content/calendar': notBuilt,
+
+  // Workstream 3
+  'content/keywords': notBuilt,
+  'content/competitors': notBuilt,
+
+  // Workstream 4
+  'content/health': notBuilt,
+  'ai/audit': notBuilt,
+
+  // Workstream 5 (content/summary also gains the Workstream 7 parts)
+  'content/summary': notBuilt,
+  'ai/answers': notBuilt,
+
+  // Workstream 6
+  mcp: notBuilt
+};
+
+// /api/admin/ is where a plain Vercel function lives when a rewrite sends /admin/api/* to it (INSTALL.md step 4).
+const PREFIX = /^\/(?:admin\/api|api\/admin)\//;
+
+export async function handle(request: Request, env: Env): Promise<Response> {
+  let path = '';
+  try { path = new URL(request.url).pathname; } catch { /* no route */ }
+  const m = PREFIX.exec(path);
+  const key = m ? path.slice(m[0].length).replace(/\/+$/, '') : '';
+  const route = key && Object.prototype.hasOwnProperty.call(ROUTES, key) ? ROUTES[key] : undefined;
+  if (!route) return json({ ok: false, message: 'No such route.' }, 404);
+  return route(request, env);
+}
+
+export default handle;

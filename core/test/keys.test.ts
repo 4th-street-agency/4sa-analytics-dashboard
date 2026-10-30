@@ -42,7 +42,7 @@ test('configured: each module is off until its settings are set, PageSpeed is al
   for (const m of MODULES) {
     assert.equal(configured(none, m.id), m.id === 'pagespeed', `${m.id} with nothing set`);
     assert.ok(m.name && m.uses && m.env.length && m.optional === true, `${m.id} is described`);
-    assert.doesNotMatch(m.uses, /[–—]/);
+    assert.doesNotMatch(m.uses, /[\u2013\u2014]/);
   }
   const one = (id: ModuleId, over: Record<string, string>) => configured(makeEnv(q, over), id);
   assert.equal(one('google', { GOOGLE_OAUTH_CLIENT_ID: 'x' }), false, 'both Google settings are needed');
