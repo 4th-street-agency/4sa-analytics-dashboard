@@ -5,10 +5,10 @@ import * as index from '../server/index.ts';
 import { makeEnv, newDb, signIn, SITE } from './helpers.ts';
 
 // The paths each workstream fills in. Until then each answers 503 Not built yet. BUILT are the ones that have landed:
-// signed out, each answers 401 from its own handler.
+// signed out, each answers 401 from its own handler. mcp has no browser session: with no ANALYTICS_MCP_KEY set it answers 503.
 const BUILT = ['google/connect', 'google/callback', 'content/search', 'content/health', 'ai/audit', 'content/keywords', 'content/competitors',
-  'content/suggestions', 'content/calendar'];
-const STUBS = ['mcp'];
+  'content/suggestions', 'content/calendar', 'mcp'];
+const STUBS: string[] = [];
 
 test('known paths reach their handler, unknown paths are 404, and a nested path such as google/callback resolves', async () => {
   const { q } = await newDb();
@@ -19,7 +19,7 @@ test('known paths reach their handler, unknown paths are 404, and a nested path 
     return { status: res.status, body: await res.json() as any };
   };
   assert.deepEqual(Object.keys(ROUTES).sort(), ['cron', 'prompts', 'ai/answers', 'content/summary', ...BUILT, ...STUBS].sort(), 'every route the plan names, and no others');
-  for (const p of BUILT) assert.equal((await call(`/admin/api/${p}?x=1`)).status, 401, p);
+  for (const p of BUILT) assert.equal((await call(`/admin/api/${p}?x=1`)).status, p === 'mcp' ? 503 : 401, p);
   for (const p of STUBS) {
     const r = await call(`/admin/api/${p}?x=1`);
     assert.deepEqual([r.status, r.body], [503, { ok: false, message: 'Not built yet.' }], p);
