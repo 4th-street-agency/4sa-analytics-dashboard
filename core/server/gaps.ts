@@ -11,6 +11,9 @@
 //   PUT    ?id=N                 any of { status, priority, title, summary, path, target_date, published_url }
 //                                200 { ok, gap }. Published sets published_at and measure_after 21 days on (measure.ts).
 //   DELETE ?id=N                 dismisses it (status dismissed). 200 { ok, gap }
+//   GET    ?notion=1             { ok, configured, databases: [{ id, title, url }], notion }   what the integration sees
+//   PUT    ?notion=1             { database }   a link or id: picks it and maps its properties (notion.ts). { ok, notion }
+//   POST   ?id=N&action=push     Push to Notion: a draft page with the brief. { ok, pageId, url, gap }
 // /admin/api/content/calendar:
 //   GET    ?month=YYYY-MM        { ok, month, label, prev, next, today, days: [{ day, gaps }], unscheduled }. A published
 //                                suggestion is on its publish day in the site's time zone, any other on its target date.
@@ -22,6 +25,7 @@ import { briefFor, GapNotFound, slugOf } from './brief.ts';
 import { localDate, timezone } from './data.ts';
 import { configured } from './keys.ts';
 import { measureAfterOf } from './measure.ts';
+import { chooseDatabase, listDatabases, noteError, NotionError, push } from './notion.ts';
 import { db, guard, json, nowOf, sameOrigin, sessionEmail, signedOut, text, type Env, type Query, type Row } from './shared.ts';
 
 export const STATUSES = ['suggested', 'in_progress', 'published', 'dismissed'] as const;
@@ -284,6 +288,34 @@ export async function briefOf(q: Query, env: Env, id: number, origin?: string): 
   }
 }
 
+// ---------- Notion ----------
+/** The databases the Notion integration can see, for the picker. Without NOTION_TOKEN the list is empty. */
+export async function notionDatabases(q: Query, env: Env): Promise<Result<{ configured: boolean; databases: Array<{ id: string; title: string; url: string | null }>; notion: NotionState }>> {
+  if (!configured(env, 'notion')) return { ok: true, configured: false, databases: [], notion: await notionState(q, env) };
+  try {
+    const databases = await listDatabases(env);
+    return { ok: true, configured: true, databases, notion: await notionState(q, env) };
+  } catch (err) {
+    if (!(err instanceof NotionError)) throw err;
+    await noteError(q, err.message);
+    return fail(502, err.message);
+  }
+}
+
+/** Picks the database briefs go to: { database } is a link to it or its id. */
+export async function pickDatabase(q: Query, env: Env, raw: unknown): Promise<Result<{ notion: NotionState & { titleProp: string; statusProp: string | null; dateProp: string | null; urlProp: string | null } }>> {
+  if (!configured(env, 'notion')) return fail(409, 'Add NOTION_TOKEN, the team\'s own Notion integration token, in the hosting settings first.');
+  const database = raw && typeof raw === 'object' ? (raw as Record<string, unknown>).database : null;
+  if (typeof database !== 'string' || !database.trim() || database.length > 500) return fail(400, 'Pick a database, or paste the link to it.', 'database');
+  try {
+    const m = await chooseDatabase(q, env, database);
+    return { ok: true, notion: { ...(await notionState(q, env)), titleProp: m.titleProp, statusProp: m.statusProp ?? null, dateProp: m.dateProp ?? null, urlProp: m.urlProp ?? null } };
+  } catch (err) {
+    if (!(err instanceof NotionError)) throw err;
+    return fail(err.status === 400 ? 400 : 502, err.message, err.status === 400 ? 'database' : undefined);
+  }
+}
+
 // ---------- Handlers ----------
 async function readBody(request: Request): Promise<{ ok: true; body: unknown } | { ok: false; res: Response }> {
   if (!(request.headers.get('content-type') || '').toLowerCase().startsWith('application/json')) return { ok: false, res: refuse(fail(415, 'Send application/json.')) };
@@ -313,13 +345,22 @@ export async function suggestions(request: Request, env: Env): Promise<Response>
     const q = db(env), rawId = url.searchParams.get('id');
     if (rawId !== null && !ID.test(rawId)) return refuse(fail(400, 'Say which suggestion, as ?id=.'));
     const id = rawId ? Number(rawId) : null;
+    const notionAsk = url.searchParams.get('notion') === '1';
+    if (method === 'GET' && notionAsk) return answer(await notionDatabases(q, env));
     if (method === 'GET' && id && url.searchParams.get('brief')) return answer(await briefOf(q, env, id, siteOrigin(request, env)));
     if (method === 'GET') return id ? answer(await getGap(q, env, id)) : answer(await listGaps(q, env));
     if (!canEditSuggestions(email)) return refuse(fail(403, 'You cannot change suggestions.'));
     if (method === 'DELETE') return id ? answer(await dismissGap(q, env, id)) : refuse(fail(400, 'Say which suggestion, as ?id=.'));
+    if (method === 'POST' && id && url.searchParams.get('action') === 'push') {
+      const r = await push(q, env, id, siteOrigin(request, env));
+      if (!r.ok) return refuse(fail(r.status, r.message));
+      const g = await getGap(q, env, id);
+      return answer(g.ok ? { ok: true, pageId: r.pageId, url: r.url, gap: g.gap } : g);
+    }
     if (method === 'POST' && (id || url.searchParams.get('action'))) return refuse(fail(400, 'That is not a suggestions request.'));
     const read = await readBody(request);
     if (!read.ok) return read.res;
+    if (method === 'PUT' && notionAsk) return answer(await pickDatabase(q, env, read.body));
     if (method === 'PUT') return id ? answer(await updateGap(q, env, id, read.body)) : refuse(fail(400, 'Say which suggestion, as ?id=.'));
     return answer(await createGap(q, env, read.body, email), 201);
   });

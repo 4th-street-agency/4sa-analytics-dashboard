@@ -12,6 +12,9 @@ const shift = (ym, by) => new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7) - 1
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const label = ym => `${MONTHS[+ym.slice(5, 7) - 1]} ${ym.slice(0, 4)}`;
 
+const DBS = [{ id: '01234567-89ab-cdef-0123-456789abcdef', title: 'Content calendar', url: null }, { id: 'ffffffff-0000-4000-8000-000000000001', title: 'Ideas', url: null }];
+const NOT_SHARED = 'The Notion integration cannot see that database. In Notion, open the database, choose Connections, and add the integration whose token is NOTION_TOKEN.';
+
 export function mock(ep, req, url, s, answer) {
   if (!s.sg || (ep !== 'content/suggestions' && ep !== 'content/calendar')) return undefined;
   const st = s.sg;
@@ -24,6 +27,21 @@ export function mock(ep, req, url, s, answer) {
   if (m !== 'GET') st.writes.push({ method: m, id, search: url.search, body: b });
   const find = () => st.gaps.find(g => g.id === id);
   if (st.extra) { const a = st.extra(m, sp, b, find, answer); if (a !== undefined) return a; }
+  // Notion: st.notion is { configured, databaseId, database, error }; st.notionFail makes picking answer as an integration
+  // that is not shared with the database.
+  if (sp.get('notion') === '1') {
+    const N = st.notion || { configured: false, databaseId: null, database: null, error: null };
+    if (m === 'GET') return answer(200, { ok: true, configured: N.configured, databases: N.configured ? DBS : [], notion: N });
+    if (st.notionFail) { N.error = NOT_SHARED; st.notion = N; return answer(502, { ok: false, message: NOT_SHARED }); }
+    const d = DBS.find(x => x.id === b.database) || { id: b.database, title: 'Pasted database' };
+    st.notion = { configured: true, databaseId: d.id, database: d.title, error: null };
+    return answer(200, { ok: true, notion: st.notion });
+  }
+  if (m === 'POST' && id && sp.get('action') === 'push') {
+    const g = find();
+    g.notionPageId = 'aaaaaaaa-0000-4000-8000-000000000001'; g.notionUrl = 'https://www.notion.so/aaaaaaaa000040008000000000000001';
+    return answer(200, { ok: true, pageId: g.notionPageId, url: g.notionUrl, gap: g });
+  }
   if (m === 'GET' && id && sp.get('brief')) return find() ? answer(200, briefAnswer(find())) : answer(404, { ok: false, message: 'That suggestion no longer exists. Reload the page.' });
   if (m === 'GET' && id) return find() ? answer(200, { ok: true, gap: find() }) : answer(404, { ok: false, message: 'That suggestion no longer exists. Reload the page.' });
   if (m === 'GET') return answer(200, listAnswer(st.gaps, TODAY, st.notion));
@@ -173,6 +191,66 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     const f = await ph.page.evaluate(() => { const b = document.querySelector('.fx-body'); return { sideways: b.scrollWidth > b.clientWidth + 1, doc: document.documentElement.scrollWidth, vw: innerWidth }; });
     ok('suggestions: at 320px the brief fits the width', !f.sideways && f.doc <= f.vw, JSON.stringify(f));
     await ph.ctx.close();
+  }
+
+  // Notion: without the key the page says what to add; with it, pick the database, then Push from a suggestion.
+  {
+    const off = await open(1440, 900, { signedIn: true, sg: {} }, { url: SG });
+    await off.page.waitForSelector('.pg-sg-board .pg-sg-card');
+    ok('suggestions: without NOTION_TOKEN the page says to add it, and no Push is offered', /NOTION_TOKEN/.test(await off.page.locator('.pg-sg').innerText()) && await off.page.locator('#sg-notion-pick').count() === 0);
+    await off.ctx.close();
+
+    const s = { signedIn: true, sg: { notion: { configured: true, databaseId: null, database: null, error: null } } };
+    const { ctx, page } = await open(1440, 1000, s, { url: SG });
+    await page.waitForSelector('#sg-notion-pick');
+    await page.focus('#sg-notion-pick');
+    await page.keyboard.press('Enter');
+    const pick = page.getByRole('dialog', { name: 'Notion database for briefs' });
+    await pick.locator('input[name="sg-db"]').first().waitFor();
+    await page.waitForTimeout(450);
+    await page.addScriptTag({ content: AXE });
+    let v = await axeRun(page);
+    ok('suggestions: axe on the Notion database picker, light: 0 violations', v.length === 0, v.join('; '));
+    ok('suggestions: the picker lists the databases the integration can see, the first one chosen and focused', (await pick.locator('label').allInnerTexts()).map(t => t.trim()).join('|') === 'Content calendar|Ideas|Or paste the link to the database'
+      && await page.evaluate(() => document.activeElement && document.activeElement.name === 'sg-db' && document.activeElement.checked));
+    await page.keyboard.press('ArrowDown');
+    await pick.getByRole('button', { name: 'Use this database' }).click();
+    await pick.waitFor({ state: 'detached' });
+    await page.waitForFunction(() => /Briefs go to Ideas/.test((document.querySelector('.pg-sg') || {}).textContent || ''));
+    const put = s.sg.writes.find(w => w.method === 'PUT' && w.search === '?notion=1');
+    ok('suggestions: picking a database sends PUT ?notion=1 with its id, and the page names it', !!put && put.body.database === 'ffffffff-0000-4000-8000-000000000001' && (await page.evaluate(() => document.activeElement.id)) === 'sg-notion-pick', JSON.stringify(put && put.body));
+    // An integration not shared with a pasted database: the plain error, in the sheet and then on the page.
+    s.sg.notionFail = true;
+    await page.locator('#sg-notion-pick').click();
+    await pick.locator('#sg-db-link').waitFor();
+    await page.locator('#sg-db-link').fill('https://www.notion.so/team/Other-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee');
+    await pick.getByRole('button', { name: 'Use this database' }).click();
+    await page.waitForFunction(() => /cannot see that database/.test((document.querySelector('.fx-foot .err') || {}).textContent || ''));
+    ok('suggestions: a database the integration cannot see says so plainly, on the field', (await page.locator('#sg-db-link').getAttribute('aria-invalid')) === 'true');
+    await page.keyboard.press('Escape');
+    s.sg.notionFail = false; s.sg.notion.error = null;
+    // Push from a suggestion.
+    await page.locator('[data-sg-open="1"]').click();
+    const sheet = page.getByRole('dialog', { name: 'Suggestion' });
+    await sheet.locator('[data-sg-push]').waitFor();
+    await sheet.locator('[data-sg-push]').click();
+    await page.waitForFunction(() => /In Notion/.test((document.querySelector('.fx .pg-sg-status') || {}).textContent || ''));
+    const pushed = s.sg.writes.find(w => w.method === 'POST' && w.search === '?id=1&action=push');
+    const link = await sheet.locator('a[data-k="notion"]').getAttribute('href');
+    ok('suggestions: Push to Notion sends POST ?id=1&action=push, and the sheet offers Open in Notion', !!pushed && /^https:\/\/www\.notion\.so\//.test(link || '') && (await page.evaluate(() => document.activeElement.dataset.k)) === 'notion', link);
+    await page.keyboard.press('Escape');
+    await sheet.waitFor({ state: 'detached' });
+    ok('suggestions: the card now shows In Notion', /In Notion/.test(await page.locator('.pg-sg-card[data-sg-card="1"]').innerText()));
+    await page.screenshot({ path: path.join(OUT, 'suggestions-notion-1440.png') });
+    await ctx.close();
+    const dk = await open(1440, 1000, { signedIn: true, sg: { notion: { configured: true, databaseId: null, database: null, error: null } } }, { scheme: 'dark', url: SG });
+    await dk.page.waitForSelector('#sg-notion-pick');
+    await dk.page.locator('#sg-notion-pick').click();
+    await dk.page.getByRole('dialog', { name: 'Notion database for briefs' }).locator('input[name="sg-db"]').first().waitFor();
+    await dk.page.addScriptTag({ content: AXE });
+    v = await axeRun(dk.page);
+    ok('suggestions: axe on the Notion database picker, dark: 0 violations', v.length === 0, v.join('; '));
+    await dk.ctx.close();
   }
 
   // Phones: the board is a list grouped by status.

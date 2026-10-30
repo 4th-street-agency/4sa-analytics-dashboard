@@ -51,6 +51,9 @@
     .fx input.pg-sg-in { width: 100%; }
     .pg-sg-md { margin: 0; padding: 14px; background: var(--raised); border-radius: 12px; font: 12.5px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 52vh; overflow: auto; }
     .pg-sg-md:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .pg-sg-dbs { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+    .pg-sg-dbs label { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 14px; overflow-wrap: anywhere; }
+    .pg-sg-dbs input { width: 18px; height: 18px; accent-color: var(--ink); }
     .pg-cal-nav { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
     .pg-cal-nav .btn { padding: 5px 10px; min-height: 28px; }
     .pg-cal-grid { width: 100%; border-collapse: separate; border-spacing: 4px; table-layout: fixed; }
@@ -164,8 +167,19 @@
     </div>`;
   }
 
-  // Push to Notion: added with the Notion part of this workstream.
-  function notionBar() { return ''; }
+  // ---------- Push to Notion ----------
+  const notionNow = () => { const L = Proto.peek ? Proto.peek(LIST) : null; return isList(L) && L.notion ? L.notion : null; };
+  const notionReady = N => !!N && N.configured && !!N.databaseId;
+
+  function notionBar(c, N) {
+    if (!N) return '';
+    if (!N.configured) return c.card({ title: 'Push to Notion', icon: 'book', body: c.muted('Briefs can go straight into your team\'s Notion database as draft pages, and a page set to Published there moves its suggestion to Published here. Add <code>NOTION_TOKEN</code>, your team\'s own Notion integration token, in the hosting settings to turn it on.') });
+    const pick = c.btn(N.databaseId ? 'Change' : 'Pick the database', { kind: N.databaseId ? '' : 'primary', attrs: 'type="button" id="sg-notion-pick"' });
+    const body = N.error ? `<p class="pg-sg-p">${c.pill('bad', 'Needs attention')} ${c.esc(N.error)}</p>`
+      : N.databaseId ? `<p class="pg-sg-p">Briefs go to <strong>${c.esc(N.database || 'the chosen database')}</strong>. A page set to Published there moves its suggestion to Published here, once a day.</p>`
+      : c.muted('Pick the Notion database briefs go to. The integration must be shared with it: in Notion, open the database, choose Connections, and add the integration.');
+    return c.card({ title: 'Push to Notion', icon: 'book', right: pick, body });
+  }
 
   // ---------- Calendar ----------
   const DOW = [['Mon', 'Monday'], ['Tue', 'Tuesday'], ['Wed', 'Wednesday'], ['Thu', 'Thursday'], ['Fri', 'Friday'], ['Sat', 'Saturday'], ['Sun', 'Sunday']];
@@ -283,8 +297,11 @@
   // The brief: on every card but a dismissed one, and in the suggestion's sheet.
   function cardBrief(c, g) { return c.btn('Brief', { attrs: `type="button" data-sg-brief="${g.id}"` }); }
   function briefButton(c) { return c.btn('Brief', { attrs: 'type="button" data-k="brief" data-sg-brief' }); }
-  // Push to Notion in the sheet: added with the Notion part of this workstream.
-  function notionButton() { return ''; }
+  function notionButton(c, g) {
+    if (g.notionPageId && g.notionUrl) return `<a class="btn" data-k="notion" href="${c.esc(g.notionUrl)}" target="_blank" rel="noopener noreferrer">Open in Notion</a>`;
+    if (!notionReady(notionNow()) || g.status === 'dismissed' || g.status === 'published') return '';
+    return c.btn('Push to Notion', { attrs: 'type="button" data-k="push" data-sg-push' });
+  }
 
   const SAID = { in_progress: 'Started.', published: 'Marked published. It will be measured in 21 days.', suggested: 'Moved to suggested.', dismissed: 'Dismissed. It is under Show dismissed.' };
 
@@ -295,7 +312,7 @@
     let g = null, busy = false, sched = scheduling;
     const draw = msg => Proto.redraw(s.body, detailBody(g, { scheduling: sched, msg }));
     s.body.innerHTML = '<p class="muted" role="status">Loading</p>';
-    Proto.get(`${LIST}?id=${id}`, { force: true }).then(r => {
+    Promise.all([Proto.get(`${LIST}?id=${id}`, { force: true }), Proto.get(LIST).catch(() => null)]).then(([r]) => {
       g = r.gap; draw();
       // The sheet focuses its first control when it opens; if that ran while this was loading, start here instead.
       const first = sched ? s.body.querySelector('#sg-date') : s.body.querySelector('button');
@@ -387,8 +404,11 @@
         <p class="pg-sg-status" role="status" aria-live="polite">${c.esc(msg || '')}</p></div>
       <pre class="pg-sg-md" tabindex="0" aria-label="The brief, as Markdown">${c.esc(B.markdown)}</pre>`;
   }
-  // Push to Notion beside Copy and Download: added with the Notion part of this workstream.
-  function briefPush() { return ''; }
+  function briefPush(c, B) {
+    const L = Proto.peek ? Proto.peek(LIST) : null, g = isList(L) ? L.gaps.find(x => x.id === B.id) : null;
+    if (!g) return '';
+    return notionButton(c, g);
+  }
 
   // A sheet opened from inside another sheet: when it closes, focus goes back to the control that opened it (the
   // shell would send it to the first sheet's own opener, which is under that sheet).
@@ -410,7 +430,7 @@
     const draw = msg => Proto.redraw(s.body, briefBody(B, msg));
     s.body.innerHTML = '<p class="muted" role="status">Building the brief</p>';
     Proto.get(`${LIST}?id=${id}&brief=1`, { force: true }).then(r => {
-      B = r; draw();
+      B = Object.assign({}, r, { id: Number(id) }); draw();
       const f = s.body.querySelector('[data-sg-copy]');
       if (f && !s.body.contains(document.activeElement)) f.focus();
     }, () => { s.body.innerHTML = '<div class="card err"><div class="errmsg"><span>Could not build the brief. Try again.</span></div></div>'; });
@@ -423,8 +443,60 @@
     return s;
   }
 
-  // Push to Notion: added with the Notion part of this workstream.
-  function pushFrom() {}
+  // Push to Notion from a sheet: the status line says what happened, in Notion's words when it failed.
+  async function pushFrom(s, b, id, after) {
+    if (b.getAttribute('aria-disabled') === 'true') return;
+    b.setAttribute('aria-disabled', 'true');
+    const st = s.body.querySelector('.pg-sg-status');
+    if (st) st.textContent = 'Pushing to Notion.';
+    const r = await Proto.write('POST', `${LIST}?id=${id}&action=push`);
+    b.removeAttribute('aria-disabled');
+    if (!r.ok) { const now = s.body.querySelector('.pg-sg-status'); if (now) now.textContent = r.message || 'Could not push to Notion. Try again.'; return; }
+    await refresh();
+    after(r.body.gap);
+    const link = s.body.querySelector('[data-k="notion"]'); if (link) link.focus();
+  }
+
+  // Picking the Notion database: the ones the integration can see, or a pasted link.
+  async function getSaying(path) {
+    try { return await Proto.get(path, { force: true }); } catch (err) {
+      let message = '';
+      try { const r = await fetch(`${API()}/${path}`, { credentials: 'same-origin', headers: { accept: 'application/json' } }); const j = await r.json(); if (j && typeof j.message === 'string') message = j.message; } catch (e) { /* the status alone */ }
+      return { ok: false, message };
+    }
+  }
+  function openPicker(opener) {
+    const c = c0();
+    let busy = false, list = null;
+    const s = Proto.sheet({ opener, title: 'Notion database for briefs', saveLabel: 'Use this database', rerender: false, onSave: ({ err }) => {
+      if (busy || !list) return false;
+      const chosen = s.body.querySelector('input[name="sg-db"]:checked'), pasted = s.body.querySelector('#sg-db-link');
+      const database = (pasted && pasted.value.trim()) || (chosen ? chosen.value : '');
+      if (!database) { err('Pick a database, or paste the link to it.', pasted); return false; }
+      busy = true;
+      Proto.write('PUT', `${LIST}?notion=1`, { database }).then(async r => {
+        busy = false;
+        if (!r.ok) { err(r.message || 'Could not use that database. Try again.', pasted && pasted.value.trim() ? pasted : chosen || pasted); return; }
+        s.close();
+        await refresh();
+        focusLater('#sg-notion-pick');
+      });
+      return false;
+    } });
+    s.body.innerHTML = '<p class="muted" role="status">Asking Notion which databases the integration can see</p>';
+    getSaying(`${LIST}?notion=1`).then(r => {
+      list = r;
+      const N = (r && r.notion) || {};
+      const dbs = r && r.ok && Array.isArray(r.databases) ? r.databases : [];
+      const head = !r || !r.ok ? `<p class="pg-sg-p">${c.pill('bad', 'Notion said')} ${c.esc((r && r.message) || 'Could not reach Notion. Try again.')}</p>`
+        : dbs.length ? '' : '<p class="pg-sg-p">The integration cannot see any database yet. In Notion, open the database, choose Connections, and add the integration, then open this again.</p>';
+      const radios = dbs.length ? `<fieldset class="pg-sg-dbs"><legend class="fl">Databases the integration can see</legend>${dbs.map((d, i) => `<label><input type="radio" name="sg-db" value="${c.esc(d.id)}"${d.id === N.databaseId || (!N.databaseId && i === 0) ? ' checked' : ''}> ${c.esc(d.title)}</label>`).join('')}</fieldset>` : '';
+      s.body.innerHTML = `${head}${radios}<div><label class="fl" for="sg-db-link">Or paste the link to the database</label><input id="sg-db-link" class="pg-sg-in" type="text" maxlength="500" placeholder="https://www.notion.so/...">
+        <p class="pg-sg-help">Pages are added with the title, the target date when the database has a date property, and the brief. The status is left to the database's default.</p></div>`;
+      const f = s.body.querySelector('input[name="sg-db"]:checked') || s.body.querySelector('#sg-db-link');
+      if (f) f.focus();
+    });
+  }
 
   // Month navigation keeps focus on the button that was pressed, across the reload.
   let focusAfter = null;
@@ -453,6 +525,7 @@
         if (b.matches('[data-sg-open]')) { e.stopPropagation(); openDetail(b, b.dataset.sgOpen); }
         else if (b.matches('[data-sg-schedule]')) { e.stopPropagation(); openDetail(b, b.dataset.sgSchedule, { scheduling: true }); }
         else if (b.matches('[data-sg-add]')) { e.stopPropagation(); openAdd(b); }
+        else if (b.matches('#sg-notion-pick')) { e.stopPropagation(); openPicker(b); }
         else if (b.matches('[data-sg-brief]')) { e.stopPropagation(); openBrief(b, b.dataset.sgBrief); }
         else if (b.matches('#sg-show-dismissed')) { showDismissed = !showDismissed; Proto.rerender(); focusLater('#sg-show-dismissed'); }
         else if (b.matches('[data-sg-month]')) { focusAfter = '#' + b.id; Proto.navigate(`content/calendar?month=${b.dataset.sgMonth}`); }

@@ -17,6 +17,7 @@ import { json, type Env } from './shared.ts';
 import './detect.ts';
 import { calendar, suggestions } from './gaps.ts';
 import './measure.ts';
+import './notion.ts';
 
 // Workstream 3 (Keywords and competitors) imports.
 

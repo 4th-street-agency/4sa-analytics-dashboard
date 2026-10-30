@@ -18,7 +18,7 @@ export async function gscDays(q: Query, query: string, page: string, from: strin
   const cper = Math.floor(clicks / days.length), cextra = clicks - cper * days.length;
   for (const [i, day] of days.entries()) {
     const imp = per + (i < extra ? 1 : 0), cl = cper + (i < cextra ? 1 : 0);
-    await q(`INSERT INTO a_gsc_rows (day, query, page, device, clicks, impressions, ctr, position) VALUES ($1::date, $2, $3, 'MOBILE', $4, $5, $6, $7)`,
+    await q(`INSERT INTO a_gsc_rows (day, query, page, device, clicks, impressions, ctr, position) VALUES ($1::date, $2, $3, 'mobile', $4, $5, $6, $7)`,
       [day, query, page, cl, imp, imp ? cl / imp : 0, position]);
   }
 }
