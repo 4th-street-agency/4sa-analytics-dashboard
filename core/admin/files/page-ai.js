@@ -20,7 +20,7 @@
     .pg-ai-def { display: grid; grid-template-columns: 28px 1fr; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
     .pg-ai-def:first-child { border-top: 0; padding-top: 2px; }
     .pg-ai-def .ico { width: 28px; height: 28px; border-radius: 50%; background: var(--acc-soft); color: var(--acc-ink); display: grid; place-items: center; }
-    .pg-ai-def .ico svg { width: 14px; height: 14px; }
+    .pg-ai-def .ico svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
     .pg-ai-def h2 { font-size: 13px; font-weight: 650; color: var(--ink); margin: 0 0 2px; }
     .pg-ai-def p { font-size: 12.5px; line-height: 1.45; color: var(--ink-2); margin: 0; }
     .pg-ai-foot { margin-top: 12px; }
