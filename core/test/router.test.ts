@@ -8,7 +8,7 @@ import { makeEnv, newDb, signIn, SITE } from './helpers.ts';
 // signed out, each answers 401 from its own handler.
 const BUILT = ['google/connect', 'google/callback', 'content/search'];
 const STUBS = ['content/suggestions', 'content/calendar', 'content/keywords',
-  'content/competitors', 'content/health', 'content/summary', 'ai/audit', 'ai/answers', 'mcp'];
+  'content/competitors', 'content/health', 'ai/audit', 'mcp'];
 
 test('known paths reach their handler, unknown paths are 404, and a nested path such as google/callback resolves', async () => {
   const { q } = await newDb();
@@ -18,7 +18,7 @@ test('known paths reach their handler, unknown paths are 404, and a nested path 
     const res = await handle(new Request(`${SITE}${path}`, init), env);
     return { status: res.status, body: await res.json() as any };
   };
-  assert.deepEqual(Object.keys(ROUTES).sort(), ['cron', 'prompts', ...BUILT, ...STUBS].sort(), 'every route the plan names, and no others');
+  assert.deepEqual(Object.keys(ROUTES).sort(), ['cron', 'prompts', 'ai/answers', 'content/summary', ...BUILT, ...STUBS].sort(), 'every route the plan names, and no others');
   for (const p of BUILT) assert.equal((await call(`/admin/api/${p}?x=1`)).status, 401, p);
   for (const p of STUBS) {
     const r = await call(`/admin/api/${p}?x=1`);
