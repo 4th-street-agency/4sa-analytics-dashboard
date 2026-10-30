@@ -164,7 +164,9 @@ export async function briefFor(q: Query, env: Env, gapId: number, origin?: strin
   else if (kind === 'engine-failure') goal.push(`Find out why the checks on ${engineName(ev.engine)} fail, so this site's AI answers are tracked again. This is not a page to write. ${str(ev.sample) ? `The latest error: ${oneLine(ev.sample)}` : ''}`.trim());
   else if (kind === 'site-issue') goal.push(`Fix the ${oneLine(String(ev.issue || 'issue').replace(/[-_]+/g, ' '))} on ${path || oneLine(ev.url) || 'the page'}.`);
   else goal.push(`${title}.`.replace(/\.\.$/, '.'));
-  if (summary && !goal[0]!.includes(summary)) goal.push(summary);
+  // A detector's own goal already says what its summary says; a person's or another page's suggestion keeps its summary.
+  const specific = goal[0] !== `${title}.`.replace(/\.\.$/, '.');
+  if (summary && !specific) goal.push(summary);
   const facts: string[] = [];
   if (queries.length) facts.push(`Search: ${queries.map(x => `"${oneLine(x)}"`).join(', ')}`);
   if (promptText) facts.push(`Prompt: "${oneLine(promptText)}"${answers.length ? `, checked on ${answers.map(a => `${engineName(a.engine)} (${day(a.checked_at, tz)})`).join(', ')}` : ''}`);
@@ -216,7 +218,7 @@ export async function briefFor(q: Query, env: Env, gapId: number, origin?: strin
     'It is linked from at least one existing page on the site.',
     'It follows the site repo\'s AGENTS.md and CLAUDE.md, and uses no em dashes or en dashes.',
     'Every fact on it comes from section 6.',
-    promptText ? `The prompt is checked again after the page is published, and ${engineName(ev.engine)} cites the site.` : 'Search Console compares the page 21 days after it is published: the 28 days before against the 28 days after.',
+    promptText ? `The prompt is checked again after the page is published, and ${engineName(ev.engine)} cites the site.` : '21 days after it is published, Search Console compares the page: the 28 days before publishing against the 28 days up to that day.',
     'The suggestion is marked published on the dashboard (or set to Published in Notion), which starts the measurement.'
   ];
 

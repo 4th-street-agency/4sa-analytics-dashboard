@@ -41,6 +41,8 @@
     .pg-sg-q { font-size: 15px; font-weight: 650; line-height: 1.4; overflow-wrap: anywhere; margin: 0 0 4px; }
     .pg-sg-p { font-size: 13.5px; line-height: 1.5; color: var(--ink-2); margin: 0; overflow-wrap: anywhere; }
     .pg-sg-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .pg-sg > #sg-page-status { margin: 0; }
+    .pg-sg > #sg-page-status:empty { margin-top: -12px; }
     .pg-sg-row .btn { white-space: normal; overflow-wrap: anywhere; text-align: left; max-width: 100%; }
     .pg-sg-status { flex: 1 0 100%; font-size: 13px; color: var(--ink-2); margin: 0; min-height: 1em; }
     .pg-sg-sec { border-top: 1px solid var(--line); padding-top: 14px; display: flex; flex-direction: column; gap: 8px; }
@@ -163,7 +165,7 @@
       ${notionBar(c, X.notion)}
       <div class="pg-sg-board">${cols}</div>
       ${disBtn ? `<div class="pg-sg-more">${disBtn}</div>` : ''}${disList}
-      ${c.note('Publishing a suggestion starts its measurement: 21 days later the dashboard compares the page in Search Console, 28 days before against 28 days after, and records whether it improved. A result of no change is a real result.')}
+      ${c.note('Publishing a suggestion starts its measurement: 21 days later the dashboard compares its page in Search Console, the 28 days before publishing against the 28 days up to that day, and records whether it improved. A result of no change is a real result.')}
     </div>`;
   }
 
