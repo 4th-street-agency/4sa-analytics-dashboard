@@ -46,6 +46,16 @@
     .pg-pr-src a { color: var(--ink); font-weight: 600; }
     .pg-pr-src .t { color: var(--ink-3); }
     .pg-pr-status { flex: 1 0 100%; font-size: 13px; color: var(--ink-2); margin: 0; }
+    .pg-pr-rv { display: block; line-height: 1.35; overflow-wrap: anywhere; }
+    .pg-pr-rv small { color: var(--ink-3); font-size: 11.5px; margin-left: 4px; }
+    .pg-pr-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+    .pg-pr-rows li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+    .pg-pr-rows li:first-child { border-top: 0; padding-top: 2px; }
+    .pg-pr-rows .pg-pr-main { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; font-size: 13.5px; line-height: 1.4; color: var(--ink); }
+    .pg-pr-rows .pg-pr-main .pg-pr-open { font-weight: 600; }
+    .pg-pr-msg { font-size: 13px; color: var(--ink-2); margin: 10px 0 0; min-height: 0; }
+    .pg-pr-msg:empty { display: none; }
+    .pg-pr-tone { font-size: 13px; margin: 0; color: var(--ink-2); }
     .fx .pg-pr-help { font-size: 12.5px; color: var(--ink-3); margin-top: 6px; line-height: 1.4; }
     .fx .pg-pr-chip small { color: inherit; opacity: .75; margin-left: 4px; }
   </style>`;
@@ -102,11 +112,18 @@
       </dl><div class="pg-ai-foot">${c.btn('Change', { attrs: 'type="button" data-pr-settings' })}</div>` });
   }
 
+  // The competitors the team tracks (Content, Competitors) that the latest answers name or cite.
+  const how = x => (x.named && x.cited ? 'named, cited' : x.named ? 'named' : 'cited');
+  function rivalsCell(c, P, list) {
+    if (Array.isArray(list) && list.length) return { html: list.map(x => `<span class="pg-pr-rv">${c.esc(x.domain)} <small>${how(x)}</small></span>`).join(''), sort: list.length };
+    return { html: `<span class="muted">${P.trackedCompetitors === 0 ? 'None added' : 'None seen'}</span>`, sort: 0 };
+  }
+
   function promptsTable(c, P) {
     const list = Array.isArray(P.prompts) ? P.prompts : [];
     if (!list.length) return c.empty('No prompts yet. Add the questions a buyer would ask an AI assistant, such as "who makes the best corporate videos near me".');
     const used = engineList(P).map(e => e.id).filter(id => list.some(p => p.engines.includes(id)));
-    const cols = [{ label: 'Prompt' }].concat(used.map(id => ({ label: engineName(P, id) })), [{ label: 'Trend' }, { label: 'Cited instead' }]);
+    const cols = [{ label: 'Prompt' }].concat(used.map(id => ({ label: engineName(P, id) })), [{ label: 'Trend' }, { label: 'Cited instead' }, { label: 'Competitors' }]);
     const rows = list.map(p => {
       const sub = [p.topic, p.active ? '' : 'Paused', p.lastCheckedAt ? `Checked ${fmtDate(p.lastCheckedAt)}` : 'Not checked yet'].filter(Boolean).join('. ');
       const cells = [{ html: `<button type="button" class="pg-pr-open" data-pr-open="${c.esc(p.id)}">${c.esc(p.text)}</button><span class="pg-pr-sub">${c.esc(sub)}</span>`, sort: p.text.toLowerCase() }];
@@ -116,9 +133,60 @@
       });
       cells.push(trendHtml(c, p.trend));
       cells.push(p.instead && p.instead.length ? { html: c.esc(p.instead.join(', ')), sort: p.instead.length } : { html: '<span class="muted">None yet</span>', sort: 0 });
+      cells.push(rivalsCell(c, P, p.competitors));
       return cells;
     });
     return c.table({ cols, rows });
+  }
+
+  // Engines that disagree and Prompt ideas (/admin/api/ai/answers). They load after the page draws, so the table never
+  // waits for them; a view that fails is left out. lastX keeps the last answer so a redraw does not flash.
+  let lastX = null;
+  const names = (P, ids) => ids.map(id => engineName(P, id)).join(', ');
+  function extrasHtml(c, P, X) {
+    if (!X) return '';
+    const S = P.summary || {}, list = Array.isArray(P.prompts) ? P.prompts : [], room = list.length < (P.maxPrompts || 50);
+    const cards = [];
+    if (X.div && S.checks) {
+      cards.push(c.card({ title: 'Engines disagree', icon: 'ai', body: X.div.length
+        ? `<ul class="pg-pr-rows">${X.div.map(d => `<li><div class="pg-pr-main"><button type="button" class="pg-pr-open" data-pr-open="${c.esc(d.promptId)}">${c.esc(d.text)}</button><span class="pg-pr-sub">Cited by ${c.esc(names(P, d.cited))}. Not cited by ${c.esc(names(P, d.notCited))}.</span></div></li>`).join('')}</ul>
+           <p class="muted pg-ai-foot">From the latest answer of each engine. A different spread of sources usually explains it.</p>`
+        : c.muted('No prompt has engines that disagree in the latest answers.') }));
+    }
+    if (X.ideas && X.ideas.length) {
+      cards.push(c.card({ title: 'Prompt ideas', icon: 'idea', body:
+        `<ul class="pg-pr-rows">${X.ideas.map((t, i) => `<li><span class="pg-pr-main">${c.esc(t)}</span>${room ? c.btn('Add', { attrs: `type="button" data-pr-idea="${i}" aria-label="Add the prompt ${c.esc(t)}"` }) : ''}</li>`).join('')}</ul>
+         <p class="pg-pr-msg" data-pr-idea-msg role="status" aria-live="polite"></p>
+         <p class="muted pg-ai-foot">From questions people typed into Google before finding you, and your open keyword targets. An added prompt is checked on the next sweep.</p>` }));
+    }
+    return cards.length === 2 ? c.row('11', ...cards) : cards.length ? c.row('1', cards[0]) : '';
+  }
+  function loadExtras(pg) {
+    const slot = pg.querySelector('[data-pr-extras]');
+    if (!slot || !Proto.get) return;
+    const one = path => Proto.get(path).then(r => r, () => null);
+    Promise.all([one('ai/answers?view=divergence'), one('ai/answers?view=ideas')]).then(([d, i]) => {
+      if (!pg.isConnected) return;
+      lastX = { div: d && d.ok && Array.isArray(d.divergence) ? d.divergence : null, ideas: i && i.ok && Array.isArray(i.ideas) ? i.ideas : null };
+      const P = Proto.promptsNow(); if (!P) return;
+      pg.__ideas = lastX.ideas || [];
+      Proto.redraw(slot, extrasHtml(Proto.c, P, lastX));
+    });
+  }
+  async function addIdea(b, pg) {
+    const P = Proto.promptsNow() || {}, text = (pg.__ideas || [])[Number(b.dataset.prIdea)];
+    if (!text || b.getAttribute('aria-disabled') === 'true') return;
+    const msg = pg.querySelector('[data-pr-idea-msg]');
+    b.setAttribute('aria-disabled', 'true'); b.textContent = 'Adding';
+    const r = await Proto.savePrompt({ text, topic: null, engines: engineList(P).filter(e => e.default).map(e => e.id) });
+    if (!r.ok) {
+      b.removeAttribute('aria-disabled'); b.textContent = 'Add';
+      if (msg) msg.textContent = r.message || 'Could not add it. Try again.';
+      return;
+    }
+    lastX = null;
+    if (Proto.dropGets) Proto.dropGets('ai/answers');
+    await refreshPage(`[data-pr-open="${CSS.escape(r.body.prompt.id)}"]`);
   }
 
   function promptsPage({ c, prompts: P }) {
@@ -144,13 +212,14 @@
       ]));
     }
     parts.push(c.card({ title: 'Target prompts', icon: 'ai', right: `${list.length} of ${P.maxPrompts || 50}`, body: promptsTable(c, P) }));
+    parts.push(`<div data-pr-extras>${extrasHtml(c, P, lastX)}</div>`);
     const comp = Array.isArray(P.competitors) ? P.competitors : [];
     const second = [lookFor(c, P)];
     if (comp.length) second.unshift(c.card({ title: 'Cited instead of you', icon: 'rank', body: c.table({ sort: 1,
       cols: [{ label: 'Site', strong: true }, { label: 'Answers citing it', num: true, bar: true }, { label: 'Prompts', num: true }],
       rows: comp.map(([d, n, k]) => [d, n, k]) }) }));
     parts.push(second.length === 2 ? c.row('11', ...second) : c.row('1', second[0]));
-    parts.push(c.note('Two numbers, never averaged. Cited counts the answers whose sources link to your site; named counts the answers that mention your brand in the text. A check that failed, such as a timeout or a provider error, shows as No answer and is left out of both. AI answers change from one request to the next, so read the trend more than any one check.'));
+    parts.push(c.note('Two numbers, never averaged. Cited counts the answers whose sources link to your site; named counts the answers that mention your brand in the text. A check that failed, such as a timeout or a provider error, shows as No answer and is left out of both. Competitors are the ones you track on Content, Competitors. Tone is read with your OpenAI or Gemini key and shows Not checked without one. AI answers change from one request to the next, so read the trend more than any one check.'));
     return STYLE + `<div class="pg-pr">${parts.join('')}</div>`;
   }
 
@@ -175,7 +244,9 @@
         r.named == null ? 'Brand names are not set, so mentions are not checked.' : r.named ? 'The answer names your brand.' : 'The answer does not name your brand.'];
       const src = r.sources.length ? `<ol class="pg-pr-src">${r.sources.map(x => `<li><a href="${c.esc(x.url)}" target="_blank" rel="noopener noreferrer">${c.esc(x.domain)}</a>${isOwn(x.domain) ? ' ' + c.pill('good', 'You') : ''}${x.title ? ` <span class="t">${c.esc(x.title)}</span>` : ''}</li>`).join('')}</ol>` : '<p class="muted">No sources were cited.</p>';
       return `<section class="pg-pr-eng">${head}<p class="muted">${c.esc(facts.join(' '))}${r.brands && r.brands.length ? ` Brands it names: ${c.esc(r.brands.join(', '))}.` : ''}</p>
-        ${r.excerpt ? `<blockquote>${c.esc(r.excerpt)}${r.excerpt.length >= 600 ? '...' : ''}</blockquote>` : ''}${src}</section>`;
+        ${r.excerpt ? `<blockquote>${c.esc(r.excerpt)}${r.excerpt.length >= 600 ? '...' : ''}</blockquote>` : ''}
+        <p class="pg-pr-tone" data-pr-tone>Tone: <strong>${r.tone ? c.esc(r.tone.charAt(0).toUpperCase() + r.tone.slice(1)) : 'Not checked'}</strong></p>
+        ${Array.isArray(r.competitors) && r.competitors.length ? `<p class="pg-pr-tone" data-pr-rivals>Competitors in this answer: ${r.competitors.map(x => `${c.esc(x.domain)} (${how(x)})`).join(', ')}.</p>` : ''}${src}</section>`;
     }).join('');
     const hist = (D.runs || []).slice(0, 30);
     const history = hist.length ? `<section class="pg-pr-eng"><h3>Every check</h3>${c.table({ cols: [{ label: 'Date' }, { label: 'Engine' }, { label: 'Result' }, { label: 'Cost', num: true }],
@@ -382,11 +453,14 @@
       const pg = root.querySelector('.pg-pr');
       if (!pg || pg.dataset.prReady) return;
       pg.dataset.prReady = '1';
+      if (lastX) pg.__ideas = lastX.ideas || [];
+      loadExtras(pg);
       pg.addEventListener('click', e => {
-        const b = e.target.closest('[data-pr-add], [data-pr-settings], [data-pr-open]');
+        const b = e.target.closest('[data-pr-add], [data-pr-settings], [data-pr-open], [data-pr-idea]');
         if (!b) return;
         e.stopPropagation();
-        if (b.matches('[data-pr-add]')) openEdit(b, null);
+        if (b.matches('[data-pr-idea]')) addIdea(b, pg);
+        else if (b.matches('[data-pr-add]')) openEdit(b, null);
         else if (b.matches('[data-pr-settings]')) openSettings(b);
         else openDetail(b, b.dataset.prOpen);
       });
