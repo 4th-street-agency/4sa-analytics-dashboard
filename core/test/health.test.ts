@@ -76,8 +76,9 @@ test('the health job is weekly and on only with FIRECRAWL_API_KEY', async () => 
 
 test('noindex on a page with impressions is high, on one without is low', async () => {
   const { q, f, env } = await setup();
-  // Inside the last 28 days (Chicago): /services and /gone earn impressions. /draft earned them 40 days ago only.
-  await seedGsc(q, [['/services', 120, '2026-10-15'], ['/gone', 30, '2026-10-10'], ['/draft', 500, '2026-09-10']]);
+  // The window is the 28 days ending on the newest stored day (Oct 15, as Google's data lags), not on yesterday:
+  // /untitled's Sep 20 impressions count, /draft's Sep 10 ones do not.
+  await seedGsc(q, [['/services', 120, '2026-10-15'], ['/gone', 30, '2026-10-10'], ['/untitled', 5, '2026-09-20'], ['/draft', 500, '2026-09-10']]);
   const r = await runJobNow(q, env, req(), 'health');
   assert.deepEqual([r.ran, r.more, r.error], [true, false, null], JSON.stringify(r));
   assert.match(String(r.note), /^Checked 7 pages/);
@@ -91,12 +92,12 @@ test('noindex on a page with impressions is high, on one without is low', async 
   assert.equal((await issue(q, 'missing-meta-description', '/about')).severity, 'low');
   assert.deepEqual((await issue(q, 'missing-alt-text', '/about')).detail, { images: 2, missingAlt: 2 });
   assert.equal((await issue(q, 'long-title', '/long')).severity, 'low');
-  assert.equal((await issue(q, 'missing-title', '/untitled')).severity, 'low');
+  assert.equal((await issue(q, 'missing-title', '/untitled')).severity, 'medium', 'impressions inside the window raise it');
   const kinds = (await issues(q)).map(i => `${i.kind} ${String(i.url).replace('https://sample.test', '')}`);
   assert.ok(!kinds.some(k => k.endsWith(' /gone') && !k.startsWith('broken-page')), 'a broken page is only reported as broken');
   assert.equal(kinds.length, 9, kinds.join(', '));
-  // PageSpeed for the pages with impressions in the last 28 days, by impressions, both strategies.
-  assert.deepEqual(f.psi.map(p => p.join(' ')).sort(), [`${PAGE('/gone')} desktop`, `${PAGE('/gone')} mobile`, `${PAGE('/services')} desktop`, `${PAGE('/services')} mobile`]);
+  // PageSpeed for the pages with impressions in the window, by impressions, both strategies.
+  assert.deepEqual(f.psi.map(p => p.join(' ')).sort(), [`${PAGE('/gone')} desktop`, `${PAGE('/gone')} mobile`, `${PAGE('/services')} desktop`, `${PAGE('/services')} mobile`, `${PAGE('/untitled')} desktop`, `${PAGE('/untitled')} mobile`]);
   const ps = await q(`SELECT url, strategy, performance, lcp_ms, cls, inp_ms, error FROM a_pagespeed ORDER BY url, strategy`);
   assert.deepEqual(ps[0], { url: PAGE('/gone'), strategy: 'desktop', performance: 62, lcp_ms: 3120, cls: 0.04, inp_ms: 210, error: null });
   assert.ok(!f.calls.some(c => c.includes('fc-test-key')), 'the key never travels in a URL');

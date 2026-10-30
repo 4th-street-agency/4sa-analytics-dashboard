@@ -101,7 +101,7 @@
     const fixed = Array.isArray(x.fixed) ? x.fixed : [];
     if (fixed.length) parts.push(c.card({ title: 'Fixed lately', icon: 'check', body: c.table({ cols: [{ label: 'Issue' }, { label: 'Fixed' }],
       rows: fixed.map(i => [{ html: `<span class="pg-hl-cell"><b>${c.esc(i.label)}</b><span class="muted">${c.esc(shortUrl(i.url))}</span></span>`, sort: i.label }, { html: c.esc(day(i.resolvedAt)), sort: i.resolvedAt || '' }]) }) }));
-    parts.push(c.note('Severity is higher when the page earned Search Console impressions in the last 28 days, so the problems that cost traffic come first. A fixed issue is marked fixed on the next check, not deleted. The check runs every week, and PageSpeed measures the 10 pages with the most impressions, or the home page. A measurement that failed shows as No answer, never as a score.'));
+    parts.push(c.note('Severity is higher when the page earned impressions in the latest 28 days of Search Console data, so the problems that cost traffic come first. A fixed issue is marked fixed on the next check, not deleted. The check runs every week, and PageSpeed measures the 10 pages with the most impressions, or the home page. A measurement that failed shows as No answer, never as a score.'));
     return STYLE + `<div class="pg-hl">${parts.join('')}</div>`;
   }
 

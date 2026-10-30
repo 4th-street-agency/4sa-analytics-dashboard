@@ -8,7 +8,7 @@
 //   503 before the database migration
 //
 // The checks: broken-page, noindex-with-traffic, missing-title, long-title, duplicate-title, missing-meta-description,
-// missing-alt-text. A page with Search Console impressions in the last 28 days raises the severity (high, medium,
+// missing-alt-text. A page with Search Console impressions in the latest 28 days of Search Console data raises the severity (high, medium,
 // low), because a fault on a page nobody reaches is housekeeping and the same fault on a page earning impressions
 // costs traffic now. Findings are reconciled, not appended: one still present has last_seen moved, one that is gone
 // gets resolved_at, and one that comes back is open again with its first sighting kept.
@@ -21,7 +21,6 @@
 //
 // Crawled text is untrusted: it is stored as text, cut short (titles 200 characters, URLs 2,000), and every page that
 // shows it escapes it.
-import { localDate, timezone } from './data.ts';
 import { crawl, CRAWL_TIMEOUT_MS, type FcPage } from './firecrawl.ts';
 import { registerJob, runJobNow, type Job, type JobContext } from './jobs.ts';
 import { configured } from './keys.ts';
@@ -62,11 +61,13 @@ export function pageKey(url: string): string {
   } catch { return String(url).replace(/\/+$/, '').toLowerCase(); }
 }
 
-const since = (env: Env, days: number) => localDate(new Date(nowOf(env).getTime() - days * DAY), timezone(env));
 
-/** Search Console impressions per page in the last 28 days, by pageKey. */
+/**
+ * Search Console impressions per page in the 28 days ending on the newest stored day, by pageKey. Google's data ends
+ * about 3 days back, so the window is anchored on the data, not on yesterday. a_gsc_rows holds only the current property.
+ */
 export async function trafficByPage(q: Query, env: Env): Promise<Map<string, number>> {
-  const rows = await q(`SELECT page, sum(impressions)::int AS n FROM a_gsc_rows WHERE day >= $1::date GROUP BY page`, [since(env, TRAFFIC_DAYS)]);
+  const rows = await q(`SELECT page, sum(impressions)::int AS n FROM a_gsc_rows WHERE day > (SELECT max(day) FROM a_gsc_rows) - $1::int GROUP BY page`, [TRAFFIC_DAYS]);
   const out = new Map<string, number>();
   for (const r of rows) { const k = pageKey(String(r.page)); out.set(k, (out.get(k) || 0) + Number(r.n || 0)); }
   return out;
@@ -137,7 +138,7 @@ export async function reconcile(q: Query, env: Env, findings: Finding[]): Promis
 
 /** The pages to measure: the top 10 by Search Console impressions in 28 days, else the home page. */
 async function pagespeedTargets(q: Query, env: Env, domain: string): Promise<string[]> {
-  const rows = await q(`SELECT page FROM a_gsc_rows WHERE day >= $1::date GROUP BY page ORDER BY sum(impressions) DESC, page LIMIT $2::int`, [since(env, TRAFFIC_DAYS), PAGESPEED_PAGES]);
+  const rows = await q(`SELECT page FROM a_gsc_rows WHERE day > (SELECT max(day) FROM a_gsc_rows) - $1::int GROUP BY page ORDER BY sum(impressions) DESC, page LIMIT $2::int`, [TRAFFIC_DAYS, PAGESPEED_PAGES]);
   return rows.length ? rows.map(r => String(r.page)) : [`https://${domain}/`];
 }
 
