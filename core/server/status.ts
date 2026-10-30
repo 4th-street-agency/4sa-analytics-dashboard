@@ -1,10 +1,13 @@
 // GET /admin/api/status (signed in only): connections and the last event time. Optional &env=preview.
 //   { env, tracking: { ok, lastEventAt, lastTestEventAt }, database: { ok, detail }, email: { ok, detail? }, timezone: { ok, zone, detail },
-//     internal: { ok, rules, invalid, visitors28, detail }, monid: { ok, configured, balance, spentMonth, cap, detail } }
-// This is the shape core/admin/files/admin-data.js reads. The one outside call is Monid's wallet balance, made only
+//     internal: { ok, rules, invalid, visitors28, detail }, monid: { ok, configured, balance, spentMonth, cap, detail },
+//     modules: [{ key, name, ok, configured, set, settings, uses, detail }] }
+// This is the shape core/admin/files/admin-data.js reads. modules is one row per optional module (keys.ts); monid stays
+// on its own for the Target prompts page. The one outside call is Monid's wallet balance, made only
 // when MONID_API_KEY is set and given 3 seconds. No setting value is ever returned.
 import { timezoneStatus } from './data.ts';
 import { internalStatus } from './internal.ts';
+import { moduleStatus } from './keys.ts';
 import { balance } from './monid.ts';
 import { capMicro, configured, spentMicro } from './prompts.ts';
 import { db, guard, isProduction, json, nowOf, sessionEmail, signedOut, text, type Env } from './shared.ts';
@@ -17,11 +20,12 @@ export async function status(request: Request, env: Env): Promise<Response> {
     if (!['production', 'preview', 'development'].includes(envParam)) return json({ error: 'env must be production or preview.' }, 400);
     const q = db(env);
     const since = new Date(nowOf(env).getTime() - 28 * 86_400_000).toISOString();
-    const [rows, size, internal, monid] = await Promise.all([
+    const [rows, size, internal, monid, modules] = await Promise.all([
       q(`SELECT max(ts) FILTER (WHERE NOT is_test) AS last, max(ts) FILTER (WHERE is_test) AS last_test FROM a_events WHERE env = $1::text`, [envParam]),
       q(`SELECT pg_database_size(current_database())::float8 AS bytes`, []).catch(() => []),
       q(`SELECT count(DISTINCT visitor)::int AS n FROM a_events WHERE env = $1::text AND NOT is_test AND is_internal AND ts >= $2::timestamptz`, [envParam, since]),
-      monidStatus(env, q)
+      monidStatus(env, q),
+      moduleStatus(env, q)
     ]);
     const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
     const lastEventAt = iso(rows[0]?.last), lastTestEventAt = iso(rows[0]?.last_test);
@@ -41,7 +45,8 @@ export async function status(request: Request, env: Env): Promise<Response> {
       },
       timezone: timezoneStatus(env),
       internal: internalStatus(env, Number(internal[0]?.n || 0)),
-      monid
+      monid,
+      modules
     });
   });
 }

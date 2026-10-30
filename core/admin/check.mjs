@@ -45,6 +45,18 @@ const yday = (() => { const d = new Date(ymd('America/Chicago') + 'T12:00:00Z');
 const live = p => mvp(sample(p), p, { to: yday, lastEventAt: new Date(Date.now() - 4 * 60000).toISOString() });
 const dead = p => zero(mvp(sample(p), p, { to: yday, lastEventAt: null }), true);
 const json = (route, status, body) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+// status.modules as core/server/keys.ts sends it: one of each state. Monid is listed too; the page keeps its own Monid row.
+const mod = (key, name, settings, o) => ({ key, name, settings, uses: `What ${name} turns on.`, ok: false, configured: false, set: false, detail: `Off. What ${name} turns on.`, ...o });
+const STATUS_MODULES = [
+  mod('monid', 'Monid', 'MONID_API_KEY', { ok: true, configured: true, set: true, detail: 'Set.' }),
+  mod('google', 'Google Search Console', 'GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET', { ok: true, configured: true, set: true, detail: 'Reads sc-domain:sample.test. Connected by owner@sample.test.' }),
+  mod('dataforseo', 'DataForSEO', 'DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD'),
+  mod('firecrawl', 'Firecrawl', 'FIRECRAWL_API_KEY', { configured: true, set: true, detail: 'Firecrawl refused the key (401).' }),
+  mod('pagespeed', 'PageSpeed Insights', 'PAGESPEED_API_KEY', { ok: true, configured: true, detail: 'Without a key, at low volume.' }),
+  mod('notion', 'Notion', 'NOTION_TOKEN'),
+  mod('embeddings', 'Embeddings', 'OPENAI_API_KEY or GEMINI_API_KEY'),
+  mod('mcp', 'Agent access', 'ANALYTICS_MCP_KEY')
+];
 
 function mockApi(page, s) {
   s.hits = []; s.logins = []; s.logouts = 0; s.writes = []; s.saved = []; s.edits = {}; s.deleted = [];
@@ -97,7 +109,8 @@ function mockApi(page, s) {
       internal: s.internalBad ? { ok: false, rules: 1, invalid: 1, visitors28: 3, detail: '1 address rule in ANALYTICS_INTERNAL_IPS. 1 entry could not be read and is ignored.' }
         : { ok: true, rules: 1, invalid: 0, visitors28: 3, detail: '1 address rule in ANALYTICS_INTERNAL_IPS. 3 internal visitors in the last 28 days.' },
       monid: s.monidOff ? { ok: false, configured: false, balance: null, spentMonth: 0, cap: 5, detail: 'Off. Add MONID_API_KEY, the site\'s own Monid key, to check target prompts in AI answers.' }
-        : { ok: true, configured: true, balance: 2.5, spentMonth: 0.42, cap: 5, detail: '$0.42 of the $5.00 monthly cap spent this month. Wallet balance $2.50.' } });
+        : { ok: true, configured: true, balance: 2.5, spentMonth: 0.42, cap: 5, detail: '$0.42 of the $5.00 monthly cap spent this month. Wallet balance $2.50.' },
+      modules: s.modules || STATUS_MODULES });
     if (ep === 'data') {
       if (!s.signedIn) return json(route, 401, { error: 'signed out' });
       if (s.dataStatus && s.dataStatus !== 200) return json(route, s.dataStatus, { error: 'boom' });
@@ -191,7 +204,10 @@ try {
     // Settings
     await page.goto(BASE + '#/settings'); await page.waitForSelector('.pg-settings');
     const st = await text(page);
-    ok('Settings shows People and Connections from status, and not Agent access, Digest or Data', /People/.test(st) && /ANALYTICS_ALLOWLIST/.test(st) && /Tracking/.test(st) && /Last event 4 minutes ago/.test(st) && /Database/.test(st) && /Email/.test(st) && !/Agent access|digest|Retention/i.test(st));
+    // The prototype's Agent access, Digest and Data sections are not built. The optional module rows (one of them is
+    // the Agent access key) are Connections rows, so they are left out of this test.
+    const sections = await page.evaluate(() => { const el = document.querySelector('.pg-settings').cloneNode(true); el.querySelectorAll('[data-module]').forEach(x => x.remove()); return el.innerText; });
+    ok('Settings shows People and Connections from status, and not Agent access, Digest or Data', /People/.test(st) && /ANALYTICS_ALLOWLIST/.test(st) && /Tracking/.test(st) && /Last event 4 minutes ago/.test(st) && /Database/.test(st) && /Email/.test(st) && !/Agent access|digest|Retention/i.test(sections));
     await page.getByRole('button', { name: 'Sign out' }).click();
     await page.waitForSelector('#signin');
     ok('Sign out POSTs /admin/api/logout and shows the sign-in card', s.logouts === 1);
@@ -250,6 +266,14 @@ try {
     const conn = await page.locator('.pgs-list').innerText();
     ok('Connections says Uses for a connected setting and Needs only for a missing one', /Uses DATABASE_URL/.test(conn) && /Needs RESEND_API_KEY and ADMIN_EMAIL_FROM/.test(conn) && !/Needs DATABASE_URL/.test(conn), conn.replace(/\s+/g, ' '));
     ok('a set time zone shows as Set, with Uses ANALYTICS_TIMEZONE', /Time zone\s*Set/.test(conn) && /Uses ANALYTICS_TIMEZONE/.test(conn), conn.replace(/\s+/g, ' '));
+    const mods = await page.evaluate(() => [...document.querySelectorAll('.pgs-item[data-module]')].map(x => [x.dataset.module, x.querySelector('.pill').textContent.trim(), x.querySelector('.sub').textContent.replace(/\s+/g, ' ').trim()]));
+    const byKey = Object.fromEntries(mods.map(m => [m[0], m]));
+    ok('Connections has one row per optional module, Monid once, Off as neutral and a provider error as Check this',
+      mods.map(m => m[0]).join() === 'google,dataforseo,firecrawl,pagespeed,notion,embeddings,mcp' && (conn.match(/Monid/g) || []).length === 1
+        && byKey.google[1] === 'Connected' && /Uses GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET/.test(byKey.google[2])
+        && byKey.dataforseo[1] === 'Off' && /Optional DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD/.test(byKey.dataforseo[2])
+        && byKey.firecrawl[1] === 'Check this' && /refused the key/.test(byKey.firecrawl[2]) && byKey.pagespeed[1] === 'On'
+        && await page.locator('.pgs-item[data-module="dataforseo"] .pill.neutral').count() === 1, JSON.stringify(mods));
     await ctx.close();
 
     const st = { signedIn: true, tzUnset: true }; const tz = await open(1440, 900, st);

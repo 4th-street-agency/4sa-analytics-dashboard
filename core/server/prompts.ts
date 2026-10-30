@@ -19,6 +19,7 @@ import { localDate, timezone } from './data.ts';
 import { check, citedAt, DEFAULT_ENGINES, ENGINES, engineOf, namedIn, type Check, type Engine, type Source } from './monid.ts';
 import { canEditPrompts } from './permissions.ts';
 import { db, guard, hit, json, nowOf, requestHosts, sameOrigin, sessionEmail, signedOut, text, type Env, type Query, type Row } from './shared.ts';
+import { canSpend, record } from './spend.ts';
 
 export const MAX_PROMPTS = 50;
 export const TEXT_MIN = 3;
@@ -102,7 +103,7 @@ async function store(q: Query, env: Env, job: Job, c: Check, s: Settings): Promi
  */
 async function runJobs(q: Query, env: Env, jobs: Job[], s: Settings, deadline: number, parallel: number): Promise<{ ran: Ran[]; capped: number }> {
   const cap = capMicro(env);
-  let spent = await spentMicro(q, env), capped = 0, next = 0;
+  let spent = await spentMicro(q, env), capped = 0, next = 0, held = 0;
   const ran: Ran[] = [];
   const worker = async () => {
     while (next < jobs.length) {
@@ -110,14 +111,27 @@ async function runJobs(q: Query, env: Env, jobs: Job[], s: Settings, deadline: n
       const hold = job.engine.priceMicro * job.engine.tries;
       if (spent + hold > cap) { capped++; continue; }
       if (Date.now() + 15_000 > deadline) continue;
-      spent += hold;
+      spent += hold; held += hold;
+      // The shared Monid ledger (spend.ts) also counts the AI audit and the tone of answers. Holds are added before
+      // the await, so parallel workers see each other's.
+      if (!(await sharedRoom(q, env, held))) { spent -= hold; held -= hold; capped++; continue; }
       const c = await check(env, job.engine, job.text, s.country, deadline);
       spent += c.costMicro - hold;
+      await recordShared(q, env, c.costMicro);
+      held -= hold;
       ran.push(await store(q, env, job, c, s));
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, Math.min(parallel, jobs.length)) }, worker));
   return { ran, capped };
+}
+
+// Before the rollup migration there is no a_spend table: then only this route's own cap applies, as before.
+async function sharedRoom(q: Query, env: Env, micro: number): Promise<boolean> {
+  try { return await canSpend(q, env, 'monid', 0, micro); } catch (err) { if (NOT_MIGRATED(err)) return true; throw err; }
+}
+async function recordShared(q: Query, env: Env, micro: number): Promise<void> {
+  try { await record(q, env, 'monid', 1, micro); } catch (err) { if (!NOT_MIGRATED(err)) throw err; }
 }
 
 /** The prompt and engine pairs due a check, oldest first. */

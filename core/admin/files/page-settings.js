@@ -1,5 +1,5 @@
 /* Settings, MVP: People (who can sign in) and Connections (tracking, database, email, time zone, internal traffic,
-   and Monid, the optional key that checks target prompts).
+   Monid, the optional key that checks target prompts, and one row per other optional module from status.modules).
    Internal traffic has the only controls here: this device's tag, and whether figures count internal traffic.
    Agent access, Email digest and Data are not part of this build.
    Settings reads ctx.status (from /admin/api/status, see Proto.status) and ctx.me (from /admin/api/me), not the period data. */
@@ -84,10 +84,22 @@
     };
     requestAnimationFrame(refocus);
   });
+  // An optional module from /admin/api/status modules (core/server/keys.ts): Off as a neutral pill until its settings
+  // are set, as the Monid row does, then Connected, or Check this with the provider's own error as the detail.
+  // PageSpeed works without a key, so with none set it is On. Google with its settings in but not connected yet is Not connected.
+  const codes = (c, s) => c.esc(s).replace(/[A-Z][A-Z0-9_]{2,}/g, m => `<code>${m}</code>`);
+  function moduleRow(c, r) {
+    const state = !r.configured ? (r.set ? 'Not connected' : 'Off') : r.ok ? (r.set ? 'Connected' : 'On') : 'Check this';
+    const kind = !r.configured ? 'neutral' : r.ok ? 'good' : 'warn';
+    const envNote = r.settings ? `<span>${r.set ? 'Uses' : 'Optional'} ${codes(c, r.settings)}</span>` : '';
+    return `<div class="pgs-item" data-module="${c.esc(r.key)}"><div class="name">${c.esc(r.name)}</div><div class="pgs-side">${c.pill(kind, state)}</div>
+      <div class="sub"><span>${c.esc(r.detail || r.uses || '')}</span>${envNote}</div></div>`;
+  }
   function connectionsCard(ctx) {
     const { c, status } = ctx;
     if (!status) return c.card({ title: 'Connections', icon: 'pulse', cls: 'err', body: `<div class="errmsg"><span>Could not load this.</span><button type="button" class="btn" data-retry>Retry</button></div>` });
     const rows = status.connections.map(r => {
+      if (r.module) return moduleRow(c, r);
       const meta = CONN[r.key] || { name: r.name || r.key, env: '' };
       let detail = r.detail || '';
       if (r.key === 'tracking') detail = r.lastEventAt ? `Last event ${ago(r.lastEventAt)}` : (r.ok ? 'Ready. No events yet.' : 'No events yet. Check that the tracking script is on the site.');

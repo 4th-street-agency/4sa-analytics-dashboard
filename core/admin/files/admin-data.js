@@ -139,6 +139,12 @@
       if (b.timezone && typeof b.timezone === 'object') rows.push({ key: 'timezone', name: 'Time zone', ok: okOf(b.timezone), detail: detailOf(b.timezone) });
       if (b.internal && typeof b.internal === 'object') rows.push({ key: 'internal', name: 'Internal traffic', ok: okOf(b.internal), detail: detailOf(b.internal), rules: Number(b.internal.rules) || 0 });
       if (b.monid && typeof b.monid === 'object') rows.push({ key: 'monid', name: 'Monid', ok: okOf(b.monid), detail: detailOf(b.monid), configured: !!b.monid.configured });
+      // One row per optional module (core/server/keys.ts). A module that already has its own row (Monid) keeps that one.
+      if (Array.isArray(b.modules)) b.modules.forEach(m => {
+        if (!m || typeof m !== 'object' || typeof m.key !== 'string' || rows.some(r => r.key === m.key)) return;
+        rows.push({ key: m.key, name: String(m.name || m.key), ok: m.ok === true, detail: typeof m.detail === 'string' ? m.detail : '', module: true,
+          configured: m.configured === true, set: m.set === true, settings: typeof m.settings === 'string' ? m.settings : '', uses: typeof m.uses === 'string' ? m.uses : '' });
+      });
     }
     return { connections: rows, people: Array.isArray(b.people) ? b.people : null };
   }

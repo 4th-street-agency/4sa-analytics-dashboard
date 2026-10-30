@@ -30,8 +30,28 @@ export interface Env {
   MONID_API_KEY?: string;
   /** Optional: the most target prompt checks may spend in a calendar month, in US dollars. Default 5. */
   ANALYTICS_MONID_MONTHLY_CAP?: string;
-  /** Set by Vercel on a project with crons; the scheduled sweep of target prompts must carry it. */
+  /** Set by Vercel on a project with crons; every call to the cron route (jobs.ts) must carry it. */
   CRON_SECRET?: string;
+  // The rollup modules (keys.ts). Each is optional and is the client's own account; its feature is off until set.
+  /** Optional: the client's own Google OAuth app, for Connect Search Console. Both are needed. */
+  GOOGLE_OAUTH_CLIENT_ID?: string;
+  GOOGLE_OAUTH_CLIENT_SECRET?: string;
+  /** Optional: the client's DataForSEO API login, for keywords, competitors and authority. Both are needed. */
+  DATAFORSEO_LOGIN?: string;
+  DATAFORSEO_PASSWORD?: string;
+  /** Optional: the most DataForSEO calls in a calendar month. Default 200. See spend.ts. */
+  ANALYTICS_DATAFORSEO_MONTHLY_CALLS?: string;
+  /** Optional: the client's Firecrawl key, for the site health crawl and the AI audit crawl. */
+  FIRECRAWL_API_KEY?: string;
+  /** Optional: a PageSpeed Insights key. PageSpeed works without one at low volume. */
+  PAGESPEED_API_KEY?: string;
+  /** Optional: the client's Notion integration token, for pushing briefs. */
+  NOTION_TOKEN?: string;
+  /** Optional: either one, for the site content index and the tone of AI answers. OpenAI is used when both are set. */
+  OPENAI_API_KEY?: string;
+  GEMINI_API_KEY?: string;
+  /** Optional: a random value; agents send it as a bearer to the per-site MCP endpoint. Refused when unset. */
+  ANALYTICS_MCP_KEY?: string;
   VERCEL_ENV?: string;
   /** Site name and domain for settings.site. The domain falls back to the request host. */
   site?: SiteConfig;

@@ -40,7 +40,8 @@ async function buildAll(ctx: any, label: string) {
   const P = ctx.Proto, meInfo = await P.me(), st = await P.status({ force: true });
   assert.equal(meInfo.signedIn, true, `${label}: signed in through /me`);
   assert.ok(Array.isArray(meInfo.people) && meInfo.people.length > 0, `${label}: people come back on /me`);
-  assert.deepEqual(plain(st.connections.map((r: any) => r.key)), ['tracking', 'database', 'email', 'timezone', 'internal', 'monid']);
+  assert.deepEqual(plain(st.connections.map((r: any) => r.key)), ['tracking', 'database', 'email', 'timezone', 'internal', 'monid',
+    'google', 'dataforseo', 'firecrawl', 'pagespeed', 'notion', 'embeddings', 'mcp']);
   let runs = 0;
   for (const p of [7, 28, 90]) {
     const d = await P.load(p, null, { force: true });

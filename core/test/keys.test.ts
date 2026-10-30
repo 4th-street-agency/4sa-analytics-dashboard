@@ -1,0 +1,149 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { configured, MODULES, moduleStatus, ready, type ModuleId } from '../server/keys.ts';
+import { seal, unseal } from '../server/seal.ts';
+import { canSpend, monthOf, record, spent } from '../server/spend.ts';
+import { status } from '../server/status.ts';
+import { makeEnv, newDb, signIn, SITE, type Clock } from './helpers.ts';
+
+// One sentinel per setting, so a test can prove no value is ever sent back.
+const VALUES: Record<string, string> = {
+  MONID_API_KEY: 'sentinel-monid-0001', GOOGLE_OAUTH_CLIENT_ID: 'sentinel-gid-0002', GOOGLE_OAUTH_CLIENT_SECRET: 'sentinel-gsecret-0003',
+  DATAFORSEO_LOGIN: 'sentinel-dlogin-0004', DATAFORSEO_PASSWORD: 'sentinel-dpass-0005', FIRECRAWL_API_KEY: 'sentinel-fire-0006',
+  PAGESPEED_API_KEY: 'sentinel-psi-0007', NOTION_TOKEN: 'sentinel-notion-0008', OPENAI_API_KEY: 'sentinel-openai-0009',
+  GEMINI_API_KEY: 'sentinel-gemini-0010', ANALYTICS_MCP_KEY: 'sentinel-mcp-0011'
+};
+
+test('seal and unseal round trip, and a changed byte returns null', async () => {
+  const { q } = await newDb();
+  const env = makeEnv(q);
+  const plain = '1//refresh-token-with-unicode-é';
+  const a = seal(env, plain), b = seal(env, plain);
+  assert.match(a, /^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+  assert.notEqual(a, b, 'a fresh IV each time');
+  assert.ok(!a.includes(plain));
+  assert.equal(unseal(env, a), plain);
+  const parts = a.split('.');
+  const data = Buffer.from(parts[3]!, 'base64url'); data[0]! ^= 1;
+  assert.equal(unseal(env, [parts[0], parts[1], parts[2], data.toString('base64url')].join('.')), null, 'changed data');
+  const tag = Buffer.from(parts[2]!, 'base64url'); tag[0]! ^= 1;
+  assert.equal(unseal(env, [parts[0], parts[1], tag.toString('base64url'), parts[3]].join('.')), null, 'changed tag');
+  assert.equal(unseal(env, 'v2.' + parts.slice(1).join('.')), null, 'unknown version');
+  assert.equal(unseal(env, 'nonsense'), null);
+  const other = makeEnv(q, { ANALYTICS_SECRET: Buffer.alloc(32, 7).toString('base64') });
+  assert.equal(unseal(other, a), null, 'another site secret cannot open it');
+});
+
+test('configured: each module is off until its settings are set, PageSpeed is always on, Google also needs a stored grant', async () => {
+  const { q } = await newDb();
+  const none = makeEnv(q);
+  const ids = MODULES.map(m => m.id);
+  assert.deepEqual(ids, ['monid', 'google', 'dataforseo', 'firecrawl', 'pagespeed', 'notion', 'embeddings', 'mcp']);
+  for (const m of MODULES) {
+    assert.equal(configured(none, m.id), m.id === 'pagespeed', `${m.id} with nothing set`);
+    assert.ok(m.name && m.uses && m.env.length && m.optional === true, `${m.id} is described`);
+    assert.doesNotMatch(m.uses, /[–—]/);
+  }
+  const one = (id: ModuleId, over: Record<string, string>) => configured(makeEnv(q, over), id);
+  assert.equal(one('google', { GOOGLE_OAUTH_CLIENT_ID: 'x' }), false, 'both Google settings are needed');
+  assert.equal(one('dataforseo', { DATAFORSEO_LOGIN: 'x' }), false, 'both DataForSEO settings are needed');
+  assert.equal(one('dataforseo', { DATAFORSEO_LOGIN: 'x', DATAFORSEO_PASSWORD: 'y' }), true);
+  assert.equal(one('embeddings', { GEMINI_API_KEY: 'x' }), true, 'either embeddings key');
+  assert.equal(one('monid', { MONID_API_KEY: '   ' }), false, 'blank is not set');
+  // Google: the settings alone are not enough, the stored grant is the rest.
+  const g = makeEnv(q, { GOOGLE_OAUTH_CLIENT_ID: 'x', GOOGLE_OAUTH_CLIENT_SECRET: 'y' });
+  assert.equal(await ready(q, g, 'google'), false);
+  let row = (await moduleStatus(g, q)).find(r => r.key === 'google')!;
+  assert.deepEqual([row.configured, row.ok, row.set], [false, false, true]);
+  assert.match(row.detail, /Connect Search Console/);
+  await q(`UPDATE a_google SET grant_sealed = $1::text, property = 'sc-domain:sample.test', granted_by = 'person@sample.test' WHERE id = 1`, [seal(g, 'token')]);
+  assert.equal(await ready(q, g, 'google'), true);
+  row = (await moduleStatus(g, q)).find(r => r.key === 'google')!;
+  assert.deepEqual([row.configured, row.ok], [true, true]);
+  assert.match(row.detail, /sc-domain:sample\.test/);
+  assert.match(row.detail, /person@sample\.test/);
+  await q(`UPDATE a_google SET error = 'The Google grant was revoked or expired. Connect Search Console again.' WHERE id = 1`);
+  row = (await moduleStatus(g, q)).find(r => r.key === 'google')!;
+  assert.deepEqual([row.configured, row.ok], [true, false], 'a stored error is not ok');
+  assert.match(row.detail, /revoked/);
+  const ps = (await moduleStatus(none, q)).find(r => r.key === 'pagespeed')!;
+  assert.deepEqual([ps.configured, ps.ok, ps.set], [true, true, false]);
+  assert.match(ps.detail, /Without a key, at low volume/);
+  // A job's last failure shows on its module's row, so a wrong key never reads as fine.
+  const f = makeEnv(q, { FIRECRAWL_API_KEY: 'x' });
+  await q(`INSERT INTO a_jobs (id, error) VALUES ('health', 'Firecrawl refused the key (401).')`);
+  const fr = (await moduleStatus(f, q)).find(r => r.key === 'firecrawl')!;
+  assert.deepEqual([fr.configured, fr.ok], [true, false]);
+  assert.match(fr.detail, /refused the key/);
+});
+
+test('canSpend: DataForSEO stops at 200 calls by default and at the setting when set; the month rolls over on the 1st in the site time zone', async () => {
+  const { q } = await newDb();
+  // 23:30 on Oct 31 in Chicago is already Nov 1 in UTC.
+  const clock: Clock = { now: new Date('2026-11-01T04:30:00Z') };
+  const env = makeEnv(q, {}, clock);
+  assert.equal(monthOf(env), '2026-10');
+  assert.deepEqual(await spent(q, env, 'dataforseo'), { units: 0, micro: 0 });
+  await record(q, env, 'dataforseo', 199, 0);
+  assert.equal(await canSpend(q, env, 'dataforseo', 1, 0), true, 'the 200th call is allowed');
+  assert.equal(await canSpend(q, env, 'dataforseo', 2, 0), false, 'two more would pass 200');
+  await record(q, env, 'dataforseo', 1, 0);
+  assert.deepEqual(await spent(q, env, 'dataforseo'), { units: 200, micro: 0 });
+  assert.equal(await canSpend(q, env, 'dataforseo', 1, 0), false, 'the 201st call is refused');
+  assert.equal(await canSpend(q, makeEnv(q, { ANALYTICS_DATAFORSEO_MONTHLY_CALLS: '500' }, clock), 'dataforseo', 1, 0), true, 'the setting raises the cap');
+  assert.equal(await canSpend(q, makeEnv(q, { ANALYTICS_DATAFORSEO_MONTHLY_CALLS: 'lots' }, clock), 'dataforseo', 1, 0), false, 'a setting that is not a number means the default');
+  clock.now = new Date('2026-11-01T06:00:00Z');
+  assert.equal(monthOf(env), '2026-11');
+  assert.equal(await canSpend(q, env, 'dataforseo', 1, 0), true, 'a new month starts at 0');
+  // Monid counts dollars: the cap is ANALYTICS_MONID_MONTHLY_CAP, default $5.
+  await record(q, env, 'monid', 3, 4_990_000);
+  assert.equal(await canSpend(q, env, 'monid', 1, 10_000), true);
+  assert.equal(await canSpend(q, env, 'monid', 1, 10_001), false);
+  assert.equal(await canSpend(q, makeEnv(q, { ANALYTICS_MONID_MONTHLY_CAP: '10' }, clock), 'monid', 1, 10_001), true);
+  assert.deepEqual(await spent(q, env, 'monid'), { units: 3, micro: 4_990_000 });
+});
+
+test('target prompts record Monid spend on the shared ledger, and the shared cap stops them', async () => {
+  const { q } = await newDb();
+  const answer = { runId: 'r1', status: 'COMPLETED', output: { success: true, result: { text: 'An answer.', sources: [{ position: 1, url: 'https://a.example/', label: 'A' }] } },
+    providerResponse: { httpStatus: 200 }, billing: { reportedCost: { value: 5600, unit: 'MICRO_DOLLAR' } } };
+  const fetchFake = (async () => new Response(JSON.stringify(answer), { status: 200, headers: { 'content-type': 'application/json' } })) as typeof fetch;
+  const env = makeEnv(q, { MONID_API_KEY: 'monid_test_key', fetch: fetchFake, sleep: async () => {} });
+  const cookie = await signIn(env);
+  const { prompts } = await import('../server/prompts.ts');
+  const call = async (method: string, query: string, body?: unknown) => {
+    const headers: Record<string, string> = { origin: SITE, cookie, ...(body ? { 'content-type': 'application/json' } : {}) };
+    const res = await prompts(new Request(`${SITE}/admin/api/prompts${query}`, { method, headers, body: body ? JSON.stringify(body) : undefined }), env);
+    return { status: res.status, body: await res.json() as any };
+  };
+  const a = (await call('POST', '', { text: 'first shared question', engines: ['chatgpt'] })).body.prompt.id;
+  assert.equal((await call('POST', `?id=${a}&action=run`)).status, 200);
+  assert.deepEqual(await spent(q, env, 'monid'), { units: 1, micro: 5600 });
+  // Another feature (the audit, say) spends almost all of the $5 this month: target prompts stop before the call.
+  await record(q, env, 'monid', 1, 4_990_000);
+  const b = (await call('POST', '', { text: 'second shared question', engines: ['chatgpt'] })).body.prompt.id;
+  const r = await call('POST', `?id=${b}&action=run`);
+  assert.equal(r.status, 409);
+  assert.match(r.body.message, /cap is reached/);
+  assert.deepEqual(await spent(q, env, 'monid'), { units: 2, micro: 4_995_600 }, 'nothing more was spent');
+});
+
+test('status lists every module by name and never returns a value', async () => {
+  const { q } = await newDb();
+  const env = makeEnv(q, { ...VALUES, CRON_SECRET: 'sentinel-cron-0012', fetch: (async () => new Response('{}', { status: 500 })) as typeof fetch });
+  const cookie = await signIn(env);
+  const res = await status(new Request(`${SITE}/admin/api/status`, { headers: { cookie } }), env);
+  const raw = await res.text(), body = JSON.parse(raw);
+  assert.equal(res.status, 200);
+  assert.deepEqual(body.modules.map((m: any) => m.key), MODULES.map(m => m.id));
+  for (const m of body.modules) assert.ok(m.name && typeof m.ok === 'boolean' && typeof m.configured === 'boolean' && typeof m.detail === 'string' && m.settings, JSON.stringify(m));
+  assert.ok(body.monid, 'the Monid row for the Target prompts page stays');
+  for (const v of [...Object.values(VALUES), 'sentinel-cron-0012']) assert.ok(!raw.includes(v), `the body never carries ${v.split('-')[1]}`);
+  for (const name of Object.keys(VALUES)) assert.ok(raw.includes(name), `the body names ${name}`);
+  // Before the rollup migration the status page still answers.
+  await q(`DROP TABLE a_google`); await q(`DROP TABLE a_jobs`);
+  const before = await status(new Request(`${SITE}/admin/api/status`, { headers: { cookie } }), env);
+  assert.equal(before.status, 200);
+  const g = (await before.json() as any).modules.find((m: any) => m.key === 'google');
+  assert.match(g.detail, /migration/);
+});
