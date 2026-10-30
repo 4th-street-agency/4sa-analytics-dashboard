@@ -253,7 +253,7 @@ tool('create_gap', false, 'Add a suggestion by hand, for an opportunity the dete
   evidence: record('Facts behind it, as a JSON object. Under 8,000 characters.')
 }, ['title']), async (c, a) => fromResult(await createGap(c.q, c.env, a, AGENT)));
 
-tool('update_gap', false, 'Move a suggestion through suggested, in_progress, published or dismissed, and record where the work landed. Publishing schedules the impact measurement 21 days on. Call this as you go so the board matches reality. Free.', schema({
+tool('update_gap', false, 'Move a suggestion through suggested, in_progress, published or dismissed, and record where the work landed. Publishing schedules the impact measurement 31 days on. Call this as you go so the board matches reality. Free.', schema({
   gapId,
   status: oneOf('The new status.', STATUSES),
   priority: oneOf('p1, p2 or p3.', ['p1', 'p2', 'p3']),
