@@ -12,6 +12,7 @@ import { prompts } from './prompts.ts';
 import { json, type Env } from './shared.ts';
 
 // Workstream 1 (Search Console) imports.
+import { callback as googleCallback, connect as googleConnect } from './google.ts';
 
 // Workstream 2 (Suggestions) imports.
 
@@ -33,8 +34,8 @@ export const ROUTES: Record<string, Handler> = {
   prompts,
 
   // Workstream 1
-  'google/connect': notBuilt,
-  'google/callback': notBuilt,
+  'google/connect': googleConnect,
+  'google/callback': googleCallback,
   'content/search': notBuilt,
 
   // Workstream 2
