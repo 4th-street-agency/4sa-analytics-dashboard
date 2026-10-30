@@ -32,3 +32,14 @@ test('every rollup table exists after the migration and the migration runs twice
   const job = (await q(`INSERT INTO a_jobs (id) VALUES ('x') RETURNING runs_today`))[0]!;
   assert.equal(job.runs_today, 0);
 });
+
+test('the integration columns: a_prompt_runs.tone and a_google.synced_from and synced_to, nullable, after two migrations', async () => {
+  const { q } = await newDb();
+  await migrate(q);
+  const cols = await q(`SELECT table_name, column_name, data_type, is_nullable FROM information_schema.columns
+    WHERE (table_name = 'a_prompt_runs' AND column_name = 'tone') OR (table_name = 'a_google' AND column_name IN ('synced_from', 'synced_to'))
+    ORDER BY table_name, column_name`);
+  assert.deepEqual(cols.map(c => [c.table_name, c.column_name, c.data_type, c.is_nullable]), [
+    ['a_google', 'synced_from', 'date', 'YES'], ['a_google', 'synced_to', 'date', 'YES'], ['a_prompt_runs', 'tone', 'text', 'YES']
+  ]);
+});

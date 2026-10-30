@@ -18,7 +18,7 @@
 import { randomBytes } from 'node:crypto';
 import { localDate, timezone } from './data.ts';
 import { check, citedAt, DEFAULT_ENGINES, ENGINES, engineOf, namedIn, type Check, type Engine, type Source } from './monid.ts';
-import { competitorsIn, listCompetitors, tone, toneIfKnown, type CompetitorHit } from './answers.ts';
+import { competitorsIn, knownTone, listCompetitors, readRunTone, type CompetitorHit, type Tone } from './answers.ts';
 import { canEditPrompts } from './permissions.ts';
 import { db, guard, hit, json, nowOf, requestHosts, sameOrigin, sessionEmail, signedOut, text, type Env, type Query, type Row } from './shared.ts';
 import { registerJob, type JobContext } from './jobs.ts';
@@ -187,7 +187,7 @@ async function list(request: Request, env: Env, q: Query): Promise<Response> {
     listCompetitors(q)
   ]);
   const runs = await q(
-    `SELECT r.prompt_id, r.engine, r.checked_at, r.ok, r.error, r.cited, r.named, r.position, r.sources, r.brands, r.excerpt
+    `SELECT r.prompt_id, r.engine, r.checked_at, r.ok, r.error, r.cited, r.named, r.position, r.sources, r.brands, r.excerpt, to_jsonb(r) ->> 'tone' AS tone
      FROM a_prompt_runs r JOIN a_prompts p ON p.id = r.prompt_id AND p.deleted_at IS NULL
      WHERE r.checked_at >= $1::timestamptz ORDER BY r.checked_at DESC, r.id DESC LIMIT 6000`,
     [new Date(now.getTime() - HISTORY_DAYS * DAY).toISOString()]
@@ -223,7 +223,7 @@ async function list(request: Request, env: Env, q: Query): Promise<Response> {
           const o = rivals.get(h.domain);
           rivals.set(h.domain, { domain: h.domain, named: !!o?.named || h.named, cited: !!o?.cited || h.cited });
         }
-        if (last === a && latest[e]) (latest[e] as Record<string, unknown>).tone = a.excerpt ? toneIfKnown(String(a.excerpt), toneBrand) : null;
+        if (last === a && latest[e]) (latest[e] as Record<string, unknown>).tone = knownTone(a, toneBrand);
         const seen = new Set<string>();
         for (const src of parsed<Source[]>(a.sources, [])) {
           if (isOwn(src.domain) || seen.has(src.domain)) continue;
@@ -269,17 +269,19 @@ async function detail(request: Request, env: Env, q: Query, id: string): Promise
   const p = (await q(`SELECT id, text, topic, engines, active, created_by, created_at FROM a_prompts WHERE id = $1::text AND deleted_at IS NULL`, [id]))[0];
   if (!p) return refuse(404, 'That prompt no longer exists. Reload the page.');
   const [runs, tracked, s] = await Promise.all([
-    q(`SELECT id, engine, checked_at, ok, error, cited, named, position, sources, brands, excerpt, cost_micro, attempts
-       FROM a_prompt_runs WHERE prompt_id = $1::text ORDER BY checked_at DESC, id DESC LIMIT 60`, [id]),
+    q(`SELECT r.id, r.engine, r.checked_at, r.ok, r.error, r.cited, r.named, r.position, r.sources, r.brands, r.excerpt, r.cost_micro, r.attempts,
+         to_jsonb(r) ->> 'tone' AS tone
+       FROM a_prompt_runs r WHERE r.prompt_id = $1::text ORDER BY r.checked_at DESC, r.id DESC LIMIT 60`, [id]),
     listCompetitors(q),
     readSettings(q, env, request)
   ]);
-  // The tone of each engine's latest ok answer, on the site's own OpenAI or Gemini key (answers.ts). It is read here, once
-  // per answer text (kept in memory), and is null, "Not checked", without a key. Older checks are not read.
+  // The tone of each engine's latest ok answer, on the site's own OpenAI or Gemini key (answers.ts). It is read here once
+  // per answer and stored on its row (a_prompt_runs.tone), and is null, "Not checked", without a key. Older checks show
+  // a tone only when one was stored.
   const brand = s.brands[0] || s.domain, latestOk = new Map<string, Row>();
   for (const r of runs) if (r.ok && r.excerpt && !latestOk.has(String(r.engine))) latestOk.set(String(r.engine), r);
-  const tones = new Map<string, Awaited<ReturnType<typeof tone>>>();
-  await Promise.all([...latestOk.values()].map(async r => { tones.set(String(r.id), await tone(env, String(r.excerpt), brand)); }));
+  const tones = new Map<string, Tone | null>();
+  await Promise.all([...latestOk.values()].map(async r => { tones.set(String(r.id), await readRunTone(q, env, r, brand)); }));
   return json({ ok: true, prompt: promptOut(p), runs: runs.map(r => {
     const srcs = parsed<Source[]>(r.sources, []), brands = parsed<string[]>(r.brands, []);
     return {
@@ -287,7 +289,7 @@ async function detail(request: Request, env: Env, q: Query, id: string): Promise
       cited: r.cited == null ? null : !!r.cited, named: r.named == null ? null : !!r.named, position: r.position == null ? null : Number(r.position),
       sources: srcs, brands, excerpt: r.excerpt ? String(r.excerpt) : '',
       competitors: r.ok ? competitorsIn(`${r.excerpt || ''} ${brands.join(' ')}`, srcs, tracked) : [],
-      tone: tones.get(String(r.id)) ?? null,
+      tone: tones.get(String(r.id)) ?? knownTone({ ...r, excerpt: null }),
       cost: Number(r.cost_micro || 0) / 1e6, attempts: Number(r.attempts || 1)
     };
   }) });

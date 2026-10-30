@@ -10,6 +10,8 @@
 //                                               targets, minus what is already tracked. No AI call.
 //   tone(env, text, brand?)                     'positive' | 'neutral' | 'negative' through the site's own OpenAI or Gemini
 //                                               key, or null ("Not checked") without a key or when the call fails
+//   readRunTone(q, env, run, brand?)            the tone of a stored answer: a_prompt_runs.tone, else read now and stored
+//   knownTone(run, brand?)                      the stored tone (or one read in this process) with no AI call, for lists
 //   answers                                     GET /admin/api/ai/answers?view=divergence|ideas
 // A failed answer (ok = false) is "no answer": it is left out of every one of these, never read as "not cited".
 import { createHash } from 'node:crypto';
@@ -191,6 +193,33 @@ export async function tone(env: Env, text: string, brand = ''): Promise<Tone | n
   } finally {
     clearTimeout(timer);
   }
+}
+
+// A tone is kept on its answer's row (a_prompt_runs.tone), so it is read once, ever, and every instance sees it. The
+// in-memory cache above stays as the fallback: before the migration adds the column, and between instances.
+const TONE_VALUES: readonly string[] = ['positive', 'neutral', 'negative'];
+const asTone = (v: unknown): Tone | null => (typeof v === 'string' && TONE_VALUES.includes(v) ? (v as Tone) : null);
+const missingColumn = (err: unknown) => !!err && typeof err === 'object' && (err as { code?: string }).code === '42703';
+
+/** The tone of one stored answer with no AI call: its a_prompt_runs.tone, else one already read in this process, else null. */
+export function knownTone(run: Row, brand = ''): Tone | null {
+  return asTone(run.tone) ?? (run.ok && run.excerpt ? toneIfKnown(String(run.excerpt), brand) : null);
+}
+
+/**
+ * The tone of one stored answer ({ id, ok, excerpt, tone? } from a_prompt_runs): the stored one when it was read before,
+ * else read now through tone() and stored on the row. A failed answer has no tone. Null is "Not checked" and is not stored.
+ */
+export async function readRunTone(q: Query, env: Env, run: Row, brand = ''): Promise<Tone | null> {
+  const had = asTone(run.tone);
+  if (had) return had;
+  if (!run.ok || !run.excerpt) return null;
+  const t = await tone(env, String(run.excerpt), brand);
+  if (t && run.id != null) {
+    await q(`UPDATE a_prompt_runs SET tone = $2::text WHERE id = $1::bigint AND tone IS NULL`, [run.id, t])
+      .catch(err => { if (!missingColumn(err)) throw err; });
+  }
+  return t;
 }
 
 // ---------- GET /admin/api/ai/answers ----------

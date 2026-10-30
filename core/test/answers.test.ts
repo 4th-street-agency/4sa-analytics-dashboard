@@ -136,6 +136,31 @@ test('the prompts list and detail carry the tracked competitors and the tone, an
   assert.ok(d2.runs.every((r: any) => r.tone === 'positive' || r.tone === null));
 });
 
+test('tone is stored on the answer\'s row once read, and lists and later reads use it with no AI call and no key', async () => {
+  const { q } = await newDb();
+  let calls = 0;
+  const env = makeEnv(q, { OPENAI_API_KEY: 'sk-test-openai', fetch: (async () => { calls++; return new Response(JSON.stringify({ choices: [{ message: { content: '{"tone":"negative"}' } }] })); }) as typeof fetch });
+  const cookie = await signIn(env);
+  const get = async (e: Env, query = '') => (await prompts(new Request(`${SITE}/admin/api/prompts${query}`, { headers: { cookie } }), e)).json() as Promise<any>;
+  await addPrompt(q, 'ptone1aaaaa', 'Who repairs sample widgets', ['chatgpt']);
+  // An answer text no other test reads, so the in-memory cache cannot be what answers below.
+  await addRun(q, 'ptone1aaaaa', 'chatgpt', { cited: false, excerpt: 'Stored tone check: reviewers warn about Sample Co delays.' });
+  const d = await get(env, '?id=ptone1aaaaa');
+  assert.equal(d.runs[0].tone, 'negative');
+  assert.equal(calls, 1);
+  const stored = await q(`SELECT tone FROM a_prompt_runs WHERE prompt_id = 'ptone1aaaaa'`);
+  assert.deepEqual(stored.map(r => r.tone), ['negative'], 'kept on the row');
+  // Another instance with no key and an empty cache still sees it: a tone written straight to a row reads back.
+  await addRun(q, 'ptone1aaaaa', 'chatgpt', { cited: true, excerpt: 'A newer answer nobody has read the tone of.' });
+  await q(`UPDATE a_prompt_runs SET tone = 'positive' WHERE excerpt = 'A newer answer nobody has read the tone of.'`);
+  const noKey = makeEnv(q, { fetch: (async () => { calls++; return new Response('{}'); }) as typeof fetch });
+  const list = await get(noKey);
+  assert.equal(list.prompts[0].latest.chatgpt.tone, 'positive', 'the list reads the stored tone');
+  const d2 = await get(noKey, '?id=ptone1aaaaa');
+  assert.deepEqual(d2.runs.map((r: any) => r.tone), ['positive', 'negative'], 'every run shows its stored tone');
+  assert.equal(calls, 1, 'no further AI call');
+});
+
 test('GET ai/answers: divergence and ideas views, signed in only, nothing else', async () => {
   const { q } = await newDb();
   const env = makeEnv(q);
