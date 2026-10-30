@@ -15,6 +15,7 @@ import { json, type Env } from './shared.ts';
 
 // Workstream 2 (Suggestions) imports.
 import './detect.ts';
+import { calendar, suggestions } from './gaps.ts';
 
 // Workstream 3 (Keywords and competitors) imports.
 
@@ -39,8 +40,8 @@ export const ROUTES: Record<string, Handler> = {
   'content/search': notBuilt,
 
   // Workstream 2
-  'content/suggestions': notBuilt,
-  'content/calendar': notBuilt,
+  'content/suggestions': suggestions,
+  'content/calendar': calendar,
 
   // Workstream 3
   'content/keywords': notBuilt,

@@ -3,8 +3,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { detectAll, detectJob, raise, MIN_IMPRESSIONS, MIN_POSITION_DROP, RANK_CEILING } from '../server/detect.ts';
-import type { Query } from '../server/shared.ts';
-import { makeEnv, newDb, NOW, type Clock } from './helpers.ts';
+import { calendar, suggestions } from '../server/gaps.ts';
+import type { Env, Query } from '../server/shared.ts';
+import { makeEnv, newDb, NOW, signIn, SITE, type Clock } from './helpers.ts';
 
 // ---------- Seeding ----------
 /** Search Console rows: one row per day for each day in [from, to], impressions and clicks spread evenly. */
@@ -83,7 +84,7 @@ test('a query with a click rate under half the average at its position raises a 
 
 test('citation loss ignores a failed answer between two cited ones', async () => {
   const { q } = await newDb();
-  await prompt(q, 'pkeep0001', 'best video wall installer');
+  await prompt(q, 'pkeep0001', 'best widget repair near me');
   await promptRun(q, 'pkeep0001', 'chatgpt', '2026-10-10T12:00:00Z', { ok: true, cited: true });
   await promptRun(q, 'pkeep0001', 'chatgpt', '2026-10-15T12:00:00Z', { ok: false });
   await promptRun(q, 'pkeep0001', 'chatgpt', '2026-10-20T12:00:00Z', { ok: true, cited: true });
@@ -92,7 +93,7 @@ test('citation loss ignores a failed answer between two cited ones', async () =>
   await promptRun(q, 'pkeep0001', 'perplexity', '2026-10-20T12:00:00Z', { ok: false });
   assert.deepEqual(await detectAll(q, makeEnv(q)), []);
   // Cited, then answered without citing: a loss, on that engine only.
-  await prompt(q, 'plost0001', 'who installs led walls');
+  await prompt(q, 'plost0001', 'who repairs widgets');
   await promptRun(q, 'plost0001', 'chatgpt', '2026-10-10T12:00:00Z', { ok: true, cited: true });
   await promptRun(q, 'plost0001', 'chatgpt', '2026-10-15T12:00:00Z', { ok: false });
   await promptRun(q, 'plost0001', 'chatgpt', '2026-10-20T12:00:00Z', { ok: true, cited: false });
@@ -176,4 +177,144 @@ test('an empty site raises nothing', async () => {
   const job = await detectJob.run({ q, env, request: new Request('https://sample.test/admin/api/cron'), deadline: Date.now() + 60_000 });
   assert.equal(job.more, false);
   assert.equal((await q(`SELECT id FROM a_gaps`)).length, 0);
+});
+
+// ---------- The board and the calendar (Task 2.2) ----------
+type Call = (method: string, path: string, body?: unknown, headers?: Record<string, string>) => Promise<{ status: number; body: any }>;
+export function caller(env: Env, cookie: string): Call {
+  return async (method, path, body, headers = {}) => {
+    const h: Record<string, string> = { cookie, origin: SITE, ...headers };
+    if (body !== undefined) h['content-type'] = 'application/json';
+    const req = new Request(`${SITE}/admin/api/${path}`, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });
+    const res = await (path.startsWith('content/calendar') ? calendar : suggestions)(req, env);
+    return { status: res.status, body: await res.json() };
+  };
+}
+const DAY = 86_400_000;
+
+test('a manual suggestion moves through the statuses and publishing sets the measure date 21 days on', async () => {
+  const { q } = await newDb();
+  const clock: Clock = { now: new Date(NOW) };
+  const env = makeEnv(q, {}, clock);
+  let call = caller(env, await signIn(env));
+  const bad = await call('POST', 'content/suggestions', { title: '  ' });
+  assert.deepEqual([bad.status, bad.body.ok, bad.body.field], [400, false, 'title']);
+  const made = await call('POST', 'content/suggestions', { title: 'A page on widget rental', summary: 'Buyers ask for it.', path: '/widget-rental', priority: 'p1' });
+  assert.equal(made.status, 201);
+  const g = made.body.gap;
+  assert.deepEqual([g.kind, g.status, g.priority, g.path, g.createdBy, g.targetDate], ['manual', 'suggested', 'p1', '/widget-rental', 'person@sample.test', null]);
+  const start = await call('PUT', `content/suggestions?id=${g.id}`, { status: 'in_progress', target_date: '2026-11-03' });
+  assert.deepEqual([start.status, start.body.gap.status, start.body.gap.targetDate, start.body.gap.publishedAt], [200, 'in_progress', '2026-11-03', null]);
+  clock.now = new Date(NOW.getTime() + 2 * DAY);
+  call = caller(env, await signIn(env)); // a session lasts 12 hours
+  const pub = await call('PUT', `content/suggestions?id=${g.id}`, { status: 'published', published_url: 'https://sample.test/widget-rental' });
+  assert.equal(pub.body.gap.status, 'published');
+  assert.equal(pub.body.gap.publishedAt, clock.now.toISOString());
+  assert.equal(pub.body.gap.measureAfter, new Date(clock.now.getTime() + 21 * DAY).toISOString());
+  assert.equal(pub.body.gap.publishedUrl, 'https://sample.test/widget-rental');
+  // Saving it as published again keeps the first publish date.
+  clock.now = new Date(NOW.getTime() + 5 * DAY);
+  call = caller(env, await signIn(env));
+  const again = await call('PUT', `content/suggestions?id=${g.id}`, { status: 'published', priority: 'p2' });
+  assert.equal(again.body.gap.publishedAt, new Date(NOW.getTime() + 2 * DAY).toISOString());
+  assert.equal(again.body.gap.priority, 'p2');
+  // Moved back before it was measured: the measure date is cleared, so it is not measured.
+  const back = await call('PUT', `content/suggestions?id=${g.id}`, { status: 'in_progress' });
+  assert.deepEqual([back.body.gap.status, back.body.gap.publishedAt, back.body.gap.measureAfter], ['in_progress', null, null]);
+  const list = await call('GET', 'content/suggestions');
+  assert.equal(list.status, 200);
+  assert.deepEqual(list.body.counts, { suggested: 0, in_progress: 1, published: 0, dismissed: 0 });
+  assert.equal(list.body.gaps.length, 1);
+  assert.equal(list.body.today, '2026-10-26');
+  assert.equal((await call('PUT', 'content/suggestions?id=999', { status: 'published' })).status, 404);
+  assert.equal((await call('PUT', `content/suggestions?id=${g.id}`, { status: 'shipped' })).body.field, 'status');
+  assert.equal((await call('PUT', `content/suggestions?id=${g.id}`, { target_date: '2026-02-30' })).body.field, 'target_date');
+});
+
+test('dismiss keeps the row', async () => {
+  const { q } = await newDb();
+  const env = makeEnv(q);
+  const call = caller(env, await signIn(env));
+  const g = (await call('POST', 'content/suggestions', { title: 'An idea to drop' })).body.gap;
+  const del = await call('DELETE', `content/suggestions?id=${g.id}`);
+  assert.deepEqual([del.status, del.body.gap.status], [200, 'dismissed']);
+  const rows = await q(`SELECT status FROM a_gaps WHERE id = $1`, [g.id]);
+  assert.deepEqual(rows.map(r => r.status), ['dismissed']);
+  const list = await call('GET', 'content/suggestions');
+  assert.equal(list.body.gaps.length, 0);
+  assert.deepEqual(list.body.dismissed.map((x: any) => x.id), [g.id]);
+  assert.equal(list.body.counts.dismissed, 1);
+  const restored = await call('PUT', `content/suggestions?id=${g.id}`, { status: 'suggested' });
+  assert.equal(restored.body.gap.status, 'suggested');
+});
+
+test('a competitor gap from another workstream keeps its kind and evidence', async () => {
+  const { q } = await newDb();
+  const env = makeEnv(q);
+  const call = caller(env, await signIn(env));
+  const made = await call('POST', 'content/suggestions', { kind: 'competitor-gap', title: 'Rivals rank for "widget cost"', evidence: { domain: 'rival.example', keywords: ['widget cost'] } });
+  assert.equal(made.status, 201);
+  assert.equal(made.body.gap.kind, 'competitor-gap');
+  assert.deepEqual(made.body.gap.evidence, { domain: 'rival.example', keywords: ['widget cost'] });
+  assert.equal((await call('POST', 'content/suggestions', { kind: 'ranking-drop', title: 'Not from a person' })).body.field, 'kind');
+  assert.equal((await call('POST', 'content/suggestions', { title: 'Too much', evidence: { x: 'y'.repeat(9000) } })).body.field, 'evidence');
+});
+
+test('suggestions need a session, same origin writes and JSON, and say when the migration has not run', async () => {
+  const { q } = await newDb();
+  const env = makeEnv(q);
+  const cookie = await signIn(env);
+  assert.equal((await caller(env, '')('GET', 'content/suggestions')).status, 401);
+  assert.equal((await caller(env, cookie)('POST', 'content/suggestions', { title: 'x x x' }, { origin: 'https://evil.example' })).status, 403);
+  const raw = await suggestions(new Request(`${SITE}/admin/api/content/suggestions`, { method: 'POST', headers: { cookie, origin: SITE, 'content-type': 'text/plain' }, body: '{"title":"abc"}' }), env);
+  assert.equal(raw.status, 415);
+  await q(`DROP TABLE a_gaps`);
+  const r = await caller(env, cookie)('GET', 'content/suggestions');
+  assert.equal(r.status, 503);
+  assert.match(r.body.message, /migration/);
+  assert.equal((await caller(env, cookie)('GET', 'content/calendar')).status, 503);
+});
+
+test('the router sends content/suggestions and content/calendar to these handlers', async () => {
+  const { handle } = await import('../server/router.ts');
+  const { q } = await newDb();
+  const env = makeEnv(q);
+  const cookie = await signIn(env);
+  for (const p of ['content/suggestions', 'content/calendar']) {
+    assert.equal((await handle(new Request(`${SITE}/admin/api/${p}`), env)).status, 401, `${p} signed out`);
+    const res = await handle(new Request(`${SITE}/admin/api/${p}`, { headers: { cookie } }), env);
+    assert.deepEqual([res.status, (await res.json() as any).ok], [200, true], p);
+  }
+});
+
+test('the calendar month lists target dates in the site time zone', async () => {
+  const { q } = await newDb();
+  const clock: Clock = { now: new Date(NOW) };
+  const env = makeEnv(q, {}, clock);
+  let call = caller(env, await signIn(env));
+  const a = (await call('POST', 'content/suggestions', { title: 'Scheduled for November' })).body.gap;
+  const b = (await call('POST', 'content/suggestions', { title: 'Published on Halloween night' })).body.gap;
+  const c = (await call('POST', 'content/suggestions', { title: 'Not scheduled yet' })).body.gap;
+  const d = (await call('POST', 'content/suggestions', { title: 'Overdue piece' })).body.gap;
+  await call('PUT', `content/suggestions?id=${a.id}`, { target_date: '2026-11-03' });
+  await call('PUT', `content/suggestions?id=${d.id}`, { target_date: '2026-10-05' });
+  // 10 PM on Oct 31 in Chicago is already Nov 1 in UTC: it is on Oct 31 here.
+  clock.now = new Date('2026-11-01T03:00:00Z');
+  call = caller(env, await signIn(env));
+  await call('PUT', `content/suggestions?id=${b.id}`, { status: 'published', target_date: '2026-11-20' });
+  clock.now = new Date(NOW);
+  call = caller(env, await signIn(env));
+  const oct = await call('GET', 'content/calendar?month=2026-10');
+  assert.equal(oct.status, 200);
+  assert.deepEqual([oct.body.month, oct.body.label, oct.body.prev, oct.body.next, oct.body.today, oct.body.days.length], ['2026-10', 'October 2026', '2026-09', '2026-11', '2026-10-21', 31]);
+  const on = (body: any, day: string) => body.days.find((x: any) => x.day === day).gaps.map((g: any) => [g.id, g.dateKind, g.overdue]);
+  assert.deepEqual(on(oct.body, '2026-10-31'), [[b.id, 'published', false]]);
+  assert.deepEqual(on(oct.body, '2026-10-05'), [[d.id, 'target', true]]);
+  const nov = await call('GET', 'content/calendar?month=2026-11');
+  assert.deepEqual(on(nov.body, '2026-11-03'), [[a.id, 'target', false]]);
+  assert.deepEqual(on(nov.body, '2026-11-20'), [], 'a published piece sits on its publish day, not its target');
+  assert.deepEqual(nov.body.unscheduled.map((g: any) => g.id), [c.id]);
+  const now = await call('GET', 'content/calendar');
+  assert.equal(now.body.month, '2026-10', 'the current month in the site time zone');
+  assert.equal((await call('GET', 'content/calendar?month=2026-13')).status, 400);
 });
