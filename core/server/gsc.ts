@@ -9,14 +9,17 @@
 //   Daily       the trailing 7 days, plus any days missed while nothing ran (newest first, in 31 day batches).
 //   Paging      25,000 rows a request, following startRow until a short page.
 //   Pruning     after each run, rows older than 16 months are deleted.
-//   Progress    kept in the job's note: "Synced <property> from <first day> to <last day>." A failed run clears the
-//               note (jobs.ts), and so does a new property; with no note the next run starts the backfill again,
-//               newest first. Upserts make a repeated pull harmless. A gap of more than 120 days also starts over.
+//   Progress    a_google.synced_from and synced_to: the days pulled without a gap, saved after every batch. A failed
+//               run keeps what it saved, so the next run carries on from there instead of starting the 16 month
+//               backfill again. A Connect that picks another property clears them (google.ts). Upserts make a
+//               repeated pull harmless. A gap of more than 120 days starts over. The job's note says the same range,
+//               for people: "Synced <property> from <first day> to <last day>."
+//   syncNow   POST content/search?action=sync: Sync now on the Search Console page, one batch under the job's lease.
 // A Google failure throws, so the run is recorded as failed with Google's message, and the rows already stored stay.
 // Rows with Google's anonymized query are stored with query ''.
 import { addDays, localDate } from './data.ts';
 import { accessToken, disconnect, googleMessage, GSC_API, REVOKED } from './google.ts';
-import { registerJob, type Job, type JobContext } from './jobs.ts';
+import { registerJob, runJobNow, type Job, type JobContext } from './jobs.ts';
 import { configured } from './keys.ts';
 import { db, guard, json, nowOf, sameOrigin, sessionEmail, signedOut, type Env, type Query, type Row } from './shared.ts';
 
@@ -140,12 +143,14 @@ function batches(start: string, end: string, floor: string): Array<[string, stri
   return out;
 }
 
-const NOTE = /^Synced (\S+) from (\d{4}-\d{2}-\d{2}) to (\d{4}-\d{2}-\d{2})\./;
+async function progressOf(q: Query): Promise<{ from: string; to: string } | null> {
+  const r = (await q(`SELECT synced_from::text AS f, synced_to::text AS t FROM a_google WHERE id = 1`, []))[0];
+  return r?.f && r?.t ? { from: String(r.f), to: String(r.t) } : null;
+}
 
-async function progressOf(q: Query, property: string): Promise<{ from: string; to: string } | null> {
-  const note = String((await q(`SELECT note FROM a_jobs WHERE id = 'gsc-sync'`, []))[0]?.note || '');
-  const m = NOTE.exec(note);
-  return m && m[1] === property ? { from: m[2]!, to: m[3]! } : null;
+/** Saves the range pulled without a gap, for this property only (a Connect to another one may have happened meanwhile). */
+async function saveProgress(q: Query, property: string, from: string, to: string): Promise<void> {
+  await q(`UPDATE a_google SET synced_from = $2::date, synced_to = $3::date WHERE id = 1 AND property = $1::text`, [property, from, to]);
 }
 
 async function sync({ q, env, deadline }: JobContext): Promise<{ more: boolean; note: string }> {
@@ -155,23 +160,24 @@ async function sync({ q, env, deadline }: JobContext): Promise<{ more: boolean; 
   const token = await accessToken(q, env);
   if (!token) throw new Error(String((await q(`SELECT error FROM a_google WHERE id = 1`, []))[0]?.error || REVOKED));
   const property = String(g.property), { end, floor } = syncWindow(env);
-  let state = await progressOf(q, property);
+  let state = await progressOf(q);
   if (state && state.to < addDays(end, -RESTART_DAYS)) state = null;
   const p: Pull = { q, env, token, property, deadline };
   const room = () => Date.now() + BATCH_MS <= deadline;
   let rows = 0, from: string | null = state ? maxDay(state.from, floor) : null, to: string | null = state ? state.to : null, more = false;
 
-  // Recent days first: the trailing 7, or everything since the last day pulled. A fresh start has no recent part.
-  if (state) {
+  // Recent days first: the trailing 7, or everything since the last day pulled. A fresh start has no recent part. The
+  // saved range moves on only once all of them are in, so it never has a gap.
+  if (state && from) {
     for (const [s, e] of batches(minDay(addDays(end, -(RECENT_DAYS - 1)), addDays(state.to, 1)), end, floor)) {
       if (!room()) { more = true; break; }
       const r = await pullRange(p, s, e);
       rows += r.rows;
       if (!r.done) { more = true; break; }
     }
-    if (!more) to = maxDay(state.to, end);
+    if (!more) { to = maxDay(state.to, end); await saveProgress(q, property, from, to); }
   }
-  // Then the backfill, from the oldest day pulled (or from the last final day) back to 16 months.
+  // Then the backfill, from the oldest day pulled (or from the last final day) back to 16 months, newest first.
   if (!more) {
     let done = 0;
     for (const [s, e] of batches(floor, from ? addDays(from, -1) : end, floor)) {
@@ -180,6 +186,7 @@ async function sync({ q, env, deadline }: JobContext): Promise<{ more: boolean; 
       rows += r.rows;
       if (!r.done) { more = true; break; }
       from = s; to = to || end; done++;
+      await saveProgress(q, property, from, to);
     }
   }
   await q(`DELETE FROM a_gsc_rows WHERE day < $1::date`, [floor]);
@@ -208,6 +215,9 @@ registerJob(syncJob);
 //     windows (the Search Dashboard's floor). error is a_google.error, else the sync's last error: a key that is set
 //     but wrong shows here and never reads as zero.
 //   DELETE ?grant=1   signed in, same origin: Disconnect. Forgets the grant and asks Google to revoke it. 200 { ok: true }
+//   POST ?action=sync signed in, same origin: Sync now. One batch of the gsc-sync job under the cron's lease.
+//                     200 { ok, more, note }; 409 not set up, not connected, or a sync already running (a second click
+//                     while one runs does nothing and says so); 502 with Google's message when the batch failed
 // Before the migration: 503 { ok: false, message }.
 
 const DAYS = [28, 90, 365];
@@ -227,16 +237,32 @@ const NOT_MIGRATED = (err: unknown) => !!err && typeof err === 'object' && (err 
 
 export async function search(request: Request, env: Env): Promise<Response> {
   return guard(async () => {
-    if (request.method !== 'GET' && request.method !== 'DELETE') return json({ ok: false, message: 'Use GET or DELETE.' }, 405, { allow: 'GET, DELETE' });
-    if (request.method !== 'GET' && !sameOrigin(request)) return refuse(403, 'Disconnect Search Console from the dashboard page.');
+    const method = request.method;
+    if (method !== 'GET' && method !== 'DELETE' && method !== 'POST') return json({ ok: false, message: 'Use GET, POST or DELETE.' }, 405, { allow: 'GET, POST, DELETE' });
+    if (method !== 'GET' && !sameOrigin(request)) return refuse(403, method === 'POST' ? 'Sync Search Console from the dashboard page.' : 'Disconnect Search Console from the dashboard page.');
     if (!(await sessionEmail(request, env))) return signedOut();
     try {
-      return request.method === 'DELETE' ? await remove(request, env) : await read(request, env);
+      return method === 'DELETE' ? await remove(request, env) : method === 'POST' ? await syncNow(request, env) : await read(request, env);
     } catch (err) {
       if (NOT_MIGRATED(err)) return refuse(503, 'Search Console needs the database migration. Run it (INSTALL.md step 3), then reload.');
       throw err;
     }
   });
+}
+
+/** Sync now: one batch of the gsc-sync job, under the same lease as the cron. Also for agents. */
+export const syncSearchConsole = (q: Query, env: Env, request: Request) => runJobNow(q, env, request, 'gsc-sync');
+
+async function syncNow(request: Request, env: Env): Promise<Response> {
+  if (new URL(request.url).searchParams.get('action') !== 'sync') return refuse(400, 'That is not a Search Console request.');
+  if (!configured(env, 'google')) return refuse(409, 'Add GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET in the hosting settings first.');
+  const q = db(env);
+  const g = (await q(`SELECT property, grant_sealed IS NOT NULL AS granted FROM a_google WHERE id = 1`, []))[0];
+  if (!g?.granted) return refuse(409, 'Connect Search Console first.');
+  const r = await syncSearchConsole(q, env, request);
+  if (!r.ran) return refuse(409, /already running/i.test(String(r.note)) ? 'A sync is already running. This click did nothing; the page updates when it finishes.' : String(r.note));
+  if (r.error) return refuse(502, `The sync failed: ${r.error}`);
+  return json({ ok: true, more: r.more, note: r.note });
 }
 
 async function remove(request: Request, env: Env): Promise<Response> {

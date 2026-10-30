@@ -22,7 +22,7 @@ export interface GoogleScript {
   /** The sites the user can see. */
   sites?: () => [number, unknown];
   /** A Search Analytics query: gets the request body, answers [status, body]. */
-  query?: (body: any, property: string) => [number, unknown];
+  query?: (body: any, property: string) => [number, unknown] | Promise<[number, unknown]>;
   revoke?: () => [number, unknown];
 }
 export function fakeGoogle(script: GoogleScript, calls: Call[]): typeof fetch {
@@ -41,7 +41,7 @@ export function fakeGoogle(script: GoogleScript, calls: Call[]): typeof fetch {
     if (url.startsWith('https://oauth2.googleapis.com/revoke')) return reply(script.revoke ? script.revoke() : [200, {}]);
     if (url === 'https://searchconsole.googleapis.com/webmasters/v3/sites') return reply(script.sites ? script.sites() : [200, { siteEntry: [] }]);
     const m = /^https:\/\/searchconsole\.googleapis\.com\/webmasters\/v3\/sites\/([^/]+)\/searchAnalytics\/query$/.exec(url);
-    if (m && script.query) return reply(script.query(call.json, decodeURIComponent(m[1]!)));
+    if (m && script.query) return reply(await script.query(call.json, decodeURIComponent(m[1]!)));
     return reply([404, { error: { code: 404, message: `No fake for ${method} ${url}` } }]);
   }) as typeof fetch;
 }
@@ -227,10 +227,15 @@ test('a new Connect to another property drops the old property\'s rows; the same
   await q(`INSERT INTO a_gsc_rows VALUES ('2026-10-01', 'q', 'https://sample.test/', 'mobile', 1, 10, 0.1, 3)`);
   await callback(back(cookie, { code: 'c', state: await startConnect(env, cookie) }), env);
   assert.equal(Number((await q(`SELECT count(*)::int AS n FROM a_gsc_rows`))[0]!.n), 1);
+  await q(`UPDATE a_google SET synced_from = '2025-06-18', synced_to = '2026-10-01' WHERE id = 1`);
+  await callback(back(cookie, { code: 'c', state: await startConnect(env, cookie) }), env);
+  const synced = async () => Object.values((await q(`SELECT synced_from::text AS f, synced_to::text AS t FROM a_google WHERE id = 1`))[0]!);
+  assert.deepEqual(await synced(), ['2025-06-18', '2026-10-01'], 'the same property keeps its sync progress');
   site = 'https://sample.test/';
   await callback(back(cookie, { code: 'c', state: await startConnect(env, cookie) }), env);
   assert.equal((await googleRow(q)).property, 'https://sample.test/');
   assert.equal(Number((await q(`SELECT count(*)::int AS n FROM a_gsc_rows`))[0]!.n), 0);
+  assert.deepEqual(await synced(), [null, null], 'another property starts its sync over');
 });
 
 test('a revoked grant is reported as such, and nothing reads as zero', async () => {
@@ -394,11 +399,15 @@ test('a Google error records a failed run and keeps the rows already stored', as
   assert.equal(await count(q, `query = '' AND device = 'tablet'`), 1, 'the anonymized query is stored as an empty string');
   const g = (await moduleStatus(env, q)).find(m => m.key === 'google')!;
   assert.deepEqual([g.ok, g.detail], [false, 'Search Console answered 500: Internal error encountered.'], 'the Connections row shows it');
-  // After a failed run there is no note to go on, so the next run starts the backfill again, newest first.
+  // The batch that worked is saved as progress, so the next run carries on from it instead of starting the 16 month
+  // backfill again: the trailing 7 days, then the batch that failed.
+  const kept = (await q(`SELECT synced_from::text AS f, synced_to::text AS t FROM a_google WHERE id = 1`))[0]!;
+  assert.deepEqual([kept.f, kept.t], ['2026-09-18', '2026-10-18'], 'progress survives the failed run');
   fail = false; calls.length = 0;
   const next = await runSync(env);
   assert.deepEqual([next.error, next.more], [null, true]);
-  assert.deepEqual(ranges(calls)[0], ['2026-09-18', '2026-10-18', 0]);
+  assert.deepEqual(ranges(calls).slice(0, 2), [['2026-10-12', '2026-10-18', 0], ['2026-08-18', '2026-09-17', 0]], 'not the newest 31 days again');
+  assert.equal(ranges(calls).filter(r => r[0] === '2026-09-18').length, 0);
   // A revoked grant: a failed run that says so, and the rows stay.
   const before = await count(q);
   await connected(q, env, 'sc-domain:sample.test', '1//revoked');
@@ -502,11 +511,47 @@ test('content/search: not connected, a failing grant or sync, sign in, and befor
   await q(`INSERT INTO a_jobs (id, error, more) VALUES ('gsc-sync', 'Search Console answered 403: User does not have sufficient permission.', true)`);
   const failed = await page(env, cookie);
   assert.deepEqual([failed.body.error, failed.body.syncing], ['Search Console answered 403: User does not have sufficient permission.', true]);
-  assert.equal((await search(new Request(`${SITE}/admin/api/content/search`, { method: 'POST', headers: { cookie } }), env)).status, 405);
+  assert.equal((await search(new Request(`${SITE}/admin/api/content/search`, { method: 'PUT', headers: { cookie } }), env)).status, 405);
   await q(`DROP TABLE a_gsc_rows`);
   const before = await page(env, cookie);
   assert.equal(before.status, 503);
   assert.match(before.body.message, /migration/);
+});
+
+test('Sync now: POST content/search?action=sync runs one batch under the job\'s lease, and a second call while it runs does nothing', async () => {
+  let release: () => void = () => {};
+  let hold = false;
+  const { q, env, cookie, calls } = await setup({ query: async (body: any): Promise<[number, unknown]> => {
+    if (hold) await new Promise<void>(r => { release = r; });
+    return [200, { rows: dailyRows(body) }];
+  } }, { CRON_SECRET: CRON });
+  const post = (query: string, headers: Record<string, string> = { cookie, origin: SITE }) =>
+    search(new Request(`${SITE}/admin/api/content/search${query}`, { method: 'POST', headers }), env).then(async r => ({ status: r.status, body: await r.json() as any }));
+  assert.equal((await post('?action=sync', { origin: SITE })).status, 401, 'signed in only');
+  const elsewhere = await post('?action=sync', { cookie, origin: 'https://elsewhere.test' });
+  assert.deepEqual([elsewhere.status, elsewhere.body.message], [403, 'Sync Search Console from the dashboard page.']);
+  assert.equal((await post('?action=other')).status, 400);
+  const notConnected = await post('?action=sync');
+  assert.deepEqual([notConnected.status, notConnected.body.message], [409, 'Connect Search Console first.']);
+  const off = await search(new Request(`${SITE}/admin/api/content/search?action=sync`, { method: 'POST', headers: { cookie, origin: SITE } }), { ...env, GOOGLE_OAUTH_CLIENT_ID: undefined });
+  assert.equal(off.status, 409);
+  await connected(q, env);
+  const first = await post('?action=sync');
+  assert.deepEqual([first.status, first.body.ok, first.body.more], [200, true, true]);
+  assert.match(first.body.note, /^Synced sc-domain:sample\.test from 2026-02-13 to 2026-10-18\./);
+  assert.equal(ranges(calls).length, 8, 'one batch of the job, as the cron runs it');
+  const job = (await q(`SELECT lease_until, last_ok_at FROM a_jobs WHERE id = 'gsc-sync'`))[0]!;
+  assert.deepEqual([job.lease_until, !!job.last_ok_at], [null, true], 'the lease is let go and the run is recorded');
+  // A sync that is still running holds the lease: the second click does nothing and says so.
+  hold = true; calls.length = 0;
+  const running = post('?action=sync');
+  await new Promise(r => setTimeout(r, 50));
+  const second = await post('?action=sync');
+  assert.deepEqual([second.status, second.body.ok, second.body.message], [409, false, 'A sync is already running. This click did nothing; the page updates when it finishes.']);
+  hold = false; release();
+  const done = await running;
+  assert.equal(done.status, 200);
+  assert.equal(ranges(calls).filter(r => r[0] === '2026-10-12').length, 1, 'only the first click pulled');
 });
 
 test('disconnect: DELETE content/search?grant=1 clears the grant, same origin only', async () => {

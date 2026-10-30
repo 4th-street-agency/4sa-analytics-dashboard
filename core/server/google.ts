@@ -152,7 +152,11 @@ export async function callback(request: Request, env: Env): Promise<Response> {
       const before = (await q(`SELECT property FROM a_google WHERE id = 1`, []))[0]?.property ?? null;
       if (property && before && before !== property) await q(`DELETE FROM a_gsc_rows`, []);
       await q(
-        `UPDATE a_google SET property = coalesce($1::text, property), grant_sealed = $2::text, granted_by = $3::text, granted_at = $4::timestamptz, error = $5::text WHERE id = 1`,
+        // Another property starts its sync from the beginning (gsc.ts keeps how far it got in synced_from and synced_to).
+        `UPDATE a_google SET property = coalesce($1::text, property), grant_sealed = $2::text, granted_by = $3::text, granted_at = $4::timestamptz, error = $5::text,
+           synced_from = CASE WHEN $1::text IS NOT NULL AND property IS DISTINCT FROM $1::text THEN NULL ELSE synced_from END,
+           synced_to = CASE WHEN $1::text IS NOT NULL AND property IS DISTINCT FROM $1::text THEN NULL ELSE synced_to END
+         WHERE id = 1`,
         [property, seal(env, ex.body.refresh_token), email, nowOf(env).toISOString(), error]
       );
     } catch (err) {
