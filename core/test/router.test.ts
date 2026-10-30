@@ -6,9 +6,9 @@ import { makeEnv, newDb, signIn, SITE } from './helpers.ts';
 
 // The paths each workstream fills in. Until then each answers 503 Not built yet.
 const STUBS = ['google/connect', 'google/callback', 'content/search', 'content/suggestions', 'content/calendar', 'content/keywords',
-  'content/competitors', 'content/summary', 'ai/audit', 'ai/answers', 'mcp'];
+  'content/competitors', 'content/summary', 'ai/answers', 'mcp'];
 // The paths a workstream has built: each answers signed out (401) without a session.
-const BUILT = ['content/health'];
+const BUILT = ['content/health', 'ai/audit'];
 
 test('known paths reach their handler, unknown paths are 404, and a nested path such as google/callback resolves', async () => {
   const { q } = await newDb();

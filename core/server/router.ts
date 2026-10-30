@@ -18,6 +18,7 @@ import { json, type Env } from './shared.ts';
 // Workstream 3 (Keywords and competitors) imports.
 
 // Workstream 4 (Health and audit) imports.
+import { audit } from './audit.ts';
 import { health } from './health.ts';
 
 // Workstream 5 (AI extras, score, index) imports.
@@ -48,7 +49,7 @@ export const ROUTES: Record<string, Handler> = {
 
   // Workstream 4
   'content/health': health,
-  'ai/audit': notBuilt,
+  'ai/audit': audit,
 
   // Workstream 5 (content/summary also gains the Workstream 7 parts)
   'content/summary': notBuilt,
