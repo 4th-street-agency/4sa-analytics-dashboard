@@ -16,6 +16,10 @@ import { callback as googleCallback, connect as googleConnect } from './google.t
 import { search as contentSearch } from './gsc.ts';
 
 // Workstream 2 (Suggestions) imports.
+import './detect.ts';
+import { calendar, suggestions } from './gaps.ts';
+import './measure.ts';
+import './notion.ts';
 
 // Workstream 3 (Keywords and competitors) imports.
 import { competitors } from './competitors.ts';
@@ -47,8 +51,8 @@ export const ROUTES: Record<string, Handler> = {
   'content/search': contentSearch,
 
   // Workstream 2
-  'content/suggestions': notBuilt,
-  'content/calendar': notBuilt,
+  'content/suggestions': suggestions,
+  'content/calendar': calendar,
 
   // Workstream 3
   'content/keywords': keywords,
