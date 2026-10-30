@@ -4,8 +4,9 @@ import { handle, ROUTES } from '../server/router.ts';
 import * as index from '../server/index.ts';
 import { makeEnv, newDb, signIn, SITE } from './helpers.ts';
 
-// The paths each workstream fills in. Until then each answers 503 Not built yet.
-const STUBS = ['google/connect', 'google/callback', 'content/search', 'content/suggestions', 'content/calendar', 'content/keywords',
+// Paths a workstream has built answer for themselves (signed in only); the rest answer 503 Not built yet until their workstream lands.
+const BUILT = ['content/keywords'];
+const STUBS = ['google/connect', 'google/callback', 'content/search', 'content/suggestions', 'content/calendar',
   'content/competitors', 'content/health', 'content/summary', 'ai/audit', 'ai/answers', 'mcp'];
 
 test('known paths reach their handler, unknown paths are 404, and a nested path such as google/callback resolves', async () => {
@@ -16,11 +17,12 @@ test('known paths reach their handler, unknown paths are 404, and a nested path 
     const res = await handle(new Request(`${SITE}${path}`, init), env);
     return { status: res.status, body: await res.json() as any };
   };
-  assert.deepEqual(Object.keys(ROUTES).sort(), ['cron', 'prompts', ...STUBS].sort(), 'every route the plan names, and no others');
+  assert.deepEqual(Object.keys(ROUTES).sort(), ['cron', 'prompts', ...BUILT, ...STUBS].sort(), 'every route the plan names, and no others');
   for (const p of STUBS) {
     const r = await call(`/admin/api/${p}?x=1`);
     assert.deepEqual([r.status, r.body], [503, { ok: false, message: 'Not built yet.' }], p);
   }
+  for (const p of BUILT) assert.equal((await call('/admin/api/' + p)).status, 401, p + ' is signed in only');
   assert.equal((await call('/admin/api/google/callback?code=abc&state=xyz')).status, 503, 'a nested path resolves');
   const cron = await call('/admin/api/cron', { headers: { authorization: 'Bearer cron-secret-value' } });
   assert.deepEqual([cron.status, cron.body.ok], [200, true], 'cron reaches the job runner');

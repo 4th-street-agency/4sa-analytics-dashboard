@@ -1,10 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { call, keywordData, lastFailure, KEYWORD_TTL_DAYS, LOGIN_WRONG } from '../server/dataforseo.ts';
+import { listTargets, refreshPlan, refreshTargets, rejectTarget, research } from '../server/keywords.ts';
+import { groupTopics, topicsOf } from '../server/topics.ts';
 import { moduleStatus } from '../server/keys.ts';
+import { handle } from '../server/router.ts';
 import { spent } from '../server/spend.ts';
-import type { Env } from '../server/shared.ts';
-import { makeEnv, newDb, NOW, type Clock } from './helpers.ts';
+import type { Env, Query } from '../server/shared.ts';
+import { chicagoDay, makeEnv, newDb, NOW, signIn, SITE, type Clock } from './helpers.ts';
 
 // ---------- A fake DataForSEO ----------
 // script maps a path to the reply for it: a function of the request body, or a fixed reply. Every call is recorded.
@@ -139,4 +142,202 @@ test('errors in the body of a 200, a bad status and a timeout are failures with 
   const r = await call(t.q, slow, PATH, [{}]);
   assert.equal(r.ok, false);
   assert.match(await lastFailure(t.q) || '', /could not be reached|did not answer/);
+});
+
+// ---------- Task 3.2: keyword targets and the topic map ----------
+const SUGGEST = '/dataforseo_labs/google/keyword_suggestions/live';
+const labs = (items: unknown[]): Reply => ok([{ items }]);
+const idea = (keyword: string, volume: number, difficulty = 30) => ({ keyword, keyword_info: { search_volume: volume, cpc: 2 }, keyword_properties: { keyword_difficulty: difficulty } });
+const daysAgo = (n: number) => chicagoDay(new Date(NOW.getTime() - n * 86_400_000));
+
+async function gsc(q: Query, rows: Array<[number, string, string, number, number]>) {
+  for (const [ago, query, page, impressions, position] of rows) {
+    await q(`INSERT INTO a_gsc_rows (day, query, page, device, clicks, impressions, ctr, position) VALUES ($1::date, $2::text, $3::text, 'MOBILE', 1, $4::int, 0.05, $5::real)
+             ON CONFLICT (day, query, page, device) DO NOTHING`, [daysAgo(ago), query, page, impressions, position]);
+  }
+}
+const GSC_ROWS: Array<[number, string, string, number, number]> = [
+  [3, 'garage door repair', 'https://sample.test/repair', 120, 8],
+  [5, 'garage door repair', 'https://sample.test/blog/old-post', 20, 15],
+  [4, 'opener not working', 'https://sample.test/openers', 60, 14],
+  [2, 'sample co hours', 'https://sample.test/', 90, 1],
+  [40, 'long ago query', 'https://sample.test/old', 500, 9]
+];
+const SCRIPT = {
+  [SUGGEST]: labs([idea('garage door repair', 1900), idea('garage door spring replacement', 880), idea('garage door spring cost', 320), idea('sample co hours', 40)]),
+  [PATH]: (body: any) => ok(body[0].keywords.map((k: string) => volumeRow(k, 70)))
+};
+
+test('a query the site ranks for at position 8 becomes improve with its page; one it never ranks for becomes write', async () => {
+  const { q, env, seen } = await setup(SCRIPT);
+  await gsc(q, GSC_ROWS);
+  const r = await refreshTargets(q, env);
+  assert.equal(r.error, null);
+  const all = await listTargets(q, env);
+  const by = new Map(all.map(t => [t.keyword, t]));
+  const repair = by.get('garage door repair')!;
+  assert.equal(repair.action, 'improve');
+  assert.equal(repair.page, 'https://sample.test/repair', 'the page that earns the most impressions');
+  assert.equal(Math.round(repair.position!), 9, 'weighted by impressions: (120 x 8 + 20 x 15) / 140');
+  assert.equal(repair.impressions, 140);
+  assert.equal(repair.volume, 1900, 'the volume from DataForSEO');
+  assert.equal(by.get('opener not working')!.action, 'improve');
+  assert.equal(by.get('garage door spring replacement')!.action, 'write');
+  assert.equal(by.get('garage door spring replacement')!.page, null);
+  assert.equal(by.get('garage door spring replacement')!.volume, 880);
+  assert.equal(by.has('long ago query'), false, 'only the last 28 days count');
+  assert.equal(by.has('sample co hours'), false, 'already ranking at 1 (and a brand term) is not a target');
+  assert.deepEqual(all.map(t => t.keyword), [...all].sort((a, b) => b.score - a.score).map(t => t.keyword), 'listed best first');
+  assert.equal(r.added, all.length);
+  // A second refresh updates in place.
+  const again = await refreshTargets(q, env);
+  assert.equal(again.added, 0);
+  assert.equal(again.updated, all.length);
+  assert.ok(seen.every(c => c.auth));
+});
+
+test('a target moves from write to improve once the site ranks for it, and an improve that stops ranking goes', async () => {
+  const { q, env } = await setup(SCRIPT);
+  await gsc(q, GSC_ROWS);
+  await refreshTargets(q, env);
+  await gsc(q, [[1, 'garage door spring cost', 'https://sample.test/springs', 30, 11]]);
+  await q(`DELETE FROM a_gsc_rows WHERE query = 'opener not working'`, []);
+  await refreshTargets(q, env);
+  const by = new Map((await listTargets(q, env)).map(t => [t.keyword, t]));
+  assert.equal(by.get('garage door spring cost')!.action, 'improve');
+  assert.equal(by.get('garage door spring cost')!.page, 'https://sample.test/springs');
+  assert.equal(by.has('opener not working'), false);
+});
+
+test('rejected targets stay rejected after a refresh, and can be put back', async () => {
+  const { q, env } = await setup(SCRIPT);
+  await gsc(q, GSC_ROWS);
+  await refreshTargets(q, env);
+  assert.equal(await rejectTarget(q, 'Garage Door Spring Replacement'), true);
+  assert.equal(await rejectTarget(q, 'opener not working'), true);
+  assert.equal(await rejectTarget(q, 'never heard of it'), false);
+  await refreshTargets(q, env);
+  await refreshTargets(q, env);
+  const open = (await listTargets(q, env)).map(t => t.keyword);
+  assert.equal(open.includes('garage door spring replacement'), false);
+  assert.equal(open.includes('opener not working'), false);
+  const rejected = (await listTargets(q, env, { status: 'rejected' })).map(t => t.keyword).sort();
+  assert.deepEqual(rejected, ['garage door spring replacement', 'opener not working']);
+  assert.equal(await rejectTarget(q, 'opener not working', 'open'), true);
+  assert.ok((await listTargets(q, env)).some(t => t.keyword === 'opener not working'));
+});
+
+test('topics group by shared head terms, biggest first, and leave out lone keywords', async () => {
+  const t = groupTopics([
+    { keyword: 'garage door repair', volume: 1900 }, { keyword: 'garage door spring replacement', volume: 880 }, { keyword: 'garage door opener installation', volume: 300 },
+    { keyword: 'garage doors cost', volume: 500 }, { keyword: 'roof repair cost', volume: 2000 }, { keyword: 'roof leak repair', volume: 1500 }, { keyword: 'best pizza near me', volume: 9000 }
+  ]);
+  assert.deepEqual(t.map(x => x.topic), ['garage door', 'roof']);
+  assert.deepEqual(t[0]!.keywords, ['garage door repair', 'garage door spring replacement', 'garage doors cost', 'garage door opener installation'], 'a plural joins its singular, biggest volume first');
+  assert.equal(t[0]!.volume, 3580);
+  assert.equal(t[1]!.volume, 3500);
+  assert.deepEqual(groupTopics([{ keyword: 'one', volume: 1 }]), []);
+  const { q, env } = await setup(SCRIPT);
+  await gsc(q, GSC_ROWS);
+  await refreshTargets(q, env);
+  await rejectTarget(q, 'garage door spring cost');
+  const topics = await topicsOf(q);
+  const door = topics.find(x => x.topic === 'garage door')!;
+  assert.deepEqual(door.keywords.sort(), ['garage door repair', 'garage door spring replacement']);
+  assert.equal(door.volume, 1900 + 880, 'a rejected target is not in the map');
+  assert.equal((await q(`SELECT topic FROM a_keyword_targets WHERE keyword = 'garage door repair'`, []))[0]!.topic, 'garage door', 'the topic is kept on the target');
+});
+
+test('refresh names its calls first, spends no more than that, and the plan does not call DataForSEO', async () => {
+  const { q, env, seen } = await setup(SCRIPT);
+  await gsc(q, GSC_ROWS);
+  const plan = await refreshPlan(q, env);
+  assert.equal(seen.length, 0, 'planning is free');
+  assert.deepEqual(plan.seeds, ['garage door repair', 'opener not working']);
+  assert.equal(plan.calls, 3, 'one expansion per seed, and one volume lookup for the rest');
+  const r = await refreshTargets(q, env);
+  assert.ok(r.calls <= plan.calls && r.calls === seen.length, `${r.calls} calls against a plan of ${plan.calls}`);
+  assert.equal((await spent(q, env, 'dataforseo')).units, seen.length);
+  const next = await refreshPlan(q, env);
+  assert.equal(next.calls, 2, 'the volumes are cached now: only the two expansions remain');
+  const empty = await setup(SCRIPT);
+  assert.equal((await refreshPlan(empty.q, empty.env)).calls, 0, 'a site with no Search Console queries has nothing to expand from');
+});
+
+test('a wrong login still gives the Search Console targets, with the reason, and no volumes', async () => {
+  const { q, env } = await setup({ [SUGGEST]: { status: 401, body: {} }, [PATH]: { status: 401, body: {} } });
+  await gsc(q, GSC_ROWS);
+  const r = await refreshTargets(q, env);
+  assert.equal(r.error, LOGIN_WRONG);
+  const t = await listTargets(q, env);
+  assert.deepEqual(t.map(x => x.keyword).sort(), ['garage door repair', 'opener not working']);
+  assert.equal(t[0]!.volume, null, 'no number is not a zero');
+  assert.equal(r.calls, 1, 'it stops at the first refusal rather than paying again');
+});
+
+test('research stores the ideas it paid for, and the cap stops a refresh before it spends', async () => {
+  const { q, env, seen } = await setup(SCRIPT, { ANALYTICS_DATAFORSEO_MONTHLY_CALLS: '1' });
+  await gsc(q, GSC_ROWS);
+  const r = await research(q, env, 'garage door');
+  assert.equal(r.error, null);
+  assert.ok(r.ideas.some(i => i.keyword === 'garage door spring cost' && i.action === 'write'));
+  assert.ok(r.ideas.some(i => i.keyword === 'garage door repair' && i.action === 'improve'));
+  assert.equal((await listTargets(q, env)).length, r.ideas.length, 'kept on the page');
+  const blocked = await refreshTargets(q, env);
+  assert.equal(seen.length, 1, 'the second call was refused before it was sent');
+  assert.match(blocked.error || '', /monthly limit of 1 DataForSEO calls/);
+  assert.equal(blocked.capped, true);
+  assert.equal((await research(q, env, 'x')).error, 'Write a phrase of at least 3 characters.');
+});
+
+test('content/keywords: locked without DataForSEO, signed in only, writes need JSON and the same origin', async () => {
+  const { q, env } = await setup(SCRIPT, { DATAFORSEO_LOGIN: undefined, DATAFORSEO_PASSWORD: undefined });
+  await gsc(q, GSC_ROWS);
+  const url = `${SITE}/admin/api/content/keywords`;
+  assert.equal((await handle(new Request(url), env)).status, 401);
+  const cookie = await signIn(env);
+  const get = async (suffix = '') => { const res = await handle(new Request(url + suffix, { headers: { cookie } }), env); return { status: res.status, body: await res.json() as any }; };
+  const write = async (method: string, suffix: string, body: unknown, h: Record<string, string> = {}) => {
+    const res = await handle(new Request(url + suffix, { method, headers: { cookie, origin: SITE, 'content-type': 'application/json', ...h }, body: JSON.stringify(body) }), env);
+    return { status: res.status, body: await res.json() as any };
+  };
+  const g = await get();
+  assert.equal(g.status, 200);
+  assert.equal(g.body.configured, false);
+  assert.deepEqual(g.body.targets, []);
+  assert.equal(g.body.spend.cap, 200);
+  assert.equal(g.body.refreshCalls, 3, 'even locked, it says what a refresh would cost');
+  const refused = await write('POST', '?action=refresh', {});
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.message, /DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD/);
+  assert.equal((await write('POST', '?action=refresh', {}, { origin: 'https://evil.example' })).status, 403);
+  assert.equal((await write('POST', '?action=refresh', {}, { 'content-type': 'text/plain' })).status, 415);
+  // With a login the whole loop works through the route.
+  const on = await setup(SCRIPT);
+  await gsc(on.q, GSC_ROWS);
+  const c2 = await signIn(on.env);
+  const go = async (method: string, suffix: string, body?: unknown) => {
+    const res = await handle(new Request(url + suffix, { method, headers: { cookie: c2, origin: SITE, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }), on.env);
+    return { status: res.status, body: await res.json() as any };
+  };
+  const done = await go('POST', '?action=refresh', {});
+  assert.equal(done.status, 200);
+  assert.equal(done.body.ok, true);
+  const list = await go('GET', '');
+  assert.equal(list.body.configured, true);
+  assert.deepEqual(list.body.counts, { write: 2, improve: 2 });
+  assert.equal(list.body.spend.calls, 3);
+  assert.ok(list.body.refreshedAt);
+  assert.equal(list.body.topics[0].topic, 'garage door');
+  const rej = await go('PUT', '?keyword=garage%20door%20spring%20cost', { status: 'rejected' });
+  assert.equal(rej.status, 200);
+  const after = await go('GET', '');
+  assert.equal(after.body.targets.some((t: any) => t.keyword === 'garage door spring cost'), false);
+  assert.deepEqual(after.body.rejected, ['garage door spring cost']);
+  assert.equal((await go('PUT', '?keyword=nothing%20here', { status: 'rejected' })).status, 404);
+  assert.equal((await go('PUT', '?keyword=x', { status: 'banana' })).status, 400);
+  const res = await go('POST', '?action=research', { seed: 'garage door' });
+  assert.equal(res.status, 200);
+  assert.ok(Array.isArray(res.body.ideas));
+  assert.equal((await go('POST', '?action=research', { seed: '' })).status, 400);
 });

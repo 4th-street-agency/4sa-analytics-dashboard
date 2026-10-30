@@ -48,10 +48,11 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     const bad = [];
     for (const [hash, title] of PAGES) {
       await go(page, `#/${hash}`);
-      await page.waitForFunction(([h, t]) => document.querySelector('#title').textContent === t && !!document.querySelector(`.pg-stub[data-stub="${h}"]`), [hash, title]);
+      // A page whose workstream has landed no longer shows the stub; it has its own checks, so here only its chrome is checked.
+      await page.waitForFunction(([h, t]) => document.querySelector('#title').textContent === t && !!document.querySelector(`.pg-stub[data-stub="${h}"], #content .card`), [hash, title]);
       const m = await page.evaluate(h => ({ title: document.querySelector('#title').textContent, period: !document.querySelector('#period').hidden, fresh: !document.querySelector('#fresh').hidden,
-        current: (document.querySelector('#tree [aria-current="page"]') || {}).dataset?.nav, text: document.querySelector('#content').innerText }), hash);
-      if (m.period || m.fresh || m.current !== hash || !/Not built yet/.test(m.text)) bad.push(`${hash}: ${JSON.stringify(m)}`);
+        current: (document.querySelector('#tree [aria-current="page"]') || {}).dataset?.nav, stub: !!document.querySelector(`.pg-stub[data-stub="${h}"]`), text: document.querySelector('#content').innerText }), hash);
+      if (m.period || m.fresh || m.current !== hash || (m.stub && !/Not built yet/.test(m.text))) bad.push(`${hash}: ${JSON.stringify(m)}`);
     }
     ok('plumbing: each Content page and the AI audit shows its title, Not built yet, the menu item as current, and no period or freshness line', !bad.length, bad.join(' | '));
     await ctx.close();

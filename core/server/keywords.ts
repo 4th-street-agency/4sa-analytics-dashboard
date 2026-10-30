@@ -1,0 +1,305 @@
+// Keyword targets: what to write and what to improve, from Search Console plus DataForSEO. One route,
+// /admin/api/content/keywords (signed in; a change is same origin, application/json):
+//   GET                          { ok, configured, error, spend: { calls, cap }, targets, rejected, counts, topics, refreshedAt,
+//                                  refreshCalls, refreshSeeds, hasSearchData }   the stored targets; reading costs nothing
+//   POST ?action=refresh         refreshes the targets. Costs DataForSEO calls (the page names how many first)
+//   POST ?action=research        { seed }   ideas for one phrase, 1 call; the ideas are kept as targets
+//   PUT  ?keyword=               { status: 'rejected' | 'open' }   reject a target, or put it back
+// A target is "improve" when the site already shows in Search Console for the keyword in the last 28 days (the page that
+// earns the most impressions and the average position are kept), otherwise "write". Search Console already knows what
+// ranks, so the paid API is only asked for the numbers it alone has: volume, difficulty and ideas. Targets are stored and
+// refreshed on purpose, since every refresh costs calls. A rejected target stays rejected: a refresh updates its numbers
+// and never its status.
+// A refresh that DataForSEO refuses (a wrong login, the monthly limit) still keeps the Search Console targets, says why,
+// and never shows the missing volumes as zero.
+import { localDate, timezone } from './data.ts';
+import { cachedKeywords, cleanKeyword, keywordData, keywordSuggestions, lastFailure, remaining, usage, type KeywordRow } from './dataforseo.ts';
+import { configured } from './keys.ts';
+import { db, guard, json, nowOf, sameOrigin, sessionEmail, signedOut, text, type Env, type Query } from './shared.ts';
+import { labelTopics, topicsOf } from './topics.ts';
+
+export { keywordData } from './dataforseo.ts';
+
+export const WINDOW_DAYS = 28;
+/** Seeds expanded in one refresh. Each is one paid call, so this is the dial that sets what a refresh costs. */
+export const SEED_COUNT = 3;
+/** A Search Console query needs this many impressions in the window to become a target; fewer is noise. */
+export const MIN_IMPRESSIONS = 3;
+/** Already this high, the job is to hold the ranking, not to chase it. */
+export const WINNING_AT = 3;
+export const MAX_IMPROVE = 300;
+export const MAX_WRITE = 150;
+export const SEED_MIN = 3;
+export const SEED_MAX = 80;
+const BODY_MAX = 4096;
+
+export type Action = 'write' | 'improve';
+export type Status = 'open' | 'rejected' | 'done';
+export interface Target {
+  keyword: string; action: Action; page: string | null; position: number | null; impressions: number | null; topic: string | null; status: Status;
+  volume: number | null; difficulty: number | null; cpc: number | null; score: number; refreshedAt: string;
+}
+interface Gsc { keyword: string; impressions: number; position: number; page: string }
+interface Pick { keyword: string; action: Action; page: string | null; position: number | null; impressions: number | null }
+
+/** Anyone who can sign in may change targets, as with funnels and prompts. */
+export const canEditKeywords = (email: string): boolean => email.trim().length > 0;
+
+const missingTable = (err: unknown) => !!err && typeof err === 'object' && (err as { code?: string }).code === '42P01';
+const cutoff = (env: Env, days: number) => localDate(new Date(nowOf(env).getTime() - days * 86_400_000), timezone(env));
+
+// ---------- Search Console, last 28 days ----------
+
+/** Every query the site showed for in the window: impressions, the average position weighted by impressions, and the top page. */
+export async function gscQueries(q: Query, env: Env): Promise<Gsc[]> {
+  const rows = await q(
+    `WITH p AS (
+       SELECT lower(query) AS keyword, page, sum(impressions)::int AS imp, sum(position * impressions)::float8 AS pw
+       FROM a_gsc_rows WHERE day >= $1::date AND query <> '' GROUP BY 1, 2 HAVING sum(impressions) > 0)
+     SELECT keyword, sum(imp)::int AS impressions, (sum(pw) / sum(imp))::float8 AS position, (array_agg(page ORDER BY imp DESC, page))[1] AS page
+     FROM p GROUP BY keyword ORDER BY sum(imp) DESC, keyword LIMIT 5000`,
+    [cutoff(env, WINDOW_DAYS)]);
+  return rows.map(r => ({ keyword: String(r.keyword), impressions: Number(r.impressions), position: Number(r.position), page: String(r.page) }));
+}
+
+export async function hasSearchData(q: Query, env: Env): Promise<boolean> {
+  return (await q(`SELECT 1 FROM a_gsc_rows WHERE day >= $1::date LIMIT 1`, [cutoff(env, WINDOW_DAYS)])).length > 0;
+}
+
+/** The site's own names, so a brand term is never a seed or an idea: it expands into other people's brands. */
+async function brandTerms(q: Query, env: Env): Promise<string[]> {
+  const names: string[] = [String(env.site?.name || ''), String(env.site?.domain || '').replace(/\.[a-z.]{2,}$/i, '').replace(/^www\./, '')];
+  try {
+    const r = (await q(`SELECT domain, brand_names FROM a_prompt_settings WHERE id = 1`, []))[0];
+    if (r) { names.push(String(r.domain || '').replace(/\.[a-z.]{2,}$/i, '')); if (Array.isArray(r.brand_names)) names.push(...(r.brand_names as string[])); }
+  } catch (err) { if (!missingTable(err)) throw err; }
+  const out = new Set<string>();
+  for (const n of names.map(x => x.toLowerCase().trim()).filter(Boolean)) {
+    if (n.length >= 4) out.add(n);
+    for (const t of n.split(/[^a-z0-9]+/)) if (t.length >= 5) out.add(t);
+  }
+  return [...out];
+}
+const isBrand = (keyword: string, brands: string[]) => brands.some(b => keyword.includes(b));
+
+/** Turns a keyword into an instruction, or nothing when the site already ranks near the top for it. */
+export function classify(keyword: string, gsc: Map<string, Gsc>): Pick | null {
+  const g = gsc.get(keyword);
+  if (!g) return { keyword, action: 'write', page: null, position: null, impressions: null };
+  if (g.position < WINNING_AT) return null;
+  return { keyword, action: 'improve', page: g.page, position: Math.round(g.position * 10) / 10, impressions: g.impressions };
+}
+
+// ---------- Seeds and the plan (free) ----------
+
+const STOP_HEAD = new Set(['a', 'an', 'and', 'the', 'for', 'of', 'in', 'on', 'to', 'best', 'top', 'near', 'me', 'how', 'what', 'my', 'your']);
+const headOf = (k: string) => k.split(/[^a-z0-9]+/).find(t => t.length > 2 && !STOP_HEAD.has(t)) || k;
+
+/** Seeds spread across subjects: the top queries by impressions, one per first content word, never a brand term. */
+export function pickSeeds(candidates: Gsc[], brands: string[], count = SEED_COUNT): string[] {
+  const seeds: string[] = [], heads = new Set<string>();
+  for (const c of candidates) {
+    if (seeds.length >= count) break;
+    if (c.keyword.length < 6 || isBrand(c.keyword, brands)) continue;
+    const h = headOf(c.keyword);
+    if (heads.has(h)) continue;
+    heads.add(h); seeds.push(c.keyword);
+  }
+  return seeds;
+}
+
+const candidatesOf = (all: Gsc[]) => all.filter(g => g.impressions >= MIN_IMPRESSIONS && g.position >= WINNING_AT).slice(0, MAX_IMPROVE);
+
+/** What a refresh would do and the most it would cost, in DataForSEO calls. Free: nothing is sent. */
+export async function refreshPlan(q: Query, env: Env): Promise<{ seeds: string[]; lookups: number; calls: number }> {
+  const [all, brands] = await Promise.all([gscQueries(q, env), brandTerms(q, env)]);
+  const candidates = candidatesOf(all);
+  const seeds = pickSeeds(candidates, brands);
+  const cached = await cachedKeywords(q, env, candidates.map(c => c.keyword));
+  const lookups = candidates.some(c => !cached.has(c.keyword)) ? 1 : 0;
+  return { seeds, lookups, calls: seeds.length + lookups };
+}
+
+// ---------- Writing targets ----------
+
+async function upsert(q: Query, env: Env, picks: Pick[]): Promise<{ added: number; updated: number }> {
+  if (!picks.length) return { added: 0, updated: 0 };
+  const keys = picks.map(p => p.keyword);
+  const had = new Set((await q(`SELECT keyword FROM a_keyword_targets WHERE keyword = ANY($1::text[])`, [keys])).map(r => String(r.keyword)));
+  // status is not in the update list: a rejected target stays rejected, a finished one stays finished.
+  await q(
+    `INSERT INTO a_keyword_targets (keyword, action, page, position, impressions, refreshed_at)
+     SELECT k, a, p, pos, i, $6::timestamptz FROM unnest($1::text[], $2::text[], $3::text[], $4::real[], $5::int[]) AS t(k, a, p, pos, i)
+     ON CONFLICT (keyword) DO UPDATE SET action = EXCLUDED.action, page = EXCLUDED.page, position = EXCLUDED.position, impressions = EXCLUDED.impressions, refreshed_at = EXCLUDED.refreshed_at`,
+    [keys, picks.map(p => p.action), picks.map(p => p.page), picks.map(p => p.position), picks.map(p => p.impressions), nowOf(env).toISOString()]);
+  const added = keys.filter(k => !had.has(k)).length;
+  return { added, updated: keys.length - added };
+}
+
+const scoreOf = (action: Action, volume: number | null, difficulty: number | null, impressions: number | null): number => {
+  const v = volume ?? 0;
+  if (action === 'improve') return Math.round(v * 2 + (impressions ?? 0));
+  return Math.round((difficulty ?? 50) <= 40 ? v * 1.2 : v * 0.3);
+};
+
+export async function listTargets(q: Query, env: Env, opts: { status?: Status | 'all'; limit?: number } = {}): Promise<Target[]> {
+  const rows = await q(
+    `SELECT t.keyword, t.action, t.page, t.position, t.impressions, t.topic, t.status, t.refreshed_at, k.volume, k.difficulty, k.cpc
+     FROM a_keyword_targets t LEFT JOIN a_keywords k ON k.keyword = t.keyword
+     WHERE ($1::text = 'all' OR t.status = $1::text)`, [opts.status || 'open']);
+  const num = (v: unknown) => (v == null ? null : Number(v));
+  const out: Target[] = rows.map(r => {
+    const volume = num(r.volume), difficulty = num(r.difficulty), impressions = num(r.impressions), action = r.action as Action;
+    return {
+      keyword: String(r.keyword), action, page: r.page ? String(r.page) : null, position: num(r.position), impressions, topic: r.topic ? String(r.topic) : null,
+      status: r.status as Status, volume, difficulty, cpc: num(r.cpc), score: scoreOf(action, volume, difficulty, impressions), refreshedAt: new Date(r.refreshed_at as string).toISOString()
+    };
+  });
+  out.sort((a, b) => b.score - a.score || a.keyword.localeCompare(b.keyword));
+  return opts.limit ? out.slice(0, opts.limit) : out;
+}
+
+/** Rejects a target (or puts it back with 'open'). False when there is no such target. */
+export async function rejectTarget(q: Query, keyword: string, status: 'rejected' | 'open' = 'rejected'): Promise<boolean> {
+  const rows = await q(`UPDATE a_keyword_targets SET status = $2::text WHERE keyword = $1::text RETURNING keyword`, [cleanKeyword(keyword), status]);
+  return rows.length > 0;
+}
+
+// ---------- Refresh and research (paid) ----------
+
+export interface Refreshed { added: number; updated: number; calls: number; error: string | null; capped: boolean; message: string | null }
+
+/**
+ * Refreshes the targets. Every Search Console query the site ranks 3 or lower for becomes "improve". Up to SEED_COUNT
+ * seeds (the strongest queries, one per subject) are expanded into ideas the site does not rank for, which become "write".
+ * Volumes for what is still missing come in one bulk call. The first refusal from DataForSEO ends the paid part, and the
+ * Search Console targets are kept either way.
+ */
+export async function refreshTargets(q: Query, env: Env): Promise<Refreshed> {
+  const [all, brands, before] = await Promise.all([gscQueries(q, env), brandTerms(q, env), usage(q, env)]);
+  const gsc = new Map(all.map(g => [g.keyword, g]));
+  const candidates = candidatesOf(all);
+  let error: string | null = null, capped = false;
+  const ideas = new Map<string, number>();
+  if (configured(env, 'dataforseo')) {
+    for (const seed of pickSeeds(candidates, brands)) {
+      const r = await keywordSuggestions(q, env, seed, 50);
+      if (!r.ok) { error = r.error; capped = /monthly limit/.test(r.error); break; }
+      for (const i of r.ideas) ideas.set(i.keyword, i.volume ?? 0);
+    }
+    if (!error) {
+      const r = await keywordData(q, env, candidates.map(c => c.keyword));
+      if (r.error) { error = r.error; capped = /monthly limit/.test(r.error); }
+    }
+  } else error = 'Add DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in your hosting settings to turn this on.';
+
+  const picks: Pick[] = [];
+  for (const g of candidates) { const p = classify(g.keyword, gsc); if (p) picks.push(p); }
+  const writes = [...ideas.entries()].filter(([k]) => !gsc.has(k) && !isBrand(k, brands)).sort((a, b) => b[1] - a[1]).slice(0, MAX_WRITE);
+  for (const [k] of writes) picks.push({ keyword: k, action: 'write', page: null, position: null, impressions: null });
+  const res = await upsert(q, env, picks);
+  // An improve target the site no longer ranks for is stale advice. Write targets and rejected ones are kept.
+  // Not when Search Console returned nothing at all: that is a sync gap, not a site that stopped ranking.
+  if (all.length) await q(`DELETE FROM a_keyword_targets WHERE action = 'improve' AND status = 'open' AND NOT (keyword = ANY($1::text[]))`, [picks.map(p => p.keyword)]);
+  await labelTopics(q);
+  const calls = (await usage(q, env)).calls - before.calls;
+  return { ...res, calls, error, capped, message: !all.length && !picks.length ? 'Search Console has no queries for the last 28 days yet, so there was nothing to expand from.' : null };
+}
+
+export interface Idea extends Pick { volume: number | null; difficulty: number | null; cpc: number | null }
+export async function research(q: Query, env: Env, seedRaw: string): Promise<{ ideas: Idea[]; calls: number; error: string | null; capped: boolean }> {
+  const seed = cleanKeyword(seedRaw);
+  const none = (error: string) => ({ ideas: [], calls: 0, error, capped: false });
+  if (seed.length < SEED_MIN) return none(`Write a phrase of at least ${SEED_MIN} characters.`);
+  if (seed.length > SEED_MAX) return none(`Keep the phrase to ${SEED_MAX} characters or fewer.`);
+  if (!configured(env, 'dataforseo')) return none('Add DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in your hosting settings to turn this on.');
+  const [gscAll, brands, before] = await Promise.all([gscQueries(q, env), brandTerms(q, env), usage(q, env)]);
+  const gsc = new Map(gscAll.map(g => [g.keyword, g]));
+  const r = await keywordSuggestions(q, env, seed, 50);
+  const calls = (await usage(q, env)).calls - before.calls;
+  if (!r.ok) return { ideas: [], calls, error: r.error, capped: /monthly limit/.test(r.error) };
+  const ideas: Idea[] = [];
+  for (const i of r.ideas) {
+    if (isBrand(i.keyword, brands)) continue;
+    const p = classify(i.keyword, gsc);
+    if (p) ideas.push({ ...p, volume: i.volume, difficulty: i.difficulty, cpc: i.cpc });
+  }
+  await upsert(q, env, ideas);
+  await labelTopics(q);
+  return { ideas, calls, error: null, capped: false };
+}
+
+// ---------- The route ----------
+
+const refuse = (status: number, message: string, field?: string) => json({ ok: false, message, ...(field ? { field } : {}) }, status);
+const NOT_SET = 'Add DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in your hosting settings first.';
+
+export async function view(q: Query, env: Env) {
+  const [open, rejected, topics, plan, use, error, search] = await Promise.all([
+    listTargets(q, env, { limit: 500 }), listTargets(q, env, { status: 'rejected' }), topicsOf(q), refreshPlan(q, env), usage(q, env), lastFailure(q), hasSearchData(q, env)
+  ]);
+  const at = (await q(`SELECT max(refreshed_at) AS at FROM a_keyword_targets`, []))[0]?.at;
+  return {
+    ok: true, configured: configured(env, 'dataforseo'), error, spend: use, targets: open, rejected: rejected.map(t => t.keyword),
+    counts: { write: open.filter(t => t.action === 'write').length, improve: open.filter(t => t.action === 'improve').length },
+    topics, refreshedAt: at ? new Date(at as string).toISOString() : null, refreshCalls: plan.calls, refreshSeeds: plan.seeds, hasSearchData: search
+  };
+}
+
+async function readBody(request: Request): Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; res: Response }> {
+  if (!(request.headers.get('content-type') || '').toLowerCase().startsWith('application/json')) return { ok: false, res: refuse(415, 'Send application/json.') };
+  const raw = await request.text();
+  if (raw.length > BODY_MAX) return { ok: false, res: refuse(413, 'That request is too large.') };
+  try {
+    const body = raw.trim() ? JSON.parse(raw) : {};
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('not an object');
+    return { ok: true, body: body as Record<string, unknown> };
+  } catch { return { ok: false, res: refuse(400, 'Send the request as a JSON object.') }; }
+}
+
+async function route(request: Request, env: Env): Promise<Response> {
+  const method = request.method, url = new URL(request.url);
+  if (!['GET', 'POST', 'PUT'].includes(method)) return text('Use GET, POST or PUT.', 405, { allow: 'GET, POST, PUT' });
+  if (method !== 'GET' && !sameOrigin(request)) return refuse(403, 'Change keywords from the dashboard page.');
+  const email = await sessionEmail(request, env);
+  if (!email) return signedOut();
+  const q = db(env);
+  if (method === 'GET') return json(await view(q, env));
+  if (!canEditKeywords(email)) return refuse(403, 'You cannot change keywords.');
+  const read = await readBody(request);
+  if (!read.ok) return read.res;
+  const action = url.searchParams.get('action') || '';
+  if (method === 'PUT') {
+    const keyword = cleanKeyword(url.searchParams.get('keyword'));
+    if (!keyword) return refuse(400, 'Say which keyword, as ?keyword=.', 'keyword');
+    const status = read.body.status;
+    if (status !== 'rejected' && status !== 'open') return refuse(400, 'status must be rejected or open.', 'status');
+    return (await rejectTarget(q, keyword, status)) ? json({ ok: true, keyword, status }) : refuse(404, 'That keyword is not a target. Reload the page.');
+  }
+  if (action === 'refresh') {
+    if (!configured(env, 'dataforseo')) return refuse(409, NOT_SET);
+    const r = await refreshTargets(q, env);
+    return json({ ok: true, ...r, spend: await usage(q, env), remaining: await remaining(q, env) });
+  }
+  if (action === 'research') {
+    const seed = typeof read.body.seed === 'string' ? read.body.seed : '';
+    if (!configured(env, 'dataforseo')) return refuse(409, NOT_SET);
+    const r = await research(q, env, seed);
+    if (r.error && !r.calls && !r.capped) return refuse(400, r.error, 'seed');
+    return json({ ok: !r.error, ...(r.error ? { message: r.error } : {}), ideas: r.ideas, calls: r.calls, capped: r.capped, spend: await usage(q, env) }, r.error ? 502 : 200);
+  }
+  return refuse(400, 'That is not a keywords request.');
+}
+
+export async function keywords(request: Request, env: Env): Promise<Response> {
+  return guard(async () => {
+    try { return await route(request, env); }
+    catch (err) {
+      if (missingTable(err)) return refuse(503, 'Keywords need the database migration. Run it (INSTALL.md step 3), then reload.');
+      throw err;
+    }
+  });
+}
+
+export type { KeywordRow };
+export default keywords;
