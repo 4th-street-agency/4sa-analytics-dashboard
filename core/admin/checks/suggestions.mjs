@@ -3,7 +3,7 @@
 // axe in light and dark, and no sideways scroll. The mock answers content/suggestions and content/calendar only when
 // the state has sg set (an object; it fills in its gaps from fixtures/suggestions.mjs).
 import path from 'node:path';
-import { sampleGaps, listAnswer, calendarAnswer } from '../fixtures/suggestions.mjs';
+import { sampleGaps, listAnswer, calendarAnswer, briefAnswer } from '../fixtures/suggestions.mjs';
 
 const TODAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'];
@@ -24,6 +24,7 @@ export function mock(ep, req, url, s, answer) {
   if (m !== 'GET') st.writes.push({ method: m, id, search: url.search, body: b });
   const find = () => st.gaps.find(g => g.id === id);
   if (st.extra) { const a = st.extra(m, sp, b, find, answer); if (a !== undefined) return a; }
+  if (m === 'GET' && id && sp.get('brief')) return find() ? answer(200, briefAnswer(find())) : answer(404, { ok: false, message: 'That suggestion no longer exists. Reload the page.' });
   if (m === 'GET' && id) return find() ? answer(200, { ok: true, gap: find() }) : answer(404, { ok: false, message: 'That suggestion no longer exists. Reload the page.' });
   if (m === 'GET') return answer(200, listAnswer(st.gaps, TODAY, st.notion));
   if (m === 'POST' && !id) {
@@ -119,6 +120,59 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     v = await axeRun(dk.page);
     ok('suggestions: axe on an open suggestion, dark: 0 violations', v.length === 0, v.join('; '));
     await dk.ctx.close();
+  }
+
+  // A brief from a card: Copy brief and Download brief-<slug>.md, and from inside a suggestion's sheet.
+  {
+    const s = { signedIn: true, sg: {} };
+    const { ctx, page } = await open(1440, 1000, s, { url: SG });
+    await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(BASE).origin });
+    await page.waitForSelector('.pg-sg-board .pg-sg-card');
+    await page.locator('[data-sg-brief="1"]').click();
+    const sheet = page.getByRole('dialog', { name: 'Brief' });
+    await sheet.locator('.pg-sg-md').waitFor();
+    const want = briefAnswer(sampleGaps(TODAY)[0]);
+    const md = await sheet.locator('.pg-sg-md').innerText();
+    ok('suggestions: Brief on a card opens the brief, with its seven sections in order', (md.match(/^## .+$/gm) || []).join('|') === (want.markdown.match(/^## .+$/gm) || []).join('|') && s.hits.includes('GET content/suggestions?id=1&brief=1'), (md.match(/^## .+$/gm) || []).join('|'));
+    ok('suggestions: the brief opens with Copy brief focused', (await page.evaluate(() => (document.activeElement || {}).dataset?.k)) === 'copy');
+    await page.waitForTimeout(450);
+    await page.screenshot({ path: path.join(OUT, 'brief-1440.png') });
+    await page.addScriptTag({ content: AXE });
+    let v = await axeRun(page);
+    ok('suggestions: axe on the brief, light: 0 violations', v.length === 0, v.join('; '));
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => /Copied/.test((document.querySelector('.fx .pg-sg-status') || {}).textContent || ''));
+    const clip = await page.evaluate(() => navigator.clipboard.readText());
+    ok('suggestions: Copy brief puts the whole brief on the clipboard', clip === want.markdown, clip.slice(0, 80));
+    const [dl] = await Promise.all([page.waitForEvent('download'), sheet.locator('[data-sg-download]').click()]);
+    const file = await dl.path().then(p => import('node:fs').then(fs => fs.readFileSync(p, 'utf8')));
+    ok('suggestions: Download saves brief-<slug>.md with the brief in it', dl.suggestedFilename() === want.filename && /^brief-[a-z0-9-]+\.md$/.test(dl.suggestedFilename()) && file === want.markdown, dl.suggestedFilename());
+    await page.keyboard.press('Escape');
+    await sheet.waitFor({ state: 'detached' });
+    await page.locator('[data-sg-open="4"]').click();
+    const detail = page.getByRole('dialog', { name: 'Suggestion' });
+    await detail.locator('[data-sg-brief]').click();
+    await page.getByRole('dialog', { name: 'Brief' }).locator('.pg-sg-md').waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog', { name: 'Brief' }).waitFor({ state: 'detached' });
+    ok('suggestions: Brief inside a suggestion opens over it, and Escape closes only the brief', await detail.isVisible() && (await page.evaluate(() => (document.activeElement || {}).dataset?.k)) === 'brief');
+    await ctx.close();
+    const dk = await open(1440, 1000, { signedIn: true, sg: {} }, { scheme: 'dark', url: SG });
+    await dk.page.waitForSelector('.pg-sg-board .pg-sg-card');
+    await dk.page.locator('[data-sg-brief="3"]').click();
+    await dk.page.getByRole('dialog', { name: 'Brief' }).locator('.pg-sg-md').waitFor();
+    await dk.page.addScriptTag({ content: AXE });
+    v = await axeRun(dk.page);
+    ok('suggestions: axe on the brief, dark: 0 violations', v.length === 0, v.join('; '));
+    await dk.ctx.close();
+    const ph = await open(320, 800, { signedIn: true, sg: {} }, { url: SG });
+    await ph.page.waitForSelector('.pg-sg-board .pg-sg-card');
+    await ph.page.locator('[data-sg-brief="1"]').click();
+    await ph.page.getByRole('dialog', { name: 'Brief' }).locator('.pg-sg-md').waitFor();
+    await ph.page.waitForTimeout(400);
+    const f = await ph.page.evaluate(() => { const b = document.querySelector('.fx-body'); return { sideways: b.scrollWidth > b.clientWidth + 1, doc: document.documentElement.scrollWidth, vw: innerWidth }; });
+    ok('suggestions: at 320px the brief fits the width', !f.sideways && f.doc <= f.vw, JSON.stringify(f));
+    await ph.ctx.close();
   }
 
   // Phones: the board is a list grouped by status.

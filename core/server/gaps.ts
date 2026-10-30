@@ -5,6 +5,7 @@
 // /admin/api/content/suggestions (signed in; writes same origin and application/json only):
 //   GET                          { ok, gaps, dismissed, counts, today, notion }   open suggestions and the last dismissed
 //   GET    ?id=N                 { ok, gap }
+//   GET    ?id=N&brief=1         { ok, markdown, filename }   the brief (brief.ts), built now and stored with the gap
 //   POST                         { title, summary?, path?, priority?, kind?, evidence? }   201 { ok, gap }. kind is manual
 //                                (the default) or competitor-gap; evidence is an object, for a gap another page raises.
 //   PUT    ?id=N                 any of { status, priority, title, summary, path, target_date, published_url }
@@ -17,6 +18,7 @@
 //
 // The plain functions (listGaps, getGap, createGap, updateGap, scheduleGap, calendarMonth) are what the handlers call,
 // and what agent tools (the MCP endpoint) call too. Each returns { ok: true, ... } or { ok: false, status, message, field? }.
+import { briefFor, GapNotFound, slugOf } from './brief.ts';
 import { localDate, timezone } from './data.ts';
 import { configured } from './keys.ts';
 import { measureAfterOf } from './measure.ts';
@@ -263,6 +265,25 @@ export async function calendarMonth(q: Query, env: Env, month?: string | null): 
   return { ok: true, month: ym, label: `${MONTHS[+ym.slice(5, 7) - 1]} ${ym.slice(0, 4)}`, prev: shiftMonth(ym, -1), next: shiftMonth(ym, 1), today, days, unscheduled: unscheduled.map(gapOut) };
 }
 
+// ---------- Briefs ----------
+/** Where the site's own pages are read from (its sitemap): the configured domain, else this request's origin. */
+export function siteOrigin(request: Request, env: Env): string {
+  const d = String(env.site?.domain || '').trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  return d ? `https://${d}` : new URL(request.url).origin;
+}
+
+/** The brief for a suggestion, as Markdown, with its download name brief-<slug>.md. */
+export async function briefOf(q: Query, env: Env, id: number, origin?: string): Promise<Result<{ markdown: string; filename: string }>> {
+  try {
+    const markdown = await briefFor(q, env, id, origin);
+    const title = String((await q(`SELECT title FROM a_gaps WHERE id = $1::bigint`, [id]))[0]?.title || '');
+    return { ok: true, markdown, filename: `brief-${slugOf(title, id)}.md` };
+  } catch (err) {
+    if (err instanceof GapNotFound) return notFound();
+    throw err;
+  }
+}
+
 // ---------- Handlers ----------
 async function readBody(request: Request): Promise<{ ok: true; body: unknown } | { ok: false; res: Response }> {
   if (!(request.headers.get('content-type') || '').toLowerCase().startsWith('application/json')) return { ok: false, res: refuse(fail(415, 'Send application/json.')) };
@@ -292,6 +313,7 @@ export async function suggestions(request: Request, env: Env): Promise<Response>
     const q = db(env), rawId = url.searchParams.get('id');
     if (rawId !== null && !ID.test(rawId)) return refuse(fail(400, 'Say which suggestion, as ?id=.'));
     const id = rawId ? Number(rawId) : null;
+    if (method === 'GET' && id && url.searchParams.get('brief')) return answer(await briefOf(q, env, id, siteOrigin(request, env)));
     if (method === 'GET') return id ? answer(await getGap(q, env, id)) : answer(await listGaps(q, env));
     if (!canEditSuggestions(email)) return refuse(fail(403, 'You cannot change suggestions.'));
     if (method === 'DELETE') return id ? answer(await dismissGap(q, env, id)) : refuse(fail(400, 'Say which suggestion, as ?id=.'));

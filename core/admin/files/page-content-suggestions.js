@@ -41,6 +41,7 @@
     .pg-sg-q { font-size: 15px; font-weight: 650; line-height: 1.4; overflow-wrap: anywhere; margin: 0 0 4px; }
     .pg-sg-p { font-size: 13.5px; line-height: 1.5; color: var(--ink-2); margin: 0; overflow-wrap: anywhere; }
     .pg-sg-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .pg-sg-row .btn { white-space: normal; overflow-wrap: anywhere; text-align: left; max-width: 100%; }
     .pg-sg-status { flex: 1 0 100%; font-size: 13px; color: var(--ink-2); margin: 0; min-height: 1em; }
     .pg-sg-sec { border-top: 1px solid var(--line); padding-top: 14px; display: flex; flex-direction: column; gap: 8px; }
     .pg-sg-sec h3 { font-size: 14px; font-weight: 650; margin: 0; }
@@ -48,6 +49,8 @@
     .fx .pg-sg-date:focus { border-color: var(--accent); }
     .fx .pg-sg-help { font-size: 12.5px; color: var(--ink-3); margin-top: 6px; line-height: 1.4; }
     .fx input.pg-sg-in { width: 100%; }
+    .pg-sg-md { margin: 0; padding: 14px; background: var(--raised); border-radius: 12px; font: 12.5px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 52vh; overflow: auto; }
+    .pg-sg-md:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .pg-cal-nav { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
     .pg-cal-nav .btn { padding: 5px 10px; min-height: 28px; }
     .pg-cal-grid { width: 100%; border-collapse: separate; border-spacing: 4px; table-layout: fixed; }
@@ -277,9 +280,10 @@
       ${impactHtml(c, g)}`;
   }
 
-  // Brief and Notion buttons on the cards and in the sheet: added with those parts of this workstream.
-  function cardBrief() { return ''; }
-  function briefButton() { return ''; }
+  // The brief: on every card but a dismissed one, and in the suggestion's sheet.
+  function cardBrief(c, g) { return c.btn('Brief', { attrs: `type="button" data-sg-brief="${g.id}"` }); }
+  function briefButton(c) { return c.btn('Brief', { attrs: 'type="button" data-k="brief" data-sg-brief' }); }
+  // Push to Notion in the sheet: added with the Notion part of this workstream.
   function notionButton() { return ''; }
 
   const SAID = { in_progress: 'Started.', published: 'Marked published. It will be measured in 21 days.', suggested: 'Moved to suggested.', dismissed: 'Dismissed. It is under Show dismissed.' };
@@ -358,8 +362,68 @@
     });
   }
 
-  // Briefs and Notion: added with those parts of this workstream.
-  function openBrief() {}
+  // ---- The brief: Copy brief, Download brief-<slug>.md (and Push to Notion) ----
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); return true; } catch (err) { /* blocked: fall back to a selection copy */ }
+    const t = document.createElement('textarea');
+    t.value = text; t.setAttribute('readonly', ''); t.style.position = 'fixed'; t.style.opacity = '0';
+    document.body.appendChild(t); t.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch (err) { ok = false; }
+    t.remove();
+    return ok;
+  }
+  function download(name, text) {
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = name; a.style.display = 'none';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function briefBody(B, msg) {
+    const c = c0();
+    return `<p class="muted">Built from this suggestion's evidence and the site's own pages, for an agent working in the site repo. It invents nothing: section 6 is for the team's facts.</p>
+      <div class="pg-sg-row">${c.btn('Copy brief', { kind: 'primary', icon: 'copy', attrs: 'type="button" data-k="copy" data-sg-copy' })}${c.btn(`Download ${B.filename}`, { attrs: 'type="button" data-k="download" data-sg-download' })}${briefPush(c, B)}
+        <p class="pg-sg-status" role="status" aria-live="polite">${c.esc(msg || '')}</p></div>
+      <pre class="pg-sg-md" tabindex="0" aria-label="The brief, as Markdown">${c.esc(B.markdown)}</pre>`;
+  }
+  // Push to Notion beside Copy and Download: added with the Notion part of this workstream.
+  function briefPush() { return ''; }
+
+  // A sheet opened from inside another sheet: when it closes, focus goes back to the control that opened it (the
+  // shell would send it to the first sheet's own opener, which is under that sheet).
+  function returnFocus(s, opener) {
+    if (!opener || !opener.closest || !opener.closest('.fx-host')) return;
+    const mo = new MutationObserver(() => {
+      if (!s.host.classList.contains('fx-closing')) return;
+      mo.disconnect();
+      setTimeout(() => { if (opener.isConnected && !opener.closest('[inert]')) opener.focus(); }, 0);
+    });
+    mo.observe(s.host, { attributes: true, attributeFilter: ['class'] });
+  }
+
+  function openBrief(opener, id) {
+    const s = Proto.sheet({ opener, title: 'Brief', saveLabel: 'Done', rerender: false, onSave: () => true });
+    s.host.querySelector('.fx-foot .quiet').hidden = true;
+    returnFocus(s, opener);
+    let B = null;
+    const draw = msg => Proto.redraw(s.body, briefBody(B, msg));
+    s.body.innerHTML = '<p class="muted" role="status">Building the brief</p>';
+    Proto.get(`${LIST}?id=${id}&brief=1`, { force: true }).then(r => {
+      B = r; draw();
+      const f = s.body.querySelector('[data-sg-copy]');
+      if (f && !s.body.contains(document.activeElement)) f.focus();
+    }, () => { s.body.innerHTML = '<div class="card err"><div class="errmsg"><span>Could not build the brief. Try again.</span></div></div>'; });
+    s.body.addEventListener('click', async e => {
+      const b = e.target.closest('button'); if (!b || !B) return;
+      if (b.matches('[data-sg-copy]')) draw((await copyText(B.markdown)) ? 'Copied. Paste it into the agent working in the site repo.' : 'This browser blocked copying. Use Download instead.');
+      else if (b.matches('[data-sg-download]')) { download(B.filename, B.markdown); draw(`Downloaded ${B.filename}.`); }
+      else if (b.matches('[data-sg-push]')) pushFrom(s, b, id, () => { draw('In Notion.'); refresh(); });
+    });
+    return s;
+  }
+
+  // Push to Notion: added with the Notion part of this workstream.
   function pushFrom() {}
 
   // Month navigation keeps focus on the button that was pressed, across the reload.

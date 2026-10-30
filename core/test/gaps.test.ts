@@ -3,7 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { detectAll, detectJob, raise, MIN_IMPRESSIONS, MIN_POSITION_DROP, RANK_CEILING } from '../server/detect.ts';
-import { calendar, suggestions } from '../server/gaps.ts';
+import { briefFor, slugOf } from '../server/brief.ts';
+import { calendar, createGap, suggestions } from '../server/gaps.ts';
 import { MATERIAL_CHANGE, MATERIAL_POSITION, MEASURE_DELAY_DAYS, MIN_IMPRESSIONS as MEASURE_MIN_IMPRESSIONS, measureJob, WINDOW_DAYS } from '../server/measure.ts';
 import type { Env, Query } from '../server/shared.ts';
 import { makeEnv, newDb, NOW, signIn, SITE, type Clock } from './helpers.ts';
@@ -402,4 +403,88 @@ test('measuring waits for Search Console, and a suggestion with no page is incon
   await early.q(`UPDATE a_gaps SET measure_after = '2026-10-19T17:00:00Z', published_at = '2026-09-28T17:00:00Z'`);
   await early.run();
   assert.equal((await early.read()).verdict, null, 'waits while Search Console lags');
+});
+
+// ---------- Briefs (Task 2.4) ----------
+const HEADINGS = ['## 1. Goal', '## 2. Who ranks or is cited now', '## 3. What the answers and results say', '## 4. Brands named', '## 5. The page to build', '## 6. Facts to use', '## 7. Done means'];
+const headingsIn = (md: string) => md.split('\n').filter(l => l.startsWith('## '));
+const SITEMAP = `<?xml version="1.0"?><urlset><url><loc>https://sample.test/</loc></url><url><loc>https://sample.test/services</loc></url>
+  <url><loc>https://sample.test/services/widget-repair</loc></url><url><loc>https://sample.test/about</loc></url><url><loc>https://other.example/widget</loc></url></urlset>`;
+/** env.fetch that answers the site's sitemap and records every URL asked for. */
+function sitemapFetch(seen: string[], body = SITEMAP, status = 200): typeof fetch {
+  return (async (input: RequestInfo | URL) => {
+    const u = String(input instanceof Request ? input.url : input);
+    seen.push(u);
+    return u.endsWith('/sitemap.xml') ? new Response(body, { status, headers: { 'content-type': 'application/xml' } }) : new Response('not found', { status: 404 });
+  }) as typeof fetch;
+}
+
+test('a ranking-drop brief names the query, the page, its before and after numbers and the seven headings in order', async () => {
+  const { q } = await newDb();
+  const seen: string[] = [];
+  const env = makeEnv(q, { fetch: sitemapFetch(seen) });
+  await gscDays(q, 'widget repair', 'https://sample.test/services', ...PRIOR, 60, 5, 6);
+  await gscDays(q, 'widget repair', 'https://sample.test/services', ...WEEK, 60, 9, 2);
+  await gscDays(q, 'widget repair prices', 'https://sample.test/services', ...WEEK, 40, 7, 1);
+  await raise(q, env, await detectAll(q, env));
+  const id = Number((await q(`SELECT id FROM a_gaps`))[0]!.id);
+  const md = await briefFor(q, env, id, 'https://sample.test');
+  assert.deepEqual(headingsIn(md), HEADINGS);
+  assert.match(md, /^# Brief: "widget repair" fell 4\.0 places in Google/);
+  assert.match(md, /"widget repair"/);
+  assert.match(md, /\/services\b/);
+  assert.match(md, /from 5\.0 to 9\.0/);
+  assert.match(md, /AGENTS\.md and CLAUDE\.md/);
+  assert.match(md, /no em dashes or en dashes/i);
+  assert.match(md, /\/services\/widget-repair/, 'a related page from the sitemap');
+  assert.doesNotMatch(md, /other\.example/, 'only this site\'s pages');
+  assert.match(md, /widget repair prices/, 'the page\'s other searches');
+  assert.ok(seen.includes('https://sample.test/sitemap.xml'), seen.join(', '));
+  assert.equal((await q(`SELECT brief_md FROM a_gaps WHERE id = $1`, [id]))[0]!.brief_md, md, 'stored with the suggestion');
+});
+
+test('a brief never contains an em or en dash', async () => {
+  const { q } = await newDb();
+  const env = makeEnv(q, { fetch: sitemapFetch([]) });
+  await prompt(q, 'pdash0001', 'best widget shop \u2014 near me');
+  await promptRun(q, 'pdash0001', 'chatgpt', '2026-10-10T12:00:00Z', { ok: true, cited: true });
+  await promptRun(q, 'pdash0001', 'chatgpt', '2026-10-20T12:00:00Z', { ok: true, cited: false, excerpt: 'Open 9\u20135 \u2014 the best \u2013 shops are these.',
+    sources: [{ domain: 'rival.example', url: 'https://rival.example/shops', title: 'Shops \u2014 a list' }], brands: ['Rival Shop', 'Other Co'] });
+  await raise(q, env, await detectAll(q, env));
+  const id = Number((await q(`SELECT id FROM a_gaps`))[0]!.id);
+  await q(`UPDATE a_gaps SET title = title || ' \u2014 again', summary = 'Lost \u2013 twice'`);
+  const md = await briefFor(q, env, id, 'https://sample.test');
+  assert.doesNotMatch(md, /[\u2013\u2014]/);
+  assert.deepEqual(headingsIn(md), HEADINGS);
+  assert.match(md, /rival\.example/, 'who is cited now');
+  assert.match(md, /9 to 5/, 'a range keeps its meaning');
+  assert.match(md, /Rival Shop/);
+  assert.match(md, /> /, 'the answer is quoted');
+});
+
+test('a brief for a gap with no evidence still renders the headings with "Not known yet"', async () => {
+  const { q } = await newDb();
+  const env = makeEnv(q, { fetch: (async () => { throw new Error('offline'); }) as unknown as typeof fetch });
+  const g = await createGap(q, env, { title: 'An idea with nothing behind it' }, 'person@sample.test');
+  assert.ok(g.ok);
+  const md = await briefFor(q, env, g.gap.id, 'https://sample.test');
+  assert.deepEqual(headingsIn(md), HEADINGS);
+  const sections = md.split('\n## ').slice(1);
+  for (const s of sections.slice(1, 6)) assert.match(s, /Not known yet/, s.split('\n')[0]);
+  assert.match(md, /## 6\. Facts to use\n\nNot known yet\./);
+  await assert.rejects(briefFor(q, env, 9999, 'https://sample.test'), /no longer exists/);
+});
+
+test('GET ?id=&brief=1 answers the brief as Markdown with its file name', async () => {
+  const { q } = await newDb();
+  const env = makeEnv(q, { fetch: sitemapFetch([]) });
+  const call = caller(env, await signIn(env));
+  const g = (await call('POST', 'content/suggestions', { title: 'Repair or replace: a guide!', path: '/repair-or-replace' })).body.gap;
+  const r = await call('GET', `content/suggestions?id=${g.id}&brief=1`);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.filename, 'brief-repair-or-replace-a-guide.md');
+  assert.deepEqual(headingsIn(r.body.markdown), HEADINGS);
+  assert.match(r.body.markdown, /\/repair-or-replace/);
+  assert.equal((await call('GET', 'content/suggestions?id=999&brief=1')).status, 404);
+  assert.equal(slugOf('  ', 7), 'suggestion-7');
 });
