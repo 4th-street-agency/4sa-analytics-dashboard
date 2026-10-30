@@ -5,7 +5,7 @@ The lead owns this file. Lanes build to it; change it only through the lead.
 ## What ships
 A working dashboard at `/admin` on a client's site, with its own tracking and the client's own Postgres.
 Pages: Summary, Leads (summary, All leads, Forms, Calls, Emails), Traffic (summary, Sources, Pages, Audience, Funnels with the pinned funnel), AI search (summary, AI referrals, Target prompts), Settings (People, Connections status). Everyone signed in sees everything (no roles). One write permission, `canEditFunnels` in `core/server/permissions.ts`: everyone signed in creates, edits and deletes saved funnels (the client has the same access as the team).
-Not in the MVP: Search (GSC, PageSpeed), AI crawlers and Pages AI reads, Improve (ideas, tests, heatmaps, recordings), the Site group, the digest, pinning a funnel by hand (the seeded default is pinned; deleting it pins the oldest one left).
+Not in the MVP: AI crawlers and Pages AI reads, Improve (ideas, tests, heatmaps, recordings), the Site group, the digest, pinning a funnel by hand (the seeded default is pinned; deleting it pins the oldest one left). Search Console and PageSpeed arrived with the Search Dashboard rollup (the last section).
 
 ## Layout in this repo (`core/`)
 - `core/db/schema.sql`: tables below. `core/db/migrate.mjs`: applies it idempotently to `DATABASE_URL`.
@@ -83,3 +83,32 @@ Indexes on `a_events (env, ts)`, `(env, type, ts)`, `(env, session)`.
 - Engaged session: 2 or more pageviews, 10 seconds or more engaged, or a lead.
 - Optional env `ANALYTICS_DEFAULT_FUNNEL` (JSON) seeds the default funnel into an empty database.
 - Not tracked in the MVP: form starts, so the Forms "started" figures stay hidden.
+
+## Search Dashboard rollup (as built, 2026-10-30)
+
+Design: `docs/superpowers/specs/2026-10-30-search-rollup-design.md`. Plan: `docs/superpowers/plans/2026-10-30-search-rollup.md`. Every outside service runs on the client's own key; each feature is off, with a locked card naming its setting, until the key is set. A failed outside call is "no answer" (`ok = false`), never absence, and is left out of every share, score and detector.
+
+Pages:
+- AI search: summary (adds the AI part of the visibility score and an AI audit card beside the Cited tile), AI referrals, Target prompts (adds competitors named, engines that disagree, prompt ideas, tone), AI audit.
+- Content (between AI search and Settings): summary (the visibility score with its history and parts, open suggestions with the top three, published work and its verdicts, one card per area), Search Console, Keywords, Competitors, Site health, Suggestions, Calendar. Content pages and Target prompts and the AI audit have no period: they read their own endpoint and no period data.
+- Settings > Connections: one row per optional module, with its last failure.
+
+Routes, all through the catch-all `handle()` in `core/server/router.ts` (one site file, `/admin/api/[...path]`), except `prompts`, which keeps its own file:
+- `GET /admin/api/cron` (Bearer `CRON_SECRET`): runs every due job under its lease (`jobs.ts`). Jobs in order: `gsc-sync`, `prompts`, `detect`, `notion-watch`, `measure`, `health`, `audit`, `score`, `content-index`.
+- `GET /admin/api/google/connect`, `GET /admin/api/google/callback` (`google.ts`).
+- `GET, POST, DELETE /admin/api/content/search` (`gsc.ts`): `?days=28|90|365`; `POST ?action=sync` is Sync now (one batch under the job's lease, 409 while one runs); `DELETE ?grant=1` disconnects.
+- `GET /admin/api/content/summary` (`score.ts`): `{ ok, score: { day, today, prev28, byDay }, parts, modules, suggestions: { counts, open, top }, published28, search: { clicks, prev, impressions, from, to }, health: { open, high, checkedAt }, keywords: { write, improve }, audit }`. `published28` is the suggestions published or measured in the last 28 days, with their verdicts.
+- `GET, POST, PUT, DELETE /admin/api/content/suggestions` and `GET /admin/api/content/calendar?month=` (`gaps.ts`).
+- `GET, POST, PUT /admin/api/content/keywords` (`keywords.ts`), `GET, POST, DELETE /admin/api/content/competitors` (`competitors.ts`).
+- `GET, POST /admin/api/content/health` (`health.ts`), `GET, POST /admin/api/ai/audit` (`audit.ts`), `GET /admin/api/ai/answers?view=divergence|ideas` (`answers.ts`).
+- `POST /admin/api/mcp` (Bearer `ANALYTICS_MCP_KEY`; 503 unset): MCP over Streamable HTTP, 39 tools (`mcp.ts`).
+
+Write permissions, all in `core/server/permissions.ts`, each true for anyone signed in: `canEditPrompts`, `canEditSuggestions`, `canEditKeywords` (and `canEditCompetitors`, the same rule).
+
+Tables added (`core/db/schema.sql`, idempotent): `a_google` (the one row: property, sealed grant, error, `synced_from` and `synced_to`, the range the sync has pulled without a gap), `a_gsc_rows` (day, query, page, device; 16 months), `a_jobs` (one row per job: lease, last run, more, note, error, runs today), `a_spend` (paid calls per provider per month), `a_alerts` (detector findings by stable identity), `a_gaps` (suggestions: status, priority, target date, Notion page, publish and measure dates, verdict, impact, brief), `a_keywords`, `a_keyword_targets`, `a_competitors`, `a_competitor_snapshots`, `a_authority`, `a_site_issues` (reconciled, with `resolved_at`), `a_pagespeed`, `a_audits`, `a_audit_pages`, `a_scores` (one row per day), `a_content_chunks` (embeddings, no pgvector), `a_mcp_calls` (tool, time, ok; never the arguments), `a_notion` (the picked database and its mapped properties). `a_prompt_runs` gains `tone` (read once and kept).
+
+Impact windows: `measure_after = published_at + 31 days` (the 28 day after window plus Google's 3 day lag). Before is the 28 days before the publish day; after is the 28 days from the publish day. They never overlap.
+
+Visibility score: search 0.5 (the 28 days ending on the newest Search Console day up to the score day), AI 0.35 (cited share of the latest ok answers), engagement 0.15 (engaged-visit rate that day). A part with no data is left out and the weights renormalize.
+
+Env names added (all optional): `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `DATAFORSEO_LOGIN`, `DATAFORSEO_PASSWORD`, `ANALYTICS_DATAFORSEO_MONTHLY_CALLS` (default 200), `FIRECRAWL_API_KEY`, `PAGESPEED_API_KEY`, `NOTION_TOKEN`, `OPENAI_API_KEY` or `GEMINI_API_KEY`, `ANALYTICS_MCP_KEY`. `CRON_SECRET` is needed with any of them.

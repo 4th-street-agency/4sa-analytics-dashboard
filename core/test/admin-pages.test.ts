@@ -42,7 +42,7 @@ test('the Suggestions badge comes from addPages, with no workaround on the modul
 test('the Content summary: a new site shows a locked card naming each missing setting and no broken value; a full site shows every card', () => {
   const ctx = load(['files/page-content.js']);
   const P = ctx.Proto, build = (x: unknown, err = 0) => { P.loadError = () => err; return P.pages.content.summary({ c: P.c, x, d: {}, p: 28, group: 'content', page: null, query: {} }); };
-  const bad = (html: string) => ['undefined', 'NaN', 'null', '[object Object]', '—', '–'].filter(s => html.includes(s));
+  const bad = (html: string) => ['undefined', 'NaN', 'null', '[object Object]', '\u2014', '\u2013'].filter(s => html.includes(s));
   const n = build(fresh());
   assert.deepEqual(bad(n), []);
   assert.match(n, /No visibility score yet/);

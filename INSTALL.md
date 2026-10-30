@@ -115,7 +115,7 @@ Serve the static parts:
 - The dashboard at `/admin/`: copy `analytics/admin/` to `public/admin/` the same way. Vercel serves `/admin/` from the static files and `/admin/api/*` from the functions.
 - If the site has security headers (CSP), allow `'self'` for `script-src` and `connect-src` on these paths. The dashboard loads no third-party code.
 - Keep `/admin` out of search: add `Disallow: /admin` to `robots.txt` and do not list it in the sitemap. The dashboard also sends `noindex`.
-- Scheduled work (target prompts, and the Search Console sync, suggestions, site health and the rest as they are turned on) runs from one daily Vercel Cron on the catch-all route. Add it to `vercel.json`, and give the catch-all up to 300 seconds, since one run waits on outside services:
+- Scheduled work (the Search Console sync, target prompts, suggestions, Notion read back, impact measurement, site health, the AI audit, the visibility score and the content index, each as its key is turned on) runs from one daily Vercel Cron on the catch-all route. Add it to `vercel.json`, and give the catch-all up to 300 seconds, since one run waits on outside services:
 
   ```json
   { "crons": [{ "path": "/admin/api/cron", "schedule": "0 13 * * *" }] }
@@ -174,16 +174,39 @@ Set `ANALYTICS_TIMEZONE` to the same zone in step 7. The two must match: the das
 | `ANALYTICS_LEAD_KINDS` | Optional. Which lead kinds count as leads: `form`, `call`, `email`, comma separated. Default all three. Set `form` when the site's phone or email links are not real enquiries; those taps are still shown on Calls and Emails, as clicks |
 | `MONID_API_KEY` | Optional. The client's own Monid key, from their account at app.monid.ai. It turns on Target prompts: each prompt is put to the AI engines on a schedule, billed to that account. Twenty prompts on ChatGPT, Perplexity and Google AI Mode, weekly, cost about $0.90 a month |
 | `ANALYTICS_MONID_MONTHLY_CAP` | Optional. The most the checks may spend in a calendar month, in US dollars. Default `5` |
-| `CRON_SECRET` | Needed with `MONID_API_KEY`: a random value (`openssl rand -base64 32`). Vercel sends it with each cron call, and the cron route (`/admin/api/cron`) refuses a call without it |
+| `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` | Optional, both together. They turn on Content, Search Console, the ranking suggestions, keyword targets to improve, impact measurement, and the search part of the visibility score. The Owner creates them in the client's own Google Cloud project (see "Search Console" below) |
+| `DATAFORSEO_LOGIN` and `DATAFORSEO_PASSWORD` | Optional, both together. The API login and password from the client's own DataForSEO account (app.dataforseo.com, API Access). They turn on keyword volume and difficulty, keyword research, each competitor's keywords, and domain authority. Domain authority and backlinks use DataForSEO's Backlinks API, which is a separate subscription on that account; without it, everything else works and authority shows DataForSEO's own error |
+| `ANALYTICS_DATAFORSEO_MONTHLY_CALLS` | Optional. The most DataForSEO calls in a calendar month, counted in the site's time zone. Default `200`. Every paid button names its calls before it runs and stops at this cap |
+| `FIRECRAWL_API_KEY` | Optional. The client's own Firecrawl key (firecrawl.dev, API keys). It turns on Content, Site health (a weekly crawl) and the AI audit. Crawls are billed to that account |
+| `PAGESPEED_API_KEY` | Optional. A key from the client's Google Cloud project with the PageSpeed Insights API enabled. PageSpeed scores in site health and the AI audit work without it at low volume; the key only raises Google's limit |
+| `NOTION_TOKEN` | Optional. The secret of an internal integration the Owner creates in the client's Notion workspace (notion.so/my-integrations). It turns on Push to Notion for briefs, and reading their status back. In Notion, open the database the team plans content in, choose Connections, and add the integration; then pick that database on Content, Suggestions |
+| `OPENAI_API_KEY` or `GEMINI_API_KEY` | Optional, either one. The client's own key. It turns on the site content index (so briefs can see the pages the site already has and which to link) and the tone of AI answers on Target prompts. Billed to that account |
+| `ANALYTICS_MCP_KEY` | Optional. A random value: run `openssl rand -base64 32`. It turns on agent access at `/admin/api/mcp` (see "Agent access" below). Unset, the endpoint answers 503 and lets no one in |
+| `CRON_SECRET` | Needed with any optional key below: a random value (`openssl rand -base64 32`). Vercel sends it with each cron call, and the cron route (`/admin/api/cron`) refuses a call without it, so no scheduled job runs until it is set |
 | `ANALYTICS_INTERNAL_IPS` | Optional. The office or home addresses of the team and the client, as single addresses or ranges such as `192.0.2.0/24`, comma separated. Their visits are tagged internal and left out of the figures |
 | `RESEND_API_KEY` | From the client's Resend account (see below) |
 | `ADMIN_EMAIL_FROM` | For example `<Site name> Analytics <analytics@mail.<domain>>` |
+
+**Search Console (Owner):** every key is the client's, so this is the client's own Google OAuth app, never a 4SA one.
+
+1. In the client's Google Cloud project (console.cloud.google.com), enable the **Google Search Console API**.
+2. Set up the OAuth consent screen, then **publish it to "In production"**. An app left in "Testing" loses Search Console access after 7 days. The only scope asked for is read-only Search Console.
+3. Create an OAuth client of type **Web application**, with the authorized redirect URI `https://<domain>/admin/api/google/callback` (the production domain). Its client ID and secret are `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`.
+4. After deploy, a Google user with access to the site's Search Console property signs in to `/admin`, opens Content, Search Console and selects **Connect Search Console**. A user owned by the client is best: a grant from an agency user ends when that user loses access. Connect works on the production domain only; Preview deploys read the same stored grant. The first sync backfills 16 months, in batches, over the next runs, or now with **Sync now** on that page.
+
+**Agent access:** with `ANALYTICS_MCP_KEY` set, Claude Code (or another MCP client) can read and work this site's suggestions, Search Console, keywords, competitors, site health, prompts and audits, with the same checks and spending caps as the pages. Each person connects with the key from their own environment, never from a shared config file:
+
+```bash
+claude mcp add --scope user --transport http analytics https://<domain>/admin/api/mcp --header "Authorization: Bearer ${ANALYTICS_MCP_KEY}"
+```
+
+There are 39 tools. Free ones say so; paid ones name their cost and stop at the same caps, in the same words, as the pages. The call log keeps the tool, the time and whether it worked, never the arguments.
 
 **Email (Owner):** in the client's Resend account, add the domain `mail.<domain>`, add the DNS records Resend shows at the client's DNS host, and wait for Resend to say Verified. Until then, sign-in links work only on Preview, where they are written to the function log. Production refuses to send sign-in links without email and says so.
 
 **Internal traffic:** the team's and the client's own visits are left out of every figure. Anyone who signs in to `/admin` tags that browser automatically. For client staff who never sign in, give them the link `https://<domain>/?internal=1` to open once on each device. Settings > Connections shows the tag and a switch to count internal traffic.
 
-**Agent** checks the names, never the values: `vercel env ls`. Every name above must be present for Preview, and for Production before going live.
+**Agent** checks the names, never the values: `vercel env ls`. Every name above that is not marked Optional must be present for Preview, and for Production before going live, and so must each optional one the client chose to turn on.
 
 ## 8. Verify on a Preview deploy (Agent)
 

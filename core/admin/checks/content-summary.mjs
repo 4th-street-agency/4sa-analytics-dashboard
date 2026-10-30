@@ -35,7 +35,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     return page.evaluate(async tags => (await axe.run(document, { runOnly: { type: 'tag', values: tags } })).violations.map(x => `${x.id}: ${x.nodes.map(n => n.target.join(' ')).slice(0, 3).join(' | ')}`), AXE_TAGS);
   };
   const text = page => page.locator('#content').innerText();
-  const broken = t => ['undefined', 'NaN', 'null', '[object Object]', '—', '–'].filter(x => t.includes(x));
+  const broken = t => ['undefined', 'NaN', 'null', '[object Object]', '\u2014', '\u2013'].filter(x => t.includes(x));
   const URL0 = BASE + '#/content';
 
   // A full site at 1440: the score, its chart, its parts, the top three suggestions, what was published, every area.

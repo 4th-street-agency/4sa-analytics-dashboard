@@ -16,22 +16,26 @@ Framework-free handlers for the analytics MVP. Each one is `(request: Request, e
 | `jobs.ts` `cron` | `/admin/api/cron` (through the catch-all) | GET | no: `Authorization: Bearer <CRON_SECRET>` |
 | `router.ts` `handle` | `/admin/api/*`, the catch-all for every path in `ROUTES` (see "The catch-all" below) | any | per route |
 
-`index.ts` re-exports every handler. `permissions.ts` holds the one rule for who may change funnels (see "Funnels" below).
+`index.ts` re-exports every handler. `permissions.ts` holds every rule for who may change what: `canEditFunnels` (see "Funnels" below), `canRemoveLeads`, `canEditPrompts`, `canEditSuggestions`, `canEditKeywords` and `canEditCompetitors` (the same rule as keywords). Each is true for anyone signed in. `gaps.ts` and `keywords.ts` re-export theirs, so imports from there keep working.
 
 ## The catch-all (`router.ts`)
 
 One route file serves every path in `ROUTES`, keyed by the path after `/admin/api/`. A specific route file wins over it, so the routes above keep their own files on sites that have them.
 
-| Path | Handler | Until its workstream lands |
-|---|---|---|
-| `cron` | `cron` in `jobs.ts` | built |
-| `prompts` | `prompts` in `prompts.ts` | built |
-| `google/connect`, `google/callback`, `content/search` | Search Console | `503 { ok: false, message: 'Not built yet.' }` |
-| `content/suggestions`, `content/calendar` | Suggestions | same |
-| `content/keywords`, `content/competitors` | Keywords and competitors | same |
-| `content/health`, `ai/audit` | Site health and the AI audit | same |
-| `content/summary`, `ai/answers` | Visibility score and AI extras | same |
-| `mcp` | Agent access | same |
+| Path | Module | Methods | What it is |
+|---|---|---|---|
+| `cron` | `jobs.ts` | GET | the scheduled jobs (below) |
+| `prompts` | `prompts.ts` | GET, POST, PUT, DELETE | target prompts (also its own route file) |
+| `google/connect`, `google/callback` | `google.ts` | GET | Connect Search Console on the client's own Google OAuth app. The callback URI is `https://<domain>/admin/api/google/callback` |
+| `content/search` | `gsc.ts` | GET, POST, DELETE | Search Console figures (`?days=28\|90\|365`), Sync now (`POST ?action=sync`), Disconnect (`DELETE ?grant=1`) |
+| `content/summary` | `score.ts` | GET | the Content summary (below) |
+| `content/suggestions`, `content/calendar` | `gaps.ts` | GET, POST, PUT, DELETE; GET | suggestions, briefs, Push to Notion, the calendar |
+| `content/keywords` | `keywords.ts` | GET, POST, PUT | keyword targets and research |
+| `content/competitors` | `competitors.ts` | GET, POST, DELETE | competitors, the war room, authority |
+| `content/health` | `health.ts` | GET, POST | site health and Run now |
+| `ai/audit` | `audit.ts` | GET, POST | the AI audit |
+| `ai/answers` | `answers.ts` | GET | `?view=divergence` or `?view=ideas` |
+| `mcp` | `mcp.ts` | POST | agent access (below) |
 
 An unknown path is `404 { ok: false, message: 'No such route.' }`. To add a route, import the handler in `router.ts` and put it in `ROUTES` under its path; nothing else changes.
 
@@ -46,6 +50,30 @@ An unknown path is `404 { ok: false, message: 'No such route.' }`. To add a rout
 - A job that throws stores its message in `a_jobs.error`, and the next job still runs. A wrong or missing bearer is `401`, and so is any call when `CRON_SECRET` is not set.
 
 The target prompts sweep is the `prompts` job: a bearer `GET` on `/admin/api/prompts` no longer runs it.
+
+## Search Console sync (`gsc.ts`)
+
+The `gsc-sync` job pulls rows by day, query, page and device, final data only. The first run backfills 16 months in 31 day batches, newest first, at most 8 a run, and says `more` until it is done; later runs re-pull the trailing 7 days, which Google revises, plus any days missed. `a_google.synced_from` and `synced_to` hold the range pulled without a gap and are saved after every batch, so a failed run carries on from there instead of starting the backfill again. A Connect that picks another property clears them and drops the old rows.
+
+`POST content/search?action=sync` (signed in, same origin) is Sync now: one batch through `runJobNow`, under the job's lease. `200 { ok, more, note }`; `409` when it is not set up, not connected, or a sync is already running (the second click does nothing and says so); `502` with Google's message when the batch failed. `syncSearchConsole(q, env, request)` is the same call, for agents.
+
+## Content summary (`score.ts`)
+
+`GET content/summary` answers `{ ok, score: { day, today, prev28, byDay: [{ day, score }] }, parts: { search?, ai?, engagement? }, modules: { google: { configured, connected }, dataforseo, firecrawl, notion, monid }, suggestions: { counts: { suggested, in_progress, published, dismissed }, open, top: [3 open, highest priority first] }, published28: [{ id, title, path, publishedAt, measureAfter, measuredAt, verdict, note }], search: { clicks, prev, impressions, from, to }, health: { open, high, checkedAt }, keywords: { write, improve }, audit: { id, domain, kind, status, score, grade, finishedAt } | null }`. `published28` lists suggestions published or measured in the last 28 days. `search` covers the 28 days ending on the newest stored Search Console day; `prev` is null when the 28 days before have no rows. A new site answers zeros, nulls and empty lists, never a made-up figure. `503` before the migration.
+
+The visibility score (the `score` job, daily, `a_scores`): search 0.5, AI answers 0.35, engagement 0.15, with a missing part left out and the weights renormalized. The search part covers the 28 days ending on `max(day)` in `a_gsc_rows` up to the score day.
+
+## Impact (`measure.ts`)
+
+Publishing a suggestion sets `measure_after = published_at + 31 days` (`MEASURE_DELAY_DAYS`: the 28 day after window plus Google's 3 day lag). The `measure` job compares the page in `a_gsc_rows`: before is the 28 days before the publish day, after is the 28 days from the publish day, so they never overlap. It waits while Search Console has not reached the end of the after window, for up to 7 days past `measure_after`.
+
+## Agent access (`mcp.ts`)
+
+`POST /admin/api/mcp` speaks MCP over Streamable HTTP as plain JSON-RPC (initialize, ping, tools/list, tools/call), with no session and no SDK. `Authorization: Bearer <ANALYTICS_MCP_KEY>` is compared in constant time: a wrong or missing key is `401`, and an unset `ANALYTICS_MCP_KEY` is `503`. There are 39 tools (`SERVER_VERSION` `1.0.0`), each a thin wrapper over the module the pages use, with the same checks, caps and refusal messages. Free tools say "Free."; paid ones name their cost. `a_mcp_calls` logs the tool, the time and ok, never the arguments. To connect Claude Code, keep the key out of any shared config (use `--scope user` or an environment variable):
+
+```bash
+claude mcp add --scope user --transport http analytics https://<site-domain>/admin/api/mcp --header "Authorization: Bearer ${ANALYTICS_MCP_KEY}"
+```
 
 ## Env
 
