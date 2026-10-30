@@ -5,9 +5,9 @@ import * as index from '../server/index.ts';
 import { makeEnv, newDb, signIn, SITE } from './helpers.ts';
 
 // Paths a workstream has built answer for themselves (signed in only); the rest answer 503 Not built yet until their workstream lands.
-const BUILT = ['content/keywords'];
+const BUILT = ['content/keywords', 'content/competitors'];
 const STUBS = ['google/connect', 'google/callback', 'content/search', 'content/suggestions', 'content/calendar',
-  'content/competitors', 'content/health', 'content/summary', 'ai/audit', 'ai/answers', 'mcp'];
+  'content/health', 'content/summary', 'ai/audit', 'ai/answers', 'mcp'];
 
 test('known paths reach their handler, unknown paths are 404, and a nested path such as google/callback resolves', async () => {
   const { q } = await newDb();

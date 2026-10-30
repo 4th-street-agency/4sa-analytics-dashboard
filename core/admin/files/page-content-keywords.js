@@ -9,6 +9,13 @@
     .pg-kw-cell b { display: block; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
     .pg-kw-cell .muted { display: block; font-size: 11.5px; margin-top: 1px; overflow-wrap: anywhere; }
     .pg-kw-path { overflow-wrap: anywhere; color: var(--ink-2); }
+    .pg-kw-open { all: unset; box-sizing: border-box; cursor: pointer; display: block; min-height: 24px; padding: 3px 0; border-radius: 4px; }
+    .pg-kw-open:hover b { text-decoration: underline; text-underline-offset: 2px; }
+    .pg-kw-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .pg-cp-kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; font-size: 13px; margin: 0; }
+    .pg-cp-kv dt { color: var(--ink-3); } .pg-cp-kv dd { margin: 0; overflow-wrap: anywhere; }
+    .pg-cp-h { font-size: 14px; font-weight: 650; margin: 4px 0 0; }
+    @media (max-width: 420px) { .pg-cp-kv { grid-template-columns: minmax(0, 1fr); gap: 2px 0; } .pg-cp-kv dd { margin-bottom: 8px; } }
     .pg-kw-act { display: flex; flex-wrap: wrap; gap: 8px; }
     .pg-kw-status { flex: 1 0 100%; font-size: 13px; color: var(--ink-2); margin: 0; }
     .pg-kw-status:empty { display: none; }
@@ -159,7 +166,7 @@
   }
 
   function hydrateKeywords(root, ctx) {
-    const pg = root.querySelector('.pg-kw');
+    const pg = root.querySelector('.pg-kw:not(.pg-cp)');
     if (!pg || pg.dataset.kwReady) return;
     pg.dataset.kwReady = '1';
     pg.addEventListener('click', e => {
@@ -175,15 +182,203 @@
     });
   }
 
-  // Workstream 0 stub for Competitors until its part lands.
-  const notBuilt = (c, stub, what) => `<div class="pg-stub" data-stub="${stub}">${c.card({ body: c.locked({ title: 'Not built yet', body: c.esc(what), level: 2 }) })}</div>`;
+  // ---------- Competitors ----------
+  const pct = v => (v == null ? null : `${v.toLocaleString('en-US', { maximumFractionDigits: 1 })}%`);
+  // A share with its count under it. No answers yet is not 0%.
+  const shareCell = (c, count, total, share) => total
+    ? { html: `<span class="pg-kw-cell"><b>${c.esc(pct(share))}</b><span class="muted">${c.esc(`${n(count)} of ${plural(total, 'answer')}`)}</span></span>`, sort: share }
+    : { html: '<span class="muted">No answers yet</span>', sort: -1 };
+  const orNone = (c, v) => (v == null ? none(c) : v);
+
+  function competitorsTable(c, x) {
+    const rows = x.competitors.map(k => [
+      { html: `<button type="button" class="pg-kw-open" data-cp-open="${c.esc(k.domain)}"><span class="pg-kw-cell"><b>${c.esc(k.name)}</b><span class="muted">${c.esc(k.domain)}</span></span></button>`, sort: k.name.toLowerCase() },
+      shareCell(c, k.aiNamed, k.answers, k.aiNamedShare),
+      shareCell(c, k.aiCited, k.answers, k.aiCitedShare),
+      orNone(c, k.organicKeywords),
+      k.authority && k.authority.rank != null ? k.authority.rank : none(c),
+      k.snapshotAt ? k.gaps.length : none(c)
+    ]);
+    return c.table({ cols: [{ label: 'Competitor', strong: true }, { label: 'Named in AI answers', num: true, bar: true }, { label: 'Cited in AI answers', num: true },
+      { label: 'Organic keywords', num: true }, { label: 'Authority', num: true }, { label: 'Keyword gaps', num: true }], rows });
+  }
+
+  function suggestedCard(c, x) {
+    const list = x.suggested || [];
+    if (!list.length) return '';
+    return c.card({ title: 'Cited most in answers', icon: 'ai', right: n(list.length), body:
+      c.muted('These sites are cited across several of your target prompts and are not on your list. A directory or a publication is not a competitor, so add only the ones that are.') +
+      `<ul class="pg-kw-rej">${list.map(s => `<li><span><strong>${c.esc(s.domain)}</strong> <span class="muted">${c.esc(`cited in ${plural(s.answers, 'answer')}, ${plural(s.prompts, 'prompt')}`)}</span></span>${c.btn('Add', { kind: 'quiet', icon: 'plus', attrs: `type="button" data-cp-suggest="${c.esc(s.domain)}" aria-label="Add ${c.esc(s.domain)} as a competitor"` })}</li>`).join('')}</ul>` });
+  }
+
+  function competitorsPage({ c, x }) {
+    if (!x) return STYLE + `<div class="pg-kw pg-cp">${failed(c, 'competitors')}</div>`;
+    const spend = x.spend || { calls: 0, cap: 200 }, said = takeNotice(), list = x.competitors || [], S = x.site || {};
+    const parts = [];
+    const buttons = [c.btn('Add a competitor', { kind: 'primary', icon: 'plus', attrs: 'type="button" data-cp-add' })];
+    if (x.configured && list.length) buttons.push(c.btn('Refresh keywords', { icon: 'pulse', attrs: 'type="button" data-cp-refresh' }), c.btn('Refresh authority', { icon: 'rank', attrs: 'type="button" data-cp-authority' }));
+    const status = `<p class="pg-kw-status" role="status" aria-live="polite">${c.esc(said)}</p>`;
+    const line = !list.length ? 'No competitors yet. Add the businesses you compete with to see how often AI answers name and cite them next to you.'
+      : !S.answers ? `<strong>${plural(list.length, 'competitor')}</strong> tracked. There are no AI answers from the last ${x.windowDays} days yet, so there is no share to compare. Add target prompts to start.`
+      : `Your site is cited in <strong>${c.esc(pct(S.aiCitedShare))}</strong> of the last ${x.windowDays} days of AI answers${S.aiNamedShare != null ? ` and named in <strong>${c.esc(pct(S.aiNamedShare))}</strong>` : ''}. ${plural(list.length, 'competitor')} tracked.`;
+    parts.push(c.hl(line, 'Highlights', `<div class="pg-kw-act">${buttons.join('')}</div>${status}`));
+    parts.push(c.tiles([
+      c.tile({ label: 'Competitors tracked', icon: 'users', value: list.length }),
+      c.tile({ label: 'Your site cited', icon: 'check', value: S.aiCitedShare == null ? 'No answers yet' : S.aiCitedShare, unit: S.aiCitedShare == null ? '' : '%' }),
+      c.tile({ label: 'Your authority', icon: 'rank', value: S.authority && S.authority.rank != null ? S.authority.rank : 'No data', unit: S.authority && S.authority.rank != null ? 'of 100' : '' }),
+      c.tile({ label: 'DataForSEO calls', icon: 'pulse', value: spend.calls, unit: `of ${n(spend.cap)} this month` })
+    ]));
+    if (!x.configured) parts.push(lockedCard(c, 'Turn on competitor keywords and authority', `AI share below is free and always current. Each competitor's keywords and the authority numbers come from DataForSEO, on your own account: keywords take 2 calls per competitor and authority takes 3 calls in all, only when you ask. ${keyLine}`));
+    const err = errorCard(c, x);
+    if (err) parts.push(err);
+    parts.push(c.card({ title: 'War room', icon: 'rank', right: n(list.length), body: list.length ? competitorsTable(c, x) : c.empty('No competitors yet.') }));
+    const sg = suggestedCard(c, x);
+    if (sg) parts.push(sg);
+    parts.push(c.note(`Named counts the answers that mention the competitor in their text, by name or another name you gave, as whole words. Cited counts the answers whose sources link to its site. They are two numbers and are never averaged. An answer that failed, such as a timeout, is left out of both. Only the last ${x.windowDays} days count, and the text kept for each answer is its opening, so a name late in a long answer can be missed.`));
+    return STYLE + `<div class="pg-kw pg-cp">${parts.join('')}</div>`;
+  }
+
+  // The sheet for one competitor: what the pages above summarise, and each keyword gap with Make a suggestion.
+  const suggestionOf = (k, g) => ({
+    title: `Compete for "${g.keyword}"`,
+    summary: `${k.name} ranks number ${g.position} for "${g.keyword}", which is searched about ${n(g.volume)} times a month. Your site has no Search Console impressions for it in the last 28 days.${g.url ? ` Their page: ${g.url}` : ''}`,
+    priority: g.volume >= 500 ? 'p1' : g.volume >= 150 ? 'p2' : 'p3',
+    kind: 'competitor-gap',
+    evidence: { keyword: g.keyword, competitor: k.name, competitorDomain: k.domain, competitorPosition: g.position, competitorUrl: g.url || '', volume: g.volume, difficulty: g.difficulty == null ? '' : g.difficulty, traffic: g.traffic == null ? '' : g.traffic }
+  });
+
+  function sheetBody(c, k, x, done, msg) {
+    const A = k.authority;
+    const kv = [
+      ['Website', k.domain], ['Other names', k.aliases.length ? k.aliases.join(', ') : 'None'],
+      ['Named in AI answers', k.answers ? `${n(k.aiNamed)} of ${plural(k.answers, 'answer')} (${pct(k.aiNamedShare)})` : 'No answers yet'],
+      ['Cited in AI answers', k.answers ? `${n(k.aiCited)} of ${plural(k.answers, 'answer')} (${pct(k.aiCitedShare)})` : 'No answers yet'],
+      ['Organic keywords', k.organicKeywords == null ? 'No data. Refresh keywords to look it up.' : n(k.organicKeywords)],
+      ['Estimated organic visits', k.organicTraffic == null ? 'No data' : `${n(k.organicTraffic)} a month`],
+      ['Authority', A && A.rank != null ? `${A.rank} of 100, ${A.backlinks == null ? 'no backlink count' : plural(A.backlinks, 'backlink')}${A.referringDomains == null ? '' : `, ${plural(A.referringDomains, 'referring site')}`}` : 'No data. Refresh authority to look it up.'],
+      ['Keywords looked up', k.snapshotAt ? fmtDate(k.snapshotAt) : 'Not yet']
+    ];
+    const gaps = k.gaps.length ? c.table({ cols: [{ label: 'Keyword', strong: true }, { label: 'Their position', num: true }, { label: 'Searches a month', num: true, bar: true }, { label: 'Difficulty', num: true }, { label: 'Suggestion', srOnly: true }],
+      rows: k.gaps.map((g, i) => [g.keyword, g.position, g.volume, g.difficulty == null ? none(c) : g.difficulty,
+        done.has(g.keyword) ? { html: c.pill('good', 'Suggested'), sort: '1' } : { html: c.btn('Make a suggestion', { kind: 'quiet', attrs: `type="button" data-cp-gap="${i}" aria-label="${c.esc('Make a suggestion for ' + g.keyword)}"` }), sort: '' }]) })
+      : c.muted(k.snapshotAt ? `No keyword gaps: nothing it ranks in the top 10 for has 50 or more searches a month and is missing from your Search Console.` : 'Refresh keywords to see what this competitor ranks for that you do not.');
+    return `<dl class="pg-cp-kv">${kv.map(([a, b]) => `<dt>${c.esc(a)}</dt><dd>${c.esc(b)}</dd>`).join('')}</dl>
+      <div class="pg-kw-act">${x.configured ? c.btn('Refresh keywords, 2 calls', { icon: 'pulse', attrs: 'type="button" data-cp-one' }) : ''}${c.btn('Remove', { kind: 'quiet', attrs: 'type="button" data-cp-remove' })}
+        <p class="pg-kw-status" role="status" aria-live="polite">${c.esc(msg || '')}</p></div>
+      <div><p class="pg-cp-h">Keyword gaps</p>${gaps}</div>`;
+  }
+
+  function openCompetitor(opener, x, domain) {
+    const c = Proto.c, k = x.competitors.find(r => r.domain === domain);
+    if (!k) return;
+    const done = new Set();
+    const s = Proto.sheet({ opener, title: k.name, saveLabel: 'Done', rerender: false, onSave: () => true });
+    s.host.querySelector('.fx-foot .quiet').hidden = true;
+    const draw = msg => Proto.redraw(s.body, sheetBody(c, k, x, done, msg));
+    draw('');
+    s.body.addEventListener('click', async e => {
+      const b = e.target.closest('button');
+      if (!b || b.getAttribute('aria-disabled') === 'true') return;
+      if (b.matches('[data-cp-gap]')) {
+        const g = k.gaps[Number(b.dataset.cpGap)];
+        if (!g) return;
+        b.setAttribute('aria-disabled', 'true');
+        const r = await Proto.write('POST', 'content/suggestions', suggestionOf(k, g));
+        if (r.ok) done.add(g.keyword);
+        draw(r.ok ? `Suggested "${g.keyword}". It is on the Suggestions page.` : (r.status === 503 ? 'Suggestions are not available yet. Try again later.' : (r.message || 'Could not make the suggestion. Try again.')));
+        const again = s.body.querySelector(`[data-cp-gap="${CSS.escape(b.dataset.cpGap)}"]`) || s.body.querySelector('[data-cp-gap]');
+        if (again) again.focus();
+      } else if (b.matches('[data-cp-one]')) refreshConfirm(b, x, [k.domain]);
+      else if (b.matches('[data-cp-remove]')) {
+        Proto.confirm({ opener: b, title: `Remove ${k.name}?`, confirmLabel: 'Remove competitor',
+          text: `${c.esc(k.name)} leaves the list, and its saved keywords and authority are deleted. Calls already spent stay counted this month. You can add it again later.`,
+          onConfirm: async () => {
+            const r = await Proto.write('DELETE', `content/competitors?domain=${encodeURIComponent(k.domain)}`);
+            notice = r.ok ? `Removed ${k.name}.` : (r.message || 'Could not remove it. Try again.');
+            s.close(); redraw();
+          } });
+      }
+    });
+  }
+
+  function refreshConfirm(btn, x, only) {
+    const c = Proto.c, count = only ? only.length : x.competitors.length, calls = count * 2, spend = x.spend, left = Math.max(0, spend.cap - spend.calls);
+    const fits = Math.min(count, Math.floor(left / 2));
+    const over = fits < count ? ` Only ${n(left)} ${left === 1 ? 'call is' : 'calls are'} left this month, so it will stop after ${plural(fits, 'competitor')}.` : '';
+    Proto.confirm({ opener: btn, title: only ? 'Refresh this competitor?' : 'Refresh competitor keywords?', confirmLabel: `Refresh, up to ${calls === 1 ? '1 call' : calls + ' calls'}`,
+      text: `This uses up to <strong>${c.esc(cost(calls))}</strong> (2 for each of ${c.esc(plural(count, 'competitor'))}), from your ${n(spend.cap)} a month (${n(spend.calls)} used so far).${c.esc(over)} Each pull saves their organic size and their top 200 keywords. Nothing is spent until you confirm.`,
+      onConfirm: async () => {
+        const root = document.querySelector('.pg-cp');
+        if (root) say(root, 'Refreshing. This can take a minute.');
+        const r = await Proto.write('POST', 'content/competitors?action=refresh' + (only && only.length === 1 ? `&domain=${encodeURIComponent(only[0])}` : ''), {});
+        const b = r.body || {}, bad = (b.results || []).filter(z => !z.ok);
+        notice = !r.ok ? (r.message || 'Could not refresh. Try again.')
+          : `Refreshed ${plural((b.results || []).length - bad.length, 'competitor')} with ${cost(b.calls || 0)}.${bad.length ? ` DataForSEO said: ${bad[0].error}` : ''}${b.capped ? ` The monthly limit stopped it${b.skipped ? `, so ${plural(b.skipped, 'competitor')} ${b.skipped === 1 ? 'was' : 'were'} not started` : ''}.` : ''}`;
+        redraw();
+      } });
+  }
+
+  function authorityConfirm(btn, x) {
+    const c = Proto.c, spend = x.spend, left = Math.max(0, spend.cap - spend.calls), calls = x.authorityCalls;
+    Proto.confirm({ opener: btn, title: 'Refresh authority?', confirmLabel: `Refresh, ${calls} calls`,
+      text: `This uses <strong>${c.esc(cost(calls))}</strong> for your site and every competitor together, from your ${n(spend.cap)} a month (${n(spend.calls)} used so far, ${n(left)} left).${left < calls ? ' That is not enough this month, so nothing will be sent.' : ''} Authority comes from the DataForSEO Backlinks service, which is a separate subscription. Nothing is spent until you confirm.`,
+      onConfirm: async () => {
+        const root = document.querySelector('.pg-cp');
+        if (root) say(root, 'Looking up authority.');
+        const r = await Proto.write('POST', 'content/competitors?action=authority', {});
+        notice = r.ok ? `Looked up authority for ${plural(((r.body || {}).rows || []).length, 'site')} with ${cost((r.body || {}).calls || 0)}.` : (r.message || 'Could not look up authority. Try again.');
+        redraw();
+      } });
+  }
+
+  function openAdd(opener) {
+    let busy = false;
+    const s = Proto.sheet({ opener, title: 'Add a competitor', saveLabel: 'Add competitor', rerender: false, onSave: ({ err }) => {
+      if (busy) return false;
+      const f = id => s.body.querySelector(id), domain = f('#cp-domain');
+      if (!domain.value.trim()) { err('Write their website, such as example.com.', domain); return false; }
+      busy = true;
+      Proto.write('POST', 'content/competitors', { domain: domain.value, name: f('#cp-name').value, aliases: f('#cp-aliases').value }).then(r => {
+        busy = false;
+        if (!r.ok) { err(r.message || 'Could not add it. Try again.', r.field === 'name' ? f('#cp-name') : r.field === 'aliases' ? f('#cp-aliases') : domain); return; }
+        notice = `Added ${r.body.competitor.name}. Its share of AI answers shows now; refresh its keywords when you want them.`;
+        s.close(); redraw();
+      });
+      return false;
+    } });
+    s.body.innerHTML = `<div><label class="fl" for="cp-domain">Website</label><input id="cp-domain" type="text" maxlength="100" placeholder="example.com" autocapitalize="none" spellcheck="false"></div>
+      <div><label class="fl" for="cp-name">Name (optional)</label><input id="cp-name" type="text" maxlength="60" placeholder="How AI answers write it">
+        <p class="pg-kw-help">Used to spot them in AI answers. Leave it empty to use the website without its ending.</p></div>
+      <div><label class="fl" for="cp-aliases">Other names (optional)</label><input id="cp-aliases" type="text" maxlength="400" placeholder="Short forms, separated by commas">
+        <p class="pg-kw-help">An answer names them when the name or one of these appears as whole words. Adding a competitor costs nothing.</p></div>`;
+  }
+
+  function hydrateCompetitors(root, ctx) {
+    const pg = root.querySelector('.pg-cp');
+    if (!pg || pg.dataset.cpReady) return;
+    pg.dataset.cpReady = '1';
+    pg.addEventListener('click', async e => {
+      const b = e.target.closest('[data-cp-open], [data-cp-add], [data-cp-refresh], [data-cp-authority], [data-cp-suggest]');
+      if (!b || b.getAttribute('aria-disabled') === 'true') return;
+      e.stopPropagation();
+      const x = ctx.x;
+      if (!x) return;
+      if (b.matches('[data-cp-open]')) openCompetitor(b, x, b.dataset.cpOpen);
+      else if (b.matches('[data-cp-add]')) openAdd(b);
+      else if (b.matches('[data-cp-refresh]')) refreshConfirm(b, x, null);
+      else if (b.matches('[data-cp-authority]')) authorityConfirm(b, x);
+      else if (b.matches('[data-cp-suggest]')) {
+        b.setAttribute('aria-disabled', 'true');
+        const r = await Proto.write('POST', 'content/competitors', { domain: b.dataset.cpSuggest });
+        notice = r.ok ? `Added ${r.body.competitor.name}.` : (r.message || 'Could not add it. Try again.');
+        redraw();
+      }
+    });
+  }
 
   Proto.addPages('content', {
-    pages: {
-      keywords: keywordsPage,
-      competitors: ({ c }) => notBuilt(c, 'content/competitors', 'The competitors you add, with their share of AI answers, their keywords and their authority, will show here.')
-    },
-    hydrate: hydrateKeywords,
-    load: page => (page === 'keywords' ? Proto.get('content/keywords') : null)
+    pages: { keywords: keywordsPage, competitors: competitorsPage },
+    hydrate: (root, ctx) => { hydrateKeywords(root, ctx); hydrateCompetitors(root, ctx); },
+    load: page => (page === 'keywords' ? Proto.get('content/keywords') : page === 'competitors' ? Proto.get('content/competitors') : null)
   });
 })();

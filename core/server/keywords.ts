@@ -67,7 +67,7 @@ export async function hasSearchData(q: Query, env: Env): Promise<boolean> {
 }
 
 /** The site's own names, so a brand term is never a seed or an idea: it expands into other people's brands. */
-async function brandTerms(q: Query, env: Env): Promise<string[]> {
+export async function brandTerms(q: Query, env: Env): Promise<string[]> {
   const names: string[] = [String(env.site?.name || ''), String(env.site?.domain || '').replace(/\.[a-z.]{2,}$/i, '').replace(/^www\./, '')];
   try {
     const r = (await q(`SELECT domain, brand_names FROM a_prompt_settings WHERE id = 1`, []))[0];

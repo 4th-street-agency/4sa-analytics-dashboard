@@ -80,7 +80,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     await dk.ctx.close();
     for (const w of [390, 320]) {
       const p = await open(w, 800, { signedIn: true, plumbing: true }, { url: BASE + '#/content/competitors' });
-      await p.page.waitForSelector('.pg-stub[data-stub="content/competitors"]');
+      await p.page.waitForSelector('#content .card');
       const m = await p.page.evaluate(() => ({ doc: document.documentElement.scrollWidth, vw: innerWidth }));
       ok(`plumbing: at ${w}px a Content stub does not scroll sideways`, m.doc <= m.vw, JSON.stringify(m));
       await p.ctx.close();
