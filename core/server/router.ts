@@ -16,6 +16,7 @@ import { json, type Env } from './shared.ts';
 // Workstream 2 (Suggestions) imports.
 import './detect.ts';
 import { calendar, suggestions } from './gaps.ts';
+import './measure.ts';
 
 // Workstream 3 (Keywords and competitors) imports.
 
