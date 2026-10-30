@@ -141,3 +141,234 @@ CREATE TABLE IF NOT EXISTS a_prompt_settings (
 );
 
 INSERT INTO a_prompt_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+
+-- ---------- Search Dashboard rollup ----------
+-- Every table below is written once here, in Workstream 0 of the rollup plan, so the feature workstreams only fill in
+-- code. A failed outside call is stored with its error, never as an empty result.
+
+-- Search Console: the one connection row. The refresh token is sealed with ANALYTICS_SECRET (seal.ts) and never
+-- returned. error holds the last plain reason the grant could not be used.
+CREATE TABLE IF NOT EXISTS a_google (
+  id int PRIMARY KEY CHECK (id = 1),
+  property text,
+  grant_sealed text,
+  granted_by text,
+  granted_at timestamptz,
+  error text
+);
+
+INSERT INTO a_google (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+
+-- Search Console rows by day, query, page and device, kept 16 months. Google's anonymized query is stored as ''.
+CREATE TABLE IF NOT EXISTS a_gsc_rows (
+  day date NOT NULL,
+  query text NOT NULL,
+  page text NOT NULL,
+  device text NOT NULL,
+  clicks int NOT NULL,
+  impressions int NOT NULL,
+  ctr real NOT NULL,
+  position real NOT NULL,
+  PRIMARY KEY (day, query, page, device)
+);
+
+CREATE INDEX IF NOT EXISTS a_gsc_rows_page_day ON a_gsc_rows (page, day);
+
+-- Scheduled work (jobs.ts): one row per job, with the lease that keeps two runs of it from overlapping.
+CREATE TABLE IF NOT EXISTS a_jobs (
+  id text PRIMARY KEY,
+  lease_until timestamptz,
+  last_run_at timestamptz,
+  last_ok_at timestamptz,
+  runs_today int NOT NULL DEFAULT 0,
+  runs_day date,
+  note text,
+  error text
+);
+
+-- Paid calls per provider per month (YYYY-MM in the site time zone), checked against each provider's cap (spend.ts).
+-- units counts calls, micro counts micro dollars.
+CREATE TABLE IF NOT EXISTS a_spend (
+  provider text NOT NULL,
+  month text NOT NULL,
+  units int NOT NULL DEFAULT 0,
+  micro bigint NOT NULL DEFAULT 0,
+  PRIMARY KEY (provider, month)
+);
+
+-- Suggestions: each detector finding has a stable identity, so it is raised once and opens one gap.
+CREATE TABLE IF NOT EXISTS a_alerts (
+  id bigserial PRIMARY KEY,
+  kind text NOT NULL,
+  identity text NOT NULL UNIQUE,
+  detected_at timestamptz NOT NULL DEFAULT now(),
+  detail jsonb NOT NULL DEFAULT '{}',
+  gap_id bigint
+);
+
+CREATE TABLE IF NOT EXISTS a_gaps (
+  id bigserial PRIMARY KEY,
+  kind text NOT NULL,
+  title text NOT NULL,
+  summary text NOT NULL,
+  evidence jsonb NOT NULL DEFAULT '{}',
+  priority text NOT NULL DEFAULT 'p2' CHECK (priority IN ('p1', 'p2', 'p3')),
+  status text NOT NULL DEFAULT 'suggested' CHECK (status IN ('suggested', 'in_progress', 'published', 'dismissed')),
+  path text,
+  target_date date,
+  notion_page_id text,
+  published_url text,
+  published_at timestamptz,
+  measure_after timestamptz,
+  measured_at timestamptz,
+  verdict text CHECK (verdict IS NULL OR verdict IN ('improved', 'no_change', 'declined', 'inconclusive')),
+  impact jsonb,
+  brief_md text,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS a_gaps_status ON a_gaps (status, target_date);
+
+-- Keywords: DataForSEO data cached per keyword, and the targets to write new or improve.
+CREATE TABLE IF NOT EXISTS a_keywords (
+  keyword text PRIMARY KEY,
+  volume int,
+  difficulty int,
+  cpc real,
+  intent text,
+  fetched_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS a_keyword_targets (
+  keyword text PRIMARY KEY,
+  action text NOT NULL CHECK (action IN ('write', 'improve')),
+  page text,
+  position real,
+  impressions int,
+  topic text,
+  status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'rejected', 'done')),
+  refreshed_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Competitors the team added, their organic snapshots, and domain authority for the site and each competitor.
+CREATE TABLE IF NOT EXISTS a_competitors (
+  domain text PRIMARY KEY,
+  name text NOT NULL,
+  aliases text[] NOT NULL DEFAULT '{}',
+  added_by text NOT NULL,
+  added_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS a_competitor_snapshots (
+  id bigserial PRIMARY KEY,
+  domain text NOT NULL,
+  taken_at timestamptz NOT NULL DEFAULT now(),
+  organic_keywords int,
+  organic_traffic int,
+  top_keywords jsonb
+);
+
+CREATE INDEX IF NOT EXISTS a_competitor_snapshots_domain ON a_competitor_snapshots (domain, taken_at);
+
+CREATE TABLE IF NOT EXISTS a_authority (
+  domain text PRIMARY KEY,
+  rank int,
+  backlinks int,
+  referring_domains int,
+  fetched_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Site health: findings are reconciled, not appended. A fixed one gets resolved_at; it is not deleted.
+CREATE TABLE IF NOT EXISTS a_site_issues (
+  id bigserial PRIMARY KEY,
+  kind text NOT NULL,
+  url text NOT NULL,
+  severity text NOT NULL,
+  detail jsonb NOT NULL DEFAULT '{}',
+  first_seen timestamptz NOT NULL DEFAULT now(),
+  last_seen timestamptz NOT NULL DEFAULT now(),
+  resolved_at timestamptz,
+  UNIQUE (kind, url)
+);
+
+CREATE TABLE IF NOT EXISTS a_pagespeed (
+  id bigserial PRIMARY KEY,
+  url text NOT NULL,
+  strategy text NOT NULL,
+  taken_at timestamptz NOT NULL DEFAULT now(),
+  performance int,
+  lcp_ms int,
+  cls real,
+  inp_ms int,
+  error text
+);
+
+CREATE INDEX IF NOT EXISTS a_pagespeed_url ON a_pagespeed (url, strategy, taken_at);
+
+-- The AI audit: one row per audit, run in steps by the audit job, and its graded pages.
+CREATE TABLE IF NOT EXISTS a_audits (
+  id bigserial PRIMARY KEY,
+  domain text NOT NULL,
+  status text NOT NULL CHECK (status IN ('queued', 'running', 'done', 'failed')),
+  step text,
+  progress int NOT NULL DEFAULT 0,
+  result jsonb,
+  cost_micro bigint NOT NULL DEFAULT 0,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  finished_at timestamptz,
+  error text
+);
+
+CREATE TABLE IF NOT EXISTS a_audit_pages (
+  id bigserial PRIMARY KEY,
+  audit_id bigint NOT NULL,
+  url text NOT NULL,
+  pillars jsonb NOT NULL,
+  score int NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS a_audit_pages_audit ON a_audit_pages (audit_id);
+
+-- The visibility score, one row per day. A day with no data has no row.
+CREATE TABLE IF NOT EXISTS a_scores (
+  day date PRIMARY KEY,
+  score int NOT NULL,
+  parts jsonb NOT NULL
+);
+
+-- The site's own pages in chunks, with their embeddings. No pgvector: similarity is computed in TypeScript, and
+-- only vectors from the same model are compared.
+CREATE TABLE IF NOT EXISTS a_content_chunks (
+  url text NOT NULL,
+  chunk int NOT NULL,
+  text text NOT NULL,
+  model text NOT NULL,
+  embedding real[] NOT NULL,
+  indexed_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (url, chunk)
+);
+
+-- Agent access: one row per tool call, for the Connections row. Arguments are never stored.
+CREATE TABLE IF NOT EXISTS a_mcp_calls (
+  id bigserial PRIMARY KEY,
+  tool text NOT NULL,
+  called_at timestamptz NOT NULL DEFAULT now(),
+  ok bool NOT NULL
+);
+
+-- Notion: the database the team picked for briefs, and the property names mapped by reading it.
+CREATE TABLE IF NOT EXISTS a_notion (
+  id int PRIMARY KEY CHECK (id = 1),
+  database_id text,
+  database_title text,
+  title_prop text,
+  status_prop text,
+  date_prop text,
+  url_prop text,
+  error text
+);
+
+INSERT INTO a_notion (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
