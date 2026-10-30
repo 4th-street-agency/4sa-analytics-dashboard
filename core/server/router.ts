@@ -18,6 +18,8 @@ import { search as contentSearch } from './gsc.ts';
 // Workstream 2 (Suggestions) imports.
 
 // Workstream 3 (Keywords and competitors) imports.
+import { competitors } from './competitors.ts';
+import { keywords } from './keywords.ts';
 
 // Workstream 4 (Health and audit) imports.
 import { audit } from './audit.ts';
@@ -49,8 +51,8 @@ export const ROUTES: Record<string, Handler> = {
   'content/calendar': notBuilt,
 
   // Workstream 3
-  'content/keywords': notBuilt,
-  'content/competitors': notBuilt,
+  'content/keywords': keywords,
+  'content/competitors': competitors,
 
   // Workstream 4
   'content/health': health,
