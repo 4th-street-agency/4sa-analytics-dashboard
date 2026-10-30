@@ -8,17 +8,18 @@
 //   DELETE ?id=ID                    deletes it. Its checks stay, so the month's spend does not drop. 200 { ok: true }
 //   POST   ?id=ID&action=run         Run now: asks every engine of that prompt once. 200 { ok: true, results, capped }
 //   PUT    ?action=settings          { domain?, brands?, country?, cadence? }   what to look for. 200 { ok: true, settings }
-//   GET    with Authorization: Bearer CRON_SECRET   the scheduled sweep (a Vercel Cron on this path). Checks the
-//                                    prompt and engine pairs that are due, a batch at a time. 200 { ok: true, ran, capped, more }
+// The scheduled sweep is the prompts job in jobs.ts (GET /admin/api/cron): each run checks a batch of the prompt and
+// engine pairs that are due, and says more when pairs are left.
 // A refused request answers { ok: false, message, field? }. Every statement is one parameterized query.
 //
 // Rules: a failed call is "no answer", never "not found", and is left out of both shares. Cited and named are two
 // separate shares and are never averaged. Checks stop for the month when ANALYTICS_MONID_MONTHLY_CAP (default $5) is reached.
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { localDate, timezone } from './data.ts';
 import { check, citedAt, DEFAULT_ENGINES, ENGINES, engineOf, namedIn, type Check, type Engine, type Source } from './monid.ts';
 import { canEditPrompts } from './permissions.ts';
 import { db, guard, hit, json, nowOf, requestHosts, sameOrigin, sessionEmail, signedOut, text, type Env, type Query, type Row } from './shared.ts';
+import { registerJob, type JobContext } from './jobs.ts';
 import { canSpend, record } from './spend.ts';
 
 export const MAX_PROMPTS = 50;
@@ -34,10 +35,9 @@ const HOUR = 3_600_000, DAY = 24 * HOUR;
 /** A pair is due again this long after its last answer, and a failed check is tried again after RETRY. */
 const DUE: Record<string, number> = { weekly: 7 * DAY - 6 * HOUR, daily: DAY - 3 * HOUR };
 const RETRY = 20 * HOUR;
-/** One sweep: at most this many engine checks, this many at a time, and done before the function's time runs out. */
+/** One sweep: at most this many engine checks, this many at a time, and done before the job's deadline. */
 export const SWEEP_CHECKS = 12;
 const SWEEP_PARALLEL = 4;
-const SWEEP_MS = 240_000;
 const RUN_MS = 150_000;
 const EXCERPT = 600;
 const HISTORY_DAYS = 120;
@@ -153,23 +153,17 @@ async function due(q: Query, env: Env, cadence: string, limit: number): Promise<
     .filter((j): j is Job => !!j.engine);
 }
 
-async function sweep(request: Request, env: Env): Promise<Response> {
-  const q = db(env), now = nowOf(env);
-  if (!configured(env)) return json({ ok: true, ran: 0, capped: 0, more: false, message: 'MONID_API_KEY is not set, so nothing was checked.' });
-  // A lease, so a second sweep that starts while one is running does nothing.
-  const got = await q(`UPDATE a_prompt_settings SET sweep_until = $2::timestamptz WHERE id = 1 AND (sweep_until IS NULL OR sweep_until < $1::timestamptz) RETURNING id`,
-    [now.toISOString(), new Date(now.getTime() + SWEEP_MS + 60_000).toISOString()]);
-  if (!got.length) return json({ ok: true, ran: 0, capped: 0, more: false, message: 'A sweep is already running.' });
-  try {
-    const s = await readSettings(q, env, request);
-    const jobs = await due(q, env, s.cadence, SWEEP_CHECKS);
-    const batch = jobs.slice(0, SWEEP_CHECKS);
-    const { ran, capped } = await runJobs(q, env, batch, s, Date.now() + SWEEP_MS, SWEEP_PARALLEL);
-    return json({ ok: true, ran: ran.length, capped, more: jobs.length > batch.length });
-  } finally {
-    await q(`UPDATE a_prompt_settings SET sweep_until = NULL WHERE id = 1`, []);
-  }
+// The scheduled sweep, run by the cron route under the job's lease (jobs.ts), so two sweeps never overlap.
+async function sweep({ q, env, request, deadline }: JobContext): Promise<{ more: boolean; note: string }> {
+  const s = await readSettings(q, env, request);
+  const jobs = await due(q, env, s.cadence, SWEEP_CHECKS);
+  const batch = jobs.slice(0, SWEEP_CHECKS);
+  const { ran, capped } = await runJobs(q, env, batch, s, deadline, SWEEP_PARALLEL);
+  const failed = ran.filter(r => r.state === 'none').length;
+  return { more: jobs.length > batch.length,
+    note: `${ran.length} ${ran.length === 1 ? 'check' : 'checks'}${failed ? `, ${failed} with no answer` : ''}.${capped ? ` ${capped} held back by the monthly cap.` : ''}` };
 }
+registerJob({ id: 'prompts', every: 'daily', enabled: configured, run: sweep });
 
 // ---------- Reading ----------
 
@@ -400,16 +394,6 @@ async function runNow(request: Request, env: Env, q: Query, id: string): Promise
   return json({ ok: true, results: ran.map(r => ({ engine: r.engine, state: r.state, error: r.error })), capped });
 }
 
-/** True when the request carries Vercel's cron header and it matches CRON_SECRET. */
-function cronAuth(request: Request, env: Env): 'none' | 'ok' | 'bad' {
-  const h = request.headers.get('authorization');
-  if (!h) return 'none';
-  const secret = String(env.CRON_SECRET || '');
-  if (!secret) return 'bad';
-  const a = Buffer.from(h), b = Buffer.from(`Bearer ${secret}`);
-  return a.length === b.length && timingSafeEqual(a, b) ? 'ok' : 'bad';
-}
-
 // Postgres "undefined table": the site runs this code before the 0.8.0 migration added the prompt tables.
 const NOT_MIGRATED = (err: unknown) => !!err && typeof err === 'object' && (err as { code?: string }).code === '42P01';
 
@@ -427,11 +411,7 @@ export async function prompts(request: Request, env: Env): Promise<Response> {
 async function route(request: Request, env: Env): Promise<Response> {
   const method = request.method, url = new URL(request.url);
   if (!['GET', 'POST', 'PUT', 'DELETE'].includes(method)) return text('Use GET, POST, PUT or DELETE.', 405, { allow: 'GET, POST, PUT, DELETE' });
-  if (method === 'GET') {
-    const cron = cronAuth(request, env);
-    if (cron === 'ok') return sweep(request, env);
-    if (cron === 'bad') return refuse(401, 'That is not this site\'s CRON_SECRET.');
-  } else if (!sameOrigin(request)) return refuse(403, 'Change target prompts from the dashboard page.');
+  if (method !== 'GET' && !sameOrigin(request)) return refuse(403, 'Change target prompts from the dashboard page.');
   const email = await sessionEmail(request, env);
   if (!email) return signedOut();
   const q = db(env);

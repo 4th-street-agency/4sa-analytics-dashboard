@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { citedAt, namedIn, readAnswer } from '../server/monid.ts';
-import { prompts, SWEEP_CHECKS } from '../server/prompts.ts';
+import { prompts } from '../server/prompts.ts';
 import { status } from '../server/status.ts';
 import type { Env } from '../server/shared.ts';
 import { makeEnv, newDb, NOW, signIn, SITE, type Clock } from './helpers.ts';
@@ -163,37 +163,7 @@ test('the monthly cap: nothing runs past it, and a key or wallet problem is not 
   assert.equal((await s3.call('GET')).body.configured, false);
 });
 
-test('the scheduled sweep: cron secret, batch size, cadence, retrying failures, and one sweep at a time', async () => {
-  const script = { '/chatgpt/ask': [done(cloro('a', ['https://sample.test/']))], '/perplexity/ask': [done(cloro('b', ['https://b.example/']), 4800)], '/google/ai-mode': [completed503] };
-  const { q, env, call, calls, clock } = await setup(script);
-  for (let i = 0; i < 6; i++) await call('POST', '', { text: `question number ${i}` });
-  const tick = async (auth = 'Bearer cron-secret-value') => {
-    const res = await prompts(new Request(`${SITE}/admin/api/prompts`, { headers: { authorization: auth } }), env);
-    return { status: res.status, body: await res.json() as any };
-  };
-  assert.equal((await tick('Bearer wrong')).status, 401);
-  const first = await tick();
-  assert.deepEqual([first.body.ran, first.body.more], [SWEEP_CHECKS, true], '6 prompts x 3 engines is more than one batch');
-  const second = await tick();
-  assert.deepEqual([second.body.ran, second.body.more], [6, false]);
-  assert.equal((await tick()).body.ran, 0, 'nothing is due right after');
-  clock.now = new Date(NOW.getTime() + 21 * 3_600_000);
-  assert.equal((await tick()).body.ran, 6, 'after 20 hours only the failed Google AI Mode checks are tried again');
-  clock.now = new Date(NOW.getTime() + 7 * 86_400_000);
-  assert.equal((await tick()).body.ran, SWEEP_CHECKS, 'a week later every pair is due again');
-  await q(`UPDATE a_prompt_settings SET sweep_until = $1::timestamptz`, [new Date(clock.now.getTime() + 60_000).toISOString()]);
-  assert.match((await tick()).body.message, /already running/);
-  const n = calls.length;
-  // The session has expired by now (the clock moved a week), so the pause goes straight to the table.
-  await q(`UPDATE a_prompts SET active = false WHERE id = (SELECT id FROM a_prompts ORDER BY id LIMIT 1)`);
-  await q(`UPDATE a_prompt_settings SET sweep_until = NULL`);
-  clock.now = new Date(NOW.getTime() + 15 * 86_400_000);
-  const after = await tick();
-  assert.ok(calls.length > n && after.body.ran <= SWEEP_CHECKS);
-  assert.equal((await q(`SELECT count(*)::int AS n FROM a_prompt_runs r JOIN a_prompts p ON p.id = r.prompt_id WHERE NOT p.active AND r.checked_at > $1::timestamptz`, [new Date(NOW.getTime() + 8 * 86_400_000).toISOString()]))[0]!.n, 0, 'a paused prompt is not checked');
-  const noSecret = makeEnv(q, { ...env, CRON_SECRET: undefined });
-  assert.equal((await prompts(new Request(`${SITE}/admin/api/prompts`, { headers: { authorization: 'Bearer ' } }), noSecret)).status, 401, 'no CRON_SECRET means no sweep');
-});
+// The scheduled sweep is the prompts job now: its test is in jobs.test.ts.
 
 test('a deleted prompt keeps its spend, and Settings shows the Monid row', async () => {
   const { env, call } = await setup({ '/chatgpt/ask': [done(cloro('x', ['https://a.example/']))] });

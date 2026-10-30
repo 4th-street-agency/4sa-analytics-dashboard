@@ -127,8 +127,9 @@ CREATE INDEX IF NOT EXISTS a_prompt_runs_prompt ON a_prompt_runs (prompt_id, eng
 
 CREATE INDEX IF NOT EXISTS a_prompt_runs_checked ON a_prompt_runs (checked_at);
 
--- The one settings row for target prompts: what to look for in the answers, where the engines ask from, how often,
--- and the lease that keeps two scheduled sweeps from running at once.
+-- The one settings row for target prompts: what to look for in the answers, where the engines ask from, how often.
+-- sweep_until is no longer used: the sweep is the prompts job, and its lease is in a_jobs. The column stays so a site
+-- that already has it migrates without a change.
 CREATE TABLE IF NOT EXISTS a_prompt_settings (
   id int PRIMARY KEY CHECK (id = 1),
   domain text,
@@ -174,7 +175,9 @@ CREATE TABLE IF NOT EXISTS a_gsc_rows (
 
 CREATE INDEX IF NOT EXISTS a_gsc_rows_page_day ON a_gsc_rows (page, day);
 
--- Scheduled work (jobs.ts): one row per job, with the lease that keeps two runs of it from overlapping.
+-- Scheduled work (jobs.ts): one row per job, with the lease that keeps two runs of it from overlapping. more is what
+-- the job said last time: true means work is left, so it runs again on the next call that day. runs_today counts its
+-- runs on runs_day (site time zone), at most 12.
 CREATE TABLE IF NOT EXISTS a_jobs (
   id text PRIMARY KEY,
   lease_until timestamptz,
@@ -182,6 +185,7 @@ CREATE TABLE IF NOT EXISTS a_jobs (
   last_ok_at timestamptz,
   runs_today int NOT NULL DEFAULT 0,
   runs_day date,
+  more bool NOT NULL DEFAULT false,
   note text,
   error text
 );
