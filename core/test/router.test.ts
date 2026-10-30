@@ -6,8 +6,8 @@ import { makeEnv, newDb, signIn, SITE } from './helpers.ts';
 
 // The paths each workstream fills in. Until then each answers 503 Not built yet. BUILT are the ones that have landed:
 // signed out, each answers 401 from its own handler.
-const BUILT = ['google/connect', 'google/callback'];
-const STUBS = ['content/search', 'content/suggestions', 'content/calendar', 'content/keywords',
+const BUILT = ['google/connect', 'google/callback', 'content/search'];
+const STUBS = ['content/suggestions', 'content/calendar', 'content/keywords',
   'content/competitors', 'content/health', 'content/summary', 'ai/audit', 'ai/answers', 'mcp'];
 
 test('known paths reach their handler, unknown paths are 404, and a nested path such as google/callback resolves', async () => {

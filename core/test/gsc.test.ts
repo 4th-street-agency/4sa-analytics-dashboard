@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { accessToken, callback, connect, REVOKED, SCOPE } from '../server/google.ts';
-import '../server/gsc.ts';
+import { search } from '../server/gsc.ts';
 import { cron, jobIds, runJobNow } from '../server/jobs.ts';
 import { moduleStatus } from '../server/keys.ts';
 import { seal, unseal } from '../server/seal.ts';
@@ -408,4 +408,122 @@ test('a Google error records a failed run and keeps the rows already stored', as
   // No property picked: a failed run naming the reason.
   await q(`UPDATE a_google SET property = NULL, error = 'No Search Console property for sample.test.' WHERE id = 1`);
   assert.equal((await runSync(env)).error, 'No Search Console property for sample.test.');
+});
+
+// ---------- Task 1.3: GET content/search ----------
+// The last final day is Oct 18, so 28 days is Sep 21 to Oct 18 and the 28 before is Aug 24 to Sep 20.
+
+const page = async (env: Env, cookie: string | null, query = '') => {
+  const res = await search(get(`content/search${query}`, cookie), env);
+  return { status: res.status, body: await res.json() as any };
+};
+const SEED: Array<[string, string, string, string, number, number, number]> = [
+  // day, query, page, device, clicks, impressions, position
+  ['2026-10-18', 'alpha', '/a', 'mobile', 10, 100, 2],
+  ['2026-10-10', 'alpha', '/a', 'desktop', 5, 50, 5],
+  ['2026-10-05', 'delta', '/d', 'mobile', 1, 40, 3],
+  ['2026-10-01', 'beta', '/b', 'mobile', 2, 200, 10],
+  ['2026-09-21', '', '/a', 'mobile', 3, 30, 1],
+  ['2026-09-20', 'alpha', '/a', 'mobile', 4, 60, 6],
+  ['2026-09-05', 'delta', '/d', 'mobile', 0, 80, 9],
+  ['2026-09-01', 'gamma', '/c', 'tablet', 0, 10, 30],
+  ['2026-08-24', 'beta', '/b', 'desktop', 1, 100, 4],
+  ['2026-08-23', 'alpha', '/a', 'mobile', 99, 999, 1]
+];
+async function seed(q: Query) {
+  for (const [d, query, p, dev, c, i, pos] of SEED)
+    await q(`INSERT INTO a_gsc_rows VALUES ($1::date, $2::text, $3::text, $4::text, $5::int, $6::int, $7::real, $8::real)`, [d, query, `https://sample.test${p}`, dev, c, i, i ? c / i : 0, pos]);
+}
+
+test('the page shape on seeded rows matches hand-computed totals, weighted position and movers', async () => {
+  const { q, env, cookie } = await setup();
+  await connected(q, env);
+  await seed(q);
+  await q(`INSERT INTO a_jobs (id, last_ok_at) VALUES ('gsc-sync', '2026-10-21T13:02:00Z')`);
+  const { status, body } = await page(env, cookie);
+  assert.equal(status, 200);
+  assert.deepEqual([body.ok, body.configured, body.connected, body.property, body.error, body.syncing], [true, true, true, 'sc-domain:sample.test', null, false]);
+  assert.equal(body.lastSyncAt, '2026-10-21T13:02:00.000Z');
+  assert.deepEqual([body.days, body.from, body.to, body.prevFrom, body.prevTo], [28, '2026-09-21', '2026-10-18', '2026-08-24', '2026-09-20']);
+  // Totals: the anonymized query counts here. Position is weighted by impressions:
+  // (2*100 + 5*50 + 3*40 + 10*200 + 1*30) / 420 = 2600 / 420 = 6.19; before, (6*60 + 9*80 + 30*10 + 4*100) / 250 = 7.12.
+  assert.deepEqual(body.totals, { clicks: 21, impressions: 420, ctr: 0.05, position: 6.2, prev: { clicks: 5, impressions: 250, ctr: 0.02, position: 7.1 } });
+  assert.equal(body.byDay.length, 28);
+  assert.deepEqual([body.byDay[0], body.byDay[10], body.byDay[14], body.byDay[19], body.byDay[27]], [3, 2, 1, 5, 10]);
+  assert.equal(body.byDay.reduce((a: number, b: number) => a + b, 0), 21);
+  // Queries by impressions, without the anonymized one. positionChange is before minus now: up is positive.
+  assert.deepEqual(body.queries, [['beta', 2, 200, 0.01, 10, -6], ['alpha', 15, 150, 0.1, 3, 3], ['delta', 1, 40, 0.025, 3, 6]]);
+  assert.deepEqual(body.pages, [['https://sample.test/b', 2, 200, 0.01, 10], ['https://sample.test/a', 18, 180, 0.1, 2.7], ['https://sample.test/d', 1, 40, 0.025, 3]]);
+  assert.deepEqual(body.devices, [['mobile', 16, 370], ['desktop', 5, 50]]);
+  // Movers need 50 impressions in both windows: delta (40 now) and gamma (none now) are left out.
+  assert.deepEqual(body.movers, { up: [['alpha', 6, 3, 150]], down: [['beta', 4, 10, 200]] });
+  // 90 days reaches back to Jul 21, and its own 90 before.
+  const n = await page(env, cookie, '?days=90');
+  assert.deepEqual([n.body.from, n.body.to, n.body.totals.clicks, n.body.byDay.length, n.body.totals.prev.clicks], ['2026-07-21', '2026-10-18', 125, 90, 0]);
+  assert.equal((await page(env, cookie, '?days=365')).body.byDay.length, 365);
+  for (const bad of ['7', '30', 'x', '28.0', '-28']) {
+    const r = await page(env, cookie, `?days=${bad}`);
+    assert.deepEqual([r.status, r.body.ok, r.body.field], [400, false, 'days'], bad);
+  }
+  // A 300 character query and HTML in a page come back as text: the page escapes them.
+  await q(`INSERT INTO a_gsc_rows VALUES ('2026-10-18', $1::text, 'https://sample.test/<b>x</b>', 'mobile', 1, 500, 0.002, 8)`, ['long '.repeat(60)]);
+  const long = await page(env, cookie);
+  assert.equal(long.body.queries[0][0], 'long '.repeat(60));
+  assert.equal(long.body.pages[0][0], 'https://sample.test/<b>x</b>');
+});
+
+test('a connected property with no rows answers zeros and empty lists, not an error', async () => {
+  const { q, env, cookie } = await setup();
+  await connected(q, env);
+  const { status, body } = await page(env, cookie);
+  assert.equal(status, 200);
+  assert.deepEqual([body.ok, body.connected, body.error, body.lastSyncAt], [true, true, null, null]);
+  assert.deepEqual(body.totals, { clicks: 0, impressions: 0, ctr: 0, position: null, prev: { clicks: 0, impressions: 0, ctr: 0, position: null } });
+  assert.deepEqual([body.from, body.to], ['2026-09-21', '2026-10-18']);
+  assert.deepEqual(body.byDay, Array(28).fill(0));
+  assert.deepEqual([body.queries, body.pages, body.devices, body.movers], [[], [], [], { up: [], down: [] }]);
+});
+
+test('content/search: not connected, a failing grant or sync, sign in, and before the migration', async () => {
+  const { q, env, cookie } = await setup();
+  assert.equal((await page(env, null)).status, 401);
+  const off = await page({ ...env, GOOGLE_OAUTH_CLIENT_SECRET: undefined }, cookie);
+  assert.deepEqual([off.status, off.body.configured, off.body.connected], [200, false, false]);
+  const notYet = await page(env, cookie);
+  assert.deepEqual([notYet.body.configured, notYet.body.connected, notYet.body.error], [true, false, null]);
+  // A revoked grant still shows the rows already stored, with the error beside them.
+  await connected(q, env);
+  await seed(q);
+  await q(`UPDATE a_google SET error = $1::text WHERE id = 1`, [REVOKED]);
+  const rev = await page(env, cookie);
+  assert.deepEqual([rev.body.connected, rev.body.error, rev.body.totals.clicks], [true, REVOKED, 21]);
+  // A failed sync shows its error when the grant itself is fine.
+  await q(`UPDATE a_google SET error = NULL WHERE id = 1`);
+  await q(`INSERT INTO a_jobs (id, error, more) VALUES ('gsc-sync', 'Search Console answered 403: User does not have sufficient permission.', true)`);
+  const failed = await page(env, cookie);
+  assert.deepEqual([failed.body.error, failed.body.syncing], ['Search Console answered 403: User does not have sufficient permission.', true]);
+  assert.equal((await search(new Request(`${SITE}/admin/api/content/search`, { method: 'POST', headers: { cookie } }), env)).status, 405);
+  await q(`DROP TABLE a_gsc_rows`);
+  const before = await page(env, cookie);
+  assert.equal(before.status, 503);
+  assert.match(before.body.message, /migration/);
+});
+
+test('disconnect: DELETE content/search?grant=1 clears the grant, same origin only', async () => {
+  const { q, env, cookie, calls } = await setup();
+  await connected(q, env);
+  await seed(q);
+  const del = (query: string, headers: Record<string, string>) => search(new Request(`${SITE}/admin/api/content/search${query}`, { method: 'DELETE', headers }), env);
+  assert.equal((await del('?grant=1', { origin: SITE })).status, 401);
+  assert.equal((await del('?grant=1', { cookie, origin: 'https://elsewhere.test' })).status, 403);
+  assert.equal((await del('', { cookie, origin: SITE })).status, 400);
+  assert.ok((await googleRow(q)).grant_sealed, 'nothing changed yet');
+  const ok = await del('?grant=1', { cookie, origin: SITE });
+  assert.deepEqual([ok.status, (await ok.json() as any).ok], [200, true]);
+  const row = await googleRow(q);
+  assert.deepEqual([row.grant_sealed, row.granted_by, row.error, row.property], [null, null, null, 'sc-domain:sample.test']);
+  const revoke = calls.find(c => c.url.startsWith('https://oauth2.googleapis.com/revoke'))!;
+  assert.equal(revoke.form!.get('token'), '1//refresh-secret-1', 'Google is asked to revoke it too');
+  assert.equal(Number((await q(`SELECT count(*)::int AS n FROM a_gsc_rows`))[0]!.n), SEED.length, 'the rows stay');
+  assert.equal((await page(env, cookie)).body.connected, false);
 });
