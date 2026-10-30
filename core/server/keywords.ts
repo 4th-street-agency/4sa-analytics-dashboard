@@ -15,6 +15,7 @@
 
 import { cachedKeywords, cleanKeyword, keywordData, keywordSuggestions, lastFailure, remaining, usage, type KeywordRow } from './dataforseo.ts';
 import { configured } from './keys.ts';
+import { canEditKeywords } from './permissions.ts';
 import { db, guard, json, nowOf, sameOrigin, sessionEmail, signedOut, text, type Env, type Query } from './shared.ts';
 import { labelTopics, topicsOf } from './topics.ts';
 
@@ -42,8 +43,8 @@ export interface Target {
 interface Gsc { keyword: string; impressions: number; position: number; page: string }
 interface Pick { keyword: string; action: Action; page: string | null; position: number | null; impressions: number | null }
 
-/** Anyone who can sign in may change targets, as with funnels and prompts. */
-export const canEditKeywords = (email: string): boolean => email.trim().length > 0;
+// The rule lives in permissions.ts. It is exported from here too, so imports of it from this module keep working.
+export { canEditKeywords };
 
 const missingTable = (err: unknown) => !!err && typeof err === 'object' && (err as { code?: string }).code === '42P01';
 /** First day of the window: the 28 days ending on the newest stored day, since Search Console data ends about 3 days back. Null when nothing is stored. */

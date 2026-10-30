@@ -26,6 +26,7 @@ import { localDate, timezone } from './data.ts';
 import { configured } from './keys.ts';
 import { measureAfterOf } from './measure.ts';
 import { chooseDatabase, listDatabases, noteError, NotionError, push } from './notion.ts';
+import { canEditSuggestions } from './permissions.ts';
 import { db, guard, json, nowOf, sameOrigin, sessionEmail, signedOut, text, type Env, type Query, type Row } from './shared.ts';
 
 export const STATUSES = ['suggested', 'in_progress', 'published', 'dismissed'] as const;
@@ -50,8 +51,8 @@ export type Result<T> = ({ ok: true } & T) | Fail;
 const fail = (status: number, message: string, field?: string): Fail => ({ ok: false, status, message, ...(field ? { field } : {}) });
 const refuse = (f: Fail) => json({ ok: false, message: f.message, ...(f.field ? { field: f.field } : {}) }, f.status);
 
-/** Everyone who can sign in may change suggestions (as with funnels and prompts). Kept here until permissions.ts has a rule. */
-export const canEditSuggestions = (email: string): boolean => email.trim().length > 0;
+// The rule lives in permissions.ts. It is exported from here too, so imports of it from this module keep working.
+export { canEditSuggestions };
 
 export interface Gap {
   id: number; kind: string; title: string; summary: string; evidence: Record<string, unknown>;
