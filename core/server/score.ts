@@ -1,6 +1,7 @@
 // The visibility score: one 0 to 100 number a day from three parts, kept in a_scores. Only comparable with the same
 // site's own past scores, and not a benchmark. Ported from the Search Dashboard's score/compute.ts and history/queries.ts.
-//   search       0.5   how high the site ranks on the queries that get impressions: Search Console, the 28 days ending that day.
+//   search       0.5   how high the site ranks on the queries that get impressions: Search Console, the 28 days ending on
+//                      the newest stored day up to that day (max(day) in a_gsc_rows), since Google's data lags about 3 days.
 //                      Each query scores (30 - position) / 30 above the floor (POSITION_FLOOR = 30, so position 30 and lower
 //                      score 0), weighted by its share of the impressions.
 //   ai           0.35  the cited share of the latest ok answer for each active prompt and engine, as of the end of that day
@@ -11,10 +12,12 @@
 //   computeScore(q, env, day)   { score, parts } for one day (YYYY-MM-DD in the site's time zone), or null with no data
 //   scoreJob                    the `score` job (daily): computes yesterday's row and replaces it if it is already there
 //   scoreSummary(q, env)        { score: { day, today, prev28, byDay }, parts } for GET /admin/api/content/summary
-//   summary                     the content/summary route handler; Workstream 7 adds its fields to this answer
+//   areaSummary(q, env)         every Content area's line: modules, suggestions, published28, search, health, keywords, audit
+//   summary                     the content/summary route handler: scoreSummary and areaSummary together
 import { addDays, leadKinds, localDate, timezone, WINDOW_SQL } from './data.ts';
 import { latestOk } from './answers.ts';
 import { registerJob, type Job, type JobContext } from './jobs.ts';
+import { configured } from './keys.ts';
 import { db, eventEnv, guard, json, nowOf, sessionEmail, signedOut, text, type Env, type Query, type Row } from './shared.ts';
 
 /** The weights before renormalizing. They sum to 1. */
@@ -39,9 +42,10 @@ const round4 = (n: number) => Math.round(n * 10_000) / 10_000;
 
 async function searchPart(q: Query, day: string): Promise<{ value: number; queries: number; impressions: number; position: number } | null> {
   const r = (await q(
-    `WITH agg AS (
+    `WITH e AS (SELECT max(day) AS d FROM a_gsc_rows WHERE day <= $1::date),
+     agg AS (
        SELECT query, sum(impressions)::float8 AS imp, sum(position::float8 * impressions) / sum(impressions) AS pos
-       FROM a_gsc_rows WHERE day > ($1::date - $2::int) AND day <= $1::date
+       FROM a_gsc_rows, e WHERE day > (e.d - $2::int) AND day <= e.d
        GROUP BY query HAVING sum(impressions) > 0)
      SELECT count(*)::int AS queries, coalesce(sum(imp), 0)::float8 AS impressions, coalesce(sum(pos * imp) / nullif(sum(imp), 0), 0)::float8 AS position,
             coalesce(sum(greatest(0, ($3::float8 - least(pos, $3::float8)) / $3::float8) * imp) / nullif(sum(imp), 0), 0)::float8 AS share
@@ -121,13 +125,84 @@ export async function scoreSummary(q: Query, env: Env): Promise<{ score: { day: 
   return { score: { day: String(last.day), today: num(last.score), prev28: before ? num(before.score) : null, byDay }, parts: parsed<Parts>(last.parts) };
 }
 
-/** GET only, signed in. 200 { ok: true, score: { day, today, prev28, byDay }, parts }. Workstream 7 adds its fields here. */
+export interface AreaSummary {
+  /** Which areas can run: a feature is off, with a locked card naming its setting, until its key is set. */
+  modules: { google: { configured: boolean; connected: boolean }; dataforseo: boolean; firecrawl: boolean; notion: boolean; monid: boolean };
+  /** Suggestions by status, and the top three open ones: highest priority first, then in progress, then by target date. */
+  suggestions: { counts: { suggested: number; in_progress: number; published: number; dismissed: number }; open: number;
+    top: Array<{ id: number; title: string; kind: string; priority: string; status: string; targetDate: string | null; path: string | null }> };
+  /** What was published and what it did: suggestions published or measured in the last 28 days, newest first, at most 10. */
+  published28: Array<{ id: number; title: string; path: string | null; publishedAt: string | null; measureAfter: string | null;
+    measuredAt: string | null; verdict: string | null; note: string | null }>;
+  /** Search Console clicks in the 28 days ending on the newest stored day, and in the 28 before (null with no rows then). */
+  search: { clicks: number; prev: number | null; impressions: number; from: string | null; to: string | null };
+  /** Open site health issues and the high severity ones, and when the last crawl finished (null before the first). */
+  health: { open: number; high: number; checkedAt: string | null };
+  /** Open keyword targets: pages to write and pages to improve. */
+  keywords: { write: number; improve: number };
+  /** The newest AI audit of the site's own domain (else of any domain), or null before the first. */
+  audit: { id: number; domain: string; kind: string; status: string; score: number | null; grade: string | null; finishedAt: string | null } | null;
+}
+
+const isoOf = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
+const numOrNull = (v: unknown) => (v === null || v === undefined || v === '' ? null : Number(v));
+
+/** Every area's line on the Content summary, in one read each. Reads only. */
+export async function areaSummary(q: Query, env: Env): Promise<AreaSummary> {
+  const since = new Date(nowOf(env).getTime() - SEARCH_DAYS * 86_400_000).toISOString();
+  const [google, statuses, top, published, newest, issues, healthJob, targets, audits] = await Promise.all([
+    q(`SELECT grant_sealed IS NOT NULL AS granted FROM a_google WHERE id = 1`, []).then(r => r[0]),
+    q(`SELECT status, count(*)::int AS n FROM a_gaps GROUP BY status`, []),
+    q(`SELECT id, title, kind, priority, status, target_date::text AS target_date, path FROM a_gaps WHERE status IN ('suggested', 'in_progress')
+       ORDER BY priority, CASE status WHEN 'in_progress' THEN 0 ELSE 1 END, coalesce(target_date, '9999-12-31'::date), created_at DESC, id DESC LIMIT 3`, []),
+    q(`SELECT id, title, path, published_at, measure_after, measured_at, verdict, impact ->> 'note' AS note FROM a_gaps
+       WHERE status = 'published' AND (published_at >= $1::timestamptz OR measured_at >= $1::timestamptz)
+       ORDER BY coalesce(measured_at, published_at) DESC, id DESC LIMIT 10`, [since]),
+    q(`SELECT max(day)::text AS d FROM a_gsc_rows`, []).then(r => (r[0]?.d as string | null) ?? null),
+    q(`SELECT count(*)::int AS open, count(*) FILTER (WHERE severity = 'high')::int AS high FROM a_site_issues WHERE resolved_at IS NULL`, []).then(r => r[0]),
+    q(`SELECT last_ok_at FROM a_jobs WHERE id = 'health'`, []).then(r => r[0]),
+    q(`SELECT count(*) FILTER (WHERE action = 'write')::int AS write, count(*) FILTER (WHERE action = 'improve')::int AS improve FROM a_keyword_targets WHERE status = 'open'`, []).then(r => r[0]),
+    q(`SELECT id, domain, status, result ->> 'kind' AS kind, result -> 'report' ->> 'score' AS score, result -> 'report' ->> 'grade' AS grade, finished_at
+       FROM a_audits ORDER BY (result ->> 'kind' = 'site') DESC NULLS LAST, id DESC LIMIT 1`, [])
+  ]);
+  const counts = { suggested: 0, in_progress: 0, published: 0, dismissed: 0 };
+  for (const r of statuses) if (Object.prototype.hasOwnProperty.call(counts, String(r.status))) counts[String(r.status) as keyof typeof counts] = num(r.n);
+  let search: AreaSummary['search'] = { clicks: 0, prev: null, impressions: 0, from: null, to: null };
+  if (newest) {
+    const from = addDays(newest, -(SEARCH_DAYS - 1)), prevFrom = addDays(from, -SEARCH_DAYS);
+    const t = (await q(
+      `SELECT coalesce(sum(clicks) FILTER (WHERE day >= $1::date), 0)::int AS c, coalesce(sum(impressions) FILTER (WHERE day >= $1::date), 0)::int AS i,
+         coalesce(sum(clicks) FILTER (WHERE day < $1::date), 0)::int AS pc, count(*) FILTER (WHERE day < $1::date)::int AS prows
+       FROM a_gsc_rows WHERE day BETWEEN $2::date AND $3::date`, [from, prevFrom, newest]))[0] || {};
+    search = { clicks: num(t.c), prev: num(t.prows) ? num(t.pc) : null, impressions: num(t.i), from, to: newest };
+  }
+  const a = audits[0];
+  return {
+    modules: { google: { configured: configured(env, 'google'), connected: !!google?.granted }, dataforseo: configured(env, 'dataforseo'),
+      firecrawl: configured(env, 'firecrawl'), notion: configured(env, 'notion'), monid: configured(env, 'monid') },
+    suggestions: { counts, open: counts.suggested + counts.in_progress, top: top.map(r => ({ id: num(r.id), title: String(r.title), kind: String(r.kind), priority: String(r.priority),
+      status: String(r.status), targetDate: (r.target_date as string) ?? null, path: (r.path as string) ?? null })) },
+    published28: published.map(r => ({ id: num(r.id), title: String(r.title), path: (r.path as string) ?? null, publishedAt: isoOf(r.published_at), measureAfter: isoOf(r.measure_after),
+      measuredAt: isoOf(r.measured_at), verdict: (r.verdict as string) ?? null, note: (r.note as string) ?? null })),
+    search,
+    health: { open: num(issues?.open), high: num(issues?.high), checkedAt: isoOf(healthJob?.last_ok_at) },
+    keywords: { write: num(targets?.write), improve: num(targets?.improve) },
+    audit: a ? { id: num(a.id), domain: String(a.domain), kind: String(a.kind || 'other'), status: String(a.status), score: numOrNull(a.score), grade: (a.grade as string) ?? null, finishedAt: isoOf(a.finished_at) } : null
+  };
+}
+
+/**
+ * GET only, signed in. 200 { ok: true, score: { day, today, prev28, byDay }, parts, modules, suggestions, published28,
+ * search, health, keywords, audit } (scoreSummary and areaSummary). 503 before the migration.
+ */
 export async function summary(request: Request, env: Env): Promise<Response> {
   return guard(async () => {
     if (request.method !== 'GET') return text('Use GET.', 405, { allow: 'GET' });
     if (!(await sessionEmail(request, env))) return signedOut();
     try {
-      return json({ ok: true, ...(await scoreSummary(db(env), env)) });
+      const q = db(env);
+      const [score, areas] = await Promise.all([scoreSummary(q, env), areaSummary(q, env)]);
+      return json({ ok: true, ...score, ...areas });
     } catch (err) {
       if (missingTable(err)) return json({ ok: false, message: 'The content summary needs the database migration. Run it (INSTALL.md step 3), then reload.' }, 503);
       throw err;
