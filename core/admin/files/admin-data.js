@@ -26,6 +26,18 @@
    Proto.promptDetail(id)            one prompt and its checks. Rejects with an HttpError.
    Proto.savePrompt(p, id)  Proto.deletePrompt(id)  Proto.runPrompt(id)  Proto.savePromptSettings(s)
                                      the target prompt writes, resolving like saveFunnel. Each one drops the cache.
+   Proto.get(path, { force })        GET /admin/api/<path> (for example 'content/search?days=90'), kept 30 seconds per path.
+                                     Rejects with an HttpError, like load().
+   Proto.write(method, path, body)   POST, PUT or DELETE /admin/api/<path> as JSON. Resolves to { ok, status, message,
+                                     field, body } and never rejects. Drops every cached get under the same first two
+                                     path segments, so 'content/suggestions?id=3' drops 'content/suggestions'.
+   Proto.peek(path)                  the last cached get answer for that path, of any age, or null. For menu badges.
+   Proto.addPages(group, { summary, pages, hydrate, load })
+                                     adds page builders to a group; several files may add to one group, and every
+                                     hydrate they give runs. load(page) returns the data promise for a page the same
+                                     call adds (null for none). The app awaits it, passes the answer as ctx.x, and
+                                     after a failure ctx.x is null and Proto.loadError(group, page) is the HTTP status
+                                     (503 means the migration has not run, or the route is not built yet).
    Failures reject with an HttpError: status 401 means signed out, 0 means the network failed.
 
    Endpoint shapes follow docs/mvp-contract.md. Where the contract is open, this file accepts the likely forms and
@@ -100,7 +112,7 @@
     const e = typeof p === 'number' ? [...cache.entries()].reverse().find(([k]) => k === keyOf(p)) : null;
     return e ? e[1].d : current;
   };
-  P.dropCache = () => { cache.clear(); current = null; statusCache = null; promptsCache = null; };
+  P.dropCache = () => { cache.clear(); current = null; statusCache = null; promptsCache = null; gets.clear(); };
 
   // /admin/api/me: signed in when the answer is ok and carries an email. Accepts { email }, { signedIn, email } and { user: { email } }.
   // People who can sign in may come back as me.people (strings or [email, ...] rows).
@@ -226,4 +238,52 @@
   P.runPrompt = id => dropPrompts(send('POST', `prompts?id=${encodeURIComponent(id)}&action=run`, undefined, 'target prompts'));
   P.savePromptSettings = st => dropPrompts(send('PUT', 'prompts?action=settings', st, 'target prompts'));
   P.fmtDay = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', MONTH);
+
+  // ---------- Reads and writes for the pages that have their own endpoint (Content, AI audit) ----------
+  const gets = new Map(); // path -> { v, at } or { p } while in flight
+  const GET_TTL = 30 * 1000;
+  const clean = path => String(path || '').replace(/^\/+/, '');
+  const scopeOf = path => clean(path).split('?')[0].split('/').filter(Boolean).slice(0, 2).join('/');
+  P.get = (path, { force = false } = {}) => {
+    const key = clean(path), e = gets.get(key);
+    if (!force && e && e.p) return e.p;
+    if (!force && e && Date.now() - e.at < GET_TTL) return Promise.resolve(e.v);
+    const p = getJson(`${API}/${key}`).then(v => { gets.set(key, { v, at: Date.now() }); return v; }, err => { if (gets.get(key) === entry) gets.delete(key); throw err; });
+    const entry = { p, v: e ? e.v : null, at: 0 };
+    gets.set(key, entry);
+    return p;
+  };
+  P.peek = path => { const e = gets.get(clean(path)); return e && e.v != null ? e.v : null; };
+  P.dropGets = scope => { if (!scope) { gets.clear(); return; } for (const k of [...gets.keys()]) if (scopeOf(k) === scope) gets.delete(k); };
+  P.write = async (method, path, body) => {
+    if (!['POST', 'PUT', 'DELETE'].includes(method)) return { ok: false, status: 0, message: 'Use POST, PUT or DELETE.', field: '', body: {} };
+    const r = await send(method, clean(path), body, 'this');
+    P.dropGets(scopeOf(path));
+    return { ok: r.ok, status: r.status, message: r.message, field: r.field, body: r.body || {} };
+  };
+
+  // ---------- Page modules that several files add to ----------
+  // Defined here, not in proto-app.js, because the page files run before it. proto-app.js reads P.pageLoader and
+  // replaces P.loadError with the real one.
+  const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
+  const loaders = new Map(); // 'group/page' (or 'group/' for the summary) -> load
+  P.pages = P.pages || {};
+  P.addPages = (group, def) => {
+    def = def || {};
+    const mod = own(P.pages, group) ? P.pages[group] : (P.pages[group] = {});
+    if (typeof def.summary === 'function') mod.summary = def.summary;
+    if (def.pages && typeof def.pages === 'object') mod.pages = Object.assign(own(mod, 'pages') && mod.pages ? mod.pages : {}, def.pages);
+    if (typeof def.hydrate === 'function') {
+      // The first hydrate on the module (a P.register module has one) stays first, then each added one, in order.
+      if (!mod.__hydrates) { mod.__hydrates = typeof mod.hydrate === 'function' ? [mod.hydrate] : []; mod.hydrate = (root, ctx) => mod.__hydrates.forEach(h => { try { h(root, ctx); } catch (err) { console.error(err); } }); }
+      mod.__hydrates.push(def.hydrate);
+    }
+    if (typeof def.load === 'function') {
+      if (typeof def.summary === 'function') loaders.set(group + '/', def.load);
+      Object.keys(def.pages || {}).forEach(id => loaders.set(group + '/' + id, def.load));
+    }
+    return mod;
+  };
+  P.pageLoader = (group, page) => loaders.get(group + '/' + (page || '')) || null;
+  P.loadError = () => 0;
 })(globalThis);

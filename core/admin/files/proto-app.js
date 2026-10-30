@@ -2,12 +2,15 @@
 (function () {
   const P = window.Proto, c = P.c;
   const CFG = window.AdminConfig;
-  // MVP pages only (docs/mvp-contract.md). Search, AI crawlers, Improve and the Site group are not part of this build.
+  // The pages of this build (docs/mvp-contract.md). AI crawlers, Improve and the Site group are not part of it. Content
+  // is the Search Dashboard rollup (docs/superpowers/specs/2026-10-30-search-rollup-design.md).
   const TREE = [
     { id: 'summary', icon: 'sum', label: 'Summary' },
     { id: 'leads', icon: 'leads', label: 'Leads', kids: [['all', 'All leads', 'acc'], ['forms', 'Forms'], ['calls', 'Calls'], ['emails', 'Emails']] },
     { id: 'traffic', icon: 'traffic', label: 'Traffic', kids: [['sources', 'Sources'], ['pages', 'Pages'], ['funnels', 'Funnels', 'warn'], ['audience', 'Audience']] },
-    { id: 'ai', icon: 'ai', label: 'AI search', kids: [['referrals', 'AI referrals'], ['prompts', 'Target prompts']] },
+    { id: 'ai', icon: 'ai', label: 'AI search', kids: [['referrals', 'AI referrals'], ['prompts', 'Target prompts'], ['audit', 'AI audit']] },
+    // The Suggestions badge is the count of open suggestions, from the content module's badges(ctx).
+    { id: 'content', icon: 'page', label: 'Content', kids: [['search', 'Search Console'], ['keywords', 'Keywords'], ['competitors', 'Competitors'], ['health', 'Site health'], ['suggestions', 'Suggestions', 'acc'], ['calendar', 'Calendar']] },
     'sep',
     { id: 'settings', icon: 'gear', label: 'Settings', kids: [['people', 'People'], ['connections', 'Connections']] }
   ];
@@ -177,10 +180,32 @@
   // Who is signed in. Set once at boot from /admin/api/me and cleared on a 401 or Sign out.
   const auth = { signedIn: false, email: '', people: null };
   let prev = null, seq = 0, firstDone = false;
-  // Pages that read their own endpoint, not the period's data, so they have no period and no freshness line.
-  const TIMELESS = new Set(['ai/prompts']);
-  const timelessPage = () => TIMELESS.has(state.group + '/' + state.page);
-  const needsData = () => !state.missing && state.group !== 'settings' && !siteOf(state.group) && !timelessPage();
+  // Pages that read their own endpoint, not the period's data, so they have no period and no freshness line: Target
+  // prompts, the AI audit and every Content page. The Content summary still reads the period data (engaged visits).
+  const TIMELESS = new Set(['ai/prompts', 'ai/audit']);
+  const DATA_TOO = new Set(['content']);
+  const navKeyOf = () => state.page ? state.group + '/' + state.page : state.group;
+  const timelessPage = () => state.group === 'content' || TIMELESS.has(navKeyOf());
+  const needsData = () => !state.missing && state.group !== 'settings' && !siteOf(state.group) && (!timelessPage() || DATA_TOO.has(navKeyOf()));
+
+  // Page loaders (Proto.addPages load): the answer for each page, kept until the next visit asks again. Proto.get keeps
+  // each read for 30 seconds, so going back and forth does not refetch. token drops an answer that arrives late.
+  const loads = new Map(); // 'group/page' -> { v, err, token }
+  let loadToken = 0;
+  P.loadError = (group, page) => { const e = loads.get(group + '/' + (page || '')); return e ? e.err : 0; };
+  const loadedX = () => { const e = loads.get(state.group + '/' + (state.page || '')); return e ? e.v : null; };
+  function startLoad(force) {
+    const load = !state.missing && P.pageLoader ? P.pageLoader(state.group, state.page) : null;
+    if (!load) return null;
+    if (force && P.dropGets) P.dropGets();
+    const key = state.group + '/' + (state.page || ''), token = ++loadToken;
+    const set = (v, err) => { const e = loads.get(key); if (!e || e.token <= token) loads.set(key, { v, err, token }); };
+    let pr;
+    try { pr = load(state.page); } catch (err) { console.error(err); pr = Promise.reject(err); }
+    if (!pr || typeof pr.then !== 'function') { set(null, 0); return null; }
+    // A failure is shown on the page (ctx.x is null); only a 401 goes back to sign in.
+    return Promise.resolve(pr).then(v => set(v === undefined ? null : v, 0), err => { if (err && err.status === 401) throw err; set(null, (err && err.status) || 0); });
+  }
 
   // Site page scripts: loaded once each, on the first visit to a page that uses them. A failed load is forgotten, so Retry loads it again.
   const siteMods = {}, siteLoads = {};
@@ -271,8 +296,17 @@
     if (state.group === 'settings' && !state.missing) jobs.push(P.status({ force }).catch(err => { if (err.status === 401) throw err; return null; }));
     // AI search reads the target prompts too (the summary tile and the Target prompts page). A failure is shown on the page.
     if (state.group === 'ai' && !state.missing && (force || !P.promptsFresh())) jobs.push(P.prompts({ force }).catch(err => { if (err.status === 401) throw err; return null; }));
-    if (!jobs.length) { go(); return; }
-    renderChrome(); showSkeleton(false, !first && !samePage && !(site && site.full));
+    const loading = startLoad(force);
+    if (!jobs.length && !loading) { go(); return; }
+    const fade = !first && !samePage && !(site && site.full);
+    if (loading && !jobs.length) {
+      // A page loader alone: an answer Proto.get already holds arrives at once, so the skeleton waits a moment.
+      const t = setTimeout(() => { if (my === seq) { renderChrome(); showSkeleton(false, fade); } }, 60);
+      loading.then(() => { clearTimeout(t); go(); }, err => { clearTimeout(t); fail(err); });
+      return;
+    }
+    if (loading) jobs.push(loading);
+    renderChrome(); showSkeleton(false, fade);
     Promise.all(jobs).then(go, fail);
   }
   window.addEventListener('hashchange', () => route());
@@ -287,7 +321,7 @@
   // Menu badges, counted from the data at render. A page module may export badges(ctx) => { pageId: count } to override.
   function badgeCounts(ctx) {
     const d = ctx.d, out = {}, safe = (k, fn) => { try { const v = fn(); if (v != null && !isNaN(v)) out[k] = v; } catch (err) { /* leave the badge hidden */ } };
-    safe('leads/all', () => d.leads.total);
+    if (d) safe('leads/all', () => d.leads.total);
     GROUPS.forEach(g => {
       const mod = own(P.pages, g.id) ? P.pages[g.id] : null;
       if (mod && typeof mod.badges === 'function') { try { Object.entries(mod.badges(ctx) || {}).forEach(([k, v]) => { out[g.id + '/' + k] = v; }); } catch (err) { console.error(err); } }
@@ -410,11 +444,15 @@
     content.removeAttribute('aria-busy');
 
     P.periodEnd = d && d.meta && d.meta.to ? String(d.meta.to).slice(0, 10) : state.range ? state.range.to : YDAY;
-    const ctx = { p: state.p, d: d || {}, c, role: 'team', group, page, query: P.query || {}, status: P.statusNow(), me: auth, prompts: group === 'ai' ? P.promptsNow() : null };
-    if (d) {
-      const counts = badgeCounts(ctx);
-      tree.querySelectorAll('[data-badge]').forEach(b => { const v = counts[b.dataset.badge]; b.hidden = !v; b.textContent = v ? c.fmt(v) : ''; });
-    }
+    const ctx = { p: state.p, d: d || {}, c, role: 'team', group, page, query: P.query || {}, status: P.statusNow(), me: auth, prompts: group === 'ai' ? P.promptsNow() : null, x: missing ? null : loadedX() };
+    // Badges counted from the period data change only when it is here; a module's own count (a Content badge from
+    // Proto.peek, say) is shown on any page.
+    const counts = badgeCounts(ctx);
+    tree.querySelectorAll('[data-badge]').forEach(b => {
+      const k = b.dataset.badge;
+      if (!own(counts, k) && !d) return;
+      const v = counts[k]; b.hidden = !v; b.textContent = v ? c.fmt(v) : '';
+    });
     if (site) {
       content.className = '';
       if (top) main.scrollTop = 0;

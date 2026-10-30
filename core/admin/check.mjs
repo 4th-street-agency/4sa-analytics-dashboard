@@ -3,7 +3,9 @@
 // numbers from fixtures/sample-data.js), and checks sign-in, Summary, period refetch, error and empty states, page errors,
 // axe on Summary, Leads and Traffic in light and dark, and the funnel editor (read only when /me says canEditFunnels is false;
 // New funnel, Edit and Delete otherwise, by keyboard, with axe in light and dark, at phone width and with reduced motion). Playwright and axe-core load from ANALYTICS_TEST_MODULES (a node_modules folder), else from this repo's own node_modules.
-import { createRequire } from 'node:module'; import vm from 'node:vm'; import fs from 'node:fs'; import path from 'node:path'; import http from 'node:http'; import os from 'node:os'; import { fileURLToPath } from 'node:url';
+// After its own sections it runs every core/admin/checks/*.mjs in name order (see checks/README.md): each exports
+// run(H), and may export mock(), which the mock API asks first for every request.
+import { createRequire } from 'node:module'; import vm from 'node:vm'; import fs from 'node:fs'; import path from 'node:path'; import http from 'node:http'; import os from 'node:os'; import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadSample, mvp, zero, metaFor } from './tests/variants.mjs';
 import { liveAnswer, detailOf, promptShapes } from './tests/prompts-fixture.mjs';
 const MODULES = process.env.ANALYTICS_TEST_MODULES || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'node_modules');
@@ -22,6 +24,12 @@ const ACCENT_RGB = (() => {
   return `rgb(${parseInt(h.slice(0, 2), 16)}, ${parseInt(h.slice(2, 4), 16)}, ${parseInt(h.slice(4, 6), 16)})`;
 })();
 fs.mkdirSync(OUT, { recursive: true });
+// The per-workstream checks, loaded before anything runs so their mocks apply to every section.
+const CHECK_DIR = path.join(here, 'checks');
+const CHECKS = [];
+for (const f of fs.existsSync(CHECK_DIR) ? fs.readdirSync(CHECK_DIR).filter(f => f.endsWith('.mjs')).sort() : []) {
+  CHECKS.push({ name: f, mod: await import(pathToFileURL(path.join(CHECK_DIR, f)).href) });
+}
 
 // ---- static server for core/admin ----
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
@@ -31,7 +39,7 @@ const server = http.createServer((req, res) => {
   if (u === '/' || u === '/admin' || u === '/admin/') u = '/index.html';
   else u = u.replace(/^\/admin(?=\/)/, '');
   const f = path.join(here, u);
-  if (!f.startsWith(here) || !fs.existsSync(f) || fs.statSync(f).isDirectory() || /\/(fixtures|tests)\//.test(u)) { res.writeHead(404); res.end('not found'); return; }
+  if (!f.startsWith(here) || !fs.existsSync(f) || fs.statSync(f).isDirectory() || /\/(fixtures|tests|checks)\//.test(u)) { res.writeHead(404); res.end('not found'); return; }
   res.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' }); res.end(fs.readFileSync(f));
 });
 await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -45,6 +53,10 @@ const yday = (() => { const d = new Date(ymd('America/Chicago') + 'T12:00:00Z');
 const live = p => mvp(sample(p), p, { to: yday, lastEventAt: new Date(Date.now() - 4 * 60000).toISOString() });
 const dead = p => zero(mvp(sample(p), p, { to: yday, lastEventAt: null }), true);
 const json = (route, status, body) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+const answer = (status, body) => ({ status, body });
+// The router.ts stubs (core/server/router.ts ROUTES): 503 Not built yet, as on the server.
+const ROLLUP_STUBS = ['google/connect', 'google/callback', 'content/search', 'content/suggestions', 'content/calendar', 'content/keywords',
+  'content/competitors', 'content/health', 'content/summary', 'ai/audit', 'ai/answers', 'mcp'];
 // status.modules as core/server/keys.ts sends it: one of each state. Monid is listed too; the page keeps its own Monid row.
 const mod = (key, name, settings, o) => ({ key, name, settings, uses: `What ${name} turns on.`, ok: false, configured: false, set: false, detail: `Off. What ${name} turns on.`, ...o });
 const STATUS_MODULES = [
@@ -63,6 +75,12 @@ function mockApi(page, s) {
   return page.route('**/admin/api/**', async route => {
     const req = route.request(), url = new URL(req.url()), ep = url.pathname.replace(/^.*\/admin\/api\//, '');
     s.hits.push(`${req.method()} ${ep}${url.search}`);
+    // A check module's mock answers first: mock(ep, req, url, s, answer) returns answer(status, body), or undefined to pass.
+    for (const { mod } of CHECKS) {
+      if (typeof mod.mock !== 'function') continue;
+      const a = await mod.mock(ep, req, url, s, answer);
+      if (a !== undefined) return json(route, a.status || 200, a.body);
+    }
     if (ep === 'me') return s.signedIn ? json(route, 200, { signedIn: true, email: 'owner@sample.test', env: s.env || 'production', canEditFunnels: !!s.editor }) : json(route, 401, { signedIn: false });
     if (ep === 'funnels') {
       let b = null; try { b = req.postDataJSON(); } catch (err) { /* DELETE has no body */ }
@@ -127,6 +145,8 @@ function mockApi(page, s) {
       if (s.mutate) s.mutate(d, days);
       return json(route, 200, d);
     }
+    // The rollup routes answer as the server does until their workstream lands.
+    if (ROLLUP_STUBS.includes(ep)) return json(route, 503, { ok: false, message: 'Not built yet.' });
     return json(route, 404, {});
   });
 }
@@ -691,7 +711,7 @@ try {
     const { ctx, page, s } = await sitePage(1440, 900, BASE + '#/summary?p=28');
     await page.waitForSelector('.tiles .v');
     const nav = await page.evaluate(() => [...document.querySelectorAll('#tree > *')].map(n => n.matches('.sep') ? '|' : n.querySelector('a[data-nav]').textContent.trim() + ' ' + n.querySelector('a[data-nav]').getAttribute('href')));
-    const want = ['Summary', 'Leads', 'Traffic', 'AI search', 'Site check', 'Site notes', 'Site broken', 'Site throws', '|', 'Settings'];
+    const want = ['Summary', 'Leads', 'Traffic', 'AI search', 'Content', 'Site check', 'Site notes', 'Site broken', 'Site throws', '|', 'Settings'];
     ok('site pages are listed before the separator, with a hash link that carries no period, and invalid entries are left out',
       JSON.stringify(nav.map(x => x.split(' #')[0])) === JSON.stringify(want) && nav.includes('Site check #/site-check') && !nav.some(x => /Taken id|Site away|Bad id/.test(x)), JSON.stringify(nav));
     ok('no site script loads before its page is opened', Object.keys(s.siteHits).length === 0, JSON.stringify(s.siteHits));
@@ -993,6 +1013,13 @@ try {
       if (w === 390) await p.page.screenshot({ path: path.join(OUT, 'prompts-sheet-390.png') });
       await p.ctx.close();
     }
+  }
+
+  // 13 onward: the per-workstream checks (core/admin/checks/*.mjs), in name order.
+  const H = { open, ok, BASE, OUT, AXE, errors, json };
+  for (const { name, mod } of CHECKS) {
+    if (typeof mod.run !== 'function') { ok(`checks/${name} exports run(H)`, false); continue; }
+    try { await mod.run(H); } catch (err) { ok(`checks/${name} runs to the end`, false, err && err.stack ? err.stack.split('\n').slice(0, 4).join(' | ') : String(err)); }
   }
 } finally {
   await browser.close(); server.close();

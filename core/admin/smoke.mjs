@@ -7,20 +7,24 @@
 //   empty  every count is 0 and every list of rows is empty (the other way a server may answer a new site)
 // Every build runs twice: read only (me.canEditFunnels false) and as a funnel editor (me.canEditFunnels true).
 // It fails on a throw, a non-string, "undefined", "NaN", "[object Object]", a dash, "Sample data", or a missing sub page.
-import fs from 'node:fs'; import path from 'node:path'; import vm from 'node:vm'; import { fileURLToPath } from 'node:url';
+// Then, for each core/admin/fixtures/*.mjs (see fixtures/README.md), it builds every shape that file's shapes() returns:
+// [name, { group, page, x, err }] is that page with ctx.x = x and Proto.loadError() = err (default 0), at 28 days in
+// the 4 data shapes, with the same rules plus "null".
+import fs from 'node:fs'; import path from 'node:path'; import vm from 'node:vm'; import { fileURLToPath, pathToFileURL } from 'node:url';
 import { variants } from './tests/variants.mjs';
 import { promptShapes } from './tests/prompts-fixture.mjs';
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const files = path.join(dir, 'files');
 const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
 // index.html loads from absolute /admin/ paths; the files sit in this folder.
-const scripts = [...html.matchAll(/<script src="([^"]+)"/g)].map(m => m[1].replace(/^\/admin\//, '')).filter(s => /files\/(proto-components|page-[a-z]+)\.js$/.test(s));
+const scripts = [...html.matchAll(/<script src="([^"]+)"/g)].map(m => m[1].replace(/^\/admin\//, '')).filter(s => /files\/(proto-components|page-[a-z-]+)\.js$/.test(s));
 const ctx = vm.createContext({ console, globalThis: null }); ctx.globalThis = ctx;
 vm.runInContext(fs.readFileSync(path.join(dir, 'fixtures', 'sample-data.js'), 'utf8'), ctx, { filename: 'sample-data.js' });
 const sample = ctx.Proto.data; // admin-data.js replaces Proto.data with the live getter
 for (const f of ['config.js', 'files/admin-data.js']) vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), ctx, { filename: f });
 for (const s of scripts) vm.runInContext(fs.readFileSync(path.join(dir, s), 'utf8'), ctx, { filename: s });
-const SUBS = { summary: [], leads: ['all', 'forms', 'calls', 'emails'], traffic: ['sources', 'pages', 'funnels', 'audience'], ai: ['referrals', 'prompts'], settings: ['people', 'connections'] };
+const SUBS = { summary: [], leads: ['all', 'forms', 'calls', 'emails'], traffic: ['sources', 'pages', 'funnels', 'audience'], ai: ['referrals', 'prompts', 'audit'],
+  content: ['search', 'keywords', 'competitors', 'health', 'suggestions', 'calendar'], settings: ['people', 'connections'] };
 const status = { connections: [{ key: 'tracking', name: 'Tracking', ok: true, lastEventAt: '2026-10-21T15:00:00Z', detail: '' }, { key: 'database', name: 'Database', ok: true, detail: '' }, { key: 'email', name: 'Email', ok: false, detail: '' }], people: null };
 
 // Read only and a funnel editor, so both versions of every page are built.
@@ -42,7 +46,7 @@ for (const [group, mod] of Object.entries(pages)) {
       try {
         const out = fn({ p, d, c: ctx.Proto.c, role: 'team', group, page: id === 'summary' ? null : id, query: {}, status, me });
         if (typeof out !== 'string' || out.length < 50) throw new Error('returned no HTML');
-        for (const x of ['undefined', 'NaN', '[object Object]', '—', '–', 'Sample data', 'SAMPLE']) if (out.includes(x)) throw new Error(`output contains ${JSON.stringify(x)}`);
+        for (const x of ['undefined', 'NaN', '[object Object]', '\u2014', '\u2013', 'Sample data', 'SAMPLE']) if (out.includes(x)) throw new Error(`output contains ${JSON.stringify(x)}`);
       } catch (e) { console.log(`FAIL ${group}/${id} ${vname} p=${p}: ${e.message}`); fail++; bad++; }
     }
   }
@@ -71,7 +75,7 @@ for (const kinds of [['form'], ['form', 'call']]) for (const [vname, make] of va
   const out = { summary: L.summary(args(null)), all: L.pages.all(args('all')), calls: L.pages.calls(args('calls')), emails: L.pages.emails(args('emails')) };
   runs += 4;
   const why = [];
-  for (const [k, html] of Object.entries(out)) for (const x of ['undefined', 'NaN', '[object Object]', '—', '–']) if (html.includes(x)) why.push(`${k} contains ${x}`);
+  for (const [k, html] of Object.entries(out)) for (const x of ['undefined', 'NaN', '[object Object]', '\u2014', '\u2013']) if (html.includes(x)) why.push(`${k} contains ${x}`);
   if (out.summary.includes('label="Email clicks"') || /data-go="leads\/emails"/.test(out.summary)) why.push('summary shows an Email clicks tile');
   if (kinds.length === 1 && /data-go="leads\/(calls|forms)"/.test(out.summary)) why.push('summary shows a kind tile with one kind counted');
   if (!out.summary.includes('count as leads')) why.push('summary has no note about the kinds left out');
@@ -89,7 +93,7 @@ for (const [pname, P] of [['none', null], ...promptShapes()]) for (const [vname,
   const out = { summary: A.summary(args(null)), prompts: A.pages.prompts(args('prompts')) };
   runs += 2;
   const why = [];
-  for (const [k, html] of Object.entries(out)) for (const x of ['undefined', 'NaN', '[object Object]', '—', '–', 'null']) if (html.includes(x)) why.push(`${k} contains ${x}`);
+  for (const [k, html] of Object.entries(out)) for (const x of ['undefined', 'NaN', '[object Object]', '\u2014', '\u2013', 'null']) if (html.includes(x)) why.push(`${k} contains ${x}`);
   if (!P && !out.prompts.includes('data-retry')) why.push('a failed read has no Retry');
   if (P && !P.configured && !out.prompts.includes('MONID_API_KEY')) why.push('no key, but the page does not say to add MONID_API_KEY');
   if (P && P.configured && (out.prompts.match(/class="card go|class="card /g) || []).length < 4) why.push('the page is missing cards');
@@ -100,5 +104,28 @@ for (const [pname, P] of [['none', null], ...promptShapes()]) for (const [vname,
   if (why.length) { console.log(`FAIL ai/prompts ${pname} ${vname}: ${why.join('; ')}`); fail++; }
 }
 console.log(`${fail > failPrompts ? 'FAIL' : 'ok  '} ai/prompts: 7 answers x 4 shapes`);
+// The per-workstream fixtures: each file's shapes() of a page's own endpoint answer (ctx.x).
+const FIX = path.join(dir, 'fixtures');
+for (const f of fs.readdirSync(FIX).filter(f => f.endsWith('.mjs')).sort()) {
+  const failFix = fail;
+  let shapes = [];
+  try { const mod = await import(pathToFileURL(path.join(FIX, f)).href); shapes = mod.shapes(); if (!Array.isArray(shapes)) throw new Error('shapes() did not return a list'); }
+  catch (e) { console.log(`FAIL fixtures/${f}: ${e.message}`); fail++; continue; }
+  for (const [sname, sh] of shapes) for (const [vname, make] of variants({ data: sample })) {
+    const { group, page = null, x = null, err = 0 } = sh || {};
+    const mod = pages[group], fn = mod && (page ? mod.pages && mod.pages[page] : mod.summary);
+    runs++;
+    if (typeof fn !== 'function') { console.log(`FAIL fixtures/${f} ${sname}: there is no page ${group}${page ? '/' + page : ''}`); fail++; break; }
+    ctx.Proto.loadError = () => err;
+    try {
+      const d = ctx.Proto.normalize(make(28), 28);
+      const out = fn({ p: 28, d, c: ctx.Proto.c, role: 'team', group, page, query: {}, status, me: MES[0], prompts: null, x });
+      if (typeof out !== 'string' || out.length < 50) throw new Error('returned no HTML');
+      for (const bad of ['undefined', 'NaN', '[object Object]', '\u2014', '\u2013', 'Sample data', 'SAMPLE', 'null']) if (out.includes(bad)) throw new Error(`output contains ${JSON.stringify(bad)}`);
+    } catch (e) { console.log(`FAIL fixtures/${f} ${sname} ${vname}: ${e.message}`); fail++; }
+  }
+  ctx.Proto.loadError = () => 0;
+  console.log(`${fail > failFix ? 'FAIL' : 'ok  '} fixtures/${f}: ${shapes.length} shapes x 4 data shapes`);
+}
 console.log(`${runs} page builds, ${fail} failures`);
 process.exit(fail ? 1 : 0);
