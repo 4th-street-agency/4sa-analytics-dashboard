@@ -3,6 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { accessToken, callback, connect, REVOKED, SCOPE } from '../server/google.ts';
+import '../server/gsc.ts';
+import { cron, jobIds, runJobNow } from '../server/jobs.ts';
 import { moduleStatus } from '../server/keys.ts';
 import { seal, unseal } from '../server/seal.ts';
 import type { Env, Query } from '../server/shared.ts';
@@ -260,4 +262,150 @@ test('a revoked grant is reported as such, and nothing reads as zero', async () 
   const none = await setup();
   assert.equal(await accessToken(none.q, none.env), null);
   assert.equal((await googleRow(none.q)).error, null);
+});
+
+// ---------- Task 1.2: the gsc-sync job ----------
+// The clock is NOW (2026-10-21, 10 AM in Pacific time, Google's day), so the last final day is Oct 18 and 16 months
+// before it is 2025-06-18: 488 days, 16 batches of 31 days, at most 8 backfill batches a run.
+
+const CRON = 'cron-secret-value';
+const cronReq = () => new Request(`${SITE}/admin/api/cron`, { headers: { authorization: `Bearer ${CRON}` } });
+const runSync = (env: Env) => runJobNow(env.db as Query, env, cronReq(), 'gsc-sync');
+const day = (s: string, n: number) => { const d = new Date(s + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+/** One row per day of the request, for query "q", so every batch stores something. */
+const dailyRows = (body: any, clicks = 2) => {
+  const rows = [];
+  for (let d = body.startDate; d <= body.endDate; d = day(d, 1)) rows.push({ keys: [d, 'q', 'https://sample.test/', 'MOBILE'], clicks, impressions: 10, ctr: clicks / 10, position: 4.5 });
+  return rows;
+};
+const ranges = (calls: Call[]) => calls.filter(c => c.url.endsWith('/searchAnalytics/query')).map(c => [c.json.startDate, c.json.endDate, c.json.startRow]);
+const count = async (q: Query, where = 'true') => Number((await q(`SELECT count(*)::int AS n FROM a_gsc_rows WHERE ${where}`))[0]!.n);
+
+test('the first sync backfills newest first in batches and says more until 16 months are in', async () => {
+  const { q, env, calls } = await setup({ query: body => [200, { rows: dailyRows(body) }] }, { CRON_SECRET: CRON });
+  assert.ok(jobIds().includes('gsc-sync'));
+  assert.equal(jobIds().indexOf('gsc-sync'), 0, 'it replaced the stub in its place');
+  // Not connected: nothing to do, and not a failure.
+  const idle = await runSync(env);
+  assert.deepEqual([idle.ran, idle.error, idle.more], [true, null, false]);
+  assert.match(String(idle.note), /Not connected/);
+  assert.equal(calls.length, 0);
+  // That counts as today's run: a Connect made after the day's cron is synced by the next day's cron.
+  assert.equal((await (await cron(cronReq(), env)).json() as any).ran.find((r: any) => r.id === 'gsc-sync'), undefined);
+  await q(`DELETE FROM a_jobs WHERE id = 'gsc-sync'`);
+  await connected(q, env);
+  // Through the cron: the first run pulls 8 batches, says more and chains.
+  const tick = await cron(cronReq(), env);
+  const body = await tick.json() as any;
+  const ran = body.ran.find((r: any) => r.id === 'gsc-sync');
+  assert.deepEqual([ran.more, ran.error, body.chained], [true, null, true]);
+  const first = ranges(calls);
+  assert.equal(first.length, 8);
+  assert.deepEqual(first[0], ['2026-09-18', '2026-10-18', 0], 'the newest 31 days first');
+  assert.deepEqual(first[1], ['2026-08-18', '2026-09-17', 0]);
+  for (let i = 1; i < first.length; i++) assert.equal(first[i]![1], day(first[i - 1]![0], -1), 'each batch ends the day before the last one started');
+  const req = calls.find(c => c.url.endsWith('/searchAnalytics/query'))!;
+  assert.equal(req.url, 'https://searchconsole.googleapis.com/webmasters/v3/sites/sc-domain%3Asample.test/searchAnalytics/query');
+  assert.equal(req.auth, 'Bearer ya29.access-2');
+  assert.deepEqual([req.json.dimensions, req.json.rowLimit, req.json.type, req.json.dataState], [['date', 'query', 'page', 'device'], 25000, 'web', 'final']);
+  assert.match(ran.note, /^Synced sc-domain:sample\.test from 2026-02-13 to 2026-10-18\./);
+  // The second run re-pulls the trailing 7 days, then finishes the backfill at 16 months.
+  calls.length = 0;
+  const second = await runSync(env);
+  assert.deepEqual([second.more, second.error], [false, null]);
+  const r2 = ranges(calls);
+  assert.deepEqual(r2[0], ['2026-10-12', '2026-10-18', 0], 'the trailing 7 days, again');
+  assert.deepEqual(r2[1], ['2026-01-13', '2026-02-12', 0], 'then on from where the first run stopped');
+  assert.equal(r2.at(-1)![0], '2025-06-18', 'the backfill stops at 16 months');
+  assert.equal(r2.length, 1 + 8);
+  assert.equal(await count(q), 488, 'every day from 2025-06-18 to 2026-10-18');
+  assert.equal(await count(q, `day = '2025-06-18'`), 1);
+  assert.match(String(second.note), /^Synced sc-domain:sample\.test from 2025-06-18 to 2026-10-18\./);
+  // Done: a Run now the same day pulls only the trailing 7 days.
+  calls.length = 0;
+  await runSync(env);
+  assert.deepEqual(ranges(calls), [['2026-10-12', '2026-10-18', 0]]);
+});
+
+test('a daily sync re-pulls 7 days and overwrites revised rows', async () => {
+  const clock: Clock = { now: new Date('2026-10-21T17:00:00Z') };
+  let clicks = 2;
+  const { q, env, calls } = await setup({ query: body => [200, { rows: dailyRows(body, clicks) }] }, { CRON_SECRET: CRON }, clock);
+  await connected(q, env);
+  await runSync(env); await runSync(env);
+  assert.equal(await count(q), 488);
+  // Next day: Google revised the recent days.
+  clock.now = new Date('2026-10-22T17:00:00Z');
+  clicks = 5; calls.length = 0;
+  const r = await runSync(env);
+  assert.deepEqual([r.more, r.error], [false, null]);
+  assert.deepEqual(ranges(calls), [['2026-10-13', '2026-10-19', 0]], 'the trailing 7 days through the new last day');
+  const rows = await q(`SELECT day::text AS day, clicks FROM a_gsc_rows WHERE day >= '2026-10-11' ORDER BY day`);
+  assert.deepEqual(rows.map(x => [x.day, x.clicks]), [['2026-10-11', 2], ['2026-10-12', 2], ['2026-10-13', 5], ['2026-10-14', 5], ['2026-10-15', 5],
+    ['2026-10-16', 5], ['2026-10-17', 5], ['2026-10-18', 5], ['2026-10-19', 5]]);
+  assert.equal(await count(q, `day = '2025-06-18'`), 0, 'the window moved: the oldest day is pruned');
+  // Days missed while nothing ran are pulled, newest first, in 31 day batches.
+  clock.now = new Date('2026-12-05T18:00:00Z'); calls.length = 0;
+  await runSync(env);
+  assert.deepEqual(ranges(calls), [['2026-11-02', '2026-12-02', 0], ['2026-10-20', '2026-11-01', 0]]);
+  assert.equal(await count(q, `day BETWEEN '2026-10-20' AND '2026-12-02'`), 44);
+});
+
+test('paging follows startRow past 25,000 rows', async () => {
+  const page = (start: number, n: number) => Array.from({ length: n }, (_, i) => ({ keys: ['2026-10-18', `query ${start + i}`, 'https://sample.test/', 'DESKTOP'], clicks: 1, impressions: 3, ctr: 0.333, position: 7 }));
+  const { q, env, calls } = await setup({ query: body => {
+    if (body.endDate !== '2026-10-18') return [200, {}];
+    return [200, { rows: body.startRow === 0 ? page(0, 25000) : body.startRow === 25000 ? page(25000, 25000) : page(50000, 10) }];
+  } }, { CRON_SECRET: CRON });
+  await connected(q, env);
+  const r = await runSync(env);
+  assert.equal(r.error, null);
+  assert.deepEqual(ranges(calls).filter(x => x[1] === '2026-10-18').map(x => x[2]), [0, 25000, 50000]);
+  assert.equal(await count(q), 50010);
+  assert.equal(await count(q, `device = 'desktop'`), 50010, 'devices are stored in lower case');
+});
+
+test('rows older than 16 months are pruned', async () => {
+  const { q, env } = await setup({ query: () => [200, { rows: [] }] }, { CRON_SECRET: CRON });
+  await connected(q, env);
+  for (const d of ['2024-01-01', '2025-06-17', '2025-06-18', '2026-01-01'])
+    await q(`INSERT INTO a_gsc_rows VALUES ($1::date, 'q', 'https://sample.test/', 'mobile', 1, 10, 0.1, 3)`, [d]);
+  const r = await runSync(env);
+  assert.equal(r.error, null);
+  assert.deepEqual((await q(`SELECT day::text AS d FROM a_gsc_rows ORDER BY day`)).map(x => x.d), ['2025-06-18', '2026-01-01']);
+});
+
+test('a Google error records a failed run and keeps the rows already stored', async () => {
+  let fail = false;
+  const { q, env, calls } = await setup({ query: body => fail && body.endDate < '2026-09-18'
+    ? [500, { error: { code: 500, message: 'Internal error encountered.' } }]
+    : [200, { rows: [...dailyRows(body), { keys: [body.endDate, '', 'https://sample.test/', 'TABLET'], clicks: 0, impressions: 4, ctr: 0, position: 9 }] }] }, { CRON_SECRET: CRON });
+  await connected(q, env);
+  await q(`INSERT INTO a_gsc_rows VALUES ('2025-12-01', 'kept', 'https://sample.test/', 'mobile', 1, 10, 0.1, 3)`);
+  fail = true;
+  const tick = await cron(cronReq(), env);
+  const ran = (await tick.json() as any).ran.find((r: any) => r.id === 'gsc-sync');
+  assert.equal(ran.error, 'Search Console answered 500: Internal error encountered.');
+  assert.equal(ran.more, false);
+  const job = (await q(`SELECT error, last_ok_at FROM a_jobs WHERE id = 'gsc-sync'`))[0]!;
+  assert.deepEqual([job.error, job.last_ok_at], ['Search Console answered 500: Internal error encountered.', null], 'a failed run, never "nothing found"');
+  assert.equal(await count(q, `query = 'kept'`), 1, 'rows already stored stay');
+  assert.equal(await count(q, `day BETWEEN '2026-09-18' AND '2026-10-18' AND query = 'q'`), 31, 'the batch that worked is kept');
+  assert.equal(await count(q, `query = '' AND device = 'tablet'`), 1, 'the anonymized query is stored as an empty string');
+  const g = (await moduleStatus(env, q)).find(m => m.key === 'google')!;
+  assert.deepEqual([g.ok, g.detail], [false, 'Search Console answered 500: Internal error encountered.'], 'the Connections row shows it');
+  // After a failed run there is no note to go on, so the next run starts the backfill again, newest first.
+  fail = false; calls.length = 0;
+  const next = await runSync(env);
+  assert.deepEqual([next.error, next.more], [null, true]);
+  assert.deepEqual(ranges(calls)[0], ['2026-09-18', '2026-10-18', 0]);
+  // A revoked grant: a failed run that says so, and the rows stay.
+  const before = await count(q);
+  await connected(q, env, 'sc-domain:sample.test', '1//revoked');
+  const revoked = await runSync({ ...env, fetch: fakeGoogle({ refresh: () => [400, { error: 'invalid_grant' }] }, []) });
+  assert.deepEqual([revoked.error, revoked.more], [REVOKED, false]);
+  assert.equal(await count(q), before);
+  // No property picked: a failed run naming the reason.
+  await q(`UPDATE a_google SET property = NULL, error = 'No Search Console property for sample.test.' WHERE id = 1`);
+  assert.equal((await runSync(env)).error, 'No Search Console property for sample.test.');
 });

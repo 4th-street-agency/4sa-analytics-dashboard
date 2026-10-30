@@ -13,6 +13,7 @@ import { json, type Env } from './shared.ts';
 
 // Workstream 1 (Search Console) imports.
 import { callback as googleCallback, connect as googleConnect } from './google.ts';
+import './gsc.ts';
 
 // Workstream 2 (Suggestions) imports.
 
