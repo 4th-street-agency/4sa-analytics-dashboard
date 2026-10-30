@@ -960,6 +960,8 @@ try {
     await page.locator('#pr-brands').fill('Sample Co, SampleCo');
     await page.locator('#pr-country').fill('ca');
     await st.locator('[data-cad="daily"]').click();
+    // The chips fade their colors over 0.15s; axe reads contrast mid-fade if it runs at once.
+    await page.waitForTimeout(400);
     v = await axeAll(page, '.fx');
     await st.getByRole('button', { name: 'Save' }).click();
     await page.waitForFunction(() => /SampleCo/.test(document.querySelector('.pg-pr-kv').textContent));
