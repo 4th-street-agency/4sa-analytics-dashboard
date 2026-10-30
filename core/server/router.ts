@@ -12,6 +12,8 @@ import { prompts } from './prompts.ts';
 import { json, type Env } from './shared.ts';
 
 // Workstream 1 (Search Console) imports.
+import { callback as googleCallback, connect as googleConnect } from './google.ts';
+import { search as contentSearch } from './gsc.ts';
 
 // Workstream 2 (Suggestions) imports.
 import './detect.ts';
@@ -24,6 +26,9 @@ import './notion.ts';
 // Workstream 4 (Health and audit) imports.
 
 // Workstream 5 (AI extras, score, index) imports.
+import { answers } from './answers.ts';
+import { summary } from './score.ts';
+import './content-index.ts';
 
 // Workstream 6 (Agent access) imports.
 
@@ -37,9 +42,9 @@ export const ROUTES: Record<string, Handler> = {
   prompts,
 
   // Workstream 1
-  'google/connect': notBuilt,
-  'google/callback': notBuilt,
-  'content/search': notBuilt,
+  'google/connect': googleConnect,
+  'google/callback': googleCallback,
+  'content/search': contentSearch,
 
   // Workstream 2
   'content/suggestions': suggestions,
@@ -54,8 +59,8 @@ export const ROUTES: Record<string, Handler> = {
   'ai/audit': notBuilt,
 
   // Workstream 5 (content/summary also gains the Workstream 7 parts)
-  'content/summary': notBuilt,
-  'ai/answers': notBuilt,
+  'content/summary': summary,
+  'ai/answers': answers,
 
   // Workstream 6
   mcp: notBuilt

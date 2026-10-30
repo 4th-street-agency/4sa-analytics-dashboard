@@ -1,0 +1,314 @@
+// Search Console data, ported from the Search Dashboard's gsc/sync.ts.
+//   syncJob   the gsc-sync job (jobs.ts), daily, on when GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET are set.
+//
+// The sync pulls Search Analytics rows by date, query, page and device into a_gsc_rows, final data only, through the
+// last final day (3 days back in Pacific time, Google's day). Google revises recent days, so every run re-pulls the
+// trailing 7 days and upserts over them.
+//   First run   a backfill of 16 months, in 31 day batches, newest first, at most 8 batches a run. It says more until
+//               it reaches 16 months, so the cron calls itself again the same day.
+//   Daily       the trailing 7 days, plus any days missed while nothing ran (newest first, in 31 day batches).
+//   Paging      25,000 rows a request, following startRow until a short page.
+//   Pruning     after each run, rows older than 16 months are deleted.
+//   Progress    kept in the job's note: "Synced <property> from <first day> to <last day>." A failed run clears the
+//               note (jobs.ts), and so does a new property; with no note the next run starts the backfill again,
+//               newest first. Upserts make a repeated pull harmless. A gap of more than 120 days also starts over.
+// A Google failure throws, so the run is recorded as failed with Google's message, and the rows already stored stay.
+// Rows with Google's anonymized query are stored with query ''.
+import { addDays, localDate } from './data.ts';
+import { accessToken, disconnect, googleMessage, GSC_API, REVOKED } from './google.ts';
+import { registerJob, type Job, type JobContext } from './jobs.ts';
+import { configured } from './keys.ts';
+import { db, guard, json, nowOf, sameOrigin, sessionEmail, signedOut, type Env, type Query, type Row } from './shared.ts';
+
+const GOOGLE_TZ = 'America/Los_Angeles';
+const LAG_DAYS = 3;
+const RECENT_DAYS = 7;
+const BATCH_DAYS = 31;
+const BATCHES_PER_RUN = 8;
+export const KEEP_MONTHS = 16;
+const RESTART_DAYS = 120;
+const PAGE_ROWS = 25_000;
+const UPSERT_ROWS = 1_000;
+/** Time a batch needs, at least, before the job's deadline. */
+const BATCH_MS = 30_000;
+// The primary key is a btree entry, which Postgres caps near 2,700 bytes, so long text is cut by bytes.
+const QUERY_BYTES = 600;
+const PAGE_BYTES = 1_800;
+
+const dayRe = /^\d{4}-\d{2}-\d{2}$/;
+const minDay = (a: string, b: string) => (a < b ? a : b);
+const maxDay = (a: string, b: string) => (a > b ? a : b);
+
+/** The same calendar day n months earlier, clamped to the month's last day. */
+export function monthsBack(ymd: string, n: number): string {
+  const y = +ymd.slice(0, 4), m = +ymd.slice(5, 7) - 1, d = +ymd.slice(8, 10);
+  const total = y * 12 + m - n, ny = Math.floor(total / 12), nm = total - ny * 12;
+  const last = new Date(Date.UTC(ny, nm + 1, 0)).getUTCDate();
+  return `${String(ny).padStart(4, '0')}-${String(nm + 1).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}`;
+}
+
+/** The last final day and the oldest day kept. */
+export function syncWindow(env: Env): { end: string; floor: string } {
+  const end = addDays(localDate(nowOf(env), GOOGLE_TZ), -LAG_DAYS);
+  return { end, floor: monthsBack(end, KEEP_MONTHS) };
+}
+
+function cutBytes(s: string, max: number): string {
+  const b = Buffer.from(s, 'utf8');
+  if (b.length <= max) return s;
+  return b.subarray(0, max).toString('utf8').replace(/�+$/, '');
+}
+
+// ---------- Storing rows ----------
+
+interface Clean { day: string; query: string; page: string; device: string; clicks: number; impressions: number; pos: number }
+
+/** Google's rows as stored: cleaned, cut, and with duplicate keys after cutting folded into one (sums, weighted position). */
+function clean(rows: Row[]): Clean[] {
+  const out = new Map<string, Clean>();
+  const text = (v: unknown) => String(v ?? '').replace(/\u0000/g, '');
+  for (const r of rows) {
+    const keys = Array.isArray(r.keys) ? r.keys : [];
+    const day = text(keys[0]);
+    if (!dayRe.test(day)) continue;
+    const c: Clean = {
+      day, query: cutBytes(text(keys[1]), QUERY_BYTES), page: cutBytes(text(keys[2]), PAGE_BYTES), device: text(keys[3] || 'unknown').toLowerCase().slice(0, 20),
+      clicks: Math.max(0, Math.round(Number(r.clicks) || 0)), impressions: Math.max(0, Math.round(Number(r.impressions) || 0)), pos: Number(r.position) || 0
+    };
+    const k = `${c.day}\n${c.query}\n${c.page}\n${c.device}`, had = out.get(k);
+    if (!had) { out.set(k, c); continue; }
+    const imp = had.impressions + c.impressions;
+    had.pos = imp ? (had.pos * had.impressions + c.pos * c.impressions) / imp : had.pos;
+    had.clicks += c.clicks; had.impressions = imp;
+  }
+  return [...out.values()];
+}
+
+async function upsert(q: Query, rows: Clean[]): Promise<void> {
+  for (let i = 0; i < rows.length; i += UPSERT_ROWS) {
+    const chunk = rows.slice(i, i + UPSERT_ROWS), params: unknown[] = [], values: string[] = [];
+    for (const r of chunk) {
+      const n = params.length;
+      params.push(r.day, r.query, r.page, r.device, r.clicks, r.impressions, r.impressions ? r.clicks / r.impressions : 0, r.pos);
+      values.push(`($${n + 1}::date, $${n + 2}::text, $${n + 3}::text, $${n + 4}::text, $${n + 5}::int, $${n + 6}::int, $${n + 7}::real, $${n + 8}::real)`);
+    }
+    await q(
+      `INSERT INTO a_gsc_rows (day, query, page, device, clicks, impressions, ctr, position) VALUES ${values.join(', ')}
+       ON CONFLICT (day, query, page, device) DO UPDATE SET clicks = EXCLUDED.clicks, impressions = EXCLUDED.impressions, ctr = EXCLUDED.ctr, position = EXCLUDED.position`,
+      params
+    );
+  }
+}
+
+// ---------- Pulling ----------
+
+interface Pull { q: Query; env: Env; token: string; property: string; deadline: number }
+
+/** One date range, every page of it. False when time ran out part way (the range is pulled again next run). */
+async function pullRange(p: Pull, start: string, end: string): Promise<{ done: boolean; rows: number }> {
+  const f = p.env.fetch || fetch, url = `${GSC_API}/sites/${encodeURIComponent(p.property)}/searchAnalytics/query`;
+  let startRow = 0, rows = 0;
+  for (;;) {
+    if (startRow && Date.now() + 10_000 > p.deadline) return { done: false, rows };
+    const res = await f(url, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${p.token}`, 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ startDate: start, endDate: end, dimensions: ['date', 'query', 'page', 'device'], rowLimit: PAGE_ROWS, startRow, type: 'web', dataState: 'final' }),
+      signal: AbortSignal.timeout(60_000)
+    });
+    let body: Row = {};
+    try { body = (await res.json()) as Row; } catch { /* not JSON */ }
+    if (!res.ok) throw new Error(`Search Console answered ${res.status}: ${googleMessage(body || {})}`);
+    const page = Array.isArray(body?.rows) ? (body.rows as Row[]) : [];
+    if (page.length) await upsert(p.q, clean(page));
+    rows += page.length;
+    if (page.length < PAGE_ROWS) return { done: true, rows };
+    startRow += page.length;
+  }
+}
+
+/** [start, end] in batches of 31 days, newest first, not before floor. */
+function batches(start: string, end: string, floor: string): Array<[string, string]> {
+  const out: Array<[string, string]> = [];
+  let hi = end;
+  const lo = maxDay(start, floor);
+  while (hi >= lo) {
+    const s = maxDay(lo, addDays(hi, -(BATCH_DAYS - 1)));
+    out.push([s, hi]);
+    hi = addDays(s, -1);
+  }
+  return out;
+}
+
+const NOTE = /^Synced (\S+) from (\d{4}-\d{2}-\d{2}) to (\d{4}-\d{2}-\d{2})\./;
+
+async function progressOf(q: Query, property: string): Promise<{ from: string; to: string } | null> {
+  const note = String((await q(`SELECT note FROM a_jobs WHERE id = 'gsc-sync'`, []))[0]?.note || '');
+  const m = NOTE.exec(note);
+  return m && m[1] === property ? { from: m[2]!, to: m[3]! } : null;
+}
+
+async function sync({ q, env, deadline }: JobContext): Promise<{ more: boolean; note: string }> {
+  const g = (await q(`SELECT property, grant_sealed IS NOT NULL AS granted, error FROM a_google WHERE id = 1`, []))[0];
+  if (!g?.granted) return { more: false, note: 'Not connected. Connect Search Console on Content, Search Console.' };
+  if (!g.property) throw new Error(String(g.error || 'No Search Console property is picked. Connect Search Console again.'));
+  const token = await accessToken(q, env);
+  if (!token) throw new Error(String((await q(`SELECT error FROM a_google WHERE id = 1`, []))[0]?.error || REVOKED));
+  const property = String(g.property), { end, floor } = syncWindow(env);
+  let state = await progressOf(q, property);
+  if (state && state.to < addDays(end, -RESTART_DAYS)) state = null;
+  const p: Pull = { q, env, token, property, deadline };
+  const room = () => Date.now() + BATCH_MS <= deadline;
+  let rows = 0, from: string | null = state ? maxDay(state.from, floor) : null, to: string | null = state ? state.to : null, more = false;
+
+  // Recent days first: the trailing 7, or everything since the last day pulled. A fresh start has no recent part.
+  if (state) {
+    for (const [s, e] of batches(minDay(addDays(end, -(RECENT_DAYS - 1)), addDays(state.to, 1)), end, floor)) {
+      if (!room()) { more = true; break; }
+      const r = await pullRange(p, s, e);
+      rows += r.rows;
+      if (!r.done) { more = true; break; }
+    }
+    if (!more) to = maxDay(state.to, end);
+  }
+  // Then the backfill, from the oldest day pulled (or from the last final day) back to 16 months.
+  if (!more) {
+    let done = 0;
+    for (const [s, e] of batches(floor, from ? addDays(from, -1) : end, floor)) {
+      if (done >= BATCHES_PER_RUN || !room()) { more = true; break; }
+      const r = await pullRange(p, s, e);
+      rows += r.rows;
+      if (!r.done) { more = true; break; }
+      from = s; to = to || end; done++;
+    }
+  }
+  await q(`DELETE FROM a_gsc_rows WHERE day < $1::date`, [floor]);
+  const range = from && to ? `Synced ${property} from ${from} to ${to}.` : `Started ${property}.`;
+  return { more, note: `${range} ${rows.toLocaleString('en-US')} rows this run.${more ? ' More to pull.' : ''}` };
+}
+
+export const syncJob: Job = { id: 'gsc-sync', every: 'daily', enabled: env => configured(env, 'google'), run: sync };
+registerJob(syncJob);
+
+// ---------- The Search Console page: GET content/search ----------
+// Ported from the Search Dashboard's gsc/queries.ts. Every figure aggregates across the dimensions it is not showing,
+// and position is weighted by impressions: a query at #1 on one impression must not offset one at #40 on ten thousand.
+//   GET    ?days=28|90|365 (default 28)   signed in
+//     200 { ok, configured, connected, property, error, lastSyncAt, syncing, days, from, to, prevFrom, prevTo,
+//           totals: { clicks, impressions, ctr, position, prev: { clicks, impressions, ctr, position } },
+//           byDay: [clicks, ...] one per day from..to,
+//           queries: [[query, clicks, impressions, ctr, position, positionChange]],   top 100 by impressions
+//           pages: [[page, clicks, impressions, ctr, position]],                       top 100 by impressions
+//           devices: [[device, clicks, impressions]],
+//           movers: { up: [[query, prevPosition, position, impressions]], down: [...] } }
+//     ctr is a fraction (0.0526), position one decimal and null with no impressions. positionChange is the position
+//     before minus now, so a positive number moved up; null when the query had no impressions before. The window ends on
+//     the newest stored day when it is within a week of the last final day, else on the last final day. The anonymized
+//     query counts in totals, days, pages and devices, never in queries or movers. Movers need 50 impressions in both
+//     windows (the Search Dashboard's floor). error is a_google.error, else the sync's last error: a key that is set
+//     but wrong shows here and never reads as zero.
+//   DELETE ?grant=1   signed in, same origin: Disconnect. Forgets the grant and asks Google to revoke it. 200 { ok: true }
+// Before the migration: 503 { ok: false, message }.
+
+const DAYS = [28, 90, 365];
+const MOVER_FLOOR = 50;
+const TOP = 100;
+const MOVERS = 10;
+
+const refuse = (status: number, message: string, field?: string) => json({ ok: false, message, ...(field ? { field } : {}) }, status);
+const r1 = (n: number) => Math.round(n * 10) / 10;
+const r4 = (n: number) => Math.round(n * 10_000) / 10_000;
+const num = (v: unknown) => Number(v ?? 0) || 0;
+const ctrOf = (clicks: number, imp: number) => (imp ? r4(clicks / imp) : 0);
+const posOf = (weighted: unknown, imp: number) => (imp ? r1(num(weighted) / imp) : null);
+
+// Postgres "undefined table": the site runs this code before the migration that adds the rollup tables.
+const NOT_MIGRATED = (err: unknown) => !!err && typeof err === 'object' && (err as { code?: string }).code === '42P01';
+
+export async function search(request: Request, env: Env): Promise<Response> {
+  return guard(async () => {
+    if (request.method !== 'GET' && request.method !== 'DELETE') return json({ ok: false, message: 'Use GET or DELETE.' }, 405, { allow: 'GET, DELETE' });
+    if (request.method !== 'GET' && !sameOrigin(request)) return refuse(403, 'Disconnect Search Console from the dashboard page.');
+    if (!(await sessionEmail(request, env))) return signedOut();
+    try {
+      return request.method === 'DELETE' ? await remove(request, env) : await read(request, env);
+    } catch (err) {
+      if (NOT_MIGRATED(err)) return refuse(503, 'Search Console needs the database migration. Run it (INSTALL.md step 3), then reload.');
+      throw err;
+    }
+  });
+}
+
+async function remove(request: Request, env: Env): Promise<Response> {
+  if (new URL(request.url).searchParams.get('grant') !== '1') return refuse(400, 'Say what to remove, as ?grant=1.');
+  await disconnect(db(env), env);
+  return json({ ok: true });
+}
+
+async function read(request: Request, env: Env): Promise<Response> {
+  const raw = new URL(request.url).searchParams.get('days');
+  const days = raw === null ? 28 : DAYS.find(d => String(d) === raw);
+  if (!days) return refuse(400, 'days is 28, 90 or 365.', 'days');
+  const q = db(env);
+  const [g, job] = await Promise.all([
+    q(`SELECT property, grant_sealed IS NOT NULL AS granted, error FROM a_google WHERE id = 1`, []).then(r => r[0] || {}),
+    q(`SELECT last_ok_at, error, more FROM a_jobs WHERE id = 'gsc-sync'`, []).then(r => r[0] || {})
+  ]);
+  const { end } = syncWindow(env);
+  const newest = (await q(`SELECT max(day)::text AS d FROM a_gsc_rows WHERE day <= $1::date`, [end]))[0]?.d as string | null;
+  const to = newest && newest >= addDays(end, -(RECENT_DAYS - 1)) ? newest : end;
+  const from = addDays(to, -(days - 1)), prevTo = addDays(from, -1), prevFrom = addDays(prevTo, -(days - 1));
+  const base = {
+    ok: true, configured: configured(env, 'google'), connected: !!(g as Row).granted, property: ((g as Row).property as string) || null,
+    error: ((g as Row).error as string) || ((job as Row).error as string) || null,
+    lastSyncAt: (job as Row).last_ok_at ? new Date((job as Row).last_ok_at as string).toISOString() : null, syncing: !!(job as Row).more,
+    days, from, to, prevFrom, prevTo
+  };
+  const range = [from, to, prevFrom];
+  const [tot, byDay, queries, pages, devices, movers] = await Promise.all([
+    q(`SELECT coalesce(sum(clicks) FILTER (WHERE day >= $1::date), 0)::int AS c, coalesce(sum(impressions) FILTER (WHERE day >= $1::date), 0)::int AS i,
+         sum(position::float8 * impressions) FILTER (WHERE day >= $1::date) AS w,
+         coalesce(sum(clicks) FILTER (WHERE day < $1::date), 0)::int AS pc, coalesce(sum(impressions) FILTER (WHERE day < $1::date), 0)::int AS pi,
+         sum(position::float8 * impressions) FILTER (WHERE day < $1::date) AS pw
+       FROM a_gsc_rows WHERE day BETWEEN $3::date AND $2::date`, range),
+    q(`SELECT day::text AS d, sum(clicks)::int AS c FROM a_gsc_rows WHERE day BETWEEN $1::date AND $2::date GROUP BY day`, [from, to]),
+    q(`SELECT query, coalesce(sum(clicks) FILTER (WHERE day >= $1::date), 0)::int AS c, coalesce(sum(impressions) FILTER (WHERE day >= $1::date), 0)::int AS i,
+         sum(position::float8 * impressions) FILTER (WHERE day >= $1::date) AS w,
+         coalesce(sum(impressions) FILTER (WHERE day < $1::date), 0)::int AS pi, sum(position::float8 * impressions) FILTER (WHERE day < $1::date) AS pw
+       FROM a_gsc_rows WHERE day BETWEEN $3::date AND $2::date AND query <> ''
+       GROUP BY query HAVING coalesce(sum(impressions) FILTER (WHERE day >= $1::date), 0) > 0
+       ORDER BY i DESC, c DESC, query LIMIT ${TOP}`, range),
+    q(`SELECT page, sum(clicks)::int AS c, sum(impressions)::int AS i, sum(position::float8 * impressions) AS w
+       FROM a_gsc_rows WHERE day BETWEEN $1::date AND $2::date GROUP BY page HAVING sum(impressions) > 0
+       ORDER BY i DESC, c DESC, page LIMIT ${TOP}`, [from, to]),
+    q(`SELECT device, sum(clicks)::int AS c, sum(impressions)::int AS i FROM a_gsc_rows WHERE day BETWEEN $1::date AND $2::date
+       GROUP BY device HAVING sum(impressions) > 0 ORDER BY c DESC, i DESC, device`, [from, to]),
+    q(`SELECT query, sum(impressions) FILTER (WHERE day >= $1::date)::int AS i, sum(position::float8 * impressions) FILTER (WHERE day >= $1::date) AS w,
+         sum(impressions) FILTER (WHERE day < $1::date)::int AS pi, sum(position::float8 * impressions) FILTER (WHERE day < $1::date) AS pw
+       FROM a_gsc_rows WHERE day BETWEEN $3::date AND $2::date AND query <> ''
+       GROUP BY query HAVING sum(impressions) FILTER (WHERE day >= $1::date) >= ${MOVER_FLOOR} AND sum(impressions) FILTER (WHERE day < $1::date) >= ${MOVER_FLOOR}`, range)
+  ]);
+  const t = tot[0] || {};
+  const clicksOn = new Map(byDay.map(r => [String(r.d), num(r.c)]));
+  const moved = movers.map(r => {
+    const i = num(r.i), pos = r1(num(r.w) / i), prev = r1(num(r.pw) / num(r.pi));
+    return { row: [String(r.query), prev, pos, i] as [string, number, number, number], change: r1(prev - pos) };
+  });
+  const top = (list: typeof moved, dir: 1 | -1) => list.filter(m => m.change * dir > 0)
+    .sort((a, b) => (b.change - a.change) * dir || b.row[3] - a.row[3] || a.row[0].localeCompare(b.row[0])).slice(0, MOVERS).map(m => m.row);
+  return json({
+    ...base,
+    totals: {
+      clicks: num(t.c), impressions: num(t.i), ctr: ctrOf(num(t.c), num(t.i)), position: posOf(t.w, num(t.i)),
+      prev: { clicks: num(t.pc), impressions: num(t.pi), ctr: ctrOf(num(t.pc), num(t.pi)), position: posOf(t.pw, num(t.pi)) }
+    },
+    byDay: Array.from({ length: days }, (_, k) => clicksOn.get(addDays(from, k)) || 0),
+    queries: queries.map(r => {
+      const i = num(r.i), pi = num(r.pi), pos = posOf(r.w, i)!;
+      return [String(r.query), num(r.c), i, ctrOf(num(r.c), i), pos, pi ? r1(posOf(r.pw, pi)! - pos) : null];
+    }),
+    pages: pages.map(r => [String(r.page), num(r.c), num(r.i), ctrOf(num(r.c), num(r.i)), posOf(r.w, num(r.i))]),
+    devices: devices.map(r => [String(r.device), num(r.c), num(r.i)]),
+    movers: { up: top(moved, 1), down: top(moved, -1) }
+  });
+}
