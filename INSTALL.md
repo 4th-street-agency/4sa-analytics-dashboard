@@ -80,7 +80,6 @@ Create these files in the site. Each exports `prerender = false` so it runs as a
 | `GET /admin/api/data` | `src/pages/admin/api/data.ts` | data |
 | `POST, PUT, DELETE /admin/api/funnels` | `src/pages/admin/api/funnels.ts` | funnels (export all three methods) |
 | `PUT /admin/api/leads` | `src/pages/admin/api/leads.ts` | leads |
-| `GET, POST, PUT, DELETE /admin/api/prompts` | `src/pages/admin/api/prompts.ts` | prompts (export all four methods) |
 | `GET /admin/api/status` | `src/pages/admin/api/status.ts` | status |
 | `GET, POST, PUT, DELETE /admin/api/*` (every other path) | `src/pages/admin/api/[...path].ts` | handle (export all four methods) |
 
@@ -121,7 +120,7 @@ Serve the static parts:
   { "crons": [{ "path": "/admin/api/cron", "schedule": "0 13 * * *" }] }
   ```
 
-  Vercel calls the path with `Authorization: Bearer <CRON_SECRET>`. Each job runs only once its key is set (step 7), and a job with work left calls the route again, up to 12 times a day. Projects with Fluid compute (the default on new Vercel projects) already allow 300 seconds. Otherwise set `maxDuration: 300` in the Vercel adapter options in `astro.config.*`, or, on plain Vercel functions, for that file under `functions` in `vercel.json`. A site that had the cron on `/admin/api/prompts` moves it to `/admin/api/cron`: the prompts route no longer runs the sweep.
+  Vercel calls the path with `Authorization: Bearer <CRON_SECRET>`. Each job runs only once its key is set (step 7), and a job with work left calls the route again, up to 12 times a day. Projects with Fluid compute (the default on new Vercel projects) already allow 300 seconds. Otherwise set `maxDuration: 300` in the Vercel adapter options in `astro.config.*`, or, on plain Vercel functions, for that file under `functions` in `vercel.json`. On Astro this is one setting for every route on the site. It is a ceiling, not a target: other routes still finish as fast as they did, so give any route of the site's own that calls an outside service its own timeout. A site that had the cron on `/admin/api/prompts` moves it to `/admin/api/cron`: the prompts route no longer runs the sweep.
 
 ## 5. Brand the dashboard (Agent)
 
@@ -193,6 +192,7 @@ Set `ANALYTICS_TIMEZONE` to the same zone in step 7. The two must match: the das
 2. Set up the OAuth consent screen, then **publish it to "In production"**. An app left in "Testing" loses Search Console access after 7 days. The only scope asked for is read-only Search Console.
 3. Create an OAuth client of type **Web application**, with the authorized redirect URI `https://<domain>/admin/api/google/callback` (the production domain). Its client ID and secret are `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`.
 4. After deploy, a Google user with access to the site's Search Console property signs in to `/admin`, opens Content, Search Console and selects **Connect Search Console**. A user owned by the client is best: a grant from an agency user ends when that user loses access. Connect works on the production domain only; Preview deploys read the same stored grant. The first sync backfills 16 months, in batches, over the next runs, or now with **Sync now** on that page.
+5. To connect from a Preview, for example to test before a release reaches Production, first set **Your site** to the real domain on AI search, Target prompts, What the checks look for, and add the Preview's stable address as a second redirect URI: `https://<preview alias>/admin/api/google/callback`. Remove that URI after the test. A Preview that shares Production's database also shares the grant.
 
 **Agent access:** with `ANALYTICS_MCP_KEY` set, Claude Code (or another MCP client) can read and work this site's suggestions, Search Console, keywords, competitors, site health, prompts and audits, with the same checks and spending caps as the pages. Each person connects with the key from their own environment, never from a shared config file:
 

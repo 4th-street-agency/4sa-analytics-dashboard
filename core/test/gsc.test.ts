@@ -191,6 +191,15 @@ test('callback seals the token and picks the sc-domain property over the URL one
   assert.equal((await googleRow(s2.q)).property, null);
 });
 
+test('Connect on a Preview address picks the property of the saved site domain, not the address it came to', async () => {
+  const { q, env, cookie } = await setup({ sites: () => [200, { siteEntry: [{ siteUrl: 'sc-domain:real-site.test', permissionLevel: 'siteOwner' }] }] }, { site: undefined });
+  await q(`UPDATE a_prompt_settings SET domain = 'real-site.test' WHERE id = 1`);
+  const state = await startConnect(env, cookie);
+  await callback(back(cookie, { code: 'code-abc', state, scope: SCOPE }), env);
+  const row = await googleRow(q);
+  assert.deepEqual([row.property, row.error], ['sc-domain:real-site.test', null]);
+});
+
 test('no matching property stores an error listing what the user can see', async () => {
   const { q, env, cookie } = await setup({ sites: () => [200, { siteEntry: [
     { siteUrl: 'sc-domain:other.test', permissionLevel: 'siteOwner' }, { siteUrl: 'https://third.test/', permissionLevel: 'siteFullUser' }] }] });

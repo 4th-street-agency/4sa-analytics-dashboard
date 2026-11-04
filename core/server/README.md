@@ -25,7 +25,7 @@ One route file serves every path in `ROUTES`, keyed by the path after `/admin/ap
 | Path | Module | Methods | What it is |
 |---|---|---|---|
 | `cron` | `jobs.ts` | GET | the scheduled jobs (below) |
-| `prompts` | `prompts.ts` | GET, POST, PUT, DELETE | target prompts (also its own route file) |
+| `prompts` | `prompts.ts` | GET, POST, PUT, DELETE | target prompts |
 | `google/connect`, `google/callback` | `google.ts` | GET | Connect Search Console on the client's own Google OAuth app. The callback URI is `https://<domain>/admin/api/google/callback` |
 | `content/search` | `gsc.ts` | GET, POST, DELETE | Search Console figures (`?days=28\|90\|365`), Sync now (`POST ?action=sync`), Disconnect (`DELETE ?grant=1`) |
 | `content/summary` | `score.ts` | GET | the Content summary (below) |

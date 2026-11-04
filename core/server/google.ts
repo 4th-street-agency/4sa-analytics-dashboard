@@ -134,7 +134,10 @@ export async function callback(request: Request, env: Env): Promise<Response> {
     const ex = await call(env, TOKEN_URL, form(env, { grant_type: 'authorization_code', code, redirect_uri: redirectUri(request) }));
     if (ex.status !== 200 || typeof ex.body.access_token !== 'string') return refused('failed');
     if (typeof ex.body.refresh_token !== 'string' || !ex.body.refresh_token) return refused('notoken');
-    const domain = siteDomain(env, request);
+    const q = db(env);
+    // The domain saved on the Target prompts page wins, so a Connect from a Preview address looks for the real site.
+    const saved = await q(`SELECT domain FROM a_prompt_settings WHERE id = 1`, []).catch(err => { if (NOT_MIGRATED(err)) return []; throw err; });
+    const domain = String(saved[0]?.domain || '').trim() || siteDomain(env, request);
     const listed = await call(env, `${GSC_API}/sites`, { headers: { authorization: `Bearer ${ex.body.access_token}`, accept: 'application/json' } });
     let property: string | null = null, error: string | null = null;
     if (listed.status !== 200) error = `Search Console did not list the properties (${listed.status}: ${googleMessage(listed.body)}). Connect Search Console again.`;
@@ -146,7 +149,6 @@ export async function callback(request: Request, env: Env): Promise<Response> {
         ? `No Search Console property for ${domain}. This Google user can see ${sites.slice(0, 10).join(', ')}${sites.length > 10 ? ` and ${sites.length - 10} more` : ''}. Give it access to ${domain}, or connect with a user that has it.`
         : `This Google user cannot see any Search Console property. Connect with a user that has access to ${domain}.`;
     }
-    const q = db(env);
     try {
       // Rows belong to one property. A Connect that picks another one drops the old rows, so they never mix.
       const before = (await q(`SELECT property FROM a_google WHERE id = 1`, []))[0]?.property ?? null;
