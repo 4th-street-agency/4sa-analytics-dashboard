@@ -39,6 +39,7 @@ cp -R /tmp/4sa-analytics/core/. analytics/
 echo "<tag or commit sha>" > analytics/VERSION
 ```
 
+- If the site runs `astro check` or `tsc` across the whole repo, add `analytics` to `exclude` in its `tsconfig.json`. `analytics/test/` imports test-only packages the site does not have.
 - Do not edit files inside `analytics/` except `analytics/admin/config.js`. Updates replace the folder; site-specific code lives outside it.
 - Add the package's one runtime dependency to the site: `@neondatabase/serverless` (the version in `analytics/package.json`), with the site's package manager. The handlers are TypeScript; Astro compiles them, so no build step is added.
 
@@ -87,9 +88,9 @@ Each file follows this pattern (names from the server README):
 
 ```ts
 import type { APIRoute } from 'astro';
-import { handleCollect } from '../../../../analytics/server/collect';
+import { collect } from '../../../../analytics/server/collect.ts';
 export const prerender = false;
-export const POST: APIRoute = ({ request }) => handleCollect(request, process.env);
+export const POST: APIRoute = ({ request }) => collect(request, process.env);
 ```
 
 The last row is one catch-all file for every path in `analytics/server/router.ts` (`ROUTES`): the cron, the Content pages, the AI audit, Search Console's connect and callback, and the agent endpoint. New routes in later releases go through it, so they need no new file. A specific file above wins over the catch-all, so the existing files keep working as they are.
@@ -111,7 +112,8 @@ On a site with plain Vercel functions instead of Astro, the same body goes in `a
 Serve the static parts:
 
 - The tracker at `/a.js`: copy `analytics/tracker/tracker.js` to `public/a.js` (add the copy to the build, for example a `prebuild` script, so updates flow through).
-- The dashboard at `/admin/`: copy `analytics/admin/` to `public/admin/` the same way. Vercel serves `/admin/` from the static files and `/admin/api/*` from the functions.
+- The dashboard at `/admin/`: copy only `analytics/admin/index.html`, `config.js` and `files/` to `public/admin/` the same way. The rest of that folder (README, tests, fixtures, check scripts) is not for publishing. Vercel serves `/admin/` from the static files and `/admin/api/*` from the functions.
+- If the site's tests build a throwaway copy of the site, that copy needs `analytics/` too, and needs the same copy step run before its build.
 - If the site has security headers (CSP), allow `'self'` for `script-src` and `connect-src` on these paths. The dashboard loads no third-party code.
 - Keep `/admin` out of search: add `Disallow: /admin` to `robots.txt` and do not list it in the sitemap. The dashboard also sends `noindex`.
 - Scheduled work (the Search Console sync, target prompts, suggestions, Notion read back, impact measurement, site health, the AI audit, the visibility score and the content index, each as its key is turned on) runs from one daily Vercel Cron on the catch-all route. Add it to `vercel.json`, and give the catch-all up to 300 seconds, since one run waits on outside services:
@@ -150,7 +152,7 @@ Set `ANALYTICS_TIMEZONE` to the same zone in step 7. The two must match: the das
    <script is:inline defer src="/a.js" data-endpoint="/api/a/collect"></script>
    ```
 
-2. In each form's **confirmed success** path (never on submit click, never on validation), add one line, using the form's id as the target:
+2. In the **confirmed success** path of each form that is a lead (never on submit click, never on validation), add one line, using the form's id as the target. Leave the line out of forms that are not leads, such as a careers application or a newsletter signup; only forms that send this event count:
 
    ```js
    window.dispatchEvent(new CustomEvent('analytics:lead', { detail: { kind: 'form', target: 'contact' } }));
