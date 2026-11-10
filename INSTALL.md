@@ -107,7 +107,12 @@ export const PUT = route;
 export const DELETE = route;
 ```
 
-On a site with plain Vercel functions instead of Astro, the same body goes in `api/admin/[...path].ts`, exporting `GET`, `POST`, `PUT` and `DELETE` that each return `handle(request, process.env)`, with a rewrite in `vercel.json` from `/admin/api/:path*` to `/api/admin/:path*`. `handle` reads the path after `/admin/api/` (or `/api/admin/`), so it answers the same either way.
+On a site with plain Vercel functions instead of Astro, the same body goes in `api/admin/[...path].ts`, exporting `GET`, `POST`, `PUT` and `DELETE` that each return `handle(request, process.env)`, with a rule in `vercel.json` that sends every `/admin/api/` path to that one file:
+
+- With `rewrites`: `{ "source": "/admin/api/:path*", "destination": "/api/admin/[...path]" }`.
+- With legacy `routes`: `{ "src": "/admin/api/(.*)", "dest": "/api/admin/[...path]" }`, placed after any explicit routes the site keeps for its older files.
+
+Name the file itself in the destination. A destination built from the captured path, such as `/api/admin/$1`, does not reach a bracketed file: Vercel serves the site's 404 page instead (seen on a live install, 2026-11-10). `handle` reads the original path after `/admin/api/` (or `/api/admin/`), so every route still lands in the right place. Give that function `maxDuration: 300` under `functions` in `vercel.json`.
 
 Serve the static parts:
 
