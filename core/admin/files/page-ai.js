@@ -386,6 +386,9 @@
         const n = s.body.querySelectorAll('input[name="pr-sg"]:checked').length;
         count.textContent = (n ? `${plural(n, 'question')} ticked.` : 'None ticked.') + (n > room ? ` This site can add ${plural(room, 'more prompt')}.` : roomLine && !n ? roomLine : '');
         save.textContent = n ? `Add ${plural(n, 'prompt')}` : 'Add ticked prompts';
+        // A change of ticks answers the last error, so it does not stay up beside a valid choice.
+        const e = s.host.querySelector('.err'); if (e) e.textContent = '';
+        s.body.querySelectorAll('input[name="pr-sg"][aria-invalid]').forEach(b => b.removeAttribute('aria-invalid'));
       });
       const first = s.body.querySelector('input[name="pr-sg"]'); if (first) first.focus();
     }

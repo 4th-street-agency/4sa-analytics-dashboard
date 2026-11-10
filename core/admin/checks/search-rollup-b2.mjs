@@ -95,6 +95,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     // Keyboard: Space ticks the focused box, Tab moves to the next.
     await boxes.nth(0).focus(); await page.keyboard.press('Space'); await page.keyboard.press('Tab'); await page.keyboard.press('Space');
     ok('b2 A: the button names how many are ticked', (await page.locator('.fx [data-save]').innerText()) === 'Add 2 prompts', await page.locator('.fx [data-save]').innerText());
+    ok('b2 A: ticking a box clears the "Tick at least one" error', (await page.locator('.fx .err').innerText()).trim() === '' && await page.locator('.fx input[name="pr-sg"][aria-invalid]').count() === 0, await page.locator('.fx .err').innerText());
     await page.screenshot({ path: path.join(OUT, 'b2-A-suggest-checklist-1440.png') });
     await page.locator('.fx [data-save]').click();
     await page.waitForFunction(() => /Added 2 prompts/.test((document.querySelector('[data-pr-msg]') || {}).textContent || ''));
