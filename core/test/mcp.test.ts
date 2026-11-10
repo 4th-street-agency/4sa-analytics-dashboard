@@ -244,19 +244,19 @@ test('a paid tool refuses past its cap with the page\'s own message', async () =
 
 test('tools whose setting is missing say which setting, in the page\'s words', async () => {
   const { env } = await setup();
-  const dfs = 'Add DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in your hosting settings first.';
+  const dfs = 'Add MONID_API_KEY in your hosting settings first, or DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD to use your own DataForSEO account.';
   for (const [name, args] of [['research_keywords', { seed: 'garage door' }], ['refresh_keyword_targets', {}], ['refresh_war_room', {}], ['refresh_domain_authority', {}]] as const) {
     const r = await tool(env, name, args);
     assert.deepEqual([name, r.isError, r.data.error], [name, true, dfs]);
   }
-  assert.equal((await tool(env, 'run_site_audit', {})).data.error, 'Add FIRECRAWL_API_KEY in the hosting settings first. The crawl runs on the site\'s own Firecrawl account.');
+  assert.equal((await tool(env, 'run_site_audit', {})).data.error, 'Add MONID_API_KEY in the hosting settings first, or FIRECRAWL_API_KEY to crawl on your own Firecrawl account.');
   assert.equal((await tool(env, 'run_ai_platform_prompts', {})).data.error, 'Add MONID_API_KEY in the hosting settings first. Checks run on the site\'s own Monid account.');
-  assert.match((await tool(env, 'create_audit', { domain: 'sample.test' })).data.error, /FIRECRAWL_API_KEY/);
+  assert.match((await tool(env, 'create_audit', { domain: 'sample.test' })).data.error, /MONID_API_KEY.*FIRECRAWL_API_KEY/);
   assert.match((await tool(env, 'push_to_notion', { gapId: 1 })).data.error, /NOTION_TOKEN/);
   assert.match((await tool(env, 'inspect_notion_database', {})).data.error, /NOTION_TOKEN/);
   assert.match((await tool(env, 'sync_gsc', {})).data.error, /GOOGLE_OAUTH_CLIENT_ID/);
-  assert.match((await tool(env, 'index_client_site', {})).data.error, /OPENAI_API_KEY or GEMINI_API_KEY/);
-  assert.match((await tool(env, 'get_client_content', { query: 'springs' })).data.error, /OPENAI_API_KEY or GEMINI_API_KEY/);
+  assert.match((await tool(env, 'index_client_site', {})).data.error, /MONID_API_KEY.*OPENAI_API_KEY or GEMINI_API_KEY/);
+  assert.match((await tool(env, 'get_client_content', { query: 'springs' })).data.error, /MONID_API_KEY.*OPENAI_API_KEY or GEMINI_API_KEY/);
   assert.match((await tool(env, 'search_queries', {})).data.error, /GOOGLE_OAUTH_CLIENT_ID/);
 });
 

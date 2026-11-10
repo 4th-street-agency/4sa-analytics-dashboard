@@ -1,13 +1,19 @@
-// Firecrawl (https://docs.firecrawl.dev, API v2): renders pages with JavaScript, on the site's own FIRECRAWL_API_KEY.
+// Firecrawl (https://docs.firecrawl.dev, API v2): renders pages with JavaScript. Through Monid on MONID_API_KEY by
+// default, or on the site's own FIRECRAWL_API_KEY when that is set, which then wins (keys.ts route()).
 // Site health crawls the site with it every week and the AI audit reads each page through it.
-//   scrape(env, url, { timeoutMs, formats })       one page                       POST /v2/scrape
-//   map(env, url, { limit })                        the URLs of a site            POST /v2/map
-//   startCrawl(env, url, { limit, formats })        starts a crawl, gives its id   POST /v2/crawl
-//   crawlStatus(env, id)                            its progress, and its pages once it is done   GET /v2/crawl/:id
+//   scrape(env, url, { timeoutMs, formats })       one page                       POST /v2/scrape    Monid firecrawl /scrape
+//   map(env, url, { limit })                        the URLs of a site            POST /v2/map       Monid firecrawl /map
+//   startCrawl(env, url, { limit, formats })        starts a crawl, gives its id   POST /v2/crawl     Monid firecrawl /crawl
+//   crawlStatus(env, id)                            its progress, and its pages once it is done   GET /v2/crawl/:id, or for
+//                                                   a Monid crawl (id "monid:<run id>") GET /v1/runs/:id
 //   crawl(env, url, { limit, id, waitMs })          start (or pick up id) and wait up to waitMs (default 120 seconds)
-// Every call goes through env.fetch, so tests answer for Firecrawl and nothing reaches it. Answers never carry the key,
-// and a failed call says why in plain words ({ ok: false, error }), never as an empty result.
+// Through Monid each call checks the shared Monid cap first and records what it cost (via-monid.ts); a crawl holds its
+// whole page limit against the cap when it starts and records its cost once its pages are read.
+// Every call goes through env.fetch, so tests answer for Firecrawl and Monid and nothing reaches either. Answers never
+// carry a key, and a failed call says why in plain words ({ ok: false, error }), never as an empty result.
+import { route } from './keys.ts';
 import type { Env } from './shared.ts';
+import { look, obj, paidRun, recordMonid } from './via-monid.ts';
 
 export const FIRECRAWL = 'https://api.firecrawl.dev/v2';
 export const CRAWL_TIMEOUT_MS = 120_000;
@@ -43,7 +49,7 @@ function why(status: number, body: unknown): string {
 /** One JSON call to Firecrawl. path is under /v2, or a full URL Firecrawl gave (a crawl's next page). */
 async function call(env: Env, method: 'GET' | 'POST', path: string, body: unknown, timeoutMs: number): Promise<{ ok: true; body: Record<string, unknown> } | Fail> {
   const key = keyOf(env);
-  if (!key) return { ok: false, error: 'FIRECRAWL_API_KEY is not set.' };
+  if (!key) return { ok: false, error: 'Neither MONID_API_KEY nor FIRECRAWL_API_KEY is set.' };
   const url = path.startsWith('https://') ? path : `${FIRECRAWL}${path}`;
   // The key goes only to Firecrawl, even when a next link points somewhere else.
   if (!url.startsWith(FIRECRAWL + '/')) return { ok: false, error: 'Firecrawl sent a link outside its API, so it was not followed.' };
@@ -80,23 +86,88 @@ export function pageOf(d: unknown, fallbackUrl = ''): FcPage | null {
   };
 }
 
+// ---------- Through Monid ----------
+// Monid's listed Firecrawl prices, in micro dollars: a scrape or a map is one call, a crawl is billed per page.
+export const MONID_SCRAPE_MICRO = 1_000;
+export const MONID_MAP_MICRO = 1_000;
+export const MONID_PAGE_MICRO = 1_000;
+/** A crawl started through Monid has this id: the prefix tells crawlStatus to ask Monid for the run. */
+export const MONID_CRAWL = 'monid:';
+const RUN_ID = /^[A-Za-z0-9_-]{4,80}$/;
+
+// UNVERIFIED until a real paid run: Monid publishes no output schema for Firecrawl. Each reader below takes Firecrawl's
+// raw answer when the output looks like it ({ success, data } for a scrape, { links } for a map, { status, data: [...] }
+// for a crawl) and otherwise the unwrapped form (the page itself, a bare list of links or of pages).
+/** The page in a Monid scrape's output. */
+export function monidScrapePage(output: unknown): unknown {
+  const o = obj(output);
+  if (Array.isArray(output)) return output[0];
+  if (!o) return null;
+  if (obj(o.data)) return o.data;
+  return o;
+}
+/** The links in a Monid map's output. */
+export function monidMapLinks(output: unknown): unknown[] {
+  if (Array.isArray(output)) return output;
+  const o = obj(output);
+  if (!o) return [];
+  if (Array.isArray(o.links)) return o.links;
+  const d = o.data;
+  if (Array.isArray(d)) return d;
+  return obj(d) && Array.isArray(obj(d)!.links) ? obj(d)!.links as unknown[] : [];
+}
+/** The pages in a finished Monid crawl's output, and whether Firecrawl said the crawl failed. */
+export function monidCrawlPages(output: unknown): { failed: boolean; pages: unknown[] } {
+  if (Array.isArray(output)) return { failed: false, pages: output };
+  const o = obj(output);
+  if (!o) return { failed: false, pages: [] };
+  const failed = o.status === 'failed' || o.status === 'cancelled' || o.success === false;
+  for (const k of ['data', 'pages', 'results']) if (Array.isArray(o[k])) return { failed, pages: o[k] as unknown[] };
+  const d = obj(o.data);
+  return { failed, pages: d && Array.isArray(d.data) ? d.data as unknown[] : [] };
+}
+
 export async function scrape(env: Env, url: string, { timeoutMs = 60_000, formats = ['markdown', 'rawHtml', 'links'] }: { timeoutMs?: number; formats?: string[] } = {}): Promise<{ ok: true; page: FcPage } | Fail> {
-  const r = await call(env, 'POST', '/scrape', { url, formats, onlyMainContent: false, timeout: Math.max(5000, timeoutMs - 2000) }, timeoutMs);
-  if (!r.ok) return r;
-  const page = pageOf(r.body.data, url);
+  const input = { url, formats, onlyMainContent: false, timeout: Math.min(120_000, Math.max(5000, timeoutMs - 2000)) };
+  let data: unknown;
+  if (route(env, 'firecrawl') === 'monid') {
+    const r = await paidRun(env, { provider: 'firecrawl', endpoint: '/scrape', input, label: 'Firecrawl', holdMicro: MONID_SCRAPE_MICRO, priceMicro: MONID_SCRAPE_MICRO, timeoutMs });
+    if (!r.ok) return { ok: false, error: r.error };
+    data = monidScrapePage(r.output);
+  } else {
+    const r = await call(env, 'POST', '/scrape', input, timeoutMs);
+    if (!r.ok) return r;
+    data = r.body.data;
+  }
+  const page = pageOf(data, url);
   return page ? { ok: true, page } : { ok: false, error: 'Firecrawl sent no page.' };
 }
 
 export async function map(env: Env, url: string, { limit = 150, timeoutMs = CALL_TIMEOUT_MS * 2 }: { limit?: number; timeoutMs?: number } = {}): Promise<{ ok: true; urls: string[] } | Fail> {
-  const r = await call(env, 'POST', '/map', { url, limit }, timeoutMs);
-  if (!r.ok) return r;
-  const links = Array.isArray(r.body.links) ? r.body.links as unknown[] : [];
+  let links: unknown[];
+  if (route(env, 'firecrawl') === 'monid') {
+    const r = await paidRun(env, { provider: 'firecrawl', endpoint: '/map', input: { url, limit }, label: 'Firecrawl', holdMicro: MONID_MAP_MICRO, priceMicro: MONID_MAP_MICRO, timeoutMs });
+    if (!r.ok) return { ok: false, error: r.error };
+    links = monidMapLinks(r.output);
+  } else {
+    const r = await call(env, 'POST', '/map', { url, limit }, timeoutMs);
+    if (!r.ok) return r;
+    links = Array.isArray(r.body.links) ? r.body.links as unknown[] : [];
+  }
   const urls = links.map(l => (typeof l === 'string' ? l : l && typeof l === 'object' ? str((l as Record<string, unknown>).url) : '')).filter(u => /^https?:\/\//i.test(u));
   return { ok: true, urls };
 }
 
 export async function startCrawl(env: Env, url: string, { limit = 150, formats = ['rawHtml'] }: { limit?: number; formats?: string[] } = {}): Promise<{ ok: true; id: string } | Fail> {
-  const r = await call(env, 'POST', '/crawl', { url, limit, scrapeOptions: { formats, onlyMainContent: false } }, CALL_TIMEOUT_MS);
+  const input = { url, limit, scrapeOptions: { formats, onlyMainContent: false } };
+  if (route(env, 'firecrawl') === 'monid') {
+    // The whole page limit is held against the cap now; the cost is recorded when crawlStatus reads the pages.
+    const r = await paidRun(env, { provider: 'firecrawl', endpoint: '/crawl', input, label: 'Firecrawl', holdMicro: MONID_PAGE_MICRO * limit, priceMicro: 0, timeoutMs: CALL_TIMEOUT_MS, wait: false });
+    if (!r.ok && r.kind !== 'pending') return { ok: false, error: r.error };
+    // A run that finished at once is read by crawlStatus all the same, from Monid's copy of it.
+    return r.runId && RUN_ID.test(r.runId) ? { ok: true, id: MONID_CRAWL + r.runId } : { ok: false, error: 'Firecrawl did not start the crawl.' };
+  }
+  const r = await call(env, 'POST', '/crawl', input, CALL_TIMEOUT_MS);
   if (!r.ok) return r;
   const id = str(r.body.id);
   return /^[A-Za-z0-9-]{6,80}$/.test(id) ? { ok: true, id } : { ok: false, error: 'Firecrawl did not start the crawl.' };
@@ -104,8 +175,25 @@ export async function startCrawl(env: Env, url: string, { limit = 150, formats =
 
 export interface CrawlState { ok: true; status: 'scraping' | 'completed' | 'failed'; total: number; completed: number; pages: FcPage[] }
 
+/** A crawl started through Monid: one look at its run. Its cost is recorded once, when the run is read finished. */
+async function monidCrawlStatus(env: Env, runId: string): Promise<CrawlState | Fail> {
+  if (!RUN_ID.test(runId)) return { ok: false, error: 'That crawl id is not one Monid gave.', status: 404 };
+  const r = await look(env, runId, CALL_TIMEOUT_MS, 'Firecrawl');
+  if (!r.ok) {
+    if (r.kind === 'pending') return { ok: true, status: 'scraping', total: 0, completed: 0, pages: [] };
+    if (r.reportedMicro) await recordMonid(env, r.reportedMicro);
+    return { ok: false, error: r.error, ...(r.http === 404 ? { status: 404 } : {}) };
+  }
+  const got = monidCrawlPages(r.output), pages: FcPage[] = [];
+  for (const d of got.pages) { const p = pageOf(d); if (p) pages.push(p); }
+  await recordMonid(env, r.reportedMicro ?? MONID_PAGE_MICRO * got.pages.length);
+  if (got.failed && !pages.length) return { ok: true, status: 'failed', total: 0, completed: 0, pages: [] };
+  return { ok: true, status: 'completed', total: pages.length, completed: pages.length, pages };
+}
+
 /** A crawl's progress. Its pages are read (following next, page by page) only once it has completed. */
 export async function crawlStatus(env: Env, id: string): Promise<CrawlState | Fail> {
+  if (id.startsWith(MONID_CRAWL)) return monidCrawlStatus(env, id.slice(MONID_CRAWL.length));
   const first = await call(env, 'GET', `/crawl/${encodeURIComponent(id)}`, null, CALL_TIMEOUT_MS);
   if (!first.ok) return first;
   const b = first.body, status = str(b.status);
@@ -140,7 +228,7 @@ export async function crawl(env: Env, url: string, { limit = 150, id, waitMs = C
   // At most one look per POLL_MS of the wait, so a test's instant sleep cannot spin.
   for (let polls = Math.ceil(Math.max(0, waitMs) / POLL_MS); ; polls--) {
     const st = await crawlStatus(env, crawlId);
-    // A crawl Firecrawl no longer has (they are kept for 24 hours): start again.
+    // A crawl Firecrawl (or Monid) no longer has (Firecrawl keeps them for 24 hours): start again.
     if (!st.ok && st.status === 404 && id && crawlId === id) return crawl(env, url, { limit, waitMs: Math.max(0, until - Date.now()), formats });
     if (!st.ok) return st;
     if (st.status === 'failed') return { ok: false, error: 'Firecrawl could not finish the crawl.' };

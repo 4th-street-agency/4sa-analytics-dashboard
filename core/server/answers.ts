@@ -1,6 +1,6 @@
 // What the target prompts' answers say beyond cited and named: which competitors an answer names or cites, the
 // prompts where the AI engines disagree, prompt ideas, and the tone of an answer. Read only: nothing here checks a
-// prompt or spends Monid money (prompts.ts does that).
+// prompt (prompts.ts does that); only tone() may spend Monid money, when Monid is its route.
 //   competitorsIn(text, sources, competitors)   the competitors one answer names (name or alias as whole words) or cites
 //                                               (their domain or a subdomain is a source): [{ domain, named, cited }]
 //   listCompetitors(q)                          a_competitors, or none before the rollup migration
@@ -8,16 +8,18 @@
 //   divergence(q)                               prompts one engine cites the site for and another does not
 //   promptIdeas(q, env)                         question-shaped Search Console queries with impressions, and open keyword
 //                                               targets, minus what is already tracked. No AI call.
-//   tone(env, text, brand?)                     'positive' | 'neutral' | 'negative' through the site's own OpenAI or Gemini
-//                                               key, or null ("Not checked") without a key or when the call fails
+//   tone(env, text, brand?)                     'positive' | 'neutral' | 'negative' through Monid (MONID_API_KEY, the
+//                                               default) or the site's own OpenAI or Gemini key (an override), or null
+//                                               ("Not checked") without any of them, at the Monid cap, or when the call fails
 //   readRunTone(q, env, run, brand?)            the tone of a stored answer: a_prompt_runs.tone, else read now and stored
 //   knownTone(run, brand?)                      the stored tone (or one read in this process) with no AI call, for lists
 //   answers                                     GET /admin/api/ai/answers?view=divergence|ideas
 // A failed answer (ok = false) is "no answer": it is left out of every one of these, never read as "not cited".
 import { createHash } from 'node:crypto';
 import { addDays, localDate, timezone } from './data.ts';
-import { configured } from './keys.ts';
+import { route } from './keys.ts';
 import { citedAt, ENGINES, namedIn, type Source } from './monid.ts';
+import { paidRun, textOf } from './via-monid.ts';
 import { db, guard, json, nowOf, sessionEmail, signedOut, text as plain, type Env, type Query, type Row } from './shared.ts';
 
 const missingTable = (err: unknown) => !!err && typeof err === 'object' && (err as { code?: string }).code === '42P01';
@@ -139,8 +141,13 @@ export type Tone = 'positive' | 'neutral' | 'negative';
 const OPENAI_CHAT = 'https://api.openai.com/v1/chat/completions';
 const GEMINI_CHAT = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
 const TONE_TIMEOUT_MS = 20_000;
+/** Through Monid: litescrape's Gemini takes about 24 seconds at the median, so it gets 40 (its own limit is 50). */
+const MONID_TONE_TIMEOUT_S = 40;
+/** Monid's listed price for one litescrape Gemini reply, in micro dollars ($0.00015). */
+export const MONID_TONE_MICRO = 150;
 const TONES_MAX = 500;
 const tones = new Map<string, Tone>();
+const remember = (k: string, t: Tone) => { if (tones.size >= TONES_MAX) tones.delete(tones.keys().next().value as string); tones.set(k, t); };
 const toneKey = (brand: string, text: string) => createHash('sha1').update(brand + '\n' + text).digest('hex');
 
 /** A tone already read in this process, or null. Lists use this so reading a page never makes an AI call. */
@@ -160,14 +167,25 @@ function readTone(body: string): Tone | null {
 }
 
 /**
- * The tone of one answer, on the site's own OpenAI (first) or Gemini key. Null means "Not checked": no key, or the call
- * failed. It is never guessed. There is no Monid spend here, since the call uses the client's own key.
+ * The tone of one answer: on the site's own OpenAI (first) or Gemini key when one is set, else through Monid (Gemini on
+ * litescrape, the default route), which checks the shared Monid cap first and records what it cost. Null means "Not
+ * checked": no route, the cap, or the call failed. It is never guessed.
  */
 export async function tone(env: Env, text: string, brand = ''): Promise<Tone | null> {
   const body = String(text || '').trim().slice(0, 4000);
-  if (!body || !configured(env, 'embeddings')) return null;
+  const how = route(env, 'embeddings');
+  if (!body || !how) return null;
   const k = toneKey(brand, body), known = tones.get(k);
   if (known) return known;
+  if (how === 'monid') {
+    // UNVERIFIED until a real paid run: litescrape says it returns text, with no published shape, so the reply is read
+    // as a string or from the usual names for one (textOf), then parsed as tolerantly as the direct replies.
+    const r = await paidRun(env, { provider: 'litescrape', endpoint: '/google/gemini', label: 'Gemini', holdMicro: MONID_TONE_MICRO, priceMicro: MONID_TONE_MICRO,
+      input: { prompt: `${instruction(brand)}\n\nAnswer:\n${body}`, timeout: MONID_TONE_TIMEOUT_S }, timeoutMs: (MONID_TONE_TIMEOUT_S + 8) * 1000 });
+    const t = r.ok ? readTone(textOf(r.output)) : null;
+    if (t) remember(k, t);
+    return t;
+  }
   const f = env.fetch || fetch;
   const ac = new AbortController(), timer = setTimeout(() => ac.abort(), TONE_TIMEOUT_MS);
   try {
@@ -186,7 +204,7 @@ export async function tone(env: Env, text: string, brand = ''): Promise<Tone | n
       content = (((await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> }).candidates?.[0]?.content?.parts ?? []).map(p => p.text ?? '').join('');
     }
     const t = readTone(content);
-    if (t) { if (tones.size >= TONES_MAX) tones.delete(tones.keys().next().value as string); tones.set(k, t); }
+    if (t) remember(k, t);
     return t;
   } catch {
     return null;

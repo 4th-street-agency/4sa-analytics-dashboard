@@ -91,8 +91,8 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     const t = await text(page);
     const locked = await page.evaluate(() => [...document.querySelectorAll('.pg-cs-area.pg-cs-off')].map(a => [a.querySelector('.lab span').textContent.trim(), [...a.querySelectorAll('code')].map(x => x.textContent).join(' ')]));
     ok('content summary, new site: Search Console, Keywords, Competitors and Site health are locked and name their settings',
-      JSON.stringify(locked) === JSON.stringify([['Search Console', 'GOOGLE_OAUTH_CLIENT_ID GOOGLE_OAUTH_CLIENT_SECRET'], ['Keywords', 'DATAFORSEO_LOGIN DATAFORSEO_PASSWORD'],
-        ['Competitors', 'MONID_API_KEY DATAFORSEO_LOGIN DATAFORSEO_PASSWORD'], ['Site health', 'FIRECRAWL_API_KEY']]), JSON.stringify(locked));
+      JSON.stringify(locked) === JSON.stringify([['Search Console', 'GOOGLE_OAUTH_CLIENT_ID GOOGLE_OAUTH_CLIENT_SECRET'], ['Keywords', 'MONID_API_KEY DATAFORSEO_LOGIN DATAFORSEO_PASSWORD'],
+        ['Competitors', 'MONID_API_KEY DATAFORSEO_LOGIN DATAFORSEO_PASSWORD'], ['Site health', 'MONID_API_KEY FIRECRAWL_API_KEY']]), JSON.stringify(locked));
     ok('content summary, new site: no score yet, said plainly, with no 0 standing in for it', /No visibility score yet/.test(t) && /None yet/.test(t) && /No score yet/.test(t), t.slice(0, 300));
     ok('content summary, new site: Suggestions names NOTION_TOKEN for Push to Notion', /Push to Notion is off until NOTION_TOKEN is set/.test(t));
     ok('content summary, new site: no broken values', !broken(t).length, broken(t).join());

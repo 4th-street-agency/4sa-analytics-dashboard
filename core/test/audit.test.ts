@@ -183,10 +183,11 @@ test('POST ai/audit queues an audit labeled as this site, a competitor, or Other
   assert.equal((await audit(new Request(`${SITE}/admin/api/ai/audit?id=${own.body.audit.id}`), env)).status, 401);
   assert.equal((await post(env, cookie, { domain: 'x.example' }, '', 'https://evil.example')).status, 403);
   assert.equal((await post(env, cookie, {}, '?action=share')).status, 400);
-  const off = await setup({ FIRECRAWL_API_KEY: undefined });
+  // Neither route: no Monid key and no Firecrawl key.
+  const off = await setup({ FIRECRAWL_API_KEY: undefined, MONID_API_KEY: undefined });
   const locked = await post(off.env, off.cookie, { domain: 'sample.test' });
   assert.equal(locked.status, 409);
-  assert.match(((await locked.json()) as any).message, /FIRECRAWL_API_KEY/);
+  assert.match(((await locked.json()) as any).message, /MONID_API_KEY.*FIRECRAWL_API_KEY/);
   assert.equal(auditJob.every, 'continuous');
   assert.equal(auditJob.enabled(off.env), false);
 });

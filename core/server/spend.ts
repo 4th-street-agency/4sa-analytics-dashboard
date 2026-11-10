@@ -1,5 +1,6 @@
 // Spend: what each paid provider has cost this month, kept in a_spend per provider and month, so every feature that
-// calls one provider (target prompts, the AI audit and the tone of answers all call Monid) shares one cap.
+// calls one provider shares one cap. Target prompts and the AI audit call Monid, and so does everything via-monid.ts routes
+// through it (DataForSEO, Firecrawl, embeddings, tone and the PageSpeed fallback, when their own keys are not set).
 //   monthOf(env)                               YYYY-MM in the site's time zone, so the cap resets on the 1st there
 //   spent(q, env, provider)                    { units, micro } so far this month
 //   record(q, env, provider, units, micro)     adds to this month's row (one statement, an upsert)

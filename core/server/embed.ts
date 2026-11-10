@@ -1,16 +1,23 @@
-// Embeddings for the site content index, on the client's own key. OpenAI first when OPENAI_API_KEY is set, else Gemini
-// when GEMINI_API_KEY is set; both at 1536 dimensions. Without either key there is nothing to call and embed() answers
-// null. Every vector is stored with the model that made it: vectors from different models are not in the same space, so
-// a search only ever compares one model (content-index.ts), and switching provider means re-embedding.
-//   embed(env, texts)   { model, vectors } in the order of texts, each unit length, or null without a key. Throws a plain
-//                       error (never the key) when the provider refuses or answers something unusable.
-//   modelFor(env)       the model embed() would use, or null
+// Embeddings for the site content index. OpenAI first when OPENAI_API_KEY is set, else Gemini when GEMINI_API_KEY is
+// set, else Octen through Monid when MONID_API_KEY is set (the default route; the two direct keys are optional
+// overrides); all at 1536 dimensions. With none of them there is nothing to call and embed() answers null. Every vector
+// is stored with the model that made it: vectors from different models are not in the same space, so a search only
+// ever compares one model (content-index.ts), and switching provider means re-embedding.
+//   embed(env, texts, { kind })   { model, vectors } in the order of texts, each unit length, or null without a key.
+//                                 kind is 'document' (a page, the default) or 'query' (a search); only Octen uses it.
+//                                 Throws a plain error (never the key) when the provider refuses or answers something
+//                                 unusable. Through Monid each batch checks the shared Monid cap and records its cost.
+//   modelFor(env)                 the model embed() would use, or null
 // The calls go through env.fetch so tests can mock them.
 import type { Env } from './shared.ts';
+import { monidKey, obj, paidRun } from './via-monid.ts';
 
 export const DIMENSIONS = 1536;
 export const OPENAI_MODEL = 'text-embedding-3-small';
 export const GEMINI_MODEL = 'gemini-embedding-001';
+export const OCTEN_MODEL = 'octen-embedding-4b';
+/** Monid's listed Octen 4b price: $0.04 per million input tokens, so 0.04 micro dollars a token. */
+const OCTEN_MICRO_PER_TOKEN = 0.04;
 const BATCH = 64;
 const RETRY_MS = [2_000, 8_000];
 const TIMEOUT_MS = 60_000;
@@ -18,7 +25,7 @@ const TIMEOUT_MS = 60_000;
 const keyOf = (env: Env, name: 'OPENAI_API_KEY' | 'GEMINI_API_KEY') => String(env[name] ?? '').trim();
 
 export function modelFor(env: Env): string | null {
-  return keyOf(env, 'OPENAI_API_KEY') ? OPENAI_MODEL : keyOf(env, 'GEMINI_API_KEY') ? GEMINI_MODEL : null;
+  return keyOf(env, 'OPENAI_API_KEY') ? OPENAI_MODEL : keyOf(env, 'GEMINI_API_KEY') ? GEMINI_MODEL : monidKey(env) ? OCTEN_MODEL : null;
 }
 
 class EmbedError extends Error {}
@@ -76,14 +83,44 @@ async function gemini(env: Env, texts: string[]): Promise<number[][]> {
   return (j.embeddings || []).map(e => e.values || []);
 }
 
-export async function embed(env: Env, texts: string[]): Promise<{ model: string; vectors: number[][] } | null> {
+const nums = (v: unknown): number[] => (Array.isArray(v) && v.every(x => typeof x === 'number') ? v as number[] : []);
+const vectorOf = (v: unknown): number[] => { const o = obj(v); return o ? nums(o.embedding ?? o.values ?? o.vector) : nums(v); };
+
+/**
+ * The vectors in Monid's output for one Octen batch, in input order. UNVERIFIED until a real paid run: Monid publishes
+ * no output schema. Octen's raw answer is read when the output looks like it ({ data: [{ index, embedding }] }, sorted
+ * by index), and also { embeddings: [...] }, a bare list of vectors, or a list of { embedding } objects.
+ */
+export function monidVectors(output: unknown): number[][] {
+  let o: unknown = output;
+  const d = obj(o)?.data;
+  if (obj(d) && (Array.isArray(obj(d)!.data) || Array.isArray(obj(d)!.embeddings))) o = d;
+  const list = Array.isArray(o) ? o : obj(o) ? (Array.isArray(obj(o)!.data) ? obj(o)!.data : obj(o)!.embeddings) : null;
+  if (!Array.isArray(list)) return [];
+  const indexed = list.every(x => obj(x) && typeof obj(x)!.index === 'number');
+  const ordered = indexed ? list.slice().sort((a, b) => Number(obj(a)!.index) - Number(obj(b)!.index)) : list;
+  return ordered.map(vectorOf);
+}
+
+async function octen(env: Env, texts: string[], kind: 'document' | 'query'): Promise<number[][]> {
+  // About four characters a token: the listed price for the batch, used for the cap and when Monid reports no cost.
+  const micro = Math.max(1, Math.ceil(texts.reduce((n, t) => n + t.length, 0) / 4 * OCTEN_MICRO_PER_TOKEN));
+  const r = await paidRun(env, { provider: 'octen', endpoint: '/embedding', label: 'Octen', holdMicro: micro, priceMicro: micro, timeoutMs: TIMEOUT_MS,
+    input: { input: texts, model: OCTEN_MODEL, dimension: DIMENSIONS, input_type: kind } });
+  if (!r.ok) throw new EmbedError(`Monid embeddings: ${r.error}`);
+  return monidVectors(r.output);
+}
+
+const NAME: Record<string, string> = { [OPENAI_MODEL]: 'OpenAI', [GEMINI_MODEL]: 'Gemini', [OCTEN_MODEL]: 'Monid' };
+
+export async function embed(env: Env, texts: string[], { kind = 'document' }: { kind?: 'document' | 'query' } = {}): Promise<{ model: string; vectors: number[][] } | null> {
   const model = modelFor(env);
   if (!model) return null;
   const vectors: number[][] = [];
   for (let i = 0; i < texts.length; i += BATCH) {
     const batch = texts.slice(i, i + BATCH);
-    const got = model === OPENAI_MODEL ? await openai(env, batch) : await gemini(env, batch);
-    if (got.length !== batch.length) throw new EmbedError(`${model === OPENAI_MODEL ? 'OpenAI' : 'Gemini'} embeddings answered ${got.length} vectors for ${batch.length} texts.`);
+    const got = model === OPENAI_MODEL ? await openai(env, batch) : model === GEMINI_MODEL ? await gemini(env, batch) : await octen(env, batch, kind);
+    if (got.length !== batch.length) throw new EmbedError(`${NAME[model]} embeddings answered ${got.length} vectors for ${batch.length} texts.`);
     for (const v of got) {
       if (v.length !== DIMENSIONS) throw new EmbedError(`${model} returned ${v.length} dimensions, not ${DIMENSIONS}.`);
       vectors.push(unit(v));

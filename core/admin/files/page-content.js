@@ -132,17 +132,17 @@
     const hlBody = !H.checkedAt ? '<p>Not checked yet. The first crawl runs with the next weekly run, or with Run now.</p>'
       : `<p class="big">${fmt(H.open)}</p><p>open ${H.open === 1 ? 'issue' : 'issues'}${H.high ? `, ${fmt(H.high)} high severity` : ''}. Checked ${c.esc(when(H.checkedAt))}.</p>`;
     const sgBody = `<p class="big">${fmt(sg.open || 0)}</p><p>open: ${fmt(counts.suggested || 0)} suggested, ${fmt(counts.in_progress || 0)} in progress.</p>${M.notion ? '' : `<p>Push to Notion is off until ${code(c, ['NOTION_TOKEN'])} is set.</p>`}`;
-    const cpBody = `<p>Who AI answers cite instead of this site, free from target prompts${M.dataforseo ? ', and each competitor\'s keywords and authority from DataForSEO' : ''}.</p>${M.dataforseo ? '' : `<p>Keywords and authority are off until ${code(c, ['DATAFORSEO_LOGIN', 'DATAFORSEO_PASSWORD'])} are set.</p>`}`;
+    const cpBody = `<p>Who AI answers cite instead of this site, free from target prompts${M.dataforseo ? ', and each competitor\'s keywords and authority from DataForSEO' : ''}.</p>${M.dataforseo ? '' : `<p>Keywords and authority are off until ${code(c, ['MONID_API_KEY'])} is set.</p>`}`;
     const calBody = `<p class="big">${fmt(counts.published || 0)}</p><p>published in all. The calendar shows target dates and publish days, by month.</p>`;
     const cards = [
       area(c, { title: 'Search Console', icon: 'search', go: 'content/search', body: searchBody,
         off: G.configured ? '' : `Off until ${code(c, ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET'])} are set, from the site's own Google OAuth app.` }),
       area(c, { title: 'Keywords', icon: 'rank', go: 'content/keywords', body: kwBody,
-        off: M.dataforseo ? '' : `Off until ${code(c, ['DATAFORSEO_LOGIN', 'DATAFORSEO_PASSWORD'])} are set, on the site's own DataForSEO account.` }),
+        off: M.dataforseo ? '' : `Off until ${code(c, ['MONID_API_KEY'])} is set. ${code(c, ['DATAFORSEO_LOGIN', 'DATAFORSEO_PASSWORD'])} are optional, for the site's own DataForSEO account.` }),
       area(c, { title: 'Competitors', icon: 'users', go: 'content/competitors', body: cpBody,
-        off: M.dataforseo || M.monid ? '' : `Off until ${code(c, ['MONID_API_KEY'])} is set for AI share, or ${code(c, ['DATAFORSEO_LOGIN', 'DATAFORSEO_PASSWORD'])} for keywords and authority.` }),
+        off: M.dataforseo || M.monid ? '' : `Off until ${code(c, ['MONID_API_KEY'])} is set, for AI share, keywords and authority. ${code(c, ['DATAFORSEO_LOGIN', 'DATAFORSEO_PASSWORD'])} are optional, for keywords and authority on the site's own DataForSEO account.` }),
       area(c, { title: 'Site health', icon: 'pulse', go: 'content/health', body: hlBody,
-        off: M.firecrawl ? '' : `Off until ${code(c, ['FIRECRAWL_API_KEY'])} is set, on the site's own Firecrawl account.` }),
+        off: M.firecrawl ? '' : `Off until ${code(c, ['MONID_API_KEY'])} is set. ${code(c, ['FIRECRAWL_API_KEY'])} is optional, for the site's own Firecrawl account.` }),
       area(c, { title: 'Suggestions', icon: 'idea', go: 'content/suggestions', body: sgBody }),
       area(c, { title: 'Calendar', icon: 'clock', go: 'content/calendar', body: calBody })
     ];

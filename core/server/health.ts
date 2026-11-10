@@ -4,7 +4,7 @@
 //   GET                 200 { ok, configured, running, crawling, lastCrawlAt, pagesCrawled, note, error, counts,
 //                       issues, resolved, fixed, pagespeed, mobilePerformance }   (see siteHealth)
 //   POST ?action=run    Run now: one batch of the health job under the cron's lease. 200 { ok, more, note };
-//                       409 when it is already running or FIRECRAWL_API_KEY is not set
+//                       409 when it is already running or neither MONID_API_KEY nor FIRECRAWL_API_KEY is set
 //   503 before the database migration
 //
 // The checks: broken-page, noindex-with-traffic, missing-title, long-title, duplicate-title, missing-meta-description,
@@ -13,7 +13,7 @@
 // costs traffic now. Findings are reconciled, not appended: one still present has last_seen moved, one that is gone
 // gets resolved_at, and one that comes back is open again with its first sighting kept.
 //
-// The health job (weekly, on with FIRECRAWL_API_KEY) runs in batches: it starts one Firecrawl crawl of up to 150 pages
+// The health job (weekly, on with MONID_API_KEY or FIRECRAWL_API_KEY) runs in batches: it starts one Firecrawl crawl of up to 150 pages
 // and waits for it up to 120 seconds; a crawl still going is picked up by the next run (its id is in the job's note,
 // "Crawl <id> started ..."). Then PageSpeed, mobile and desktop, for the top 10 pages by impressions (or the home
 // page), as many as the run has time for; a page measured in the last 20 hours is not measured again. The job says
@@ -169,7 +169,8 @@ async function pagespeedBatch(q: Query, env: Env, domain: string, deadline: numb
 
 // ---------- The job ----------
 
-const CRAWL_NOTE = /^Crawl ([A-Za-z0-9-]{6,80}) started\./;
+// A Firecrawl crawl id, or a Monid one ("monid:" and the run id).
+const CRAWL_NOTE = /^Crawl ((?:monid:[A-Za-z0-9_-]{4,80})|[A-Za-z0-9-]{6,80}) started\./;
 const CHECKED_NOTE = /^Checked [^.]*\./;
 
 async function runHealth({ q, env, request, deadline }: JobContext): Promise<{ more: boolean; note: string }> {
@@ -288,7 +289,7 @@ async function route(request: Request, env: Env): Promise<Response> {
   const q = db(env);
   if (method === 'GET') return json(await siteHealth(q, env));
   if (action !== 'run') return refuse(400, 'That is not a site health request.');
-  if (!configured(env, 'firecrawl')) return refuse(409, 'Add FIRECRAWL_API_KEY in the hosting settings first. The crawl runs on the site\'s own Firecrawl account.');
+  if (!configured(env, 'firecrawl')) return refuse(409, 'Add MONID_API_KEY in the hosting settings first, or FIRECRAWL_API_KEY to crawl on your own Firecrawl account.');
   if (await hit(q, 'health-run', 3_600_000, nowOf(env)) > 12) return refuse(429, 'Run now was used 12 times in the last hour. Try again later.');
   const r = await runSiteAudit(q, env, request);
   if (!r.ran) return refuse(409, /already running/i.test(String(r.note)) ? 'A site health check is already running. This click did nothing; the page updates when it finishes.' : String(r.note));

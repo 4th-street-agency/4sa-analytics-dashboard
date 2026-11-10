@@ -51,7 +51,7 @@
   function lockedCard(c, title, body) {
     return c.card({ body: c.locked({ title, level: 2, body }) });
   }
-  const keyLine = 'Add <code>DATAFORSEO_LOGIN</code> and <code>DATAFORSEO_PASSWORD</code> in your hosting settings, then redeploy.';
+  const keyLine = 'Add <code>MONID_API_KEY</code> in your hosting settings, then redeploy. <code>DATAFORSEO_LOGIN</code> and <code>DATAFORSEO_PASSWORD</code> are optional, to use your own DataForSEO account instead.';
 
   function errorCard(c, x) {
     return x.error ? c.card({ title: 'DataForSEO needs attention', icon: 'lock', body: `<p>${c.esc(x.error)}</p>${c.muted('Nothing below is shown as zero because of this: a number that could not be fetched reads No data.')}` }) : '';
@@ -92,7 +92,7 @@
     const status = `<p class="pg-kw-status" role="status" aria-live="polite">${c.esc(said)}</p>`;
     if (!x.configured) {
       parts.push(c.hl('Find the pages worth writing and the pages worth improving. Search Console says what already ranks; DataForSEO adds how often each phrase is searched.', 'Highlights'));
-      parts.push(lockedCard(c, 'Turn on keyword research', `Targets come from your Search Console queries, and DataForSEO fills in search volume and difficulty and suggests phrases you do not rank for. It runs on your own DataForSEO account, and a refresh uses a few calls, never more than your monthly limit of ${n(spend.cap)}. ${keyLine}`));
+      parts.push(lockedCard(c, 'Turn on keyword research', `Targets come from your Search Console queries, and DataForSEO fills in search volume and difficulty and suggests phrases you do not rank for. It runs through Monid, or your own DataForSEO account when its login is set, and a refresh uses a few calls, never more than your monthly limit. ${keyLine}`));
     } else {
       const w = x.counts.write, i = x.counts.improve;
       const line = !x.targets.length ? (x.hasSearchData ? 'No targets yet. Refresh to build them from your Search Console queries.' : 'No targets yet. Search Console has no queries to build them from yet.')
@@ -228,7 +228,7 @@
       c.tile({ label: 'Your authority', icon: 'rank', value: S.authority && S.authority.rank != null ? S.authority.rank : 'No data', unit: S.authority && S.authority.rank != null ? 'of 100' : '' }),
       c.tile({ label: 'DataForSEO calls', icon: 'pulse', value: spend.calls, unit: `of ${n(spend.cap)} this month` })
     ]));
-    if (!x.configured) parts.push(lockedCard(c, 'Turn on competitor keywords and authority', `AI share below is free and always current. Each competitor's keywords and the authority numbers come from DataForSEO, on your own account: keywords take 2 calls per competitor and authority takes 3 calls in all, only when you ask. ${keyLine}`));
+    if (!x.configured) parts.push(lockedCard(c, 'Turn on competitor keywords and authority', `AI share below is free and always current. Each competitor's keywords and the authority numbers come from DataForSEO, through Monid or your own DataForSEO account: keywords take 2 calls per competitor and authority takes 3 calls in all, only when you ask. ${keyLine}`));
     const err = errorCard(c, x);
     if (err) parts.push(err);
     parts.push(c.card({ title: 'War room', icon: 'rank', right: n(list.length), body: list.length ? competitorsTable(c, x) : c.empty('No competitors yet.') }));

@@ -62,11 +62,12 @@ const mod = (key, name, settings, o) => ({ key, name, settings, uses: `What ${na
 const STATUS_MODULES = [
   mod('monid', 'Monid', 'MONID_API_KEY', { ok: true, configured: true, set: true, detail: 'Set.' }),
   mod('google', 'Google Search Console', 'GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET', { ok: true, configured: true, set: true, detail: 'Reads sc-domain:sample.test. Connected by owner@sample.test.' }),
-  mod('dataforseo', 'DataForSEO', 'DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD'),
+  // DataForSEO and embeddings run through Monid: On, with their own keys named as the optional override.
+  mod('dataforseo', 'DataForSEO', 'DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD', { ok: true, configured: true, detail: 'Uses Monid.' }),
   mod('firecrawl', 'Firecrawl', 'FIRECRAWL_API_KEY', { configured: true, set: true, detail: 'Firecrawl refused the key (401).' }),
   mod('pagespeed', 'PageSpeed Insights', 'PAGESPEED_API_KEY', { ok: true, configured: true, detail: 'Without a key, at low volume.' }),
   mod('notion', 'Notion', 'NOTION_TOKEN'),
-  mod('embeddings', 'Embeddings', 'OPENAI_API_KEY or GEMINI_API_KEY'),
+  mod('embeddings', 'Embeddings', 'OPENAI_API_KEY or GEMINI_API_KEY', { ok: true, configured: true, detail: 'Uses Monid.' }),
   mod('mcp', 'Agent access', 'ANALYTICS_MCP_KEY')
 ];
 
@@ -288,12 +289,12 @@ try {
     ok('a set time zone shows as Set, with Uses ANALYTICS_TIMEZONE', /Time zone\s*Set/.test(conn) && /Uses ANALYTICS_TIMEZONE/.test(conn), conn.replace(/\s+/g, ' '));
     const mods = await page.evaluate(() => [...document.querySelectorAll('.pgs-item[data-module]')].map(x => [x.dataset.module, x.querySelector('.pill').textContent.trim(), x.querySelector('.sub').textContent.replace(/\s+/g, ' ').trim()]));
     const byKey = Object.fromEntries(mods.map(m => [m[0], m]));
-    ok('Connections has one row per optional module, Monid once, Off as neutral and a provider error as Check this',
-      mods.map(m => m[0]).join() === 'google,dataforseo,firecrawl,pagespeed,notion,embeddings,mcp' && (conn.match(/Monid/g) || []).length === 1
+    ok('Connections has one row per optional module, Monid once, a Monid route as On with its own keys optional, Off as neutral and a provider error as Check this',
+      mods.map(m => m[0]).join() === 'google,dataforseo,firecrawl,pagespeed,notion,embeddings,mcp' && (conn.match(/^Monid$/gm) || []).length === 1
         && byKey.google[1] === 'Connected' && /Uses GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET/.test(byKey.google[2])
-        && byKey.dataforseo[1] === 'Off' && /Optional DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD/.test(byKey.dataforseo[2])
+        && byKey.dataforseo[1] === 'On' && /Uses Monid\.\s*Optional DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD/.test(byKey.dataforseo[2]) && byKey.notion[1] === 'Off'
         && byKey.firecrawl[1] === 'Check this' && /refused the key/.test(byKey.firecrawl[2]) && byKey.pagespeed[1] === 'On'
-        && await page.locator('.pgs-item[data-module="dataforseo"] .pill.neutral').count() === 1, JSON.stringify(mods));
+        && await page.locator('.pgs-item[data-module="notion"] .pill.neutral').count() === 1, JSON.stringify(mods));
     await ctx.close();
 
     const st = { signedIn: true, tzUnset: true }; const tz = await open(1440, 900, st);

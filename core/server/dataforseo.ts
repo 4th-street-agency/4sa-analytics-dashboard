@@ -1,8 +1,12 @@
-// DataForSEO, on the client's own login (DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD). The only integration here that
-// costs money for every call, so the cap and the cache come before the features.
-//   call(q, env, path, body)            one POST to https://api.dataforseo.com/v3 with Basic auth. Refused before it is sent
-//                                       when the month's calls are used up (ANALYTICS_DATAFORSEO_MONTHLY_CALLS, default 200);
-//                                       counted once it is sent, whatever the answer
+// DataForSEO, through Monid on MONID_API_KEY by default, or on the client's own login (DATAFORSEO_LOGIN and
+// DATAFORSEO_PASSWORD) when that is set, which then wins. Every call costs money, so the caps and the cache come before
+// the features.
+//   call(q, env, path, body)            direct: one POST to https://api.dataforseo.com/v3 with Basic auth. Refused before it
+//                                       is sent when the month's calls are used up (ANALYTICS_DATAFORSEO_MONTHLY_CALLS,
+//                                       default 200); counted once it is sent, whatever the answer.
+//                                       Monid: one Monid run per task (MONID_DATAFORSEO maps the paths), refused before it
+//                                       starts when the shared Monid cap (ANALYTICS_MONID_MONTHLY_CAP) would be passed, and
+//                                       recorded as Monid spend in dollars. The call count does not apply on this route.
 //   keywordData(q, env, keywords)       volume, cost per click and difficulty per keyword, from a_keywords when it is under
 //                                       KEYWORD_TTL_DAYS old, else one bulk call for the rest
 //   keywordSuggestions / rankedKeywords / domainOverview / bulkAuthority   the Labs and Backlinks calls the features use
@@ -10,9 +14,10 @@
 // The last failure is kept in a_jobs under id 'dataforseo' (error and last_run_at) and cleared by the next success, so a
 // login that is set but wrong shows on the Connections row and on the pages, and never reads as "no keywords".
 // A 401 means the login is wrong. A call that was refused by the cap is not a failure of the login and leaves it alone.
-import { configured } from './keys.ts';
+import { route } from './keys.ts';
 import { dataforseoCap, canSpend, record, spent } from './spend.ts';
 import { nowOf, type Env, type Query } from './shared.ts';
+import { paidRun } from './via-monid.ts';
 
 export const BASE = 'https://api.dataforseo.com/v3';
 export const TIMEOUT_MS = 60_000;
@@ -28,7 +33,7 @@ const LANGUAGE_CODE = 'en';
 export const BULK_MAX = 1000;
 
 export const LOGIN_WRONG = 'DataForSEO did not accept the login. Check DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in your hosting settings.';
-export const NOT_SET = 'Add DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in your hosting settings to turn this on.';
+export const NOT_SET = 'Add MONID_API_KEY in your hosting settings to turn this on, or DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD to use your own DataForSEO account.';
 
 export interface Task { status_code?: number; status_message?: string; result?: unknown }
 export type Called = { ok: true; tasks: Task[] } | { ok: false; error: string; capped?: boolean; login?: boolean };
@@ -58,8 +63,104 @@ const plain = (v: unknown) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, 
 // its codes for a login it does not know.
 const LOGIN_CODES = new Set([40100, 40101]);
 
+type Body = { status_code?: number; status_message?: string; tasks?: Task[] };
+
+/** The status codes in a DataForSEO answer: the tasks when every code is 20000, else why not. */
+function readBody(json: Body, viaMonid: boolean): { ok: true; tasks: Task[] } | { ok: false; error: string; login?: boolean } {
+  // Through Monid the login is Monid's own, so a login code is Monid's problem, not a setting to check here.
+  const login = (code: unknown) => !viaMonid && LOGIN_CODES.has(Number(code));
+  if (login(json.status_code)) return { ok: false, error: LOGIN_WRONG, login: true };
+  if (json.status_code && json.status_code !== 20000) return { ok: false, error: `DataForSEO error ${json.status_code}: ${plain(json.status_message) || 'unknown'}.` };
+  const tasks = Array.isArray(json.tasks) ? json.tasks : [];
+  for (const t of tasks) {
+    if (login(t.status_code)) return { ok: false, error: LOGIN_WRONG, login: true };
+    if (t.status_code && t.status_code !== 20000) return { ok: false, error: `DataForSEO task error ${t.status_code}: ${plain(t.status_message) || 'unknown'}.` };
+  }
+  return { ok: true, tasks };
+}
+
+// ---------- Through Monid ----------
+
+/**
+ * The DataForSEO paths this package calls and their Monid endpoints, with Monid's listed price in micro dollars: a flat
+ * fee per call plus a price per result (per keyword idea, ranked keyword or target). shape says what one task's result
+ * is: list (one row per keyword, Google Ads volume) or items (Labs and Backlinks: [{ items: [...] }]).
+ */
+export const MONID_DATAFORSEO: Record<string, { endpoint: string; flatMicro: number; perMicro: number; shape: 'list' | 'items' }> = {
+  '/keywords_data/google_ads/search_volume/live': { endpoint: '/keywords/google-ads-search-volume', flatMicro: 90_000, perMicro: 0, shape: 'list' },
+  '/dataforseo_labs/google/keyword_suggestions/live': { endpoint: '/labs/keyword-suggestions', flatMicro: 12_000, perMicro: 120, shape: 'items' },
+  '/dataforseo_labs/google/ranked_keywords/live': { endpoint: '/labs/ranked-keywords', flatMicro: 12_000, perMicro: 120, shape: 'items' },
+  '/dataforseo_labs/google/domain_rank_overview/live': { endpoint: '/labs/domain-rank-overview', flatMicro: 12_000, perMicro: 120, shape: 'items' },
+  '/backlinks/bulk_ranks/live': { endpoint: '/backlinks/bulk-ranks', flatMicro: 24_000, perMicro: 36, shape: 'items' },
+  '/backlinks/bulk_backlinks/live': { endpoint: '/backlinks/bulk-backlinks', flatMicro: 24_000, perMicro: 36, shape: 'items' },
+  '/backlinks/bulk_referring_domains/live': { endpoint: '/backlinks/bulk-referring-domains', flatMicro: 24_000, perMicro: 36, shape: 'items' }
+};
+
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * Monid's output for one DataForSEO task, as the answer the direct path reads ({ status_code, tasks: [{ result }] }).
+ * UNVERIFIED until a real paid run: Monid publishes no output schema, so this is tolerant. Output that already looks
+ * like DataForSEO's raw answer (tasks, or one task with result) passes through; an unwrapped result (the result array,
+ * one result object, or a bare list of rows or items) is wrapped so the parsers below see the shape they expect.
+ */
+export function monidBody(output: unknown, shape: 'list' | 'items'): Body | null {
+  let o: unknown = output;
+  for (let i = 0; i < 2 && isObj(o) && !('tasks' in o) && !('result' in o) && !('items' in o) && 'data' in o; i++) o = o.data;
+  const one = (result: unknown[]): Body => ({ status_code: 20000, tasks: [{ status_code: 20000, result }] });
+  if (isObj(o) && Array.isArray(o.tasks)) return o as Body;
+  if (isObj(o) && 'result' in o && (Array.isArray(o.result) || o.result === null)) return { status_code: 20000, tasks: [o as Task] };
+  if (Array.isArray(o)) {
+    if (shape === 'list') return one(o);
+    return one(o.length && o.every(x => isObj(x) && Array.isArray(x.items)) ? o : [{ items: o }]);
+  }
+  if (isObj(o)) {
+    if (Array.isArray(o.items) || shape === 'list') return one([o]);
+    return one([{ items: [o] }]);
+  }
+  return null;
+}
+
+/** How many results a task's answer carries, for the per result part of the listed price. */
+function resultCount(tasks: Task[], shape: 'list' | 'items'): number {
+  let n = 0;
+  for (const t of tasks) for (const r of Array.isArray(t.result) ? t.result : []) n += shape === 'list' ? 1 : isObj(r) && Array.isArray(r.items) ? r.items.length : 0;
+  return n;
+}
+
+/** One Monid run per task, under the shared Monid cap. The DataForSEO call count is not used on this route. */
+async function viaMonid(q: Query, env: Env, path: string, body: unknown[]): Promise<Called> {
+  const m = MONID_DATAFORSEO[path];
+  if (!m) return { ok: false, error: `This DataForSEO call (${path}) is not available through Monid. Add DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD to use it.` };
+  const fail = async (error: string, login = false): Promise<Called> => { await setFailure(q, env, error); return { ok: false, error, ...(login ? { login: true } : {}) }; };
+  const tasks: Task[] = [];
+  for (const task of body) {
+    const input = isObj(task) ? task : {};
+    const asked = Array.isArray(input.targets) ? input.targets.length : Math.max(1, Number(input.limit) || 1);
+    const r = await paidRun(env, {
+      q, provider: 'dataforseo', endpoint: m.endpoint, input, label: 'DataForSEO', timeoutMs: TIMEOUT_MS,
+      holdMicro: m.flatMicro + m.perMicro * asked,
+      priceMicro: out => { const b = monidBody(out, m.shape); return m.flatMicro + m.perMicro * (b ? resultCount(b.tasks || [], m.shape) : asked); }
+    });
+    if (!r.ok) {
+      // A call the cap refused is not a failure of the key and leaves the last failure alone.
+      if (r.kind === 'capped') return { ok: false, capped: true, error: r.error };
+      return fail(r.error, r.kind === 'key');
+    }
+    const json = monidBody(r.output, m.shape);
+    if (!json) return fail('DataForSEO sent an answer through Monid that could not be read.');
+    const read = readBody(json, true);
+    if (!read.ok) return fail(read.error);
+    tasks.push(...read.tasks);
+  }
+  await setFailure(q, env, null);
+  return { ok: true, tasks };
+}
+
 export async function call(q: Query, env: Env, path: string, body: unknown[]): Promise<Called> {
-  if (!configured(env, 'dataforseo')) return { ok: false, error: NOT_SET };
+  const how = route(env, 'dataforseo');
+  if (!how) return { ok: false, error: NOT_SET };
+  if (how === 'monid') return viaMonid(q, env, path, body);
   if (!(await canSpend(q, env, 'dataforseo', 1, 0))) return { ok: false, capped: true, error: capMessage(env) };
   const auth = Buffer.from(`${String(env.DATAFORSEO_LOGIN).trim()}:${String(env.DATAFORSEO_PASSWORD).trim()}`).toString('base64');
   const f = env.fetch || fetch;
@@ -78,20 +179,14 @@ export async function call(q: Query, env: Env, path: string, body: unknown[]): P
   await record(q, env, 'dataforseo', 1, 0);
   const fail = async (error: string, login = false): Promise<Called> => { await setFailure(q, env, error); return { ok: false, error, ...(login ? { login: true } : {}) }; };
   if (res.status === 401) return fail(LOGIN_WRONG, true);
-  type Body = { status_code?: number; status_message?: string; tasks?: Task[] };
   let json = null as Body | null;
   try { json = (await res.json()) as Body; } catch { /* handled below */ }
   if (!res.ok) return fail(`DataForSEO answered ${res.status}${json?.status_message ? `: ${plain(json.status_message)}` : ''}.`);
   if (!json) return fail('DataForSEO sent an answer that could not be read.');
-  if (LOGIN_CODES.has(Number(json.status_code))) return fail(LOGIN_WRONG, true);
-  if (json.status_code && json.status_code !== 20000) return fail(`DataForSEO error ${json.status_code}: ${plain(json.status_message) || 'unknown'}.`);
-  const tasks = Array.isArray(json.tasks) ? json.tasks : [];
-  for (const t of tasks) {
-    if (LOGIN_CODES.has(Number(t.status_code))) return fail(LOGIN_WRONG, true);
-    if (t.status_code && t.status_code !== 20000) return fail(`DataForSEO task error ${t.status_code}: ${plain(t.status_message) || 'unknown'}.`);
-  }
+  const read = readBody(json, false);
+  if (!read.ok) return fail(read.error, !!read.login);
   await setFailure(q, env, null);
-  return { ok: true, tasks };
+  return { ok: true, tasks: read.tasks };
 }
 
 /** How many calls are used and allowed this month, for the page. */

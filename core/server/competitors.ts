@@ -285,7 +285,7 @@ export async function warRoom(q: Query, env: Env, request?: Request) {
 // ---------- The route ----------
 
 const refuse = (status: number, message: string, field?: string) => json({ ok: false, message, ...(field ? { field } : {}) }, status);
-const NOT_SET = 'Add DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in your hosting settings first.';
+const NOT_SET = 'Add MONID_API_KEY in your hosting settings first, or DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD to use your own DataForSEO account.';
 
 async function readBody(request: Request): Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; res: Response }> {
   if (!(request.headers.get('content-type') || '').toLowerCase().startsWith('application/json')) return { ok: false, res: refuse(415, 'Send application/json.') };

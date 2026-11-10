@@ -8,11 +8,11 @@
 //   GET ?id=ID           one audit with its report and pages. 200 { ok, audit }; 404 when there is none
 //   GET ?id=ID&md=1      the report as Markdown. 200 { ok, markdown, filename }
 //   POST { domain, prompts? }   queues an audit. 201 { ok, audit }; 400 a domain that is not a public host name;
-//                        409 FIRECRAWL_API_KEY not set, or that domain or three audits already waiting
+//                        409 neither MONID_API_KEY nor FIRECRAWL_API_KEY set, or that domain or three audits already waiting
 //   POST ?action=run     Run now: one batch of the audit job under the cron's lease. 200 { ok, more, note }; 409 already running
 //   503 before the database migration
 //
-// The audit job (continuous, on with FIRECRAWL_API_KEY) works through the oldest waiting audit in steps, keeping its
+// The audit job (continuous, on with MONID_API_KEY or FIRECRAWL_API_KEY) works through the oldest waiting audit in steps, keeping its
 // place in a_audits.result, step and progress, and says more until the audit is done:
 //   signals     robots.txt, llms.txt and the sitemap
 //   crawl       Firecrawl map, then each page (CONCURRENCY at a time, up to 150) rendered by Firecrawl and fetched
@@ -318,7 +318,7 @@ type Out<T> = { ok: true; value: T } | { ok: false; status: number; message: str
 export async function createAudit(q: Query, env: Env, request: Request, input: { domain: unknown; prompts?: unknown; by: string }): Promise<Out<AuditSummary>> {
   const domain = normalDomain(input.domain);
   if (!domain) return { ok: false, status: 400, message: 'Enter a public domain, for example example.com.', field: 'domain' };
-  if (!configured(env, 'firecrawl')) return { ok: false, status: 409, message: 'Add FIRECRAWL_API_KEY in the hosting settings first. The audit reads pages through the site\'s own Firecrawl account.' };
+  if (!configured(env, 'firecrawl')) return { ok: false, status: 409, message: 'Add MONID_API_KEY in the hosting settings first, or FIRECRAWL_API_KEY to read pages on your own Firecrawl account.' };
   let prompts: string[] | null = null;
   if (input.prompts !== undefined && input.prompts !== null) {
     if (typeof input.prompts !== 'string' && !(Array.isArray(input.prompts) && input.prompts.every(p => typeof p === 'string'))) return { ok: false, status: 400, message: 'List the prompts as text, one per line.', field: 'prompts' };
@@ -399,7 +399,7 @@ export async function getAudit(q: Query, id: number): Promise<AuditDetail | null
 export async function suggestAuditPrompts(q: Query, env: Env, request: Request, rawDomain: unknown) {
   const domain = normalDomain(rawDomain);
   if (!domain) return { prompts: [], understanding: null, locality: '', error: 'Enter a public domain, for example example.com.' };
-  if (!configured(env, 'firecrawl')) return { prompts: [], understanding: null, locality: '', error: 'Add FIRECRAWL_API_KEY to read the home page.' };
+  if (!configured(env, 'firecrawl')) return { prompts: [], understanding: null, locality: '', error: 'Add MONID_API_KEY (or FIRECRAWL_API_KEY) to read the home page.' };
   const home = await scrape(env, origin(domain) + '/');
   if (!home.ok || !home.page.markdown.trim()) return { prompts: [], understanding: null, locality: '', error: 'The home page could not be read, so there is nothing to base suggestions on.' };
   return suggestFromHome(q, env, home.page, (await readSettings(q, env, request)).country);
@@ -484,7 +484,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     return json({ ok: true, audit: a });
   }
   if (action === 'run') {
-    if (!configured(env, 'firecrawl')) return refuse(409, 'Add FIRECRAWL_API_KEY in the hosting settings first.');
+    if (!configured(env, 'firecrawl')) return refuse(409, 'Add MONID_API_KEY in the hosting settings first, or FIRECRAWL_API_KEY to read pages on your own Firecrawl account.');
     const r = await runJobNow(q, env, request, 'audit', RUN_MS);
     if (!r.ran) return refuse(409, /already running/i.test(String(r.note)) ? 'The audit is already running. This page updates as it goes.' : String(r.note));
     if (r.error) return json({ ok: false, message: `The audit run failed: ${r.error}` }, 502);

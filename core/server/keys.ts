@@ -1,7 +1,12 @@
 // The optional modules: each outside service the dashboard can use, on the client's own account and key. A feature is
 // off, with a locked card that names its setting, until its key is set. Settings are read by name; no value ever
 // leaves this file.
-//   configured(env, id)       true when the module's settings are set (PageSpeed is always on: it works without a key)
+// MONID_API_KEY is the default route for DataForSEO, Firecrawl and embeddings (and the tone of answers, which rides on
+// embeddings): with it set they are on through Monid (via-monid.ts). Their own keys are optional overrides: when set,
+// the direct route wins.
+//   route(env, id)            'direct' when the module's own settings are set, else 'monid' for the modules Monid can
+//                             run when MONID_API_KEY is set, else null (off)
+//   configured(env, id)       true when the module has a route (PageSpeed is always on: it works without a key)
 //   ready(q, env, id)         configured, and for Google also a stored grant (Connect Search Console has been done)
 //   MODULES                   what each module is called, its settings and what it turns on, for Settings > Connections
 //   moduleStatus(env, q)      one row per module for /admin/api/status: { key, name, ok, configured, set, settings, uses, detail }
@@ -24,7 +29,7 @@ export interface Module {
 
 export const MODULES: Module[] = [
   { id: 'monid', name: 'Monid', env: ['MONID_API_KEY'], optional: true,
-    uses: 'Checks target prompts in AI answers, and the AI visibility part of the AI audit.' },
+    uses: 'Checks target prompts in AI answers and the AI visibility part of the AI audit. It also runs keyword data, the crawls, embeddings and the tone of answers when their own keys are not set, and measures page speed when Google is limiting it.' },
   { id: 'google', name: 'Google Search Console', env: ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET'], optional: true,
     uses: 'Connects Search Console, for the Search Console page, ranking suggestions and the search part of the visibility score.' },
   { id: 'dataforseo', name: 'DataForSEO', env: ['DATAFORSEO_LOGIN', 'DATAFORSEO_PASSWORD'], optional: true,
@@ -46,10 +51,18 @@ const anyOf = (id: ModuleId) => id === 'embeddings';
 const moduleOf = (id: ModuleId) => MODULES.find(m => m.id === id)!;
 /** Whether the module's settings are present: all of them, or for embeddings either one. */
 const settingsSet = (env: Env, m: Module) => anyOf(m.id) ? m.env.some(n => has(env, n)) : m.env.every(n => has(env, n));
+/** The modules Monid can run when their own keys are not set. */
+export const VIA_MONID: readonly ModuleId[] = ['dataforseo', 'firecrawl', 'embeddings'];
+
+export type Route = 'direct' | 'monid' | null;
+export function route(env: Env, id: ModuleId): Route {
+  if (settingsSet(env, moduleOf(id))) return 'direct';
+  return VIA_MONID.includes(id) && has(env, 'MONID_API_KEY') ? 'monid' : null;
+}
 
 export function configured(env: Env, id: ModuleId): boolean {
   if (id === 'pagespeed') return true;
-  return settingsSet(env, moduleOf(id));
+  return route(env, id) !== null;
 }
 
 // Postgres "undefined table": the code runs before the migration that adds the rollup tables.
@@ -93,13 +106,19 @@ export async function moduleStatus(env: Env, q: Query): Promise<ModuleRow[]> {
     safe(q(`SELECT max(called_at) AS last FROM a_mcp_calls`, []).then(r => r[0] || null), null)
   ]);
   const jobError = (id: ModuleId) => (JOB_OF[id] || []).map(j => jobs.find(r => r.id === j)?.error).find(Boolean) as string | undefined;
+  const monid = has(env, 'MONID_API_KEY');
   return MODULES.map(m => {
-    const set = settingsSet(env, m), base = { key: m.id, name: m.name, set, settings: m.env.join(anyOf(m.id) ? ' or ' : ' and '), uses: m.uses };
+    const set = settingsSet(env, m), own = m.env.join(anyOf(m.id) ? ' or ' : ' and ');
+    // A module Monid can run names MONID_API_KEY first while it is off, and its own keys as the optional override once
+    // Monid runs it ("Optional DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD" under "Uses Monid.").
+    const settings = VIA_MONID.includes(m.id) && !set && !monid ? `MONID_API_KEY, or ${own}` : own;
+    const base = { key: m.id, name: m.name, set, settings, uses: m.uses };
     const off = (detail = `Off. ${m.uses}`): ModuleRow => ({ ...base, ok: false, configured: false, detail });
     const on = (detail: string, err?: string | null): ModuleRow => ({ ...base, ok: !err, configured: true, detail: err ? String(err) : detail });
+    if (VIA_MONID.includes(m.id) && route(env, m.id) === 'monid') return on('Uses Monid.', jobError(m.id));
     switch (m.id) {
       case 'pagespeed':
-        return on(set ? 'Uses the site\'s own key.' : 'Without a key, at low volume.', jobError('pagespeed'));
+        return on((set ? 'Uses the site\'s own key.' : 'Without a key, at low volume.') + (monid ? ' Falls back to Monid when Google is limiting it.' : ''), jobError('pagespeed'));
       case 'google': {
         if (!set) return off();
         if (!migrated) return off(MIGRATE);

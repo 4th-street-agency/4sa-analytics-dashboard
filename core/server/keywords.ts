@@ -200,7 +200,7 @@ export async function refreshTargets(q: Query, env: Env): Promise<Refreshed> {
       const r = await keywordData(q, env, candidates.map(c => c.keyword));
       if (r.error) { error = r.error; capped = /monthly limit/.test(r.error); }
     }
-  } else error = 'Add DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in your hosting settings to turn this on.';
+  } else error = 'Add MONID_API_KEY in your hosting settings to turn this on, or DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD to use your own DataForSEO account.';
 
   const picks: Pick[] = [];
   for (const g of candidates) { const p = classify(g.keyword, gsc); if (p) picks.push(p); }
@@ -221,7 +221,7 @@ export async function research(q: Query, env: Env, seedRaw: string): Promise<{ i
   const none = (error: string) => ({ ideas: [], calls: 0, error, capped: false });
   if (seed.length < SEED_MIN) return none(`Write a phrase of at least ${SEED_MIN} characters.`);
   if (seed.length > SEED_MAX) return none(`Keep the phrase to ${SEED_MAX} characters or fewer.`);
-  if (!configured(env, 'dataforseo')) return none('Add DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in your hosting settings to turn this on.');
+  if (!configured(env, 'dataforseo')) return none('Add MONID_API_KEY in your hosting settings to turn this on, or DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD to use your own DataForSEO account.');
   const [gscAll, brands, before] = await Promise.all([gscQueries(q, env), brandTerms(q, env), usage(q, env)]);
   const gsc = new Map(gscAll.map(g => [g.keyword, g]));
   const r = await keywordSuggestions(q, env, seed, 50);
@@ -241,7 +241,7 @@ export async function research(q: Query, env: Env, seedRaw: string): Promise<{ i
 // ---------- The route ----------
 
 const refuse = (status: number, message: string, field?: string) => json({ ok: false, message, ...(field ? { field } : {}) }, status);
-const NOT_SET = 'Add DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in your hosting settings first.';
+const NOT_SET = 'Add MONID_API_KEY in your hosting settings first, or DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD to use your own DataForSEO account.';
 
 export async function view(q: Query, env: Env) {
   const [open, rejected, topics, plan, use, error, search] = await Promise.all([

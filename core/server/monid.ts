@@ -1,5 +1,6 @@
-// Monid: one API in front of the AI answer engines (https://monid.ai/docs/api/run.md). The site's own key,
-// MONID_API_KEY, pays for every call, so this file is the only place that spends money.
+// Monid: one API in front of the AI answer engines and the other paid providers (https://monid.ai/docs/api/run.md).
+// The site's own key, MONID_API_KEY, pays for every call. run() below is the one Monid client: the engines use it here,
+// and via-monid.ts uses it for DataForSEO, Firecrawl, embeddings, tone and the PageSpeed fallback.
 //   POST https://api.monid.ai/v1/run { provider, endpoint, input }   a sync run answers with the run; an async one with 202
 //   GET  https://api.monid.ai/v1/runs/:runId                          an async run, until it reaches a final status
 //   GET  https://api.monid.ai/v1/wallet/balance                       { balance: { value, currency }, held }
@@ -128,47 +129,106 @@ async function callJson(env: Env, url: string, init: RequestInit, timeoutMs: num
   } finally { clearTimeout(t); }
 }
 
-// The run's own cost when Monid reports one (micro dollars). Provider errors are not charged.
-function costOf(b: RunBody, engine: Engine, ok: boolean): number {
+/** The run's own cost when Monid reports one, in micro dollars, else null. */
+function reportedOf(b: RunBody): number | null {
   const c = b.billing?.reportedCost ?? b.billing?.actualCost;
-  if (c && typeof c.value === 'number' && (!c.unit || c.unit === 'MICRO_DOLLAR')) return Math.max(0, Math.round(c.value));
-  return ok ? engine.priceMicro : 0;
+  return c && typeof c.value === 'number' && (!c.unit || c.unit === 'MICRO_DOLLAR') ? Math.max(0, Math.round(c.value)) : null;
+}
+
+/** One request to Monid: which provider and endpoint, and its input (one task, with the provider's own field names). */
+export interface RunRequest { provider: string; endpoint: string; input: Record<string, unknown> }
+
+/**
+ * What one Monid run came to. ok: a final COMPLETED status and a 2xx answer from the provider; output is the provider's
+ * answer as Monid passed it on. Otherwise why, as one of:
+ *   unreached  the run could not be started (no answer from Monid); nothing was charged
+ *   key        Monid refused MONID_API_KEY (401, 403)          wallet   the Monid wallet is empty (402)
+ *   pending    still running at the deadline, or not waited for; the run goes on and may be charged
+ *   lost       Monid stopped answering while the run was going; it may be charged
+ *   final      a final status other than COMPLETED (FAILED, BLOCKED, TIMED_OUT, STOPPED), or no such run
+ *   provider   COMPLETED with the provider's own error inside (providerResponse.httpStatus not 2xx)
+ * reportedMicro is Monid's billing.reportedCost when it sent one.
+ */
+export type RunResult =
+  | { ok: true; output: unknown; reportedMicro: number | null; runId: string | null }
+  | { ok: false; kind: 'unreached' | 'key' | 'wallet' | 'pending' | 'lost' | 'final' | 'provider'; error: string; reportedMicro: number | null; runId: string | null; http?: number };
+
+const KEY_REFUSED = 'Monid refused the key. Check MONID_API_KEY.';
+const WALLET_EMPTY = 'The Monid wallet is empty. Add funds at app.monid.ai.';
+const NOT_IN_TIME = 'Monid did not answer in time.';
+const TOO_LONG = 'The answer took too long.';
+const headersOf = (key: string) => ({ authorization: `Bearer ${key}`, 'content-type': 'application/json', accept: 'application/json' });
+
+/** A run that has reached a final status: COMPLETED with a 2xx from the provider, or why not. label names the provider. */
+function settle(status: number, b: RunBody, runId: string | null, label: string): RunResult {
+  const reportedMicro = reportedOf(b);
+  const http = Number(b.providerResponse?.httpStatus ?? (status < 300 ? 200 : status));
+  if (b.status !== 'COMPLETED') {
+    const why = b.status === 'TIMED_OUT' ? TOO_LONG : b.status === 'BLOCKED' ? `Monid blocked the run${b.reason ? ': ' + b.reason : ''}.` : 'Monid could not run it.';
+    return { ok: false, kind: 'final', error: why, reportedMicro, runId, http };
+  }
+  if (http < 200 || http >= 300) {
+    const msg = b.providerResponse?.error?.message;
+    return { ok: false, kind: 'provider', error: `${label} answered with an error (${http})${msg ? ': ' + String(msg).slice(0, 120) : ''}.`, reportedMicro, runId, http };
+  }
+  return { ok: true, output: b.output, reportedMicro, runId };
+}
+
+/**
+ * Starts one run and, unless wait is false, polls it until a final status or the deadline (a Date.now() time). Every
+ * Monid call in this package goes through here: the engines below, and the provider calls routed through Monid
+ * (via-monid.ts). The input goes as Monid's input field, for a GET endpoint too (its query parameters, by name, as the
+ * litescrape engines above send theirs).
+ */
+export async function run(env: Env, key: string, req: RunRequest, deadline: number, { label = 'The provider', wait = true }: { label?: string; wait?: boolean } = {}): Promise<RunResult> {
+  const headers = headersOf(key);
+  const now = () => Date.now();
+  let res: { status: number; body: RunBody | null };
+  try {
+    res = await callJson(env, `${MONID}/run`, { method: 'POST', headers, body: JSON.stringify({ provider: req.provider, endpoint: req.endpoint, input: req.input }) }, Math.max(1000, deadline - now()));
+  } catch {
+    return { ok: false, kind: 'unreached', error: NOT_IN_TIME, reportedMicro: null, runId: null };
+  }
+  let b = res.body || {};
+  const runId = typeof b.runId === 'string' ? b.runId : null;
+  if (res.status === 401 || res.status === 403) return { ok: false, kind: 'key', error: KEY_REFUSED, reportedMicro: null, runId };
+  if (res.status === 402) return { ok: false, kind: 'wallet', error: WALLET_EMPTY, reportedMicro: null, runId };
+  // Async: poll until a final status or the deadline. A run still going at the deadline is pending.
+  while (res.status === 202 || (b.status && !FINAL.has(b.status))) {
+    if (!wait || !runId || now() + POLL_MS > deadline) return { ok: false, kind: 'pending', error: TOO_LONG, reportedMicro: null, runId };
+    await sleepOf(env)(POLL_MS);
+    try { res = await callJson(env, `${MONID}/runs/${encodeURIComponent(runId)}`, { headers }, Math.max(1000, deadline - now())); }
+    catch { return { ok: false, kind: 'lost', error: NOT_IN_TIME, reportedMicro: null, runId }; }
+    b = res.body || {};
+  }
+  return settle(res.status, b, runId, label);
+}
+
+/** One look at a run started earlier (GET /v1/runs/:id), without waiting: pending while it is still going. */
+export async function runStatus(env: Env, key: string, runId: string, timeoutMs: number, label = 'The provider'): Promise<RunResult> {
+  let res: { status: number; body: RunBody | null };
+  try { res = await callJson(env, `${MONID}/runs/${encodeURIComponent(runId)}`, { headers: headersOf(key) }, Math.max(1000, timeoutMs)); }
+  catch { return { ok: false, kind: 'lost', error: NOT_IN_TIME, reportedMicro: null, runId }; }
+  const b = res.body || {};
+  if (res.status === 401 || res.status === 403) return { ok: false, kind: 'key', error: KEY_REFUSED, reportedMicro: null, runId };
+  if (res.status === 402) return { ok: false, kind: 'wallet', error: WALLET_EMPTY, reportedMicro: null, runId };
+  if (res.status === 404) return { ok: false, kind: 'final', error: 'Monid has no such run.', reportedMicro: null, runId, http: 404 };
+  if (res.status === 202 || (res.status < 300 && (!b.status || !FINAL.has(b.status)))) return { ok: false, kind: 'pending', error: TOO_LONG, reportedMicro: null, runId };
+  return settle(res.status, b, runId, label);
 }
 
 /** One call: start the run, wait for an async run until the deadline, and say whether an answer came back. */
 async function once(env: Env, key: string, engine: Engine, prompt: string, country: string, deadline: number): Promise<Check> {
-  const headers = { authorization: `Bearer ${key}`, 'content-type': 'application/json', accept: 'application/json' };
-  const now = () => Date.now();
-  let res: { status: number; body: RunBody | null };
-  try {
-    res = await callJson(env, `${MONID}/run`, { method: 'POST', headers, body: JSON.stringify({ provider: engine.provider, endpoint: engine.endpoint, input: engine.input(prompt, country) }) }, Math.max(1000, deadline - now()));
-  } catch {
-    return { ok: false, error: 'Monid did not answer in time.', answer: null, costMicro: 0, runId: null, attempts: 1 };
+  const r = await run(env, key, { provider: engine.provider, endpoint: engine.endpoint, input: engine.input(prompt, country) }, deadline, { label: engine.label });
+  // The run's own cost when Monid reports one. Provider errors are not charged; a run left going (or lost) may be.
+  if (!r.ok) {
+    const costMicro = r.kind === 'pending' || r.kind === 'lost' ? engine.priceMicro : r.reportedMicro ?? 0;
+    return { ok: false, error: r.error, answer: null, costMicro, runId: r.runId, attempts: 1 };
   }
-  let b = res.body || {};
-  const runId = typeof b.runId === 'string' ? b.runId : null;
-  if (res.status === 401 || res.status === 403) return { ok: false, error: 'Monid refused the key. Check MONID_API_KEY.', answer: null, costMicro: 0, runId, attempts: 1 };
-  if (res.status === 402) return { ok: false, error: 'The Monid wallet is empty. Add funds at app.monid.ai.', answer: null, costMicro: 0, runId, attempts: 1 };
-  // Async: poll until a final status or the deadline. A run still going at the deadline is a miss for this check.
-  while (res.status === 202 || (b.status && !FINAL.has(b.status))) {
-    if (!runId || now() + POLL_MS > deadline) return { ok: false, error: 'The answer took too long.', answer: null, costMicro: engine.priceMicro, runId, attempts: 1 };
-    await sleepOf(env)(POLL_MS);
-    try { res = await callJson(env, `${MONID}/runs/${encodeURIComponent(runId)}`, { headers }, Math.max(1000, deadline - now())); }
-    catch { return { ok: false, error: 'Monid did not answer in time.', answer: null, costMicro: engine.priceMicro, runId, attempts: 1 }; }
-    b = res.body || {};
-  }
-  const http = Number(b.providerResponse?.httpStatus ?? (res.status < 300 ? 200 : res.status));
-  if (b.status !== 'COMPLETED') {
-    const why = b.status === 'TIMED_OUT' ? 'The answer took too long.' : b.status === 'BLOCKED' ? `Monid blocked the run${b.reason ? ': ' + b.reason : ''}.` : 'Monid could not run it.';
-    return { ok: false, error: why, answer: null, costMicro: costOf(b, engine, false), runId, attempts: 1 };
-  }
-  if (http < 200 || http >= 300) {
-    const msg = b.providerResponse?.error?.message;
-    return { ok: false, error: `${engine.label} answered with an error (${http})${msg ? ': ' + String(msg).slice(0, 120) : ''}.`, answer: null, costMicro: costOf(b, engine, false), runId, attempts: 1 };
-  }
-  const answer = readAnswer(b.output);
-  if (!answer) return { ok: false, error: `${engine.label} sent no answer.`, answer: null, costMicro: costOf(b, engine, true), runId, attempts: 1 };
-  return { ok: true, error: null, answer, costMicro: costOf(b, engine, true), runId, attempts: 1 };
+  const costMicro = r.reportedMicro ?? engine.priceMicro;
+  const answer = readAnswer(r.output);
+  if (!answer) return { ok: false, error: `${engine.label} sent no answer.`, answer: null, costMicro, runId: r.runId, attempts: 1 };
+  return { ok: true, error: null, answer, costMicro, runId: r.runId, attempts: 1 };
 }
 
 // A key or wallet problem will not clear on a retry.

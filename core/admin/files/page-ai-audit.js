@@ -101,7 +101,7 @@
     parts.push(c.hl('See how ready a site is for AI answers: whether AI crawlers may reach it, can read it without JavaScript and can quote it, and whether AI engines name or cite it.'));
     if (!(L.configured || {}).firecrawl) {
       parts.push(c.card({ body: c.locked({ title: 'Turn on the AI audit', level: 2, body:
-        'The audit reads up to 150 pages through your own Firecrawl account and checks whether AI crawlers can reach them, read them without JavaScript and quote them. With <code>MONID_API_KEY</code> it also asks ChatGPT, Perplexity and Google AI Mode your target prompts. Add <code>FIRECRAWL_API_KEY</code> in your hosting settings, then redeploy.' }) }));
+        'The audit reads up to 150 pages through Firecrawl, checks whether AI crawlers can reach them, read them without JavaScript and quote them, and asks ChatGPT, Perplexity and Google AI Mode your target prompts. Add <code>MONID_API_KEY</code> in your hosting settings, then redeploy. <code>FIRECRAWL_API_KEY</code> is optional, to read pages on your own Firecrawl account instead.' }) }));
     } else parts.push(formCard(c, L));
     parts.push(c.card({ title: 'Audits', icon: 'page', right: audits.length ? n(audits.length) : '', body: audits.length ? auditsTable(c, audits) : c.empty('No audits yet.') }));
     parts.push(c.note('Audits stay behind sign in. There is no public link: to share one, open it and use Copy report or Download.'));

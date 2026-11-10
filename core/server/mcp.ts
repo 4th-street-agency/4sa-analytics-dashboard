@@ -128,10 +128,10 @@ interface Tool { name: string; description: string; input: Schema; readOnly: boo
 const TOOLS: Tool[] = [];
 const tool = (name: string, readOnly: boolean, description: string, input: Schema, run: Tool['run']) => { TOOLS.push({ name, readOnly, description, input, run }); };
 
-const NOT_DFS = 'Add DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in your hosting settings first.';
-const NOT_FIRECRAWL = 'Add FIRECRAWL_API_KEY in the hosting settings first. The crawl runs on the site\'s own Firecrawl account.';
+const NOT_DFS = 'Add MONID_API_KEY in your hosting settings first, or DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD to use your own DataForSEO account.';
+const NOT_FIRECRAWL = 'Add MONID_API_KEY in the hosting settings first, or FIRECRAWL_API_KEY to crawl on your own Firecrawl account.';
 const NOT_MONID = 'Add MONID_API_KEY in the hosting settings first. Checks run on the site\'s own Monid account.';
-const NOT_EMBED = 'Add OPENAI_API_KEY or GEMINI_API_KEY in the hosting settings first.';
+const NOT_EMBED = 'Add MONID_API_KEY in the hosting settings first, or OPENAI_API_KEY or GEMINI_API_KEY to embed on your own account.';
 const NOT_NOTION = 'Add NOTION_TOKEN, the team\'s own Notion integration token, in the hosting settings first.';
 const NOT_GOOGLE = 'Add GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET in the hosting settings first.';
 const MONID_CAP = 'This month\'s spending cap is reached, so nothing was checked. It resets on the 1st, or raise ANALYTICS_MONID_MONTHLY_CAP.';
@@ -313,12 +313,12 @@ tool('inspect_notion_database', true, 'Show how the team\'s Notion database maps
   }
 });
 
-tool('get_brief', true, 'The brief for a suggestion as markdown: the goal, who ranks or is cited now, what the answers say, the page to build, and what done means. Built from stored data with no AI call. Costs one small embeddings call, to find pages to link, only when OPENAI_API_KEY or GEMINI_API_KEY is set.', schema({ gapId }, ['gapId']), async (c, a) =>
+tool('get_brief', true, 'The brief for a suggestion as markdown: the goal, who ranks or is cited now, what the answers say, the page to build, and what done means. Built from stored data with no AI call. Costs one small embeddings call, to find pages to link, only when embeddings have a route: MONID_API_KEY, or OPENAI_API_KEY or GEMINI_API_KEY as an override.', schema({ gapId }, ['gapId']), async (c, a) =>
   fromResult(await briefOf(c.q, c.env, a.gapId, siteOrigin(c.request, c.env))));
 
 // Keywords and competitors
 
-tool('research_keywords', false, 'Keyword ideas for one phrase, with volume and difficulty. The ideas are kept as keyword targets. Costs 1 DataForSEO call against the monthly limit (200 by default); refused at the limit.', schema({
+tool('research_keywords', false, 'Keyword ideas for one phrase, with volume and difficulty. The ideas are kept as keyword targets. Costs 1 DataForSEO call against the monthly limit (200 calls by default, or the Monid cap when DataForSEO runs through Monid); refused at the limit.', schema({
   seed: str('The phrase, 3 to 80 characters.')
 }, ['seed']), async (c, a) => {
   if (!configured(c.env, 'dataforseo')) return fail(NOT_DFS);
@@ -354,7 +354,7 @@ tool('reject_keyword_target', false, 'Mark a keyword target as not worth pursuin
   return (await rejectTarget(c.q, a.keyword, status)) ? done({ keyword: cleanKeyword(a.keyword), status }) : fail('That keyword is not a target. Reload the page.');
 });
 
-tool('refresh_keyword_targets', false, 'Rebuild the keyword targets from Search Console, expand the strongest queries into new ideas, fetch volumes, and regroup the topics. Costs DataForSEO calls: up to 3 idea lookups plus 1 volume call, so about 4, against the monthly limit (200 by default). Search Console targets are kept even when the paid part is refused.', schema(), async c => {
+tool('refresh_keyword_targets', false, 'Rebuild the keyword targets from Search Console, expand the strongest queries into new ideas, fetch volumes, and regroup the topics. Costs DataForSEO calls: up to 3 idea lookups plus 1 volume call, so about 4, against the monthly limit (200 calls by default, or the Monid cap when DataForSEO runs through Monid). Search Console targets are kept even when the paid part is refused.', schema(), async c => {
   if (!configured(c.env, 'dataforseo')) return fail(NOT_DFS);
   const r = await refreshTargets(c.q, c.env);
   const out = { added: r.added, updated: r.updated, calls: r.calls, capped: r.capped, message: r.message, spend: await usage(c.q, c.env), remaining: await remaining(c.q, c.env) };
@@ -367,7 +367,7 @@ tool('suggest_competitors', true, 'Domains that AI answers cite across at least 
 
 tool('get_war_room', true, 'Head to head with every tracked competitor: how often AI answers name or cite each, their organic footprint, authority, and the keywords they hold in the top 10 that the site has no Search Console impressions for. Reads stored data only. Free.', schema(), async c => done({ ...(await warRoom(c.q, c.env, c.request)) }));
 
-tool('refresh_war_room', false, 'Re-pull competitor organic footprint and top keywords from DataForSEO. Costs 2 DataForSEO calls per competitor against the monthly limit; a competitor is only started when both calls fit, so none is half paid for.', schema({
+tool('refresh_war_room', false, 'Re-pull competitor organic footprint and top keywords from DataForSEO. Costs 2 DataForSEO calls per competitor against the monthly limit (or the Monid cap through Monid); a competitor is only started when both calls fit, so none is half paid for.', schema({
   domain: str('One competitor\'s domain. Omit to refresh all of them.')
 }), async (c, a) => {
   if (!configured(c.env, 'dataforseo')) return fail(NOT_DFS);
@@ -379,7 +379,7 @@ tool('refresh_war_room', false, 'Re-pull competitor organic footprint and top ke
   return done(r.results.length ? out : { ...out, note: 'No competitors are tracked yet. Add them on Content, Competitors.' });
 });
 
-tool('get_domain_authority', false, 'Look up domain rank, backlinks and referring domains now, for the site and its competitors or for domains you name. Not stored; use refresh_domain_authority to keep the numbers. Costs 3 DataForSEO Backlinks calls however many domains, against the monthly limit; refused when 3 do not fit.', schema({
+tool('get_domain_authority', false, 'Look up domain rank, backlinks and referring domains now, for the site and its competitors or for domains you name. Not stored; use refresh_domain_authority to keep the numbers. Costs 3 DataForSEO Backlinks calls however many domains, against the monthly limit (or the Monid cap through Monid); refused when 3 do not fit.', schema({
   domains: list('Domains to look up. Omit for the site and every tracked competitor.', { maxItems: 50 })
 }), async (c, a) => {
   if (!configured(c.env, 'dataforseo')) return fail(NOT_DFS);
@@ -393,7 +393,7 @@ tool('get_domain_authority', false, 'Look up domain rank, backlinks and referrin
 
 tool('get_stored_authority', true, 'Domain rank, backlinks and referring domains for the site and its competitors, as last stored. Free. Use this unless you need a fresh reading.', schema(), async c => done({ authority: await storedAuthority(c.q) }));
 
-tool('refresh_domain_authority', false, 'Look up authority for the site and every tracked competitor and store it. Costs 3 DataForSEO Backlinks calls however many domains, against the monthly limit; refused when 3 do not fit.', schema(), async c => {
+tool('refresh_domain_authority', false, 'Look up authority for the site and every tracked competitor and store it. Costs 3 DataForSEO Backlinks calls however many domains, against the monthly limit (or the Monid cap through Monid); refused when 3 do not fit.', schema(), async c => {
   if (!configured(c.env, 'dataforseo')) return fail(NOT_DFS);
   const r = await refreshAuthority(c.q, c.env, c.request);
   if (!r.ok) return fail(r.error || 'Could not look up authority.', { calls: r.calls, capped: r.capped });
@@ -413,7 +413,7 @@ tool('get_site_health', true, 'Open technical issues from the weekly crawl and t
   return done({ ...view, issues });
 });
 
-tool('run_site_audit', false, 'Crawl the site now and re-measure its top pages: one batch of the weekly site health job, which can take a few minutes. Costs Firecrawl credits on the site\'s own account (up to 150 pages) plus PageSpeed calls. If it says more is left, call it again. At most 12 runs an hour.', schema(), async c => {
+tool('run_site_audit', false, 'Crawl the site now and re-measure its top pages: one batch of the weekly site health job, which can take a few minutes. Costs Firecrawl credits, through Monid or the site\'s own Firecrawl account (up to 150 pages) plus PageSpeed calls. If it says more is left, call it again. At most 12 runs an hour.', schema(), async c => {
   if (!configured(c.env, 'firecrawl')) return fail(NOT_FIRECRAWL);
   if (await hit(c.q, 'health-run', 3_600_000, nowOf(c.env)) > 12) return fail('Run now was used 12 times in the last hour. Try again later.');
   const r = await runSiteAudit(c.q, c.env, c.request);
@@ -539,7 +539,7 @@ tool('list_alerts', true, 'The changes the detectors have raised (ranking drops,
 
 // The site's own content
 
-tool('get_client_content', true, 'Find the pages of the site\'s own website closest in meaning to a question or topic, from the content index. Use it before drafting, to match the site\'s wording and link to what exists. Returns page addresses with a closeness score from 0 to 1. Costs one small embeddings call on the site\'s own OpenAI or Gemini key.', schema({
+tool('get_client_content', true, 'Find the pages of the site\'s own website closest in meaning to a question or topic, from the content index. Use it before drafting, to match the site\'s wording and link to what exists. Returns page addresses with a closeness score from 0 to 1. Costs one small embeddings call, through Monid or on the site\'s own OpenAI or Gemini key.', schema({
   query: str('What you need from the site, as a question or topic.', { maxLength: 1000 }),
   limit: int('Most pages to return, default 5.', 1, 20)
 }, ['query']), async (c, a) => {
@@ -550,7 +550,7 @@ tool('get_client_content', true, 'Find the pages of the site\'s own website clos
   return done({ pages, indexedPages: indexed, ...(pages.length ? {} : { note: 'No page came back. The embeddings call may have failed, or the index was made by another model.' }) });
 });
 
-tool('index_client_site', false, 'Read the site\'s sitemap and refresh the content index that get_client_content searches: one batch of the weekly job, up to 100 pages. Costs embeddings calls on the site\'s own OpenAI or Gemini key. If it says more is left, call it again.', schema(), async c => {
+tool('index_client_site', false, 'Read the site\'s sitemap and refresh the content index that get_client_content searches: one batch of the weekly job, up to 100 pages. Costs embeddings calls, through Monid or on the site\'s own OpenAI or Gemini key. If it says more is left, call it again.', schema(), async c => {
   if (!configured(c.env, 'embeddings')) return fail(NOT_EMBED);
   return runJob(c, 'content-index', 'Indexing');
 });

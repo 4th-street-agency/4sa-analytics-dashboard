@@ -1,6 +1,7 @@
 // The site content index: the site's own pages, embedded, so briefs and suggestions can see what the site already
-// covers and which pages to link. Off until an embeddings key is set (OPENAI_API_KEY or GEMINI_API_KEY), so a small
-// database is not filled by default. No pgvector: similarity is computed here, on vectors from one model.
+// covers and which pages to link. Off until embeddings have a route (MONID_API_KEY, or OPENAI_API_KEY or GEMINI_API_KEY
+// as an override), so a small database is not filled by default. No pgvector: similarity is computed here, on vectors
+// from one model.
 //   similar(q, env, text, k)   the k pages closest to the text, best first, scored 0 to 1 (cosine; the best chunk of each
 //                              page), or [] when there is no key or no index. Only chunks made by the model that embeds
 //                              the text are compared. An embeddings failure also reads as [], so a brief still builds.
@@ -42,7 +43,7 @@ export async function similar(q: Query, env: Env, text: string, k: number): Prom
   const want = Math.max(0, Math.min(50, Math.floor(Number(k) || 0)));
   if (!want || !String(text || '').trim() || !configured(env, 'embeddings')) return [];
   try {
-    const e = await embed(env, [String(text).slice(0, 8000)]);
+    const e = await embed(env, [String(text).slice(0, 8000)], { kind: 'query' });
     if (!e) return [];
     const rows = await q(`SELECT url, embedding FROM a_content_chunks WHERE model = $1::text`, [e.model]);
     const best = new Map<string, number>();
