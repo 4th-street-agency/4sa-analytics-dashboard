@@ -11,7 +11,7 @@ Not in the MVP: AI crawlers and Pages AI reads, Improve (ideas, tests, heatmaps,
 - `core/db/schema.sql`: tables below. `core/db/migrate.mjs`: applies it idempotently to `DATABASE_URL`.
 - `core/server/`: framework-free handlers, each `(request: Request, env) => Promise<Response>`, so any Astro or Vercel route can mount them:
   - `collect.ts` POST `/api/a/collect`
-  - `auth.ts` POST `/admin/api/login`, GET `/admin/api/verify?token=`, POST `/admin/api/logout`, GET `/admin/api/me`
+  - `auth.ts` POST `/admin/api/login`, GET `/admin/api/verify?token=`, POST `/admin/api/logout` (`?all=1` ends every session of the person signed in), GET `/admin/api/me`
   - `data.ts` GET `/admin/api/data?p=28` or `?from=YYYY-MM-DD&to=YYYY-MM-DD` (signed in only)
   - `funnels.ts` POST `/admin/api/funnels`, PUT and DELETE `/admin/api/funnels?id=` (signed in, `canEditFunnels`): saved funnels
   - `status.ts` GET `/admin/api/status` (signed in only): connections and last event time

@@ -145,7 +145,7 @@ export const PUT: APIRoute = ({ request }) => leads(request, process.env);
 | `/api/a/collect` | `POST` | `collect` from `analytics/server/collect.ts` |
 | `/admin/api/login` | `POST` | `login` from `analytics/server/auth.ts` |
 | `/admin/api/verify` | `GET` | `verify` from `analytics/server/auth.ts` |
-| `/admin/api/logout` | `POST` | `logout` from `analytics/server/auth.ts` |
+| `/admin/api/logout` | `POST` | `logout` from `analytics/server/auth.ts` (`?all=1` signs out every browser of the person signed in) |
 | `/admin/api/me` | `GET` | `me` from `analytics/server/auth.ts` |
 | `/admin/api/data` | `GET` | `data` from `analytics/server/data.ts` |
 | `/admin/api/funnels` | `POST`, `PUT`, `DELETE` | `funnels` from `analytics/server/funnels.ts` |

@@ -32,7 +32,9 @@
     const { c, status, me } = ctx;
     const list = ((status && status.people) || (me && me.people) || []).map(personOf).filter(p => p.who);
     const you = me && me.email ? me.email.toLowerCase() : '';
-    const note = c.muted('People sign in with a link sent to their email. The sign-in page gives the same answer whether or not an address is allowed, so it never shows who has access.');
+    const days = (Proto.meNow && Proto.meNow() && Proto.meNow().sessionDays) || 30;
+    const note = c.muted(`People sign in with a link sent to their email. A browser stays signed in for ${days} days after its last visit to the dashboard. The sign-in page gives the same answer whether or not an address is allowed, so it never shows who has access.`) +
+      `<div class="pgs-int">${c.btn('Sign out of every browser', { attrs: 'type="button" data-signout-all' })}</div>`;
     if (!list.length) {
       return c.card({ title: 'People', icon: 'users', body:
         (you ? `<p>You are signed in as <strong>${c.esc(me.email)}</strong>.</p>` : '') +
@@ -66,6 +68,14 @@
     </div>
     <div class="pgs-int"><span>For people who never sign in here, open <code>${c.esc(link)}</code> once on each of their devices. <code>?internal=0</code> undoes it.</span></div>`;
   }
+  // Sign out of every browser: ends every session of the person signed in, then shows the sign-in card here too.
+  if (globalThis.document) document.addEventListener('click', e => {
+    const b = e.target.closest && e.target.closest('.pg-settings [data-signout-all]');
+    if (!b) return;
+    Proto.confirm({ opener: b, title: 'Sign out of every browser?', confirmLabel: 'Sign out everywhere',
+      text: 'You are signed out here and on every other browser and phone you have used. Each one needs a new sign-in link.',
+      onConfirm: () => { Proto.logout(true).then(() => location.reload()); } });
+  });
   if (globalThis.document) document.addEventListener('click', e => {
     const b = e.target.closest && e.target.closest('.pg-settings [data-int]');
     if (!b) return;

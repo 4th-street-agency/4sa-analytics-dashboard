@@ -128,7 +128,7 @@
     b = b || {};
     const email = b.email || (b.user && b.user.email) || '';
     const signedIn = b.signedIn !== undefined ? !!b.signedIn : !!email;
-    lastMe = { signedIn, email, env: ENVS.includes(b.env) ? b.env : 'production', people: Array.isArray(b.people) ? b.people : null, canEditFunnels: signedIn && b.canEditFunnels === true };
+    lastMe = { signedIn, email, env: ENVS.includes(b.env) ? b.env : 'production', people: Array.isArray(b.people) ? b.people : null, canEditFunnels: signedIn && b.canEditFunnels === true, sessionDays: Number(b.sessionDays) || 30 };
     return lastMe;
   };
   P.meNow = () => lastMe;
@@ -174,7 +174,8 @@
     catch (err) { return { ok: false, status: 0 }; }
   }
   P.login = email => post('login', { email });
-  P.logout = async () => { const r = await post('logout'); P.dropCache(); lastMe = null; return r; };
+  // all: true signs this person out of every browser, not only this one.
+  P.logout = async (all = false) => { const r = await post(all ? 'logout?all=1' : 'logout'); P.dropCache(); lastMe = null; return r; };
 
   // Funnel writes. The answer carries the server's message and the field it names, for the editor to show.
   async function send(method, path, body, what = 'funnels') {

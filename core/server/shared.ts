@@ -24,6 +24,8 @@ export interface Env {
   ANALYTICS_TIMEZONE?: string;
   /** Optional: addresses and CIDR ranges whose events are tagged internal. See internal.ts. */
   ANALYTICS_INTERNAL_IPS?: string;
+  /** Optional: days a signed-in browser stays signed in without use, 1 to 90. Default 30. See sessionDays(). */
+  ANALYTICS_SESSION_DAYS?: string;
   /** Optional: the lead kinds that count as leads, such as "form". Default form, call and email. See data.ts leadKinds. */
   ANALYTICS_LEAD_KINDS?: string;
   /** Optional: the site's own Monid key. Target prompts are checked only when it is set. See prompts.ts. */
@@ -197,7 +199,12 @@ export async function hit(q: Query, key: string, windowMs: number, now: Date): P
 }
 
 export const SESSION_COOKIE = 'a_session';
-export const SESSION_HOURS = 12;
+/** How long a signed-in browser stays signed in without being used: ANALYTICS_SESSION_DAYS, 1 to 90, default 30.
+ * Each visit to the dashboard renews it (see me() in auth.ts), so a browser in regular use stays signed in. */
+export function sessionDays(env: Env): number {
+  const n = Number(String(env.ANALYTICS_SESSION_DAYS ?? '').trim());
+  return Number.isInteger(n) && n >= 1 && n <= 90 ? n : 30;
+}
 
 export function cookieValue(request: Request, name: string): string | null {
   const raw = request.headers.get('cookie');

@@ -8,7 +8,7 @@
 // Tokens and sessions are stored only as keyed hashes (HMAC with ANALYTICS_SECRET).
 import {
   allowed, clientIp, cookieValue, db, eventEnv, guard, hit, isProduction, json, keyedHash, normalEmail, nowOf, randomToken,
-  sameOrigin, sessionEmail, SESSION_COOKIE, SESSION_HOURS, signedOut, text, type Env
+  sameOrigin, sessionDays, sessionEmail, SESSION_COOKIE, signedOut, text, type Env
 } from './shared.ts';
 import { canEditFunnels } from './permissions.ts';
 
@@ -19,6 +19,7 @@ const SENT = 'If that address can sign in, a sign-in link is on its way. It work
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
+const DAY_MS = 86_400_000;
 function sessionCookie(value: string, maxAge: number): string {
   return `${SESSION_COOKIE}=${value}; Path=/admin; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
 }
@@ -116,13 +117,13 @@ export async function verify(request: Request, env: Env): Promise<Response> {
     if (typeof email !== 'string' || !allowed(env, email)) return failed();
     const session = randomToken();
     await q(`INSERT INTO a_sessions (hash, email, created_at, expires_at) VALUES ($1::text, $2::text, $3::timestamptz, $4::timestamptz)`,
-      [keyedHash(env, 'session', session), email, now.toISOString(), new Date(now.getTime() + SESSION_HOURS * 3_600_000).toISOString()]);
+      [keyedHash(env, 'session', session), email, now.toISOString(), new Date(now.getTime() + sessionDays(env) * DAY_MS).toISOString()]);
     await q(
       `INSERT INTO a_people (email, added_at, added_by, last_sign_in) VALUES ($1::text, $2::timestamptz, 'allowlist', $2::timestamptz)
        ON CONFLICT (email) DO UPDATE SET last_sign_in = EXCLUDED.last_sign_in`,
       [email, now.toISOString()]
     );
-    return redirect('/admin/', { 'set-cookie': sessionCookie(session, SESSION_HOURS * 3600) });
+    return redirect('/admin/', { 'set-cookie': sessionCookie(session, sessionDays(env) * 86400) });
   });
 }
 
@@ -143,20 +144,44 @@ export async function people(env: Env): Promise<Array<{ email: string; lastSignI
   return out;
 }
 
+// POST /admin/api/logout ends this browser's session. With ?all=1 it ends every session of the person signed in,
+// on every browser (signed in only).
 export async function logout(request: Request, env: Env): Promise<Response> {
   return guard(async () => {
     if (request.method !== 'POST') return text('Use POST.', 405, { allow: 'POST' });
     if (!sameOrigin(request)) return json({ ok: false, message: 'Sign out from the dashboard page.' }, 403);
+    const q = db(env);
+    if (new URL(request.url).searchParams.get('all') === '1') {
+      const email = await sessionEmail(request, env);
+      if (!email) return signedOut();
+      await q(`DELETE FROM a_sessions WHERE email = $1::text`, [email]);
+      return json({ ok: true }, 200, { 'set-cookie': sessionCookie('', 0) });
+    }
     const token = cookieValue(request, SESSION_COOKIE);
-    if (token && token.length <= 100) await db(env)(`DELETE FROM a_sessions WHERE hash = $1::text`, [keyedHash(env, 'session', token)]);
+    if (token && token.length <= 100) await q(`DELETE FROM a_sessions WHERE hash = $1::text`, [keyedHash(env, 'session', token)]);
     return json({ ok: true }, 200, { 'set-cookie': sessionCookie('', 0) });
   });
+}
+
+// A session in use is renewed for another full lifetime once it is a day old, so a browser that keeps opening the
+// dashboard stays signed in. One write a day at most; the cookie is reissued with the same token.
+async function renew(request: Request, env: Env): Promise<Record<string, string>> {
+  const token = cookieValue(request, SESSION_COOKIE);
+  if (!token || token.length > 100) return {};
+  const now = nowOf(env), days = sessionDays(env);
+  const rows = await db(env)(
+    `UPDATE a_sessions SET expires_at = $3::timestamptz
+     WHERE hash = $1::text AND expires_at > $2::timestamptz AND expires_at < $4::timestamptz RETURNING hash`,
+    [keyedHash(env, 'session', token), now.toISOString(), new Date(now.getTime() + days * DAY_MS).toISOString(), new Date(now.getTime() + (days - 1) * DAY_MS).toISOString()]
+  );
+  return rows.length ? { 'set-cookie': sessionCookie(token, days * 86400) } : {};
 }
 
 export async function me(request: Request, env: Env): Promise<Response> {
   return guard(async () => {
     if (request.method !== 'GET') return text('Use GET.', 405, { allow: 'GET' });
     const email = await sessionEmail(request, env);
-    return email ? json({ signedIn: true, email, env: eventEnv(env), canEditFunnels: canEditFunnels(email), people: await people(env) }) : signedOut();
+    if (!email) return signedOut();
+    return json({ signedIn: true, email, env: eventEnv(env), canEditFunnels: canEditFunnels(email), people: await people(env), sessionDays: sessionDays(env) }, 200, await renew(request, env));
   });
 }

@@ -215,7 +215,7 @@ try {
     ok('signed in renders Summary with the mocked numbers', t.includes(fmt(L28)) && t.includes(fmt(live(28).traffic.visitors)) && /Summary/.test(await page.locator('#title').innerText()), `leads ${L28}`);
     ok('Live dot replaces the sample chip, and no "Sample data" anywhere', (await page.locator('#live').innerText()).includes('Live') && !/sample data/i.test(t));
     ok('freshness line names the window and the last visit', /Through yesterday\. Changes are against the 28 days before\. Last visit recorded 4 minutes ago\./.test(await page.locator('#fresh').innerText()), await page.locator('#fresh').innerText());
-    ok('client name and signed-in email show in the menu', (await page.locator('#brandname').innerText()) === SITE.name && (await page.locator('#who').innerText()).includes('owner@sample.test') && await page.getByRole('button', { name: 'Sign out' }).count() === 1);
+    ok('client name and signed-in email show in the menu', (await page.locator('#brandname').innerText()) === SITE.name && (await page.locator('#who').innerText()).includes('owner@sample.test') && await page.getByRole('button', { name: 'Sign out', exact: true }).count() === 1);
     const groups = await page.locator('#tree .item .lbl').allInnerTexts();
     ok('menu lists only MVP pages', ['Summary', 'Leads', 'Traffic', 'AI search', 'Settings'].every(g => groups.includes(g)) && !groups.some(g => /Search$/.test(g) && g !== 'AI search') && !groups.includes('Improve'), groups.join(', '));
     ok('no prototype control bar', await page.locator('.controls').count() === 0 && await page.locator('#role').count() === 0);
@@ -228,7 +228,7 @@ try {
     // the Agent access key) are Connections rows, so they are left out of this test.
     const sections = await page.evaluate(() => { const el = document.querySelector('.pg-settings').cloneNode(true); el.querySelectorAll('[data-module]').forEach(x => x.remove()); return el.innerText; });
     ok('Settings shows People and Connections from status, and not Agent access, Digest or Data', /People/.test(st) && /ANALYTICS_ALLOWLIST/.test(st) && /Tracking/.test(st) && /Last event 4 minutes ago/.test(st) && /Database/.test(st) && /Email/.test(st) && !/Agent access|digest|Retention/i.test(sections));
-    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
     await page.waitForSelector('#signin');
     ok('Sign out POSTs /admin/api/logout and shows the sign-in card', s.logouts === 1);
     await ctx.close();
