@@ -107,7 +107,9 @@ test('target prompts record Monid spend on the shared ledger, and the shared cap
   const { q } = await newDb();
   const answer = { runId: 'r1', status: 'COMPLETED', output: { success: true, result: { text: 'An answer.', sources: [{ position: 1, url: 'https://a.example/', label: 'A' }] } },
     providerResponse: { httpStatus: 200 }, billing: { reportedCost: { value: 5600, unit: 'MICRO_DOLLAR' } } };
-  const fetchFake = (async () => new Response(JSON.stringify(answer), { status: 200, headers: { 'content-type': 'application/json' } })) as typeof fetch;
+  // The tone of the answer is read after the check, through Monid too: Gemini on litescrape at its listed $0.00015.
+  const tone = { runId: 'r2', status: 'COMPLETED', output: '{"tone":"neutral"}', providerResponse: { httpStatus: 200 }, billing: { reportedCost: { value: 150, unit: 'MICRO_DOLLAR' } } };
+  const fetchFake = (async (_u: unknown, init?: RequestInit) => new Response(JSON.stringify(/gemini/.test(String(init?.body)) ? tone : answer), { status: 200, headers: { 'content-type': 'application/json' } })) as typeof fetch;
   const env = makeEnv(q, { MONID_API_KEY: 'monid_test_key', fetch: fetchFake, sleep: async () => {} });
   const cookie = await signIn(env);
   const { prompts } = await import('../server/prompts.ts');
@@ -118,14 +120,14 @@ test('target prompts record Monid spend on the shared ledger, and the shared cap
   };
   const a = (await call('POST', '', { text: 'first shared question', engines: ['chatgpt'] })).body.prompt.id;
   assert.equal((await call('POST', `?id=${a}&action=run`)).status, 200);
-  assert.deepEqual(await spent(q, env, 'monid'), { units: 1, micro: 5600 });
+  assert.deepEqual(await spent(q, env, 'monid'), { units: 2, micro: 5750 }, 'the check and the tone read after it');
   // Another feature (the audit, say) spends almost all of the $5 this month: target prompts stop before the call.
   await record(q, env, 'monid', 1, 4_990_000);
   const b = (await call('POST', '', { text: 'second shared question', engines: ['chatgpt'] })).body.prompt.id;
   const r = await call('POST', `?id=${b}&action=run`);
   assert.equal(r.status, 409);
   assert.match(r.body.message, /cap is reached/);
-  assert.deepEqual(await spent(q, env, 'monid'), { units: 2, micro: 4_995_600 }, 'nothing more was spent');
+  assert.deepEqual(await spent(q, env, 'monid'), { units: 3, micro: 4_995_750 }, 'nothing more was spent');
 });
 
 test('status lists every module by name and never returns a value', async () => {

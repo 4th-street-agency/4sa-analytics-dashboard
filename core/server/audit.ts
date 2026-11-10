@@ -26,12 +26,12 @@
 import { aiBatch, aiStart, parsePrompts, suggestFromHome, summarizeAi, type AiState, type AiVisibility } from './audit-ai.ts';
 import { gradePage, gradeSiteSignals, hostOf, letter, normalDomain, origin, PAGE_PILLAR_LABEL, PAGE_PILLARS, rawFetch,
   type Finding, type PagePillar, type Severity, type SiteSignals } from './audit-checks.ts';
-import { map, scrape } from './firecrawl.ts';
+import { map, scrape, type FcPage } from './firecrawl.ts';
 import { registerJob, runJobNow, type Job, type JobContext } from './jobs.ts';
 import { configured } from './keys.ts';
 import { DEFAULT_ENGINES, engineOf } from './monid.ts';
 import { PAGESPEED_TIMEOUT_MS, run as pagespeed } from './pagespeed.ts';
-import { capMicro, readSettings } from './prompts.ts';
+import { capMicro, PREVIEW_HOST, readSettings, siteNotSet } from './prompts.ts';
 import { spent } from './spend.ts';
 import { db, guard, hit, json, nowOf, sameOrigin, sessionEmail, signedOut, text, type Env, type Query, type Row } from './shared.ts';
 
@@ -329,6 +329,10 @@ export async function createAudit(q: Query, env: Env, request: Request, input: {
   if (waiting.length >= MAX_WAITING) return { ok: false, status: 409, message: `${MAX_WAITING} audits are already waiting. Start this one when one of them is done.` };
   if (await hit(q, 'audit-create', 3_600_000, nowOf(env)) > 20) return { ok: false, status: 429, message: 'Twenty audits were started in the last hour. Try again later.' };
   const s = await readSettings(q, env, request);
+  // Auditing a preview address, or Your site while it is still only the address the dashboard was opened on, pays to
+  // read the wrong site: refused before anything is queued.
+  if (PREVIEW_HOST.test(domain)) return { ok: false, status: 400, message: `${domain} is a preview address. Audit the domain you track instead.`, field: 'domain' };
+  if (domain === s.domain && siteNotSet(s, 'audited')) return { ok: false, status: 409, message: siteNotSet(s, 'audited')!, field: 'domain' };
   const comp = (await q(`SELECT domain, name, aliases FROM a_competitors WHERE domain = $1::text OR domain = $2::text`, [domain, 'www.' + domain]))[0];
   const kind: AuditKind = domain === s.domain ? 'site' : comp ? 'competitor' : 'other';
   const siteName = String(env.site?.name || '').trim();
@@ -397,12 +401,41 @@ export async function getAudit(q: Query, id: number): Promise<AuditDetail | null
 
 /** Prompts proposed from a domain's home page, through one Monid call. Suggestions only. Also for agents (suggest_audit_prompts). */
 export async function suggestAuditPrompts(q: Query, env: Env, request: Request, rawDomain: unknown) {
+  const { prompts, understanding, locality, error } = await suggestFromSite(q, env, request, rawDomain);
+  return { prompts, understanding, locality, error };
+}
+
+// The pages a business puts in front of buyers: what it sells and where. A link from the home page whose path says so is
+// read for Suggest prompts, ahead of the rest.
+const KEY_PATH = /(service|product|solution|what-we-do|offer|pricing|industr|location|area|about|work|portfolio|case)/i;
+
+/** Up to n pages the home page links to on its own site, one or two levels down, the ones that look like a business's key pages first. */
+export function keyPages(home: FcPage, domain: string, n: number): string[] {
+  const abs = (l: string) => { try { return new URL(l, home.url).href.replace(/#.*$/, '').replace(/\?.*$/, ''); } catch { return ''; } };
+  const own = [...new Set(home.links.map(abs))].filter(u => /^https?:\/\//.test(u) && hostOf(u) === domain && !SKIP.test(u) && u.length <= 500)
+    .map(u => u.replace(/\/$/, '')).filter(u => { const d = depthOf(u); return d >= 1 && d <= 2; });
+  const unique = [...new Set(own)];
+  const rank = (u: string) => (KEY_PATH.test(new URL(u).pathname) ? 0 : 1) * 10 + depthOf(u);
+  return unique.sort((a, b) => rank(a) - rank(b) || a.length - b.length || a.localeCompare(b)).slice(0, Math.max(0, n));
+}
+
+/**
+ * The suggester behind the AI audit's prompt suggestions and Suggest prompts on Target prompts: reads the home page
+ * (through Monid unless FIRECRAWL_API_KEY is set), and with morePages up to that many key pages it links to, then asks
+ * one AI engine for count prompts (suggestFromHome). A key page that cannot be read is left out. pages is how many pages
+ * were read in all.
+ */
+export async function suggestFromSite(q: Query, env: Env, request: Request, rawDomain: unknown, opts: { count?: number; morePages?: number } = {}) {
+  const none = (error: string) => ({ prompts: [] as string[], understanding: null as string | null, locality: '', error, pages: 0 });
   const domain = normalDomain(rawDomain);
-  if (!domain) return { prompts: [], understanding: null, locality: '', error: 'Enter a public domain, for example example.com.' };
-  if (!configured(env, 'firecrawl')) return { prompts: [], understanding: null, locality: '', error: 'Add MONID_API_KEY (or FIRECRAWL_API_KEY) to read the home page.' };
+  if (!domain) return none('Enter a public domain, for example example.com.');
+  if (!configured(env, 'firecrawl')) return none('Add MONID_API_KEY (or FIRECRAWL_API_KEY) to read the home page.');
   const home = await scrape(env, origin(domain) + '/');
-  if (!home.ok || !home.page.markdown.trim()) return { prompts: [], understanding: null, locality: '', error: 'The home page could not be read, so there is nothing to base suggestions on.' };
-  return suggestFromHome(q, env, home.page, (await readSettings(q, env, request)).country);
+  if (!home.ok || !home.page.markdown.trim()) return none('The home page could not be read, so there is nothing to base suggestions on.');
+  const urls = keyPages(home.page, domain, opts.morePages ?? 0);
+  const more = (await Promise.all(urls.map(u => scrape(env, u, { timeoutMs: 30_000, formats: ['markdown'] })))).flatMap(r => (r.ok && r.page.markdown.trim() ? [r.page] : []));
+  const s = await suggestFromHome(q, env, home.page, (await readSettings(q, env, request)).country, { count: opts.count, more });
+  return { ...s, pages: 1 + more.length };
 }
 
 // ---------- The report as Markdown ----------

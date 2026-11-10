@@ -2,7 +2,11 @@
    Monid, the optional key that checks target prompts, and one row per other optional module from status.modules).
    Internal traffic has the only controls here: this device's tag, and whether figures count internal traffic.
    Agent access, Email digest and Data are not part of this build.
-   Settings reads ctx.status (from /admin/api/status, see Proto.status) and ctx.me (from /admin/api/me), not the period data. */
+   Settings reads ctx.status (from /admin/api/status, see Proto.status) and ctx.me (from /admin/api/me), not the period data.
+   The Search Console row (status.modules google) also connects, syncs, connects again and disconnects, with the same
+   server flow as Content, Search Console: Connect goes to /admin/api/google/connect?to=settings, so Google sends the
+   person back here (with ?google=<reason> when it did not finish). An error with a fix (the API turned off) shows the
+   fix's words and a link to Google's console; Connect again stays there whenever there is an error. */
 (function () {
   const STYLE = `<style>
 .pg-settings { display: flex; flex-direction: column; gap: 12px; }
@@ -17,6 +21,10 @@
 .pg-settings .pgs-foot { margin-top: 12px; }
 .pg-settings .pgs-int { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-top: 6px; font-size: 12.5px; color: var(--ink-2); }
 .pg-settings .pgs-int .btn { min-height: 28px; padding: 4px 10px; font-size: 12.5px; }
+.pg-settings .pgs-int a.btn { text-decoration: none; }
+.pg-settings .pgs-msg { grid-column: 1 / -1; font-size: 12.5px; color: var(--ink-2); margin: 4px 0 0; overflow-wrap: anywhere; }
+.pg-settings .pgs-msg:empty { display: none; }
+.pg-settings .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .pg-settings .pgs-int .btn[aria-checked="true"] { background: var(--acc-soft); color: var(--acc-ink); border-color: transparent; }
 @container (max-width: 720px) {
   .pg-settings .pgs-item { grid-template-columns: 1fr; }
@@ -98,15 +106,78 @@
   // are set, as the Monid row does, then Connected, or Check this with the provider's own error as the detail.
   // PageSpeed works without a key, so with none set it is On. Google with its settings in but not connected yet is Not connected.
   const codes = (c, s) => c.esc(s).replace(/[A-Z][A-Z0-9_]{2,}/g, m => `<code>${m}</code>`);
+  const API = (globalThis.AdminConfig && globalThis.AdminConfig.api) || '/admin/api';
+  // What Google sent back after a Connect that did not finish (the same words as Content, Search Console).
+  const REASONS = {
+    state: 'That Connect link expired or was started in another session, so nothing was connected. Select Connect Search Console again.',
+    denied: 'The Google sign in was cancelled, so nothing was connected.',
+    failed: 'Google did not finish the sign in, so nothing was connected. Select Connect Search Console again.',
+    notoken: 'Google did not give lasting access. Remove this app under Third party access in the Google account, then connect again.'
+  };
+  // The Search Console row's controls, once its settings are in: Connect, or with a grant Sync now, Connect again and
+  // Disconnect. The remedy that fits an error comes first (Turn on the API, or Connect again for a token problem).
+  let gscMsg = '';
+  function googleControls(c, r) {
+    if (!r.set) return '';
+    const connect = `${API}/google/connect?to=settings`;
+    const said = gscMsg; gscMsg = '';
+    if (!r.connected) return `<div class="pgs-int"><a class="btn primary" href="${c.esc(connect)}" data-gsc-connect>Connect Search Console</a></div><p class="pgs-msg" role="status" aria-live="polite">${c.esc(said)}</p>`;
+    const err = !r.ok && r.detail ? r.detail : '', fix = r.fix && r.fix.url ? r.fix : null;
+    // None of the properties this Google user can see is Your site: offer them (Content, Search Console has the same).
+    const list = Array.isArray(r.properties) ? r.properties : [];
+    const pick = list.length && Proto.propertyActions ? Proto.propertyActions(c, list, !!r.siteFromHost) : '';
+    const pickNote = list.length && Proto.propertyNote ? Proto.propertyNote(list, !!r.siteFromHost) : '';
+    const turnOn = fix ? `<a class="btn primary" href="${c.esc(fix.url)}" target="_blank" rel="noopener noreferrer" data-gsc-fix>Turn on the Search Console API<span class="sr-only"> (opens Google Cloud in a new tab)</span></a>` : '';
+    const again = `<a class="btn${!fix && r.reconnect ? ' primary' : ''}" href="${c.esc(connect)}" data-gsc-reconnect>Connect again</a>`;
+    const synced = r.lastSyncAt ? `Last synced ${ago(r.lastSyncAt)}.` : 'Not synced yet.';
+    return `<div class="pgs-int"><span>${c.esc(synced)}${err ? '' : ' Content, Search Console shows the figures.'}</span></div>
+      ${pickNote ? `<div class="pgs-int"><span>${c.esc(pickNote)}</span></div>` : ''}
+      <div class="pgs-int">${turnOn}${pick}<button type="button" class="btn" data-gsc-sync>Sync now</button>${err || r.reconnect ? again : ''}<button type="button" class="btn" data-gsc-off>Disconnect</button></div>
+      <p class="pgs-msg" role="status" aria-live="polite">${c.esc(said)}</p>`;
+  }
   function moduleRow(c, r) {
     const state = !r.configured ? (r.set ? 'Not connected' : 'Off') : r.ok ? (r.set ? 'Connected' : 'On') : 'Check this';
     const kind = !r.configured ? 'neutral' : r.ok ? 'good' : 'warn';
     const envNote = r.settings ? `<span>${r.set ? 'Uses' : 'Optional'} ${codes(c, r.settings)}</span>` : '';
+    // An error with a fix reads as the fix's words; its link is the button below.
+    const detail = r.key === 'google' && r.fix && r.fix.text ? r.fix.text : (r.detail || r.uses || '');
+    const who = r.key === 'google' && r.connected && r.account && !/Connected by/.test(detail) ? ` Connected by ${r.account}.` : '';
     return `<div class="pgs-item" data-module="${c.esc(r.key)}"><div class="name">${c.esc(r.name)}</div><div class="pgs-side">${c.pill(kind, state)}</div>
-      <div class="sub"><span>${c.esc(r.detail || r.uses || '')}</span>${envNote}</div></div>`;
+      <div class="sub"><span>${c.esc(detail + who)}</span>${envNote}</div>${r.key === 'google' ? googleControls(c, r) : ''}</div>`;
   }
+  // Search Console from Settings: Sync now and Disconnect, then the row is drawn again from a fresh status.
+  const redrawStatus = async focusSel => {
+    try { await Proto.status({ force: true }); } catch (err) { /* the page shows its own error */ }
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    let tries = 0;
+    const refocus = () => { const el = document.querySelector(focusSel); if (el && el.isConnected && el.getClientRects().length) { el.focus(); return; } if (++tries < 60) requestAnimationFrame(refocus); };
+    if (focusSel) requestAnimationFrame(refocus);
+  };
+  if (globalThis.document) document.addEventListener('click', async e => {
+    const b = e.target.closest && e.target.closest('.pg-settings [data-gsc-sync], .pg-settings [data-gsc-off], .pg-settings [data-gsc-use], .pg-settings [data-gsc-pick]');
+    if (!b || b.getAttribute('aria-disabled') === 'true') return;
+    if (b.matches('[data-gsc-use], [data-gsc-pick]')) { Proto.onPropertyClick(b, said => { gscMsg = said; redrawStatus('.pg-settings [data-gsc-sync]'); }); return; }
+    const row = b.closest('.pgs-item'), msg = row && row.querySelector('.pgs-msg');
+    if (b.matches('[data-gsc-sync]')) {
+      b.setAttribute('aria-disabled', 'true'); b.textContent = 'Syncing';
+      if (msg) msg.textContent = 'Syncing with Search Console. This can take a few minutes.';
+      const r = await Proto.write('POST', 'content/search?action=sync', {});
+      gscMsg = r.ok ? (r.body && r.body.more ? 'Synced a batch. More is left: the daily run carries on, or select Sync now again.' : 'Synced.')
+        : r.status === 502 ? 'The sync did not finish. The reason is above.' : (r.message || 'Could not sync. Try again.');
+      redrawStatus('.pg-settings [data-gsc-sync]');
+      return;
+    }
+    Proto.confirm({ opener: b, title: 'Disconnect Search Console?', confirmLabel: 'Disconnect',
+      text: 'The stored Google access is removed and Google is asked to revoke it. The data already synced stays, and the daily sync stops until someone connects again.',
+      onConfirm: async () => {
+        const r = await Proto.write('DELETE', 'content/search?grant=1');
+        gscMsg = r.ok ? 'Disconnected. The data already synced stays.' : `Could not disconnect. ${r.message || 'Try again.'}`;
+        redrawStatus('.pg-settings [data-gsc-connect], .pg-settings [data-gsc-off]');
+      } });
+  });
   function connectionsCard(ctx) {
     const { c, status } = ctx;
+    const back = REASONS[(ctx.query || {}).google];
     if (!status) return c.card({ title: 'Connections', icon: 'pulse', cls: 'err', body: `<div class="errmsg"><span>Could not load this.</span><button type="button" class="btn" data-retry>Retry</button></div>` });
     const rows = status.connections.map(r => {
       if (r.module) return moduleRow(c, r);
@@ -124,7 +195,7 @@
       return `<div class="pgs-item"><div class="name">${c.esc(meta.name)}</div><div class="pgs-side">${c.pill(off ? 'neutral' : r.ok ? 'good' : 'warn', state)}</div>
         <div class="sub"><span>${c.esc(detail)}</span>${envNote}</div>${r.key === 'internal' ? internalControls(c) : ''}</div>`;
     }).join('');
-    return c.card({ title: 'Connections', icon: 'pulse', body: `<div class="pgs-list">${rows}</div>${c.muted('Keys are kept in your hosting settings. This page shows only the name of each setting, never its value.')}` });
+    return c.card({ title: 'Connections', icon: 'pulse', body: `${back ? `<div role="status">${c.note(c.esc(back))}</div>` : ''}<div class="pgs-list">${rows}</div>${c.muted('Keys are kept in your hosting settings. This page shows only the name of each setting, never its value.')}` });
   }
 
   Proto.register('settings', {

@@ -322,7 +322,7 @@ test('get_client and get_client_modules give names and states, never a value', a
   for (const secret of [KEY, 'monid-secret-value-1', 'dfs-login-value-2', 'dfs-password-value-3', 'notion-token-value-4']) assert.ok(!everything.includes(secret), 'no setting value leaves');
   const m = await tool(env, 'get_client_modules', {});
   assert.deepEqual(m.data.modules, await moduleStatus(env, q), 'the same rows the Connections page shows');
-  assert.deepEqual(m.data.spend.dataforseo, { calls: 0, cap: 200 });
+  assert.deepEqual(m.data.spend.dataforseo, { calls: 0, cap: 200, via: 'direct' });
   assert.deepEqual(m.data.spend.monid, { month: 0, cap: 5 });
 });
 

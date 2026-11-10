@@ -1,7 +1,9 @@
 /* Content, Keywords and Competitors (Search Dashboard rollup, Workstream 3).
    Keywords: the targets to write or improve, the topic map, Refresh and Research. Both pages read their own endpoint
    (/admin/api/content/keywords, /admin/api/content/competitors) through the page loader, as ctx.x, not the period data.
-   Every paid action says its cost in DataForSEO calls first and spends nothing until it is confirmed. A page whose
+   Every paid action says its cost first and spends nothing until it is confirmed: in DataForSEO calls on the site's own
+   DataForSEO login, or in dollars when DataForSEO runs through Monid (x.spend.via 'monid'), where the tile is the month's
+   Monid spend against the shared cap and each confirm uses the server's estimate at Monid's listed prices. A page whose
    settings are missing shows a locked card that names them; a failed read says so and never reads as zero. */
 (function () {
   const STYLE = `<style>
@@ -38,6 +40,15 @@
   const pathOf = u => { const p = String(u || '').replace(/^https?:\/\/[^/]+/i, ''); return p || '/'; };
   const none = c => ({ html: `<span class="muted">${c.esc('No data')}</span>`, sort: -1 });
   const cost = calls => calls === 1 ? '1 DataForSEO call' : `${n(calls)} DataForSEO calls`;
+  // Through Monid: dollars on the shared Monid cap instead of calls.
+  const viaMonid = x => !!(x && x.spend && x.spend.via === 'monid' && typeof x.spend.month === 'number' && typeof x.spend.monthCap === 'number');
+  const money = v => { const m = Number(v) || 0; return '$' + (m > 0 && m < 0.01 ? m.toFixed(4) : m.toFixed(2)); };
+  const leftUsd = x => Math.max(0, x.spend.monthCap - x.spend.month);
+  const monthLine = x => `from your ${money(x.spend.monthCap)} a month for every Monid feature (${money(x.spend.month)} spent so far, ${money(leftUsd(x))} left)`;
+  const spentOf = b => (typeof b.cost === 'number' ? `${money(b.cost)} of Monid credit` : cost(b.calls || 0));
+  const spendTile = (c, x, spend) => viaMonid(x)
+    ? c.tile({ label: 'Monid spend', icon: 'pulse', value: money(x.spend.month), unit: `of ${money(x.spend.monthCap)} this month` })
+    : c.tile({ label: 'DataForSEO calls', icon: 'pulse', value: spend.calls, unit: `of ${n(spend.cap)} this month` });
   // What the last action said, shown once on the next draw of the page (a write re-renders the page from the server).
   let notice = '';
   const takeNotice = () => { const v = notice; notice = ''; return v; };
@@ -101,7 +112,7 @@
       parts.push(c.tiles([
         c.tile({ label: 'Pages to write', icon: 'page', value: w }),
         c.tile({ label: 'Pages to improve', icon: 'improve', value: i }),
-        c.tile({ label: 'DataForSEO calls', icon: 'pulse', value: spend.calls, unit: `of ${n(spend.cap)} this month` }),
+        spendTile(c, x, spend),
         c.tile({ label: 'Last refreshed', icon: 'clock', value: x.refreshedAt ? fmtDate(x.refreshedAt).replace(/,? \d{4}$/, '') : 'Never' })
       ]));
       const err = errorCard(c, x);
@@ -122,23 +133,28 @@
   function confirmRefresh(btn, x, root) {
     const c = Proto.c, calls = x.refreshCalls, spend = x.spend, left = Math.max(0, spend.cap - spend.calls);
     if (!calls) { say(root, x.hasSearchData ? 'Nothing to refresh: every number is already saved.' : 'Search Console has no queries yet, so there is nothing to expand from.'); return; }
-    const over = calls > left ? ` Only ${n(left)} ${left === 1 ? 'call is' : 'calls are'} left this month, so it will stop when they run out.` : '';
-    Proto.confirm({ opener: btn, title: 'Refresh keyword targets?', confirmLabel: `Refresh, up to ${calls === 1 ? '1 call' : calls + ' calls'}`,
-      text: `This uses up to <strong>${c.esc(cost(calls))}</strong>, from your ${n(spend.cap)} a month (${n(spend.calls)} used so far).${c.esc(over)} It expands ${c.esc(plural((x.refreshSeeds || []).length, 'phrase'))} from Search Console and looks up the volume of the rest. Nothing is spent until you confirm.`,
+    const usd = viaMonid(x) && typeof x.refreshCost === 'number' ? x.refreshCost : null;
+    const over = usd !== null ? (usd > leftUsd(x) ? ' That is more than is left this month, so it stops when the limit is reached.' : '')
+      : calls > left ? ` Only ${n(left)} ${left === 1 ? 'call is' : 'calls are'} left this month, so it will stop when they run out.` : '';
+    const uses = usd !== null ? `This costs about <strong>${c.esc(money(usd))}</strong> of Monid credit, ${c.esc(monthLine(x))}.`
+      : `This uses up to <strong>${c.esc(cost(calls))}</strong>, from your ${n(spend.cap)} a month (${n(spend.calls)} used so far).`;
+    Proto.confirm({ opener: btn, title: 'Refresh keyword targets?', confirmLabel: usd !== null ? `Refresh, about ${money(usd)}` : `Refresh, up to ${calls === 1 ? '1 call' : calls + ' calls'}`,
+      text: `${uses}${c.esc(over)} It expands ${c.esc(plural((x.refreshSeeds || []).length, 'phrase'))} from Search Console and looks up the volume of the rest. Nothing is spent until you confirm.`,
       onConfirm: async () => {
         say(root, 'Refreshing. This can take a minute.');
         root.querySelectorAll('[data-kw-refresh], [data-kw-research]').forEach(b => b.setAttribute('aria-disabled', 'true'));
         const r = await Proto.write('POST', 'content/keywords?action=refresh', {});
         const b = r.body || {};
         notice = !r.ok ? (r.message || 'Could not refresh. Try again.')
-          : `Refreshed with ${cost(b.calls || 0)}: ${plural(b.added || 0, 'new target')}, ${plural(b.updated || 0, 'updated')}.${b.error ? ` DataForSEO said: ${b.error}` : ''}${b.message ? ' ' + b.message : ''}`;
+          : `Refreshed with ${spentOf(b)}: ${plural(b.added || 0, 'new target')}, ${plural(b.updated || 0, 'updated')}.${b.error ? ` DataForSEO said: ${b.error}` : ''}${b.message ? ' ' + b.message : ''}`;
         redraw();
       } });
   }
 
   function openResearch(btn, x) {
     let busy = false;
-    const s = Proto.sheet({ opener: btn, title: 'Research a keyword', saveLabel: 'Research, 1 call', rerender: false, onSave: ({ err }) => {
+    const usd = viaMonid(x) && typeof x.researchCost === 'number' ? x.researchCost : null;
+    const s = Proto.sheet({ opener: btn, title: 'Research a keyword', saveLabel: usd !== null ? `Research, about ${money(usd)}` : 'Research, 1 call', rerender: false, onSave: ({ err }) => {
       if (busy) return false;
       const input = s.body.querySelector('#kw-seed');
       if (input.value.trim().length < 3) { err('Write a phrase of at least 3 characters.', input); return false; }
@@ -147,7 +163,7 @@
         busy = false;
         if (!r.ok) { err(r.message || 'Could not research that. Try again.', input); return; }
         const ideas = (r.body && r.body.ideas) || [];
-        notice = `Researched "${input.value.trim()}" with ${cost((r.body && r.body.calls) || 1)}: ${plural(ideas.length, 'idea')} kept as targets.`;
+        notice = `Researched "${input.value.trim()}" with ${r.body && typeof r.body.cost === 'number' ? spentOf(r.body) : cost((r.body && r.body.calls) || 1)}: ${plural(ideas.length, 'idea')} kept as targets.`;
         s.close();
         redraw();
       });
@@ -155,7 +171,7 @@
     } });
     const left = Math.max(0, x.spend.cap - x.spend.calls);
     s.body.innerHTML = `<div><label class="fl" for="kw-seed">Phrase to expand</label><input id="kw-seed" type="text" maxlength="80" placeholder="For example: a service or a problem">
-      <p class="pg-kw-help">Finds phrases that contain it, with how often each is searched. The ones you do not rank for become Write targets. This uses 1 DataForSEO call (${n(left)} left this month).</p></div>`;
+      <p class="pg-kw-help">Finds phrases that contain it, with how often each is searched. The ones you do not rank for become Write targets. ${usd !== null ? `This costs about ${money(usd)} of Monid credit (${money(leftUsd(x))} left this month).` : `This uses 1 DataForSEO call (${n(left)} left this month).`}</p></div>`;
   }
 
   async function change(root, btn, keyword, status, said) {
@@ -226,7 +242,7 @@
       c.tile({ label: 'Competitors tracked', icon: 'users', value: list.length }),
       c.tile({ label: 'Your site cited', icon: 'check', value: S.aiCitedShare == null ? 'No answers yet' : S.aiCitedShare, unit: S.aiCitedShare == null ? '' : '%' }),
       c.tile({ label: 'Your authority', icon: 'rank', value: S.authority && S.authority.rank != null ? S.authority.rank : 'No data', unit: S.authority && S.authority.rank != null ? 'of 100' : '' }),
-      c.tile({ label: 'DataForSEO calls', icon: 'pulse', value: spend.calls, unit: `of ${n(spend.cap)} this month` })
+      spendTile(c, x, spend)
     ]));
     if (!x.configured) parts.push(lockedCard(c, 'Turn on competitor keywords and authority', `AI share below is free and always current. Each competitor's keywords and the authority numbers come from DataForSEO, through Monid or your own DataForSEO account: keywords take 2 calls per competitor and authority takes 3 calls in all, only when you ask. ${keyLine}`));
     const err = errorCard(c, x);
@@ -263,7 +279,7 @@
         done.has(g.keyword) ? { html: c.pill('good', 'Suggested'), sort: '1' } : { html: c.btn('Make a suggestion', { kind: 'quiet', attrs: `type="button" data-cp-gap="${i}" aria-label="${c.esc('Make a suggestion for ' + g.keyword)}"` }), sort: '' }]) })
       : c.muted(k.snapshotAt ? `No keyword gaps: nothing it ranks in the top 10 for has 50 or more searches a month and is missing from your Search Console.` : 'Refresh keywords to see what this competitor ranks for that you do not.');
     return `<dl class="pg-cp-kv">${kv.map(([a, b]) => `<dt>${c.esc(a)}</dt><dd>${c.esc(b)}</dd>`).join('')}</dl>
-      <div class="pg-kw-act">${x.configured ? c.btn('Refresh keywords, 2 calls', { icon: 'pulse', attrs: 'type="button" data-cp-one' }) : ''}${c.btn('Remove', { kind: 'quiet', attrs: 'type="button" data-cp-remove' })}
+      <div class="pg-kw-act">${x.configured ? c.btn(viaMonid(x) && typeof x.refreshCost === 'number' ? `Refresh keywords, about ${money(x.refreshCost)}` : 'Refresh keywords, 2 calls', { icon: 'pulse', attrs: 'type="button" data-cp-one' }) : ''}${c.btn('Remove', { kind: 'quiet', attrs: 'type="button" data-cp-remove' })}
         <p class="pg-kw-status" role="status" aria-live="polite">${c.esc(msg || '')}</p></div>
       <div><p class="pg-cp-h">Keyword gaps</p>${gaps}</div>`;
   }
@@ -291,7 +307,7 @@
       } else if (b.matches('[data-cp-one]')) refreshConfirm(b, x, [k.domain]);
       else if (b.matches('[data-cp-remove]')) {
         Proto.confirm({ opener: b, title: `Remove ${k.name}?`, confirmLabel: 'Remove competitor',
-          text: `${c.esc(k.name)} leaves the list, and its saved keywords and authority are deleted. Calls already spent stay counted this month. You can add it again later.`,
+          text: `${c.esc(k.name)} leaves the list, and its saved keywords and authority are deleted. ${viaMonid(x) ? 'What was already spent stays counted this month.' : 'Calls already spent stay counted this month.'} You can add it again later.`,
           onConfirm: async () => {
             const r = await Proto.write('DELETE', `content/competitors?domain=${encodeURIComponent(k.domain)}`);
             notice = r.ok ? `Removed ${k.name}.` : (r.message || 'Could not remove it. Try again.');
@@ -303,30 +319,37 @@
 
   function refreshConfirm(btn, x, only) {
     const c = Proto.c, count = only ? only.length : x.competitors.length, calls = count * 2, spend = x.spend, left = Math.max(0, spend.cap - spend.calls);
-    const fits = Math.min(count, Math.floor(left / 2));
-    const over = fits < count ? ` Only ${n(left)} ${left === 1 ? 'call is' : 'calls are'} left this month, so it will stop after ${plural(fits, 'competitor')}.` : '';
-    Proto.confirm({ opener: btn, title: only ? 'Refresh this competitor?' : 'Refresh competitor keywords?', confirmLabel: `Refresh, up to ${calls === 1 ? '1 call' : calls + ' calls'}`,
-      text: `This uses up to <strong>${c.esc(cost(calls))}</strong> (2 for each of ${c.esc(plural(count, 'competitor'))}), from your ${n(spend.cap)} a month (${n(spend.calls)} used so far).${c.esc(over)} Each pull saves their organic size and their top 200 keywords. Nothing is spent until you confirm.`,
+    const each = viaMonid(x) && typeof x.refreshCost === 'number' ? x.refreshCost : null, usd = each === null ? null : each * count;
+    const fits = Math.min(count, each ? Math.floor(leftUsd(x) / each) : Math.floor(left / 2));
+    const over = fits >= count ? '' : each !== null ? ` Only ${money(leftUsd(x))} is left this month, so it will stop after ${plural(fits, 'competitor')}.`
+      : ` Only ${n(left)} ${left === 1 ? 'call is' : 'calls are'} left this month, so it will stop after ${plural(fits, 'competitor')}.`;
+    const uses = usd !== null ? `This costs about <strong>${c.esc(money(usd))}</strong> of Monid credit (${c.esc(money(each))} for each of ${c.esc(plural(count, 'competitor'))}), ${c.esc(monthLine(x))}.`
+      : `This uses up to <strong>${c.esc(cost(calls))}</strong> (2 for each of ${c.esc(plural(count, 'competitor'))}), from your ${n(spend.cap)} a month (${n(spend.calls)} used so far).`;
+    Proto.confirm({ opener: btn, title: only ? 'Refresh this competitor?' : 'Refresh competitor keywords?', confirmLabel: usd !== null ? `Refresh, about ${money(usd)}` : `Refresh, up to ${calls === 1 ? '1 call' : calls + ' calls'}`,
+      text: `${uses}${c.esc(over)} Each pull saves their organic size and their top 200 keywords. Nothing is spent until you confirm.`,
       onConfirm: async () => {
         const root = document.querySelector('.pg-cp');
         if (root) say(root, 'Refreshing. This can take a minute.');
         const r = await Proto.write('POST', 'content/competitors?action=refresh' + (only && only.length === 1 ? `&domain=${encodeURIComponent(only[0])}` : ''), {});
         const b = r.body || {}, bad = (b.results || []).filter(z => !z.ok);
         notice = !r.ok ? (r.message || 'Could not refresh. Try again.')
-          : `Refreshed ${plural((b.results || []).length - bad.length, 'competitor')} with ${cost(b.calls || 0)}.${bad.length ? ` DataForSEO said: ${bad[0].error}` : ''}${b.capped ? ` The monthly limit stopped it${b.skipped ? `, so ${plural(b.skipped, 'competitor')} ${b.skipped === 1 ? 'was' : 'were'} not started` : ''}.` : ''}`;
+          : `Refreshed ${plural((b.results || []).length - bad.length, 'competitor')} with ${spentOf(b)}.${bad.length ? ` DataForSEO said: ${bad[0].error}` : ''}${b.capped ? ` The monthly limit stopped it${b.skipped ? `, so ${plural(b.skipped, 'competitor')} ${b.skipped === 1 ? 'was' : 'were'} not started` : ''}.` : ''}`;
         redraw();
       } });
   }
 
   function authorityConfirm(btn, x) {
     const c = Proto.c, spend = x.spend, left = Math.max(0, spend.cap - spend.calls), calls = x.authorityCalls;
-    Proto.confirm({ opener: btn, title: 'Refresh authority?', confirmLabel: `Refresh, ${calls} calls`,
-      text: `This uses <strong>${c.esc(cost(calls))}</strong> for your site and every competitor together, from your ${n(spend.cap)} a month (${n(spend.calls)} used so far, ${n(left)} left).${left < calls ? ' That is not enough this month, so nothing will be sent.' : ''} Authority comes from the DataForSEO Backlinks service, which is a separate subscription. Nothing is spent until you confirm.`,
+    const usd = viaMonid(x) && typeof x.authorityCost === 'number' ? x.authorityCost : null;
+    const uses = usd !== null ? `This costs about <strong>${c.esc(money(usd))}</strong> of Monid credit for your site and every competitor together, ${c.esc(monthLine(x))}.${usd > leftUsd(x) ? ' That is more than is left this month, so nothing will be sent.' : ''}`
+      : `This uses <strong>${c.esc(cost(calls))}</strong> for your site and every competitor together, from your ${n(spend.cap)} a month (${n(spend.calls)} used so far, ${n(left)} left).${left < calls ? ' That is not enough this month, so nothing will be sent.' : ''}`;
+    Proto.confirm({ opener: btn, title: 'Refresh authority?', confirmLabel: usd !== null ? `Refresh, about ${money(usd)}` : `Refresh, ${calls} calls`,
+      text: `${uses} Authority comes from the DataForSEO Backlinks service, which is a separate subscription. Nothing is spent until you confirm.`,
       onConfirm: async () => {
         const root = document.querySelector('.pg-cp');
         if (root) say(root, 'Looking up authority.');
         const r = await Proto.write('POST', 'content/competitors?action=authority', {});
-        notice = r.ok ? `Looked up authority for ${plural(((r.body || {}).rows || []).length, 'site')} with ${cost((r.body || {}).calls || 0)}.` : (r.message || 'Could not look up authority. Try again.');
+        notice = r.ok ? `Looked up authority for ${plural(((r.body || {}).rows || []).length, 'site')} with ${spentOf(r.body || {})}.` :  (r.message || 'Could not look up authority. Try again.');
         redraw();
       } });
   }

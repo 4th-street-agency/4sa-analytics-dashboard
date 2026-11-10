@@ -9,10 +9,13 @@
 //   configured(env, id)       true when the module has a route (PageSpeed is always on: it works without a key)
 //   ready(q, env, id)         configured, and for Google also a stored grant (Connect Search Console has been done)
 //   MODULES                   what each module is called, its settings and what it turns on, for Settings > Connections
-//   moduleStatus(env, q)      one row per module for /admin/api/status: { key, name, ok, configured, set, settings, uses, detail }
+//   moduleStatus(env, q)      one row per module for /admin/api/status: { key, name, ok, configured, set, settings, uses, detail },
+//                             and for Google also { connected, property, account, lastSyncAt, fix, reconnect, properties, siteFromHost } so Settings can show
+//                             and change the Search Console connection (fix: google.ts fixOf, the link that turns the API on)
 // A module's last failure shows on its row: a_google.error, a_notion.error, or the error of the job that uses it
 // (JOB_OF below), so a key that is set but wrong never reads as fine.
 import { timezone } from './data.ts';
+import { fixOf, needsConnect, visibleOf } from './google.ts';
 import type { Env, Query, Row } from './shared.ts';
 
 export type ModuleId = 'monid' | 'google' | 'dataforseo' | 'firecrawl' | 'pagespeed' | 'notion' | 'embeddings' | 'mcp';
@@ -91,6 +94,11 @@ export interface ModuleRow {
   settings: string;
   uses: string;
   detail: string;
+  /** Google only: whether a grant is stored, the property it reads, who connected it, the last good sync, and the fix
+   *  for an error that has one. */
+  connected?: boolean; property?: string | null; account?: string | null; lastSyncAt?: string | null; fix?: { text: string; url: string } | null; reconnect?: boolean;
+  /** Google only: the properties to pick from when none is Your site, and whether Your site is still only the request host. */
+  properties?: string[]; siteFromHost?: boolean;
 }
 
 const MIGRATE = 'Run the database migration (INSTALL.md step 3) to use this.';
@@ -99,11 +107,13 @@ const when = (v: unknown, tz: string) => new Date(v as string).toLocaleDateStrin
 export async function moduleStatus(env: Env, q: Query): Promise<ModuleRow[]> {
   let migrated = true;
   const safe = <T>(p: Promise<T>, empty: T): Promise<T> => p.catch(err => { if (missingTable(err)) { migrated = false; return empty; } throw err; });
-  const [google, notion, jobs, mcp] = await Promise.all([
+  const [google, notion, jobs, mcp, synced, siteSaved] = await Promise.all([
     safe(googleRow(q), null),
     safe(q(`SELECT database_title, error FROM a_notion WHERE id = 1`, []).then(r => r[0] || null), null),
     safe(q(`SELECT id, error FROM a_jobs WHERE error IS NOT NULL`, []), [] as Row[]),
-    safe(q(`SELECT max(called_at) AS last FROM a_mcp_calls`, []).then(r => r[0] || null), null)
+    safe(q(`SELECT max(called_at) AS last FROM a_mcp_calls`, []).then(r => r[0] || null), null),
+    safe(q(`SELECT last_ok_at FROM a_jobs WHERE id = 'gsc-sync'`, []).then(r => r[0]?.last_ok_at ?? null), null),
+    safe(q(`SELECT domain FROM a_prompt_settings WHERE id = 1`, []).then(r => !!String(r[0]?.domain || '').trim()), false)
   ]);
   const jobError = (id: ModuleId) => (JOB_OF[id] || []).map(j => jobs.find(r => r.id === j)?.error).find(Boolean) as string | undefined;
   const monid = has(env, 'MONID_API_KEY');
@@ -122,9 +132,13 @@ export async function moduleStatus(env: Env, q: Query): Promise<ModuleRow[]> {
       case 'google': {
         if (!set) return off();
         if (!migrated) return off(MIGRATE);
-        if (!google?.granted) return off(google?.error ? String(google.error) : 'The settings are in. Connect Search Console on Content, Search Console.');
+        const err = (google?.error as string) || (google?.granted ? jobError('google') : undefined) || null;
+        const extra = { connected: !!google?.granted, property: google?.property ? String(google.property) : null, account: google?.granted_by ? String(google.granted_by) : null,
+          lastSyncAt: synced ? new Date(synced as string).toISOString() : null, fix: fixOf(err), reconnect: needsConnect(err), properties: visibleOf(err),
+          siteFromHost: !siteSaved && !String(env.site?.domain || '').trim() };
+        if (!google?.granted) return { ...off(err || 'The settings are in. Connect Search Console here or on Content, Search Console.'), ...extra };
         const who = google.granted_by ? ` Connected by ${String(google.granted_by)}.` : '';
-        return on(`${google.property ? `Reads ${String(google.property)}.` : 'Connected, with no property picked yet.'}${who}`, (google.error as string) || jobError('google'));
+        return { ...on(`${google.property ? `Reads ${String(google.property)}.` : 'Connected, with no property picked yet.'}${who}`, err), ...extra };
       }
       case 'notion':
         if (!set) return off();

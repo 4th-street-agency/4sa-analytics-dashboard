@@ -383,3 +383,33 @@ test('the weekly health job keeps a Monid crawl id in its note and picks it up o
   assert.equal(m.runs().filter(r => r.endpoint === '/crawl').length, 1, 'no second crawl was started');
   assert.equal((await spent(m.q, m.env, 'monid')).micro, 2000);
 });
+
+// ---------- Keywords and Competitors count dollars through Monid ----------
+
+test('Keywords and Competitors through Monid: the spend and the estimates are in dollars on the shared cap; direct stays in calls', async () => {
+  const ideas = { tasks: [{ status_code: 20000, result: [{ items: [{ keyword: 'sample widget repair', keyword_info: { search_volume: 90 } }] }] }] };
+  const m = await world({ monid: r => (r.endpoint === '/labs/keyword-suggestions' ? done(ideas, 18_000) : done({}, 0, 500)) }, MONID_ONLY);
+  const { handle } = await import('../server/router.ts');
+  const { SITE, signIn } = await import('./helpers.ts');
+  const cookie = await signIn(m.env);
+  const go = async (env: Env, method: string, path: string, body?: unknown) => {
+    const res = await handle(new Request(`${SITE}/admin/api/${path}`, { method, headers: { cookie, origin: SITE, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }), env);
+    return { status: res.status, body: await res.json() as any };
+  };
+  await record(m.q, m.env, 'monid', 1, 420_000);
+  const k = (await go(m.env, 'GET', 'content/keywords')).body;
+  assert.deepEqual(k.spend, { calls: 0, cap: 200, via: 'monid', month: 0.42, monthCap: 5 }, 'every Monid feature counts in month');
+  assert.deepEqual([k.refreshCost, k.researchCost], [0, 0.018], 'no Search Console queries yet: a refresh would cost nothing; one research is the listed $0.018');
+  const r = await go(m.env, 'POST', 'content/keywords?action=research', { seed: 'sample widget' });
+  assert.deepEqual([r.status, r.body.cost, r.body.spend.month], [200, 0.018, 0.438]);
+  // Competitors: one pull is the overview and the top 200 keywords; authority is three bulk calls for the site and each rival.
+  assert.equal((await go(m.env, 'POST', 'content/competitors', { domain: 'rival.example' })).status, 201);
+  const c = (await go(m.env, 'GET', 'content/competitors')).body;
+  assert.equal(c.spend.via, 'monid');
+  assert.deepEqual([c.refreshCost, c.authorityCost], [0.04812, 0.072216]);
+  // The direct route keeps counting calls, and sends no dollar estimate.
+  const direct = { ...m.env, DATAFORSEO_LOGIN: 'login@sample.test', DATAFORSEO_PASSWORD: 'pw' };
+  const d = (await go(direct, 'GET', 'content/keywords')).body;
+  assert.deepEqual([d.spend, d.refreshCost, d.researchCost], [{ calls: 0, cap: 200, via: 'direct' }, null, null]);
+  assert.deepEqual([(await go(direct, 'GET', 'content/competitors')).body.refreshCost], [null]);
+});

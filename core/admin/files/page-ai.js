@@ -2,7 +2,10 @@
    answers to cite it for, checked through Monid on the site's own key. The MVP has no AI crawler or page read data,
    so those cards are not here. A card whose data field is missing is left out.
    Target prompts read ctx.prompts (Proto.prompts(), /admin/api/prompts), not the period data. The summary also reads
-   content/summary as ctx.x, for the AI part of the visibility score and the newest AI audit. */
+   content/summary as ctx.x, for the AI part of the visibility score and the newest AI audit.
+   Suggest prompts (next to Add a prompt) says what it costs and what the Monid limit has left first, then reads the
+   site's own pages and lists buyer questions to tick; only the ticked ones are added. On a Preview with no site domain
+   set, What the checks look for says the checks look for this address and offers to set the real domain. */
 (function () {
   const SPOT = {
     ChatGPT: 'chatgpt.com, or a link ChatGPT tagged',
@@ -61,6 +64,18 @@
     .pg-pr-tone { font-size: 13px; margin: 0; color: var(--ink-2); }
     .fx .pg-pr-help { font-size: 12.5px; color: var(--ink-3); margin-top: 6px; line-height: 1.4; }
     .fx .pg-pr-chip small { color: inherit; opacity: .75; margin-left: 4px; }
+    .pg-pr-hint { margin: 12px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--raised); font-size: 13px; line-height: 1.45; color: var(--ink-2); overflow-wrap: anywhere; }
+    .pg-pr-hint .btn { margin-top: 8px; }
+    .fx .pg-pr-p { font-size: 14px; line-height: 1.5; color: var(--ink-2); margin: 0; overflow-wrap: anywhere; }
+    .fx .pg-pr-p strong { color: var(--ink); }
+    .fx .pg-pr-alert { font-size: 14px; line-height: 1.5; color: var(--ink); margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--raised); overflow-wrap: anywhere; }
+    .fx .pg-pr-pick { border: 0; margin: 0; padding: 0; min-width: 0; }
+    .fx .pg-pr-pick legend { font-size: 13px; font-weight: 500; margin-bottom: 6px; padding: 0; }
+    .fx .pg-pr-checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+    .fx .pg-pr-checks li { border-top: 1px solid var(--line); }
+    .fx .pg-pr-checks li:first-child { border-top: 0; }
+    .fx .pg-pr-checks label { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; align-items: start; min-height: 24px; padding: 9px 2px; font-size: 14px; line-height: 1.4; color: var(--ink); cursor: pointer; overflow-wrap: anywhere; }
+    .fx .pg-pr-checks input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--accent); }
   </style>`;
 
   const plural = (n, one, many) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many || one + 's'}`;
@@ -79,6 +94,8 @@
   const usd = n => '$' + (Number(n) || 0).toFixed(2);
   // One check costs a fraction of a cent, so a run's cost keeps four places.
   const runCost = n => !n ? '$0' : n < 0.01 ? '$' + n.toFixed(4) : usd(n);
+  // A price of a few cents keeps four places, so an estimate and its most read alike ($0.0078, at most $0.0126).
+  const cents = n => !n ? '$0' : n < 0.1 ? '$' + n.toFixed(4) : usd(n);
   const fmtDate = iso => { try { return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: (globalThis.AdminConfig || {}).timezone }); } catch (err) { return ''; } };
   const engineList = P => (P && Array.isArray(P.engines) ? P.engines : []);
   const engineName = (P, id) => (engineList(P).find(e => e.id === id) || { label: id }).label;
@@ -104,15 +121,20 @@
     return `<div class="card err"><div class="errmsg"><span>Could not load target prompts.</span><button type="button" class="btn" data-retry>Retry</button></div></div>`;
   }
 
+  // A Preview (or a host that looks like one) with no domain set: the checks look for this address, which no AI answer
+  // will cite, so say so and offer to set the real one.
+  const PREVIEW_HOST = /(\.vercel\.app|\.netlify\.app|\.pages\.dev|^localhost|^127\.0\.0\.1)$/i;
+  const onPreview = s => s.domainFrom === 'host' && ((Proto.env && Proto.env() !== 'production') || PREVIEW_HOST.test(String(s.domain || '')));
   function lookFor(c, P) {
     const s = P.settings || {}, brands = Array.isArray(s.brands) ? s.brands : [];
+    const hint = onPreview(s) ? `<p class="pg-pr-hint" data-pr-preview>This looks like a preview address. Citation checks look for <strong>${c.esc(s.domain)}</strong> among the sources of each AI answer, and no answer cites a preview. Set your real domain so the checks look for that.<br>${c.btn('Set your domain', { attrs: 'type="button" data-pr-settings="domain"' })}</p>` : '';
     return c.card({ title: 'What the checks look for', icon: 'search', body:
       `<dl class="pg-pr-kv">
         <dt>Your site</dt><dd>${c.esc(s.domain || 'Not set')}${s.domainFrom === 'host' ? ' <span class="muted">(this address)</span>' : ''}</dd>
         <dt>Brand names</dt><dd>${brands.length ? c.esc(brands.join(', ')) : 'None set. Add them to count the answers that name you.'}</dd>
         <dt>Asks from</dt><dd>${c.esc(s.country || 'US')}</dd>
         <dt>How often</dt><dd>${s.cadence === 'daily' ? 'Every day' : 'Every week'}</dd>
-      </dl><div class="pg-ai-foot">${c.btn('Change', { attrs: 'type="button" data-pr-settings' })}</div>` });
+      </dl>${hint}<div class="pg-ai-foot">${c.btn('Change', { attrs: 'type="button" data-pr-settings' })}</div>` });
   }
 
   // The competitors the team tracks (Content, Competitors) that the latest answers name or cite.
@@ -124,7 +146,7 @@
 
   function promptsTable(c, P) {
     const list = Array.isArray(P.prompts) ? P.prompts : [];
-    if (!list.length) return c.empty('No prompts yet. Add the questions a buyer would ask an AI assistant, such as "who makes the best corporate videos near me".');
+    if (!list.length) return c.empty('No prompts yet. Add the questions a buyer would ask an AI assistant, such as "which company near me is best for this kind of work". Suggest prompts reads your own site and proposes some to pick from.');
     const used = engineList(P).map(e => e.id).filter(id => list.some(p => p.engines.includes(id)));
     const cols = [{ label: 'Prompt' }].concat(used.map(id => ({ label: engineName(P, id) })), [{ label: 'Trend' }, { label: 'Cited instead' }, { label: 'Competitors' }]);
     const rows = list.map(p => {
@@ -195,7 +217,9 @@
   function promptsPage({ c, prompts: P }) {
     if (!P) return STYLE + `<div class="pg-pr">${promptsError(c)}</div>`;
     const S = P.summary || {}, list = Array.isArray(P.prompts) ? P.prompts : [], spend = P.spend || { month: 0, cap: 5 };
-    const add = list.length < (P.maxPrompts || 50) ? c.btn('Add a prompt', { kind: 'primary', icon: 'plus', attrs: 'type="button" data-pr-add' }) : '';
+    const said = takeNotice(), room = list.length < (P.maxPrompts || 50);
+    const add = `<div class="pg-pr-actions">${room ? c.btn('Add a prompt', { kind: 'primary', icon: 'plus', attrs: 'type="button" data-pr-add' }) + c.btn('Suggest prompts', { icon: 'idea', attrs: 'type="button" data-pr-suggest' }) : ''}</div>` +
+      `<p class="pg-pr-msg" data-pr-msg role="status" aria-live="polite">${c.esc(said)}</p>`;
     const parts = [];
     if (!P.configured) {
       parts.push(c.hl('Track the questions you want AI answers to cite you for. Write your prompts now; checks start when the Monid key is added.', 'Highlights', add));
@@ -222,7 +246,7 @@
       cols: [{ label: 'Site', strong: true }, { label: 'Answers citing it', num: true, bar: true }, { label: 'Prompts', num: true }],
       rows: comp.map(([d, n, k]) => [d, n, k]) }) }));
     parts.push(second.length === 2 ? c.row('11', ...second) : c.row('1', second[0]));
-    parts.push(c.note('Two numbers, never averaged. Cited counts the answers whose sources link to your site; named counts the answers that mention your brand in the text. A check that failed, such as a timeout or a provider error, shows as No answer and is left out of both. Competitors are the ones you track on Content, Competitors. Tone is read with your OpenAI or Gemini key and shows Not checked without one. AI answers change from one request to the next, so read the trend more than any one check.'));
+    parts.push(c.note('Two numbers, never averaged. Cited counts the answers whose sources link to your site; named counts the answers that mention your brand in the text. A check that failed, such as a timeout or a provider error, shows as No answer and is left out of both. Competitors are the ones you track on Content, Competitors. Tone is read after each check, through Monid or your own OpenAI or Gemini key, and shows Not checked until then. AI answers change from one request to the next, so read the trend more than any one check.'));
     return STYLE + `<div class="pg-pr">${parts.join('')}</div>`;
   }
 
@@ -305,6 +329,81 @@
     });
     // After an edit, the sheet shows the new text.
     s.host.__reload = () => load();
+    return s;
+  }
+
+  // ---- Suggest prompts ----
+  // Step 1 says what it reads, what it costs at Monid's listed prices and what the month's limit has left. Step 2 runs it
+  // and lists the questions as checkboxes, none ticked. Step 3 adds only the ticked ones, one by one, with the default
+  // engines, and says what was added. A reason it cannot run is said plainly, in place of the button.
+  let notice = '';
+  const takeNotice = () => { const v = notice; notice = ''; return v; };
+  function openSuggest(opener) {
+    const c = c0(), P = Proto.promptsNow() || {}, Q = P.suggest || null, list = Array.isArray(P.prompts) ? P.prompts : [];
+    const room = Math.max(0, (P.maxPrompts || 50) - list.length), engines = engineList(P).filter(e => e.default);
+    let stage = 'confirm', found = [], busy = false;
+    const s = Proto.sheet({ opener, title: 'Suggest prompts', saveLabel: 'Suggest prompts', rerender: false, onSave: ({ err }) => {
+      if (busy) return false;
+      if (stage === 'confirm') { run(); return false; }
+      const boxes = [...s.body.querySelectorAll('input[name="pr-sg"]')], picked = boxes.filter(b => b.checked).map(b => found[Number(b.value)]);
+      if (!picked.length) { err('Tick at least one prompt to add.', boxes[0]); return false; }
+      if (picked.length > room) { err(`This site can add ${plural(room, 'more prompt')}. Untick ${picked.length - room}.`, boxes.find(b => b.checked)); return false; }
+      add(picked); return false;
+    } });
+    const save = s.host.querySelector('[data-save]'), cancel = s.host.querySelector('.fx-foot .quiet');
+    const stop = (html) => {
+      stage = 'done';
+      s.body.innerHTML = `<p class="pg-pr-alert" role="alert" tabindex="-1">${html}</p>`;
+      save.hidden = true; cancel.textContent = 'Close';
+      requestAnimationFrame(() => { const m = s.body.querySelector('.pg-pr-alert'); if (m) m.focus(); });
+    };
+    const reads = 'Reads your home page and up to two pages it links to, then asks one AI engine, on your Monid account, for about 15 questions a buyer might ask an AI assistant.';
+    if (Q && Q.error) { stop(c.esc(Q.error)); return s; }
+    const price = Q ? `<p class="pg-pr-p">Estimated cost: <strong>about ${c.esc(cents(Q.cost))}</strong>, at most ${c.esc(cents(Q.most))} if the AI engine needs a second try. <strong>${c.esc(usd(Q.left))}</strong> is left of this month's ${c.esc(usd(Q.cap))} Monid limit.</p>` : '';
+    s.body.innerHTML = `<p class="pg-pr-p">${c.esc(reads)}</p>${price}<p class="pg-pr-p">You pick which ones to track. Nothing is added or checked until you do.</p>`;
+
+    async function run() {
+      busy = true; save.setAttribute('aria-disabled', 'true'); save.textContent = 'Suggesting';
+      s.body.insertAdjacentHTML('beforeend', '<p class="pg-pr-p" role="status">Reading your site and asking for questions. This can take up to a minute.</p>');
+      const r = await Proto.suggestPrompts();
+      busy = false; save.removeAttribute('aria-disabled');
+      const b = r.body || {};
+      if (!r.ok) { stop(c.esc(r.message || 'Could not suggest prompts. Try again.')); return; }
+      found = Array.isArray(b.suggestions) ? b.suggestions : [];
+      const spentLine = typeof b.cost === 'number' ? ` It cost ${cents(b.cost)}.` : '';
+      if (!found.length) { stop(c.esc(`Every question it suggested is already tracked.${spentLine}`)); return; }
+      stage = 'pick';
+      const skipped = b.alreadyTracked ? ` ${plural(b.alreadyTracked, 'suggestion was', 'suggestions were')} already tracked and ${b.alreadyTracked === 1 ? 'is' : 'are'} left out.` : '';
+      const roomLine = found.length > room ? ` This site can add ${plural(room, 'more prompt')}.` : '';
+      s.body.innerHTML = `<p class="pg-pr-p" role="status">${c.esc(`Read ${plural(b.pages || 1, 'page')} of your site.${spentLine}${skipped}`)}</p>
+        ${b.understanding ? `<p class="pg-pr-p">What it understood: ${c.esc(b.understanding)}</p>` : ''}
+        <fieldset class="pg-pr-pick"><legend>Tick the questions to track</legend><ul class="pg-pr-checks">${found.map((t, i) => `<li><label><input type="checkbox" name="pr-sg" value="${i}"><span>${c.esc(t)}</span></label></li>`).join('')}</ul></fieldset>
+        <p class="pg-pr-p" data-pr-sg-count aria-live="polite">${c.esc(`None ticked.${roomLine}`)}</p>
+        <p class="pg-pr-p">Each one you add is checked on ${c.esc(engines.map(e => e.label).join(', ') || 'the default engines')} with the next sweep. You can change its engines afterwards.</p>`;
+      save.textContent = 'Add ticked prompts';
+      const count = s.body.querySelector('[data-pr-sg-count]');
+      s.body.addEventListener('change', () => {
+        const n = s.body.querySelectorAll('input[name="pr-sg"]:checked').length;
+        count.textContent = (n ? `${plural(n, 'question')} ticked.` : 'None ticked.') + (n > room ? ` This site can add ${plural(room, 'more prompt')}.` : roomLine && !n ? roomLine : '');
+        save.textContent = n ? `Add ${plural(n, 'prompt')}` : 'Add ticked prompts';
+      });
+      const first = s.body.querySelector('input[name="pr-sg"]'); if (first) first.focus();
+    }
+
+    async function add(picked) {
+      busy = true; save.setAttribute('aria-disabled', 'true'); save.textContent = 'Adding';
+      let added = 0; const failed = [];
+      for (const text of picked) {
+        const r = await Proto.savePrompt({ text, topic: null, engines: engines.map(e => e.id) });
+        if (r.ok) added++; else failed.push(r.message || 'Could not add it.');
+      }
+      busy = false;
+      notice = `Added ${plural(added, 'prompt')}. ${added ? 'They are checked on the next sweep, or now with Run now on each one.' : ''}${failed.length ? ` ${plural(failed.length, 'was', 'were')} not added: ${failed[0]}` : ''}`.replace(/\s+/g, ' ').trim();
+      s.close();
+      if (Proto.dropGets) Proto.dropGets('ai/answers');
+      lastX = null;
+      await refreshPage('[data-pr-suggest]');
+    }
     return s;
   }
 
@@ -486,11 +585,12 @@
       if (lastX) pg.__ideas = lastX.ideas || [];
       loadExtras(pg);
       pg.addEventListener('click', e => {
-        const b = e.target.closest('[data-pr-add], [data-pr-settings], [data-pr-open], [data-pr-idea]');
+        const b = e.target.closest('[data-pr-add], [data-pr-suggest], [data-pr-settings], [data-pr-open], [data-pr-idea]');
         if (!b) return;
         e.stopPropagation();
         if (b.matches('[data-pr-idea]')) addIdea(b, pg);
         else if (b.matches('[data-pr-add]')) openEdit(b, null);
+        else if (b.matches('[data-pr-suggest]')) openSuggest(b);
         else if (b.matches('[data-pr-settings]')) openSettings(b);
         else openDetail(b, b.dataset.prOpen);
       });

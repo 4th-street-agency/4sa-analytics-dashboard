@@ -25,7 +25,7 @@ import { crawl, CRAWL_TIMEOUT_MS, type FcPage } from './firecrawl.ts';
 import { registerJob, runJobNow, type Job, type JobContext } from './jobs.ts';
 import { configured } from './keys.ts';
 import { PAGESPEED_TIMEOUT_MS, run as pagespeed, type Strategy } from './pagespeed.ts';
-import { readSettings } from './prompts.ts';
+import { readSettings, siteNotSet } from './prompts.ts';
 import { db, guard, hit, json, nowOf, sameOrigin, sessionEmail, signedOut, text, type Env, type Query, type Row } from './shared.ts';
 
 export const CRAWL_LIMIT = 150;
@@ -176,6 +176,9 @@ const CHECKED_NOTE = /^Checked [^.]*\./;
 async function runHealth({ q, env, request, deadline }: JobContext): Promise<{ more: boolean; note: string }> {
   const s = await readSettings(q, env, request);
   if (!s.domain) throw new Error('The site\'s domain is not known. Set it on AI search, Target prompts.');
+  // A crawl of the address the dashboard was opened on (a Preview, say) pays to read the wrong site: refused before any spend.
+  const unset = siteNotSet(s, 'crawled');
+  if (unset) throw new Error(unset);
   const prev = (await q(`SELECT more, note FROM a_jobs WHERE id = 'health'`, []))[0];
   const prevNote = String(prev?.note || '');
   const crawlId = prev?.more ? CRAWL_NOTE.exec(prevNote)?.[1] : undefined;

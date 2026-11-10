@@ -158,10 +158,13 @@ export function parsePrompts(input: string): string[] {
   return out.map(p => p.slice(0, 300)).filter(p => { const k = p.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
 }
 
+/** Prompts proposed for an audit. Target prompts ask for more (prompts.ts SUGGEST_COUNT) through the same suggester. */
 export const SUGGESTION_COUNT = 8;
+/** The most any one suggestion call asks for. */
+export const SUGGESTION_MAX = 20;
 
 /** The model's reply into prompt lines. Models wrap lists in preamble and numbering, so this is parsing, not trust. */
-export function parseSuggestions(text: string): { understanding: string | null; prompts: string[] } {
+export function parseSuggestions(text: string, max = SUGGESTION_COUNT): { understanding: string | null; prompts: string[] } {
   let understanding: string | null = null;
   const prompts: string[] = [];
   for (const line of text.split(/\r?\n/).map(l => l.trim())) {
@@ -171,7 +174,7 @@ export function parseSuggestions(text: string): { understanding: string | null; 
     const p = /^(?:PROMPT:\s*|[-*]\s+|\d+[.)]\s+)(.+)$/i.exec(line);
     if (p) { const cleaned = p[1]!.replace(/^["'“”]|["'“”]$/g, '').replace(/\*\*/g, '').trim(); if (cleaned.length >= 12) prompts.push(cleaned.slice(0, 300)); }
   }
-  return { understanding, prompts: [...new Set(prompts)].slice(0, SUGGESTION_COUNT) };
+  return { understanding, prompts: [...new Set(prompts)].slice(0, Math.max(1, Math.min(SUGGESTION_MAX, max))) };
 }
 
 /** Where a business operates, read from its home page: structured data first, then geo meta tags. */
@@ -203,9 +206,9 @@ export function detectLocality(html: string): string {
   return parts.join('; ').slice(0, 300);
 }
 
-const INSTRUCTION = `You are helping audit whether a business appears in AI search answers.
+const instruction = (count: number, more: boolean) => `You are helping audit whether a business appears in AI search answers.
 
-Below is the homepage of a company. Work out what they sell and where they operate, then write ${SUGGESTION_COUNT} questions that a real potential customer might type into ChatGPT or Perplexity when looking for a business like this one.
+Below is the homepage of a company${more ? ', and some of the pages it links to' : ''}. Work out what they sell and where they operate, then write ${count} questions that a real potential customer might type into ChatGPT or Perplexity when looking for a business like this one.
 
 Rules:
 - Write questions a buyer would ask, not keywords.
@@ -217,23 +220,32 @@ BUSINESS: <one sentence on what they do and where>
 PROMPT: <question>
 PROMPT: <question>
 (and so on)`;
+/** At least this many of count questions name a place, when the business has one: 6 of the audit's 8. */
+const localCount = (count: number) => Math.ceil(count * 0.75);
+const MORE_CHARS = 1500;
+
+/** The engine that writes suggestions. Its listed price (one answer, retried once) is what a suggestion costs. */
+export const SUGGEST_ENGINE = 'perplexity';
 
 /**
- * Proposes prompts from the site's own home page, asked of one AI engine through Monid (one paid call, under the cap).
- * Suggestions only: someone reads them before an audit runs on them.
+ * Proposes prompts from the site's own home page (and any other pages given, a short part of each), asked of one AI engine
+ * through Monid (one paid call, under the cap). Suggestions only: someone reads them before an audit runs on them or
+ * they are tracked. count is how many to ask for: SUGGESTION_COUNT for an audit.
  */
-export async function suggestFromHome(q: Query, env: Env, home: FcPage, country: string): Promise<{ prompts: string[]; understanding: string | null; locality: string; error: string | null }> {
+export async function suggestFromHome(q: Query, env: Env, home: FcPage, country: string, opts: { count?: number; more?: FcPage[] } = {}): Promise<{ prompts: string[]; understanding: string | null; locality: string; error: string | null }> {
+  const count = Math.max(1, Math.min(SUGGESTION_MAX, opts.count ?? SUGGESTION_COUNT)), more = (opts.more || []).filter(p => p.markdown.trim());
   const locality = detectLocality(home.html);
-  const engine = engineOf('perplexity') as Engine;
+  const engine = engineOf(SUGGEST_ENGINE) as Engine;
   if (!String(env.MONID_API_KEY || '').trim()) return { prompts: [], understanding: null, locality, error: 'Add MONID_API_KEY to suggest prompts.' };
   if (!(await canSpend(q, env, 'monid', 0, engine.priceMicro * engine.tries))) return { prompts: [], understanding: null, locality, error: 'The monthly Monid cap (ANALYTICS_MONID_MONTHLY_CAP) is reached, so no prompts were suggested.' };
   const localRule = locality
-    ? `\n\nThis business operates in: ${locality}.\nAt least six of the ${SUGGESTION_COUNT} questions must name one of those places, the way a local customer would type it.`
+    ? `\n\nThis business operates in: ${locality}.\nAt least ${localCount(count)} of the ${count} questions must name one of those places, the way a local customer would type it.`
     : '\n\nNo location could be established from the page, so write questions that do not assume one.';
   const context = [`URL: ${home.url}`, home.title ? `Title: ${home.title}` : '', home.meta.description ? `Description: ${home.meta.description}` : '', '', home.markdown.slice(0, 4000)].filter(Boolean).join('\n');
-  const c = await check(env, engine, `${INSTRUCTION}${localRule}\n\n---\n\n${context}`, country, Date.now() + AI_CALL_MS);
+  const others = more.map(p => [`URL: ${p.url}`, p.title ? `Title: ${p.title}` : '', '', p.markdown.slice(0, MORE_CHARS)].filter(Boolean).join('\n'));
+  const c = await check(env, engine, `${instruction(count, others.length > 0)}${localRule}\n\n---\n\n${[context, ...others].join('\n\n---\n\n')}`, country, Date.now() + AI_CALL_MS);
   await record(q, env, 'monid', 1, c.costMicro);
   if (!c.ok || !c.answer) return { prompts: [], understanding: null, locality, error: c.error || 'No answer.' };
-  const { understanding, prompts } = parseSuggestions(c.answer.text);
+  const { understanding, prompts } = parseSuggestions(c.answer.text, count);
   return prompts.length ? { prompts, understanding, locality, error: null } : { prompts: [], understanding, locality, error: 'The answer came back but no usable prompts could be read from it.' };
 }

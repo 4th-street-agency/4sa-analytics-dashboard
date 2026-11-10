@@ -109,9 +109,10 @@ test('tone is null without a key, and reads the answer through the site\'s own k
   assert.equal(await tone(makeEnv(q, { OPENAI_API_KEY: 'sk-test-openai', fetch: f({ choices: [{ message: { content: 'I cannot say.' } }] }) }), 'Yet another answer text.'), null, 'an unreadable reply is Not checked');
 });
 
-test('the prompts list and detail carry the tracked competitors and the tone, and a failed answer shows none', async () => {
+test('the prompts list and detail carry the tracked competitors and the stored tone, and reading never makes an AI call', async () => {
   const { q } = await newDb();
-  const env = makeEnv(q, { OPENAI_API_KEY: 'sk-test-openai', fetch: (async () => new Response(JSON.stringify({ choices: [{ message: { content: '{"tone":"positive"}' } }] }))) as typeof fetch });
+  let calls = 0;
+  const env = makeEnv(q, { OPENAI_API_KEY: 'sk-test-openai', fetch: (async () => { calls++; return new Response(JSON.stringify({ choices: [{ message: { content: '{"tone":"positive"}' } }] })); }) as typeof fetch });
   const cookie = await signIn(env);
   const get = async (query = '') => (await prompts(new Request(`${SITE}/admin/api/prompts${query}`, { headers: { cookie } }), env)).json() as Promise<any>;
   await q(`INSERT INTO a_competitors (domain, name, aliases, added_by) VALUES ('rival.example', 'Rival Studio', '{RivalCo}', 'person@sample.test'), ('quiet.example', 'Quiet Co', '{}', 'person@sample.test')`, []);
@@ -125,40 +126,49 @@ test('the prompts list and detail carry the tracked competitors and the tone, an
   assert.equal(list.prompts[0].latest.chatgpt.tone, null, 'a list never makes an AI call, so a tone not read yet is null');
   const d = await get('?id=pcomp1aaaaa');
   const by = Object.fromEntries(d.runs.map((r: any) => [r.engine, r]));
-  assert.equal(by.chatgpt.tone, 'positive');
+  assert.equal(by.chatgpt.tone, null, 'opening a prompt never waits on an AI call: a tone no check has read yet is Not checked');
+  assert.equal(calls, 0, 'no AI call on either read');
   assert.deepEqual(by.chatgpt.competitors, [{ domain: 'rival.example', named: true, cited: false }]);
   assert.deepEqual(by.perplexity.competitors, [{ domain: 'rival.example', named: false, cited: true }]);
   assert.deepEqual([by['ai-mode'].competitors, by['ai-mode'].tone], [[], null], 'no answer: no competitors, no tone');
+  // A tone a check stored shows in the list and the detail.
+  await q(`UPDATE a_prompt_runs SET tone = 'positive' WHERE engine = 'chatgpt'`);
   list = await get();
-  assert.equal(list.prompts[0].latest.chatgpt.tone, 'positive', 'a tone already read shows in the list');
-  const noKey = makeEnv(q);
-  const d2 = await (await prompts(new Request(`${SITE}/admin/api/prompts?id=pcomp1aaaaa`, { headers: { cookie } }), noKey)).json() as any;
-  assert.ok(d2.runs.every((r: any) => r.tone === 'positive' || r.tone === null));
+  assert.equal(list.prompts[0].latest.chatgpt.tone, 'positive', 'a stored tone shows in the list');
+  const d2 = await get('?id=pcomp1aaaaa');
+  assert.deepEqual(d2.runs.map((r: any) => [r.engine, r.tone]).sort(), [['ai-mode', null], ['chatgpt', 'positive'], ['perplexity', null]]);
+  assert.equal(calls, 0);
 });
 
-test('tone is stored on the answer\'s row once read, and lists and later reads use it with no AI call and no key', async () => {
+test('tone is read right after Run now and stored on the answer\'s row; later reads use it with no AI call and no key', async () => {
   const { q } = await newDb();
-  let calls = 0;
-  const env = makeEnv(q, { OPENAI_API_KEY: 'sk-test-openai', fetch: (async () => { calls++; return new Response(JSON.stringify({ choices: [{ message: { content: '{"tone":"negative"}' } }] })); }) as typeof fetch });
+  let toneCalls = 0;
+  const answer = { runId: 'rt1', status: 'COMPLETED', providerResponse: { httpStatus: 200 }, billing: { reportedCost: { value: 5600, unit: 'MICRO_DOLLAR' } },
+    output: { success: true, result: { text: 'Stored tone check: reviewers warn about Sample Co delays.', sources: [{ position: 1, url: 'https://a.example/', label: 'A', footnote: false }] } } };
+  // The engine answers through Monid; the tone comes from the site's own OpenAI key, the override, which wins.
+  const env = makeEnv(q, { MONID_API_KEY: 'monid_test_key', OPENAI_API_KEY: 'sk-test-openai', sleep: async () => {}, fetch: (async (url: string | URL | Request) => {
+    if (String(url).startsWith('https://api.openai.com/')) { toneCalls++; return new Response(JSON.stringify({ choices: [{ message: { content: '{"tone":"negative"}' } }] })); }
+    return new Response(JSON.stringify(answer), { status: 200, headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch });
   const cookie = await signIn(env);
-  const get = async (e: Env, query = '') => (await prompts(new Request(`${SITE}/admin/api/prompts${query}`, { headers: { cookie } }), e)).json() as Promise<any>;
+  const call = async (e: Env, method: string, query = '') => (await prompts(new Request(`${SITE}/admin/api/prompts${query}`, { method, headers: { cookie, origin: SITE } }), e)).json() as Promise<any>;
   await addPrompt(q, 'ptone1aaaaa', 'Who repairs sample widgets', ['chatgpt']);
-  // An answer text no other test reads, so the in-memory cache cannot be what answers below.
-  await addRun(q, 'ptone1aaaaa', 'chatgpt', { cited: false, excerpt: 'Stored tone check: reviewers warn about Sample Co delays.' });
-  const d = await get(env, '?id=ptone1aaaaa');
-  assert.equal(d.runs[0].tone, 'negative');
-  assert.equal(calls, 1);
+  const run = await call(env, 'POST', '?id=ptone1aaaaa&action=run');
+  assert.deepEqual(run.results.map((r: any) => r.engine), ['chatgpt']);
+  assert.equal(toneCalls, 1, 'one tone read, right after the check');
   const stored = await q(`SELECT tone FROM a_prompt_runs WHERE prompt_id = 'ptone1aaaaa'`);
   assert.deepEqual(stored.map(r => r.tone), ['negative'], 'kept on the row');
+  const d = await call(env, 'GET', '?id=ptone1aaaaa');
+  assert.equal(d.runs[0].tone, 'negative');
   // Another instance with no key and an empty cache still sees it: a tone written straight to a row reads back.
-  await addRun(q, 'ptone1aaaaa', 'chatgpt', { cited: true, excerpt: 'A newer answer nobody has read the tone of.' });
-  await q(`UPDATE a_prompt_runs SET tone = 'positive' WHERE excerpt = 'A newer answer nobody has read the tone of.'`);
-  const noKey = makeEnv(q, { fetch: (async () => { calls++; return new Response('{}'); }) as typeof fetch });
-  const list = await get(noKey);
-  assert.equal(list.prompts[0].latest.chatgpt.tone, 'positive', 'the list reads the stored tone');
-  const d2 = await get(noKey, '?id=ptone1aaaaa');
-  assert.deepEqual(d2.runs.map((r: any) => r.tone), ['positive', 'negative'], 'every run shows its stored tone');
-  assert.equal(calls, 1, 'no further AI call');
+  await addRun(q, 'ptone1aaaaa', 'chatgpt', { cited: true, excerpt: 'An older answer nobody has read the tone of.' });
+  await q(`UPDATE a_prompt_runs SET tone = 'positive' WHERE excerpt = 'An older answer nobody has read the tone of.'`);
+  const noKey = makeEnv(q, { fetch: (async () => { toneCalls++; return new Response('{}'); }) as typeof fetch });
+  const list = await call(noKey, 'GET');
+  assert.equal(list.prompts[0].latest.chatgpt.tone, 'negative', 'the list reads the stored tone of the latest answer');
+  const d2 = await call(noKey, 'GET', '?id=ptone1aaaaa');
+  assert.deepEqual(d2.runs.map((r: any) => r.tone), ['negative', 'positive'], 'every run shows its stored tone');
+  assert.equal(toneCalls, 1, 'no further AI call');
 });
 
 test('GET ai/answers: divergence and ideas views, signed in only, nothing else', async () => {

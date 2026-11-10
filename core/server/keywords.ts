@@ -1,9 +1,14 @@
 // Keyword targets: what to write and what to improve, from Search Console plus DataForSEO. One route,
 // /admin/api/content/keywords (signed in; a change is same origin, application/json):
-//   GET                          { ok, configured, error, spend: { calls, cap }, targets, rejected, counts, topics, refreshedAt,
-//                                  refreshCalls, refreshSeeds, hasSearchData }   the stored targets; reading costs nothing
+//   GET                          { ok, configured, error, spend: { calls, cap, via, month?, monthCap? }, targets, rejected, counts,
+//                                  topics, refreshedAt, refreshCalls, refreshSeeds, refreshCost, researchCost, hasSearchData }
+//                                  the stored targets; reading costs nothing. Through Monid (spend.via 'monid') the page
+//                                  counts dollars: refreshCost and researchCost are Monid's listed prices for a refresh and
+//                                  for one research, and spend.month and monthCap the shared Monid spend and cap. They are
+//                                  null on the direct route, which counts calls against ANALYTICS_DATAFORSEO_MONTHLY_CALLS.
 //   POST ?action=refresh         refreshes the targets. Costs DataForSEO calls (the page names how many first)
 //   POST ?action=research        { seed }   ideas for one phrase, 1 call; the ideas are kept as targets
+// Both paid actions answer with cost, the Monid dollars they spent (null on the direct route).
 //   PUT  ?keyword=               { status: 'rejected' | 'open' }   reject a target, or put it back
 // A target is "improve" when the site already shows in Search Console for the keyword in the last 28 days (the page that
 // earns the most impressions and the average position are kept), otherwise "write". Search Console already knows what
@@ -13,7 +18,7 @@
 // A refresh that DataForSEO refuses (a wrong login, the monthly limit) still keeps the Search Console targets, says why,
 // and never shows the missing volumes as zero.
 
-import { cachedKeywords, cleanKeyword, keywordData, keywordSuggestions, lastFailure, remaining, usage, type KeywordRow } from './dataforseo.ts';
+import { cachedKeywords, cleanKeyword, keywordData, keywordSuggestions, lastFailure, listedMicro, remaining, spentBetween, usage, type KeywordRow } from './dataforseo.ts';
 import { configured } from './keys.ts';
 import { canEditKeywords } from './permissions.ts';
 import { db, guard, json, nowOf, sameOrigin, sessionEmail, signedOut, text, type Env, type Query } from './shared.ts';
@@ -119,14 +124,18 @@ export function pickSeeds(candidates: Gsc[], brands: string[], count = SEED_COUN
 
 const candidatesOf = (all: Gsc[]) => all.filter(g => g.impressions >= MIN_IMPRESSIONS && g.position >= WINNING_AT).slice(0, MAX_IMPROVE);
 
-/** What a refresh would do and the most it would cost, in DataForSEO calls. Free: nothing is sent. */
-export async function refreshPlan(q: Query, env: Env): Promise<{ seeds: string[]; lookups: number; calls: number }> {
+const SUGGESTIONS = '/dataforseo_labs/google/keyword_suggestions/live', VOLUME = '/keywords_data/google_ads/search_volume/live';
+/** Ideas asked for per seed, here and in research(). */
+const IDEAS = 50;
+
+/** What a refresh would do and the most it would cost, in DataForSEO calls and at Monid's listed prices. Free: nothing is sent. */
+export async function refreshPlan(q: Query, env: Env): Promise<{ seeds: string[]; lookups: number; calls: number; micro: number }> {
   const [all, brands] = await Promise.all([gscQueries(q, env), brandTerms(q, env)]);
   const candidates = candidatesOf(all);
   const seeds = pickSeeds(candidates, brands);
   const cached = await cachedKeywords(q, env, candidates.map(c => c.keyword));
   const lookups = candidates.some(c => !cached.has(c.keyword)) ? 1 : 0;
-  return { seeds, lookups, calls: seeds.length + lookups };
+  return { seeds, lookups, calls: seeds.length + lookups, micro: seeds.length * listedMicro(SUGGESTIONS, IDEAS) + lookups * listedMicro(VOLUME, 0) };
 }
 
 // ---------- Writing targets ----------
@@ -192,7 +201,7 @@ export async function refreshTargets(q: Query, env: Env): Promise<Refreshed> {
   const ideas = new Map<string, number>();
   if (configured(env, 'dataforseo')) {
     for (const seed of pickSeeds(candidates, brands)) {
-      const r = await keywordSuggestions(q, env, seed, 50);
+      const r = await keywordSuggestions(q, env, seed, IDEAS);
       if (!r.ok) { error = r.error; capped = /monthly limit/.test(r.error); break; }
       for (const i of r.ideas) ideas.set(i.keyword, i.volume ?? 0);
     }
@@ -224,7 +233,7 @@ export async function research(q: Query, env: Env, seedRaw: string): Promise<{ i
   if (!configured(env, 'dataforseo')) return none('Add MONID_API_KEY in your hosting settings to turn this on, or DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD to use your own DataForSEO account.');
   const [gscAll, brands, before] = await Promise.all([gscQueries(q, env), brandTerms(q, env), usage(q, env)]);
   const gsc = new Map(gscAll.map(g => [g.keyword, g]));
-  const r = await keywordSuggestions(q, env, seed, 50);
+  const r = await keywordSuggestions(q, env, seed, IDEAS);
   const calls = (await usage(q, env)).calls - before.calls;
   if (!r.ok) return { ideas: [], calls, error: r.error, capped: /monthly limit/.test(r.error) };
   const ideas: Idea[] = [];
@@ -248,10 +257,12 @@ export async function view(q: Query, env: Env) {
     listTargets(q, env, { limit: 500 }), listTargets(q, env, { status: 'rejected' }), topicsOf(q), refreshPlan(q, env), usage(q, env), lastFailure(q), hasSearchData(q, env)
   ]);
   const at = (await q(`SELECT max(refreshed_at) AS at FROM a_keyword_targets`, []))[0]?.at;
+  const monid = use.via === 'monid';
   return {
     ok: true, configured: configured(env, 'dataforseo'), error, spend: use, targets: open, rejected: rejected.map(t => t.keyword),
     counts: { write: open.filter(t => t.action === 'write').length, improve: open.filter(t => t.action === 'improve').length },
-    topics, refreshedAt: at ? new Date(at as string).toISOString() : null, refreshCalls: plan.calls, refreshSeeds: plan.seeds, hasSearchData: search
+    topics, refreshedAt: at ? new Date(at as string).toISOString() : null, refreshCalls: plan.calls, refreshSeeds: plan.seeds,
+    refreshCost: monid ? plan.micro / 1e6 : null, researchCost: monid ? listedMicro(SUGGESTIONS, IDEAS) / 1e6 : null, hasSearchData: search
   };
 }
 
@@ -287,15 +298,19 @@ async function route(request: Request, env: Env): Promise<Response> {
   }
   if (action === 'refresh') {
     if (!configured(env, 'dataforseo')) return refuse(409, NOT_SET);
+    const before = await usage(q, env);
     const r = await refreshTargets(q, env);
-    return json({ ok: true, ...r, spend: await usage(q, env), remaining: await remaining(q, env) });
+    const after = await usage(q, env);
+    return json({ ok: true, ...r, cost: spentBetween(before, after), spend: after, remaining: await remaining(q, env) });
   }
   if (action === 'research') {
     const seed = typeof read.body.seed === 'string' ? read.body.seed : '';
     if (!configured(env, 'dataforseo')) return refuse(409, NOT_SET);
+    const before = await usage(q, env);
     const r = await research(q, env, seed);
-    if (r.error && !r.calls && !r.capped) return refuse(400, r.error, 'seed');
-    return json({ ok: !r.error, ...(r.error ? { message: r.error } : {}), ideas: r.ideas, calls: r.calls, capped: r.capped, spend: await usage(q, env) }, r.error ? 502 : 200);
+    const after = await usage(q, env), cost = spentBetween(before, after);
+    if (r.error && !r.calls && !cost && !r.capped) return refuse(400, r.error, 'seed');
+    return json({ ok: !r.error, ...(r.error ? { message: r.error } : {}), ideas: r.ideas, calls: r.calls, cost, capped: r.capped, spend: after }, r.error ? 502 : 200);
   }
   return refuse(400, 'That is not a keywords request.');
 }

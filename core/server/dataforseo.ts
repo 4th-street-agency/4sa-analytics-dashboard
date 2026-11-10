@@ -11,10 +11,14 @@
 //                                       KEYWORD_TTL_DAYS old, else one bulk call for the rest
 //   keywordSuggestions / rankedKeywords / domainOverview / bulkAuthority   the Labs and Backlinks calls the features use
 //   lastFailure(q)                      the last failure, which the Connections row shows
+//   usage(q, env)                       { calls, cap, via } for the pages; through Monid also { month, monthCap }: this
+//                                       month's Monid spend and the shared cap, in dollars, since the call count is not used
+//   listedMicro(path, results)          Monid's listed price for one call, so a page can say what an action costs first
 // The last failure is kept in a_jobs under id 'dataforseo' (error and last_run_at) and cleared by the next success, so a
 // login that is set but wrong shows on the Connections row and on the pages, and never reads as "no keywords".
 // A 401 means the login is wrong. A call that was refused by the cap is not a failure of the login and leaves it alone.
 import { route } from './keys.ts';
+import { capMicro } from './prompts.ts';
 import { dataforseoCap, canSpend, record, spent } from './spend.ts';
 import { nowOf, type Env, type Query } from './shared.ts';
 import { paidRun } from './via-monid.ts';
@@ -95,6 +99,12 @@ export const MONID_DATAFORSEO: Record<string, { endpoint: string; flatMicro: num
   '/backlinks/bulk_backlinks/live': { endpoint: '/backlinks/bulk-backlinks', flatMicro: 24_000, perMicro: 36, shape: 'items' },
   '/backlinks/bulk_referring_domains/live': { endpoint: '/backlinks/bulk-referring-domains', flatMicro: 24_000, perMicro: 36, shape: 'items' }
 };
+
+/** Monid's listed price for one call to a path, asking for this many results, in micro dollars. 0 for a path Monid does not run. */
+export function listedMicro(path: string, results: number): number {
+  const m = MONID_DATAFORSEO[path];
+  return m ? m.flatMicro + m.perMicro * Math.max(0, results) : 0;
+}
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
@@ -189,10 +199,20 @@ export async function call(q: Query, env: Env, path: string, body: unknown[]): P
   return { ok: true, tasks: read.tasks };
 }
 
-/** How many calls are used and allowed this month, for the page. */
-export async function usage(q: Query, env: Env): Promise<{ calls: number; cap: number }> {
-  return { calls: (await spent(q, env, 'dataforseo')).units, cap: dataforseoCap(env) };
+export interface Usage {
+  calls: number; cap: number; via: 'direct' | 'monid' | null;
+  /** Through Monid: this month's Monid spend and the shared cap, in dollars (every Monid feature counts). */
+  month?: number; monthCap?: number;
 }
+/** How many calls are used and allowed this month, for the page, and through Monid the dollars spent and the cap. */
+export async function usage(q: Query, env: Env): Promise<Usage> {
+  const via = route(env, 'dataforseo'), calls = (await spent(q, env, 'dataforseo')).units, cap = dataforseoCap(env);
+  if (via !== 'monid') return { calls, cap, via };
+  return { calls, cap, via, month: (await spent(q, env, 'monid')).micro / 1e6, monthCap: capMicro(env) / 1e6 };
+}
+/** The Monid dollars spent between two usage() readings, or null on the direct route. */
+export const spentBetween = (before: Usage, after: Usage): number | null =>
+  after.via === 'monid' ? Math.max(0, Math.round(((after.month ?? 0) - (before.month ?? 0)) * 1e6)) / 1e6 : null;
 
 /** Calls still left this month. */
 export async function remaining(q: Query, env: Env): Promise<number> {

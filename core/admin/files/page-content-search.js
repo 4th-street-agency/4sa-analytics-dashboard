@@ -4,7 +4,14 @@
      not set up      a locked card that names GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET and what else it needs
      not connected   the same card with Connect Search Console (a link to /admin/api/google/connect)
      connected       highlights, the range, Sync now, four tiles, clicks by day, devices, queries, pages, movers, and Disconnect
-   A grant or sync that fails shows Google's message above the figures; a failed read shows the server's own message.
+   A grant or sync that fails shows Google's message once, above the figures, with the remedy that fits it first: Turn on
+   the Search Console API (x.fix, a link to Google's console) when the API is off in the Cloud project, else Connect
+   again for a token or permission problem (x.reconnect). Connect again stays as a second action whenever there is an
+   error. While there is one, the highlights and the empty state say no data has come yet because of it, never that the
+   first sync is on its way or that a new site takes weeks. A failed read shows the server's own message.
+   When the Google user can see properties but none is Your site (x.properties), the card offers them: one property is
+   one click (Use it, and with Your site still this address also set Your site to its domain), several open a picker.
+   Proto.pickSearchProperty and Proto.useSearchProperty are the same controls for Settings, Connections.
    After Connect, Google sends the person back here, with ?google=<reason> when it did not finish. */
 (function () {
   const API = (globalThis.AdminConfig && globalThis.AdminConfig.api) || '/admin/api';
@@ -26,6 +33,8 @@
     .pg-gsc-foot span { flex: 1 1 260px; }
     .pg-gsc code { font-size: 12px; overflow-wrap: anywhere; }
     .pg-gsc a.btn { text-decoration: none; }
+    .pg-gsc-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+    .pg-gsc .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
     @container (max-width: 560px) { .pg-gsc .hl { flex-direction: column; } .pg-gsc .hl .hl-act { align-self: flex-start; } }
   </style>`;
 
@@ -57,6 +66,8 @@
   let failMsg = '';
   // A message to show once after a write, such as a Disconnect that did not go through.
   let flash = '';
+  // What the Sync now row says once after a sync that failed: the reason itself is in the attention card, said once.
+  let syncFlash = '';
   const REASONS = {
     state: 'That Connect link expired or was started in another session, so nothing was connected. Select Connect Search Console again.',
     denied: 'The Google sign in was cancelled, so nothing was connected.',
@@ -83,10 +94,73 @@
       body: `See the clicks, impressions, queries and pages Google search sends to this site, from its own Search Console. ${need}` }) });
   }
 
+  const PICK_STYLE = `
+    .fx .pg-gsc-pick { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .fx .pg-gsc-pick legend { font-size: 13px; font-weight: 500; margin-bottom: 6px; padding: 0; }
+    .fx .pg-gsc-pick label, .fx .pg-gsc-pick-site { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; align-items: start; min-height: 24px; padding: 7px 2px; font-size: 14px; line-height: 1.4; cursor: pointer; overflow-wrap: anywhere; }
+    .fx .pg-gsc-pick input, .fx .pg-gsc-pick-site input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--accent); }
+  `;
+  // Keeping a property the grant can see, with no new Connect; site: true also sets Your site to its domain.
+  Proto.useSearchProperty = (property, site) => Proto.write('POST', 'content/search?action=property', { property, site: !!site });
+  const domainOf = prop => String(prop).toLowerCase().replace(/^sc-domain:/, '').replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/^www\./, '');
+  // The controls for a no-match error: one property is one click, several open the picker.
+  Proto.propertyActions = (c, list, siteFromHost) => !list || !list.length ? '' : list.length === 1
+    ? `${c.btn(`Use ${list[0]}`, { kind: 'primary', attrs: `type="button" data-gsc-use="${c.esc(list[0])}" data-gsc-site="${siteFromHost ? '1' : ''}"` })}`
+    : c.btn('Pick a property', { kind: 'primary', attrs: `type="button" data-gsc-pick data-gsc-list="${c.esc(list.join('\n'))}" data-gsc-site="${siteFromHost ? '1' : ''}"` });
+  Proto.propertyNote = (list, siteFromHost) => list && list.length === 1 && siteFromHost ? `Use ${list[0]} also sets Your site to ${domainOf(list[0])}.` : '';
+  // The picker: one radio per property, and whether to set Your site to its domain (ticked while Your site is still this
+  // address). Resolves to the write's answer, or null when cancelled.
+  Proto.pickSearchProperty = (opener, list, siteFromHost) => new Promise(resolve => {
+    const c = Proto.c;
+    let busy = false, done = false;
+    const sh = Proto.sheet({ opener, title: 'Pick the Search Console property', saveLabel: 'Use this property', rerender: false, onSave: ({ err }) => {
+      if (busy) return false;
+      const on = sh.body.querySelector('input[name="gsc-prop"]:checked');
+      if (!on) { err('Pick a property.', sh.body.querySelector('input[name="gsc-prop"]')); return false; }
+      busy = true;
+      Proto.useSearchProperty(on.value, sh.body.querySelector('#gsc-site').checked).then(r => {
+        busy = false;
+        if (!r.ok) { err(r.message || 'Could not keep that property. Try again.', on); return; }
+        done = true; sh.close(); resolve(r);
+      });
+      return false;
+    } });
+    // Its own styles, since the picker also opens on Settings, where this page's are not loaded.
+    sh.body.innerHTML = `<style>${PICK_STYLE}</style><fieldset class="pg-gsc-pick"><legend>Properties this Google user can see</legend>${list.map((x, i) => `<label><input type="radio" name="gsc-prop" value="${c.esc(x)}"${i === 0 ? ' checked' : ''}><span>${c.esc(x)}</span></label>`).join('')}</fieldset>
+      <label class="pg-gsc-pick-site"><input type="checkbox" id="gsc-site"${siteFromHost ? ' checked' : ''}><span>Also set Your site to this property's domain, so AI answer checks look for it</span></label>`;
+    sh.host.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => { if (!done) resolve(null); }));
+  });
+  // Clicks on those controls, wherever they are (this page or Settings). onDone(message) draws the page again.
+  Proto.onPropertyClick = async (b, onDone) => {
+    if (b.matches('[data-gsc-use]')) {
+      b.setAttribute('aria-disabled', 'true');
+      const r = await Proto.useSearchProperty(b.dataset.gscUse, b.dataset.gscSite === '1');
+      onDone(r.ok ? `Using ${r.body.property}.${b.dataset.gscSite === '1' ? ` Your site is now ${r.body.domain}.` : ''} Select Sync now to pull its data.` : (r.message || 'Could not keep that property. Try again.'));
+      return;
+    }
+    const list = String(b.dataset.gscList || '').split('\n').filter(Boolean);
+    const r = await Proto.pickSearchProperty(b, list, b.dataset.gscSite === '1');
+    if (r) onDone(`Using ${r.body.property}. Select Sync now to pull its data.`);
+  };
+
+  // The remedy that fits the error comes first. Connect again is always there while an error is stored, as the way out
+  // when the first remedy does not clear it.
   function alertCard(c, x) {
     if (!x.error) return '';
-    const again = x.configured ? `<a class="btn" href="${c.esc(API)}/google/connect">Connect again</a>` : '';
-    return `<div class="pg-gsc-alert" role="alert">${c.card({ title: 'Search Console needs attention', icon: 'lock', body: `<p>${c.esc(x.error)}</p>${again}` })}</div>`;
+    const list = Array.isArray(x.properties) ? x.properties : [];
+    if (list.length) {
+      const pick = Proto.propertyActions(c, list, !!x.siteFromHost);
+      const note = Proto.propertyNote(list, !!x.siteFromHost);
+      const again = x.configured ? `<a class="btn" href="${c.esc(API)}/google/connect" data-gsc-reconnect>Connect again</a>` : '';
+      return `<div class="pg-gsc-alert" role="alert">${c.card({ title: 'Pick the property to read', icon: 'lock',
+        body: `<p>${c.esc(x.error)}</p>${note ? `<p>${c.esc(note)}</p>` : ''}<div class="pg-gsc-acts">${pick}<a class="btn" href="#/ai/prompts" data-gsc-site-link>Set Your site</a>${again}</div>` })}</div>`;
+    }
+    const fix = x.fix && x.fix.url ? x.fix : null;
+    const again = x.configured ? `<a class="btn${!fix && x.reconnect ? ' primary' : ''}" href="${c.esc(API)}/google/connect" data-gsc-reconnect>Connect again</a>` : '';
+    const turnOn = fix ? `<a class="btn primary" href="${c.esc(fix.url)}" target="_blank" rel="noopener noreferrer" data-gsc-fix>Turn on the Search Console API<span class="sr-only"> (opens Google Cloud in a new tab)</span></a>` : '';
+    const acts = fix || x.reconnect ? turnOn + again : again;
+    return `<div class="pg-gsc-alert" role="alert">${c.card({ title: fix ? 'Turn on the Search Console API' : 'Search Console needs attention', icon: 'lock',
+      body: `<p>${c.esc(fix ? fix.text : x.error)}</p><div class="pg-gsc-acts">${acts}</div>` })}</div>`;
   }
 
   function freshLine(x) {
@@ -98,7 +172,8 @@
   // The freshness line with Sync now: one batch of the daily sync, under its lease, so a second click while one runs
   // does nothing on the server and says so here.
   function syncRow(c, x) {
-    return `<div class="pg-gsc-sync"><p class="pg-gsc-fresh">${c.esc(freshLine(x))}</p>${c.btn('Sync now', { icon: 'pulse', attrs: 'type="button" data-gsc-sync' })}<p class="pg-gsc-sync-msg" role="status" aria-live="polite"></p></div>`;
+    const said = syncFlash; syncFlash = '';
+    return `<div class="pg-gsc-sync"><p class="pg-gsc-fresh">${c.esc(freshLine(x))}</p>${c.btn('Sync now', { icon: 'pulse', attrs: 'type="button" data-gsc-sync' })}<p class="pg-gsc-sync-msg" role="status" aria-live="polite">${c.esc(said)}</p></div>`;
   }
 
   function footer(c, x) {
@@ -147,11 +222,13 @@
     const days = Number(x.days) || 28, seg = c.seg('gsc-days', DAYS.map(d => [d, `${d} days`]), String(days));
     parts.push(alertCard(c, x));
     if (!T.impressions) {
-      const line = x.lastSyncAt ? `No search data for ${c.esc(x.property || 'this property')} in the last ${fmt(days)} days yet.`
+      // With an error stored, the reason there is no data is that error, not a sync still to come or a new site.
+      const line = x.error ? 'No search data yet: Search Console has not answered a sync. What to do is above.'
+        : x.lastSyncAt ? `No search data for ${c.esc(x.property || 'this property')} in the last ${fmt(days)} days yet.`
         : 'Connected. The first sync runs with the next daily run and backfills 16 months of Search Console data.';
       parts.push(c.hl(line, 'Highlights', seg));
       parts.push(syncRow(c, x));
-      parts.push(c.card({ body: c.empty('No clicks or impressions yet. A new site can take a few weeks to show up in Google search.') }));
+      parts.push(c.card({ body: c.empty(x.error ? 'Nothing to show until a sync finishes.' : 'No clicks or impressions yet. A new site can take a few weeks to show up in Google search.') }));
       parts.push(footer(c, x));
       return STYLE + `<div class="pg-gsc">${parts.join('')}</div>`;
     }
@@ -196,10 +273,16 @@
       // A second click while the first runs: the server says a sync is already running, and the first carries on.
       if (!first) { if (msg && !r.ok) msg.textContent = r.message || 'A sync is already running.'; return; }
       delete sync.dataset.running;
+      // A sync Google refused: draw the page again, so the attention card shows the reason, once, with its remedy.
+      if (!r.ok && r.status === 502) { syncFlash = 'The sync did not finish. What to do is in the card above.'; window.dispatchEvent(new HashChangeEvent('hashchange')); return; }
       if (!r.ok) { sync.lastChild.textContent = 'Sync now'; if (msg) msg.textContent = r.message || 'Could not sync. Try again.'; return; }
       flash = r.body && r.body.more ? 'Synced a batch. More is left: the daily run carries on, or select Sync now again.' : 'Synced. The figures below are up to date.';
       window.dispatchEvent(new HashChangeEvent('hashchange'));
     });
+    root.querySelectorAll('[data-gsc-use], [data-gsc-pick]').forEach(b => b.addEventListener('click', () => {
+      if (b.getAttribute('aria-disabled') === 'true') return;
+      Proto.onPropertyClick(b, said => { flash = said; window.dispatchEvent(new HashChangeEvent('hashchange')); });
+    }));
     const off = root.querySelector('[data-gsc-disconnect]');
     if (off) off.addEventListener('click', () => Proto.confirm({
       opener: off, title: 'Disconnect Search Console?', confirmLabel: 'Disconnect',

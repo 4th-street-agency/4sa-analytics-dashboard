@@ -16,9 +16,15 @@
 //               for people: "Synced <property> from <first day> to <last day>."
 //   syncNow   POST content/search?action=sync: Sync now on the Search Console page, one batch under the job's lease.
 // A Google failure throws, so the run is recorded as failed with Google's message, and the rows already stored stay.
+// A 403 that says the Search Console API is turned off in the Cloud project (google.ts apiOff) is also stored as
+// a_google.error, with the link that turns it on. A run with no property picked lists the properties again first (the
+// listing may have failed at Connect, with the API still off), so turning the API on and selecting Sync now is enough.
+// A run that pulls without an error clears a_google.error: whatever it said is out of date once Google answers.
 // Rows with Google's anonymized query are stored with query ''.
 import { addDays, localDate } from './data.ts';
-import { accessToken, disconnect, googleMessage, GSC_API, REVOKED } from './google.ts';
+import { accessToken, apiOff, disconnect, domainOfProperty, findProperty, fixOf, googleMessage, GSC_API, listProperties, needsConnect, propertyDomain, REVOKED, setError,
+  storeProperty, visibleOf } from './google.ts';
+import { readSettings } from './prompts.ts';
 import { registerJob, runJobNow, type Job, type JobContext } from './jobs.ts';
 import { configured } from './keys.ts';
 import { db, guard, json, nowOf, sameOrigin, sessionEmail, signedOut, type Env, type Query, type Row } from './shared.ts';
@@ -121,7 +127,11 @@ async function pullRange(p: Pull, start: string, end: string): Promise<{ done: b
     });
     let body: Row = {};
     try { body = (await res.json()) as Row; } catch { /* not JSON */ }
-    if (!res.ok) throw new Error(`Search Console answered ${res.status}: ${googleMessage(body || {})}`);
+    if (!res.ok) {
+      const off = apiOff(res.status, body || {});
+      if (off) { await setError(p.q, off); throw new Error(off); }
+      throw new Error(`Search Console answered ${res.status}: ${googleMessage(body || {})}`);
+    }
     const page = Array.isArray(body?.rows) ? (body.rows as Row[]) : [];
     if (page.length) await upsert(p.q, clean(page));
     rows += page.length;
@@ -153,12 +163,18 @@ async function saveProgress(q: Query, property: string, from: string, to: string
   await q(`UPDATE a_google SET synced_from = $2::date, synced_to = $3::date WHERE id = 1 AND property = $1::text`, [property, from, to]);
 }
 
-async function sync({ q, env, deadline }: JobContext): Promise<{ more: boolean; note: string }> {
+async function sync({ q, env, request, deadline }: JobContext): Promise<{ more: boolean; note: string }> {
   const g = (await q(`SELECT property, grant_sealed IS NOT NULL AS granted, error FROM a_google WHERE id = 1`, []))[0];
-  if (!g?.granted) return { more: false, note: 'Not connected. Connect Search Console on Content, Search Console.' };
-  if (!g.property) throw new Error(String(g.error || 'No Search Console property is picked. Connect Search Console again.'));
+  if (!g?.granted) return { more: false, note: 'Not connected. Connect Search Console on Settings, Connections, or on Content, Search Console.' };
   const token = await accessToken(q, env);
   if (!token) throw new Error(String((await q(`SELECT error FROM a_google WHERE id = 1`, []))[0]?.error || REVOKED));
+  if (!g.property) {
+    // No property yet: list them again, as Connect did. Found, it is picked and its error cleared; else the reason is stored.
+    const found = await findProperty(env, token, await propertyDomain(q, env, request));
+    if (!found.property) { await setError(q, found.error!); throw new Error(found.error!); }
+    await storeProperty(q, found.property);
+    g.property = found.property;
+  }
   const property = String(g.property), { end, floor } = syncWindow(env);
   let state = await progressOf(q);
   if (state && state.to < addDays(end, -RESTART_DAYS)) state = null;
@@ -190,6 +206,8 @@ async function sync({ q, env, deadline }: JobContext): Promise<{ more: boolean; 
     }
   }
   await q(`DELETE FROM a_gsc_rows WHERE day < $1::date`, [floor]);
+  // Google answered every pull: an error stored before (the API off, a listing that failed) is out of date now.
+  await q(`UPDATE a_google SET error = NULL WHERE id = 1 AND property = $1::text`, [property]);
   const range = from && to ? `Synced ${property} from ${from} to ${to}.` : `Started ${property}.`;
   return { more, note: `${range} ${rows.toLocaleString('en-US')} rows this run.${more ? ' More to pull.' : ''}` };
 }
@@ -201,7 +219,7 @@ registerJob(syncJob);
 // Ported from the Search Dashboard's gsc/queries.ts. Every figure aggregates across the dimensions it is not showing,
 // and position is weighted by impressions: a query at #1 on one impression must not offset one at #40 on ten thousand.
 //   GET    ?days=28|90|365 (default 28)   signed in
-//     200 { ok, configured, connected, property, error, lastSyncAt, syncing, days, from, to, prevFrom, prevTo,
+//     200 { ok, configured, connected, property, error, fix, lastSyncAt, syncing, days, from, to, prevFrom, prevTo,
 //           totals: { clicks, impressions, ctr, position, prev: { clicks, impressions, ctr, position } },
 //           byDay: [clicks, ...] one per day from..to,
 //           queries: [[query, clicks, impressions, ctr, position, positionChange]],   top 100 by impressions
@@ -213,8 +231,15 @@ registerJob(syncJob);
 //     the newest stored day when it is within a week of the last final day, else on the last final day. The anonymized
 //     query counts in totals, days, pages and devices, never in queries or movers. Movers need 50 impressions in both
 //     windows (the Search Dashboard's floor). error is a_google.error, else the sync's last error: a key that is set
-//     but wrong shows here and never reads as zero.
+//     but wrong shows here and never reads as zero. fix is { text, url } when the error is the Search Console API being
+//     turned off in the Cloud project (google.ts fixOf): the words without the link, and the console page that turns it on.
+//     reconnect is true only when a new Connect is the fix (google.ts needsConnect): a token or permission problem.
+//     properties lists what the grant can see when none of them is Your site (google.ts visibleOf), to pick from, and
+//     siteFromHost says Your site is still only this address (no domain set), so a page can offer the one property.
 //   DELETE ?grant=1   signed in, same origin: Disconnect. Forgets the grant and asks Google to revoke it. 200 { ok: true }
+//   POST ?action=property  { property, site? }   signed in, same origin: keeps a property this grant can see (listed
+//                     again to check), with no new Connect; site: true also sets Your site (Target prompts) to its domain.
+//                     200 { ok, property, domain }; 400 a property the grant cannot see; 409 not connected
 //   POST ?action=sync signed in, same origin: Sync now. One batch of the gsc-sync job under the cron's lease.
 //                     200 { ok, more, note }; 409 not set up, not connected, or a sync already running (a second click
 //                     while one runs does nothing and says so); 502 with Google's message when the batch failed
@@ -242,7 +267,8 @@ export async function search(request: Request, env: Env): Promise<Response> {
     if (method !== 'GET' && !sameOrigin(request)) return refuse(403, method === 'POST' ? 'Sync Search Console from the dashboard page.' : 'Disconnect Search Console from the dashboard page.');
     if (!(await sessionEmail(request, env))) return signedOut();
     try {
-      return method === 'DELETE' ? await remove(request, env) : method === 'POST' ? await syncNow(request, env) : await read(request, env);
+      const action = new URL(request.url).searchParams.get('action');
+      return method === 'DELETE' ? await remove(request, env) : method === 'POST' ? (action === 'property' ? await pickProperty(request, env) : await syncNow(request, env)) : await read(request, env);
     } catch (err) {
       if (NOT_MIGRATED(err)) return refuse(503, 'Search Console needs the database migration. Run it (INSTALL.md step 3), then reload.');
       throw err;
@@ -265,6 +291,27 @@ async function syncNow(request: Request, env: Env): Promise<Response> {
   return json({ ok: true, more: r.more, note: r.note });
 }
 
+/** Keeps a property picked from the list, and with site: true sets Your site to its domain. Google lists them again first. */
+async function pickProperty(request: Request, env: Env): Promise<Response> {
+  if (!configured(env, 'google')) return refuse(409, 'Add GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET in the hosting settings first.');
+  let body: Row = {};
+  try { const raw = await request.text(); body = raw.length <= 2048 && raw.trim() ? JSON.parse(raw) as Row : {}; } catch { return refuse(400, 'Send the property as JSON.', 'property'); }
+  const want = typeof body?.property === 'string' ? body.property.trim() : '';
+  if (!want || want.length > 300) return refuse(400, 'Say which property, as { property }.', 'property');
+  const q = db(env);
+  const g = (await q(`SELECT grant_sealed IS NOT NULL AS granted FROM a_google WHERE id = 1`, []))[0];
+  if (!g?.granted) return refuse(409, 'Connect Search Console first.');
+  const token = await accessToken(q, env);
+  if (!token) return refuse(409, String((await q(`SELECT error FROM a_google WHERE id = 1`, []))[0]?.error || REVOKED));
+  const listed = await listProperties(env, token);
+  if (listed.error !== null) { await setError(q, listed.error); return refuse(502, listed.error); }
+  if (!listed.sites.includes(want)) return refuse(400, 'That property is not one this Google user can see. Reload the page.', 'property');
+  const domain = domainOfProperty(want);
+  if (body.site === true) await q(`UPDATE a_prompt_settings SET domain = $1::text WHERE id = 1`, [domain]);
+  await storeProperty(q, want);
+  return json({ ok: true, property: want, domain });
+}
+
 async function remove(request: Request, env: Env): Promise<Response> {
   if (new URL(request.url).searchParams.get('grant') !== '1') return refuse(400, 'Say what to remove, as ?grant=1.');
   await disconnect(db(env), env);
@@ -284,9 +331,11 @@ async function read(request: Request, env: Env): Promise<Response> {
   const newest = (await q(`SELECT max(day)::text AS d FROM a_gsc_rows WHERE day <= $1::date`, [end]))[0]?.d as string | null;
   const to = newest && newest >= addDays(end, -(RECENT_DAYS - 1)) ? newest : end;
   const from = addDays(to, -(days - 1)), prevTo = addDays(from, -1), prevFrom = addDays(prevTo, -(days - 1));
+  const error = ((g as Row).error as string) || ((job as Row).error as string) || null;
+  const site = await readSettings(q, env, request).catch(() => null);
   const base = {
     ok: true, configured: configured(env, 'google'), connected: !!(g as Row).granted, property: ((g as Row).property as string) || null,
-    error: ((g as Row).error as string) || ((job as Row).error as string) || null,
+    error, fix: fixOf(error), reconnect: needsConnect(error), properties: visibleOf(error), siteFromHost: site?.domainFrom === 'host',
     lastSyncAt: (job as Row).last_ok_at ? new Date((job as Row).last_ok_at as string).toISOString() : null, syncing: !!(job as Row).more,
     days, from, to, prevFrom, prevTo
   };

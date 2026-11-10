@@ -1,16 +1,28 @@
 // Connect Search Console, on the client's own Google OAuth app (GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET).
 //   GET /admin/api/google/connect    signed in: 302 to Google's consent screen for the read-only Search Console scope,
-//                                    with offline access and prompt=consent, so Google always returns a refresh token
+//                                    with offline access and prompt=consent, so Google always returns a refresh token.
+//                                    ?to=settings brings the person back to Settings, Connections instead of Content.
 //   GET /admin/api/google/callback   signed in, state checked: exchanges the code, seals the refresh token into
-//                                    a_google.grant_sealed, picks the site's property, then 302 to /admin#/content/search.
+//                                    a_google.grant_sealed, picks the site's property, then 302 to /admin#/content/search
+//                                    (or /admin#/settings/connections when Connect started there).
 //                                    A refusal goes to the same page with ?google=state|denied|failed|notoken.
 //   accessToken(q, env)              a fresh access token from the sealed grant, or null when there is none or Google
 //                                    says it was revoked (then a_google.error says so). A Google outage throws.
 //   disconnect(q, env)               forgets the grant (DELETE content/search?grant=1 in gsc.ts) and asks Google to revoke it.
+//   findProperty(env, token, domain) lists the grant's properties and picks the site's (callback, and a sync with none)
+//   storeProperty(q, property)       keeps a property picked from the list (content/search?action=property), no new Connect
+//   visibleOf(error)                 the properties a no-match error names, for a page to offer
+//   propertyFor(sites, domain)       sc-domain on the bare domain (www. or not), then https, then http URL properties
+//   apiOff(status, body)             the stored error when Google says the Search Console API is turned off in the OAuth
+//                                    app's Cloud project (403 accessNotConfigured or SERVICE_DISABLED), or null
+//   fixOf(error)                     { text, url } for such an error: its words, and the console page that turns the API on
+//   needsConnect(error)              true only for an error a new Connect fixes: a revoked or unreadable grant, a 401, a
+//                                    permission refusal, a Google user without the property
 //
 // Security:
-//   state     <expiry>.<hmac>, the hmac being keyedHash('oauth') over the session's own hash, the email and the expiry.
-//             Only the session that started Connect can finish it, within 10 minutes. Nothing about it is stored.
+//   state     <expiry>.<hmac>, the hmac being keyedHash('oauth') over the session's own hash, the email and the expiry,
+//             or <expiry>.<hmac>.s when Connect started on Settings (the s is under the hmac too). Only the session that
+//             started Connect can finish it, within 10 minutes. Nothing about it is stored.
 //   redirect  https://<request host>/admin/api/google/callback, the same in both steps. Google only accepts a URI
 //             registered on the client's app, so Connect works from the domain the Owner registered.
 //   grant     the refresh token is sealed with seal() (AES-256-GCM, key from ANALYTICS_SECRET) and never leaves the
@@ -36,6 +48,7 @@ export const REVOKED = 'The Google grant was revoked or expired. Connect Search 
 const UNREADABLE = 'The stored Google grant could not be read, which happens when ANALYTICS_SECRET changes. Connect Search Console again.';
 const SETTINGS = 'Add GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET, the client\'s own Google OAuth app, in the hosting settings first.';
 const PAGE = '/admin#/content/search';
+const SETTINGS_PAGE = '/admin#/settings/connections';
 
 const redirect = (location: string) => empty(302, { location });
 
@@ -52,10 +65,22 @@ export function siteDomain(env: Env, request: Request): string {
   return own || [...requestHosts(request)][0] || '';
 }
 
-/** sc-domain first, then the https URL property, then the www one. */
+/** The property for a domain: sc-domain on the bare domain first (www. or not), then the https URL properties, then http. */
 export function propertyFor(sites: string[], domain: string): string | null {
-  for (const want of [`sc-domain:${domain}`, `https://${domain}/`, `https://www.${domain}/`]) if (sites.includes(want)) return want;
-  return null;
+  const d = domain.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, ''), bare = d.replace(/^www\./, '');
+  const want = [`sc-domain:${bare}`, ...['https', 'http'].flatMap(s => [`${s}://${d}/`, `${s}://www.${bare}/`, `${s}://${bare}/`])];
+  return [...new Set(want)].find(w => sites.includes(w)) || null;
+}
+
+/** The domain a property is for: sc-domain:example.com and https://www.example.com/ are both example.com. */
+export function domainOfProperty(property: string): string {
+  return property.trim().toLowerCase().replace(/^sc-domain:/, '').replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/^www\./, '');
+}
+
+/** The properties a no-match error lists (findProperty), so a page can offer them to pick from. Empty for any other error. */
+export function visibleOf(error: unknown): string[] {
+  const m = /^No Search Console property matches Your site, [^ ]+\. This Google user can see (.+?)(?: and \d+ more)?\. Pick one/.exec(typeof error === 'string' ? error : '');
+  return m ? m[1]!.split(', ').filter(Boolean) : [];
 }
 
 // ---------- State ----------
@@ -63,17 +88,22 @@ export function propertyFor(sites: string[], domain: string): string | null {
 function sessionHash(request: Request, env: Env): string {
   return keyedHash(env, 'session', cookieValue(request, SESSION_COOKIE) || '');
 }
-function stateMac(env: Env, request: Request, email: string, exp: string): string {
-  return keyedHash(env, 'oauth', `${sessionHash(request, env)}\n${email}\n${exp}`);
+/** Where Connect started: '' for the Search Console page, 's' for Settings. */
+type Back = '' | 's';
+function stateMac(env: Env, request: Request, email: string, exp: string, back: Back = ''): string {
+  return keyedHash(env, 'oauth', `${sessionHash(request, env)}\n${email}\n${exp}${back ? `\n${back}` : ''}`);
 }
-function makeState(env: Env, request: Request, email: string): string {
+function makeState(env: Env, request: Request, email: string, back: Back = ''): string {
   const exp = (nowOf(env).getTime() + STATE_MS).toString(36);
-  return `${exp}.${stateMac(env, request, email, exp)}`;
+  return `${exp}.${stateMac(env, request, email, exp, back)}${back ? `.${back}` : ''}`;
 }
+const STATE = /^([0-9a-z]{1,12})\.([0-9a-f]{64})(?:\.(s))?$/;
+/** The page a callback goes back to. Read before the state is checked, so a refusal lands where Connect started. */
+const backOf = (state: string): string => (STATE.exec(state)?.[3] === 's' ? SETTINGS_PAGE : PAGE);
 function stateOk(env: Env, request: Request, email: string, state: string): boolean {
-  const m = /^([0-9a-z]{1,12})\.([0-9a-f]{64})$/.exec(state);
+  const m = STATE.exec(state);
   if (!m) return false;
-  const want = Buffer.from(stateMac(env, request, email, m[1]!)), got = Buffer.from(m[2]!);
+  const want = Buffer.from(stateMac(env, request, email, m[1]!, (m[3] || '') as Back)), got = Buffer.from(m[2]!);
   if (!timingSafeEqual(want, got)) return false;
   const exp = parseInt(m[1]!, 36), now = nowOf(env).getTime();
   return exp > now && exp <= now + STATE_MS;
@@ -110,7 +140,8 @@ export async function connect(request: Request, env: Env): Promise<Response> {
     if (!configured(env, 'google')) return json({ ok: false, message: SETTINGS }, 409);
     const p = new URLSearchParams({
       client_id: String(env.GOOGLE_OAUTH_CLIENT_ID).trim(), redirect_uri: redirectUri(request), response_type: 'code',
-      scope: SCOPE, access_type: 'offline', prompt: 'consent', state: makeState(env, request, email)
+      scope: SCOPE, access_type: 'offline', prompt: 'consent',
+      state: makeState(env, request, email, new URL(request.url).searchParams.get('to') === 'settings' ? 's' : '')
     });
     return redirect(`${AUTH_URL}?${p}`);
   });
@@ -125,7 +156,7 @@ export async function callback(request: Request, env: Env): Promise<Response> {
     const email = await sessionEmail(request, env);
     if (!email) return signedOut();
     if (!configured(env, 'google')) return json({ ok: false, message: SETTINGS }, 409);
-    const url = new URL(request.url), refused = (why: string) => redirect(`${PAGE}?google=${why}`);
+    const url = new URL(request.url), back = backOf(url.searchParams.get('state') || ''), refused = (why: string) => redirect(`${back}?google=${why}`);
     // The state is checked before anything else, so a forged callback never reaches Google or the database.
     if (!stateOk(env, request, email, url.searchParams.get('state') || '')) return refused('state');
     if (url.searchParams.get('error')) return refused('denied');
@@ -135,20 +166,7 @@ export async function callback(request: Request, env: Env): Promise<Response> {
     if (ex.status !== 200 || typeof ex.body.access_token !== 'string') return refused('failed');
     if (typeof ex.body.refresh_token !== 'string' || !ex.body.refresh_token) return refused('notoken');
     const q = db(env);
-    // The domain saved on the Target prompts page wins, so a Connect from a Preview address looks for the real site.
-    const saved = await q(`SELECT domain FROM a_prompt_settings WHERE id = 1`, []).catch(err => { if (NOT_MIGRATED(err)) return []; throw err; });
-    const domain = String(saved[0]?.domain || '').trim() || siteDomain(env, request);
-    const listed = await call(env, `${GSC_API}/sites`, { headers: { authorization: `Bearer ${ex.body.access_token}`, accept: 'application/json' } });
-    let property: string | null = null, error: string | null = null;
-    if (listed.status !== 200) error = `Search Console did not list the properties (${listed.status}: ${googleMessage(listed.body)}). Connect Search Console again.`;
-    else {
-      const entries = Array.isArray(listed.body.siteEntry) ? (listed.body.siteEntry as Row[]) : [];
-      const sites = entries.filter(s => typeof s.siteUrl === 'string' && s.permissionLevel !== 'siteUnverifiedUser').map(s => String(s.siteUrl));
-      property = propertyFor(sites, domain);
-      if (!property) error = sites.length
-        ? `No Search Console property for ${domain}. This Google user can see ${sites.slice(0, 10).join(', ')}${sites.length > 10 ? ` and ${sites.length - 10} more` : ''}. Give it access to ${domain}, or connect with a user that has it.`
-        : `This Google user cannot see any Search Console property. Connect with a user that has access to ${domain}.`;
-    }
+    const { property, error } = await findProperty(env, String(ex.body.access_token), await propertyDomain(q, env, request));
     try {
       // Rows belong to one property. A Connect that picks another one drops the old rows, so they never mix.
       const before = (await q(`SELECT property FROM a_google WHERE id = 1`, []))[0]?.property ?? null;
@@ -165,8 +183,54 @@ export async function callback(request: Request, env: Env): Promise<Response> {
       if (NOT_MIGRATED(err)) return json({ ok: false, message: 'Search Console needs the database migration. Run it (INSTALL.md step 3), then connect again.' }, 503);
       throw err;
     }
-    return redirect(PAGE);
+    return redirect(back);
   });
+}
+
+/** The domain whose property Connect and Sync look for. The domain saved on the Target prompts page wins, so a Connect
+ *  from a Preview address looks for the real site. */
+export async function propertyDomain(q: Query, env: Env, request: Request): Promise<string> {
+  const saved = await q(`SELECT domain FROM a_prompt_settings WHERE id = 1`, []).catch(err => { if (NOT_MIGRATED(err)) return []; throw err; });
+  return String(saved[0]?.domain || '').trim() || siteDomain(env, request);
+}
+
+/** The properties this grant can see, or the error to store when Google would not list them. */
+export async function listProperties(env: Env, token: string): Promise<{ sites: string[]; error: null } | { sites: null; error: string }> {
+  const listed = await call(env, `${GSC_API}/sites`, { headers: { authorization: `Bearer ${token}`, accept: 'application/json' } });
+  if (listed.status !== 200) return { sites: null, error: apiOff(listed.status, listed.body)
+    || (listed.status === 401 || listed.status === 403
+      ? `Search Console did not list the properties (${listed.status}: ${googleMessage(listed.body)}). Connect Search Console again.`
+      : `Search Console did not list the properties (${listed.status}: ${googleMessage(listed.body)}). Select Sync now to try again.`) };
+  const entries = Array.isArray(listed.body.siteEntry) ? (listed.body.siteEntry as Row[]) : [];
+  return { sites: entries.filter(s => typeof s.siteUrl === 'string' && s.permissionLevel !== 'siteUnverifiedUser').map(s => String(s.siteUrl)), error: null };
+}
+
+/**
+ * Lists the properties this grant can see and picks the one for domain (Your site), or says plainly why there is none.
+ * When the user can see properties but none is Your site, the advice is to pick one of them or set Your site: on a
+ * Preview, Your site is often still the preview address, which no property is for.
+ */
+export async function findProperty(env: Env, token: string, domain: string): Promise<{ property: string | null; error: string | null }> {
+  const listed = await listProperties(env, token);
+  if (listed.error !== null) return { property: null, error: listed.error };
+  const sites = listed.sites, property = propertyFor(sites, domain);
+  if (property) return { property, error: null };
+  return { property: null, error: sites.length
+    ? `No Search Console property matches Your site, ${domain}. This Google user can see ${sites.slice(0, 10).join(', ')}${sites.length > 10 ? ` and ${sites.length - 10} more` : ''}. Pick one of them, or set Your site to the domain you track.`
+    : `This Google user cannot see any Search Console property. Connect with a user that has access to ${domain}.` };
+}
+
+/**
+ * Stores the property picked for this grant, as a Connect does: another property drops the old rows and starts its sync
+ * from the beginning. The error is cleared. The caller has checked that the grant can see it.
+ */
+export async function storeProperty(q: Query, property: string): Promise<void> {
+  const before = (await q(`SELECT property FROM a_google WHERE id = 1`, []))[0]?.property ?? null;
+  if (before && before !== property) await q(`DELETE FROM a_gsc_rows`, []);
+  await q(`UPDATE a_google SET error = NULL, property = $1::text,
+      synced_from = CASE WHEN property IS DISTINCT FROM $1::text THEN NULL ELSE synced_from END,
+      synced_to = CASE WHEN property IS DISTINCT FROM $1::text THEN NULL ELSE synced_to END
+    WHERE id = 1`, [property]);
 }
 
 /**
@@ -184,7 +248,7 @@ export async function accessToken(q: Query, env: Env): Promise<string | null> {
   throw new Error(`Google did not refresh the access token (${r.status}: ${googleMessage(r.body)}).`);
 }
 
-async function setError(q: Query, message: string): Promise<void> {
+export async function setError(q: Query, message: string): Promise<void> {
   await q(`UPDATE a_google SET error = $1::text WHERE id = 1`, [message]);
 }
 
@@ -197,4 +261,66 @@ export async function disconnect(q: Query, env: Env): Promise<void> {
   try {
     await call(env, REVOKE_URL, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token: refresh }).toString() });
   } catch { /* the grant is gone from this site either way */ }
+}
+
+// ---------- The Search Console API turned off ----------
+// A Google Cloud project has each API off until someone turns it on. With the Search Console API off, every call answers
+// 403 with reason accessNotConfigured (errors[]) and SERVICE_DISABLED (details[], an ErrorInfo whose metadata carries the
+// activationUrl and the project as consumer "projects/<number>"). That is a setup step, not "no data" and not a reason to
+// connect again, so it is stored as the error with a link to the page that turns it on. The structured fields are read,
+// never the message text, which googleMessage() cuts short (and with it the link's ?project= part).
+
+export const API_OFF = 'Turn on the Google Search Console API';
+const LIBRARY = 'https://console.cloud.google.com/apis/library/searchconsole.googleapis.com';
+// Only Google's own console is ever linked to, whatever the error carries.
+const CONSOLE_URL = /^https:\/\/console\.(?:cloud|developers)\.google\.com\/[^\s"'<>]*$/;
+const asRow = (v: unknown): Row => (v && typeof v === 'object' && !Array.isArray(v) ? v as Row : {});
+const rows = (v: unknown): Row[] => (Array.isArray(v) ? v.map(asRow) : []);
+
+/** The project number, from the ErrorInfo's consumer ("projects/N") or containerInfo, else from Google's message. */
+function projectOf(e: Row): string {
+  for (const d of rows(e.details)) {
+    const m = asRow(d.metadata);
+    const n = /^projects\/(\d{1,30})$/.exec(String(m.consumer || ''))?.[1] || (/^\d{1,30}$/.test(String(m.containerInfo || '')) ? String(m.containerInfo) : '');
+    if (n) return n;
+  }
+  return /project (\d{1,30})\b/.exec(String(e.message || ''))?.[1] || '';
+}
+
+/** The console page that turns the API on: the error's own activation link when it is Google's console and names the
+ *  project, else one built from the project number. */
+function activationUrl(e: Row, project: string): string {
+  const details = rows(e.details);
+  const links = [
+    ...details.map(d => String(asRow(d.metadata).activationUrl || '')),
+    ...details.flatMap(d => rows(d.links).map(l => String(l.url || '')))
+  ].filter(u => CONSOLE_URL.test(u) && (!project || u.includes(`project=${project}`)));
+  if (links[0]) return links[0];
+  return project ? `${LIBRARY}?project=${project}` : LIBRARY;
+}
+
+/** The error to store when Google says the Search Console API is turned off, or null for any other answer. */
+export function apiOff(status: number, body: Row): string | null {
+  if (status !== 403) return null;
+  const e = asRow(body.error);
+  const off = rows(e.errors).some(x => x.reason === 'accessNotConfigured') || rows(e.details).some(x => x.reason === 'SERVICE_DISABLED')
+    || /has not been used in project \d+ before or it is disabled/.test(String(e.message || ''));
+  if (!off) return null;
+  const project = projectOf(e);
+  return `${API_OFF} in ${project ? `Google Cloud project ${project}` : 'your Google Cloud project'}, wait a few minutes, then select Sync now. ${activationUrl(e, project)}`;
+}
+
+/** For an error apiOff() wrote: its words and the console link, so a page can show the link as a link. Else null. */
+export function fixOf(error: unknown): { text: string; url: string } | null {
+  const s = typeof error === 'string' ? error : '';
+  if (!s.startsWith(API_OFF)) return null;
+  const m = /\s(https:\/\/\S+)$/.exec(s);
+  return m && CONSOLE_URL.test(m[1]!) ? { text: s.slice(0, m.index).trim(), url: m[1]! } : null;
+}
+
+/** Whether a new Connect is what fixes this error: a token or permission problem. A turned off API or an outage is not. */
+export function needsConnect(error: unknown): boolean {
+  const s = typeof error === 'string' ? error : '';
+  if (!s || fixOf(s)) return false;
+  return s === REVOKED || s === UNREADABLE || /invalid_grant|\b401\b|sufficient permission|PERMISSION_DENIED|Connect Search Console again|connect with a user/i.test(s);
 }

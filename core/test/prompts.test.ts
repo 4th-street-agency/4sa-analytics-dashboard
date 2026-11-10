@@ -111,7 +111,10 @@ test('Run now: cited, named and not found per engine; a 503 inside COMPLETED is 
   assert.deepEqual(states, { chatgpt: 'cited', perplexity: 'absent', 'ai-mode': 'none' });
   assert.equal(calls.filter(c => c.endpoint === '/google/ai-mode').length, 3, 'Google AI Mode gets 3 tries');
   assert.equal(calls.filter(c => c.endpoint === '/perplexity/ask').length, 2, 'the others get 1 retry');
-  assert.ok(calls.every(c => (c.input as any).country === 'CA'), 'every call asks from the set country');
+  const asked = calls.filter(c => c.endpoint !== '/google/gemini');
+  assert.ok(asked.every(c => (c.input as any).country === 'CA'), 'every engine call asks from the set country');
+  // Right after the run, the tone of the two answers is read (through Monid, the default route) and nothing else.
+  assert.equal(calls.filter(c => c.endpoint === '/google/gemini').length, 2, 'one tone read per ok answer, after the check');
   assert.equal((await call('POST', `?id=${id}&action=run`)).status, 429, 'Run now twice in a row');
 
   const L = (await call('GET')).body;
@@ -139,7 +142,7 @@ test('an async run is polled until it completes', async () => {
   const id = (await call('POST', '', { text: 'async question', engines: ['chatgpt'] })).body.prompt.id;
   const run = await call('POST', `?id=${id}&action=run`);
   assert.deepEqual(run.body.results, [{ engine: 'chatgpt', state: 'cited', error: null }]);
-  assert.equal(calls.length, 1);
+  assert.equal(calls.filter(c => c.endpoint === '/chatgpt/ask').length, 1);
 });
 
 test('the monthly cap: nothing runs past it, and a key or wallet problem is not retried', async () => {
@@ -193,4 +196,94 @@ test('settings: domain, names, country and cadence are checked; before the migra
   const r = await call('GET');
   assert.equal(r.status, 503);
   assert.match(r.body.message, /migration/);
+});
+
+// ---------- Suggest prompts ----------
+// The home page and the key pages it links to come through Monid's Firecrawl, the suggestions from Perplexity. All fake.
+const homePage = (url: string) => ({ success: true, data: {
+  markdown: '# Sample Co\n\nWe repair sample widgets for homes and offices.',
+  rawHtml: '<html><head><title>Sample Co</title></head><body><h1>Sample Co</h1></body></html>',
+  links: ['https://sample.test/services', 'https://sample.test/about', 'https://sample.test/blog/a-post', 'https://other.example/elsewhere', 'https://sample.test/brochure.pdf'],
+  metadata: { sourceURL: url, title: 'Sample Co', statusCode: 200 } } });
+const SUGGESTED = ['BUSINESS: Sample widget repair for homes and offices.',
+  ...Array.from({ length: 13 }, (_, i) => `PROMPT: Who is the best sample widget repair service, option ${i + 1}?`),
+  'PROMPT: Who does sample service', 'PROMPT: Is Sample Co a good widget repair company?'].join('\n');
+
+test('Suggest prompts: the quote first, then one AI answer from the site\'s own pages, tracked ones left out, nothing added', async () => {
+  const script: Record<string, Reply[]> = {
+    '/scrape': [done(homePage('https://sample.test/'), 1000)],
+    '/perplexity/ask': [done(cloro(SUGGESTED, []), 4800)]
+  };
+  const { q, call, calls } = await setup(script);
+  await call('POST', '', { text: 'Who does sample service' });
+  // The quote, from Monid's listed prices: three page reads and one Perplexity answer, retried once at most.
+  const L = (await call('GET')).body;
+  assert.deepEqual(L.suggest, { cost: 0.0078, most: 0.0126, left: 5, cap: 5, error: null });
+  const r = await call('POST', '?action=suggest');
+  assert.equal(r.status, 200);
+  assert.equal(r.body.suggestions.length, 14, 'thirteen new questions and the branded one; the tracked one is left out');
+  assert.equal(r.body.alreadyTracked, 1);
+  assert.ok(!r.body.suggestions.some((t: string) => /who does sample service/i.test(t)));
+  assert.deepEqual([r.body.understanding, r.body.pages, r.body.cost, r.body.room], ['Sample widget repair for homes and offices.', 3, 0.0078, 49]);
+  // Read: the home page, then the two key pages it links to on its own site. Not the blog post, the PDF or another site.
+  assert.deepEqual(calls.filter(c => c.endpoint === '/scrape').map(c => (c.input as any).url), ['https://sample.test/', 'https://sample.test/about', 'https://sample.test/services']);
+  const asked = calls.find(c => c.endpoint === '/perplexity/ask')!;
+  assert.match(String((asked.input as any).prompt), /write 15 questions/);
+  assert.equal((String((asked.input as any).prompt).match(/^URL: /gm) || []).length, 3, 'the key pages are in the context');
+  assert.match(String((asked.input as any).prompt), /and some of the pages it links to/);
+  assert.equal(Number((await q(`SELECT count(*)::int AS n FROM a_prompts WHERE deleted_at IS NULL`))[0]!.n), 1, 'nothing is added until someone picks');
+  assert.equal(Number((await q(`SELECT count(*)::int AS n FROM a_prompt_runs`))[0]!.n), 0, 'and nothing is checked');
+  assert.equal(Number((await q(`SELECT micro FROM a_spend WHERE provider = 'monid'`))[0]!.micro), 7800, 'on the shared Monid ledger');
+  assert.equal((await call('GET')).body.suggest.left, 4.9922, 'the cap left goes down by what it cost');
+});
+
+test('Suggest prompts says plainly why it cannot run: no key, the cap, an unreadable home page', async () => {
+  const none = await setup({}, { MONID_API_KEY: '' });
+  assert.match((await none.call('GET')).body.suggest.error, /Add MONID_API_KEY/);
+  const r1 = await none.call('POST', '?action=suggest');
+  assert.deepEqual([r1.status, /MONID_API_KEY/.test(r1.body.message)], [409, true]);
+
+  const capped = await setup({ '/scrape': [done(homePage('https://sample.test/'), 1000)] }, { ANALYTICS_MONID_MONTHLY_CAP: '0.01' });
+  assert.match((await capped.call('GET')).body.suggest.error, /limit of \$0\.01 is reached/);
+  const r2 = await capped.call('POST', '?action=suggest');
+  assert.equal(r2.status, 409);
+  assert.equal(capped.calls.length, 0, 'nothing ran: the most it could cost is past the cap');
+
+  // A Preview with no site domain would read its own address: refused before anything is paid, saying where to set it.
+  const blank = await setup({ '/scrape': [done(homePage('https://sample.test/'), 1000)] }, { site: undefined });
+  assert.match((await blank.call('GET')).body.suggest.error, /Your site is still sample\.test, the address this dashboard was opened on/);
+  const r3 = await blank.call('POST', '?action=suggest');
+  assert.equal(r3.status, 409);
+  assert.match(r3.body.message, /Set Your site to the domain you track on AI search, Target prompts, under What the checks look for\./);
+  assert.equal(blank.calls.length, 0, 'nothing was read or asked');
+  assert.equal((await blank.call('POST', '?id=pabcdefg&action=suggest')).status, 400);
+
+  // A home page that cannot be read says so, and no AI answer is paid for without a page.
+  const down = await setup({ '/scrape': [done(null, 0, 500)] });
+  const r4 = await down.call('POST', '?action=suggest');
+  assert.equal(r4.status, 502);
+  assert.match(r4.body.message, /The home page could not be read/);
+  assert.equal(down.calls.filter(c => c.endpoint === '/perplexity/ask').length, 0);
+});
+
+test('a paid crawl or audit of Your site waits until it is set: never the preview address the dashboard was opened on', async () => {
+  const { siteNotSet, readSettings } = await import('../server/prompts.ts');
+  const { createAudit } = await import('../server/audit.ts');
+  const { q, env } = await setup({}, { site: undefined });
+  const req = new Request('https://my-branch-abc123.vercel.app/admin/api/ai/audit');
+  const s = await readSettings(q, env, req);
+  assert.deepEqual([s.domain, s.domainFrom], ['my-branch-abc123.vercel.app', 'host']);
+  assert.match(siteNotSet(s, 'crawled')!, /^Your site is still my-branch-abc123\.vercel\.app, the address this dashboard was opened on, so nothing was crawled\./);
+  const a = await createAudit(q, env, req, { domain: 'my-branch-abc123.vercel.app', by: 'person@sample.test' });
+  assert.deepEqual([a.ok, !a.ok && a.status], [false, 400]);
+  assert.equal(Number((await q(`SELECT count(*)::int AS n FROM a_audits`))[0]!.n), 0, 'nothing queued');
+  // The weekly health crawl refuses the same way, before any Monid run.
+  await import('../server/health.ts');
+  const { runJobNow } = await import('../server/jobs.ts');
+  const h = await runJobNow(q, env, req, 'health');
+  assert.match(String(h.error), /so nothing was crawled\. Set Your site/);
+  assert.equal(Number((await q(`SELECT count(*)::int AS n FROM a_spend WHERE provider = 'monid'`))[0]!.n), 0, 'nothing spent');
+  // A saved domain is Your site: then nothing is refused.
+  await q(`UPDATE a_prompt_settings SET domain = 'sample.test' WHERE id = 1`);
+  assert.equal(siteNotSet(await readSettings(q, env, req), 'crawled'), null);
 });

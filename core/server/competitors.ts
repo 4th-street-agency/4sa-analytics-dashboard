@@ -1,5 +1,9 @@
 // Competitors and the war room. One route, /admin/api/content/competitors (signed in; a change is same origin, application/json):
-//   GET                              { ok, configured, error, spend, site, competitors, suggested, refreshCalls, authorityCalls, windowDays }
+//   GET                              { ok, configured, error, spend, site, competitors, suggested, refreshCalls, authorityCalls,
+//                                    refreshCost, authorityCost, windowDays }. Through Monid (spend.via 'monid', dataforseo.ts
+//                                    usage) refreshCost is Monid's listed price for one competitor's pull and authorityCost for
+//                                    the authority lookup, in dollars; both are null on the direct route, which counts calls.
+//                                    refresh and authority answer with cost, the Monid dollars they spent (null when direct).
 //   POST                             { domain, name?, aliases? }   adds a competitor. 201 { ok, competitor }
 //   DELETE ?domain=                  removes it with its numbers
 //   POST ?action=refresh[&domain=]   organic footprint and top keywords from DataForSEO: 2 calls per competitor (all of them, or one)
@@ -16,7 +20,7 @@
 // A refresh checks that it can afford each competitor (2 calls) before it starts it, and stops at the monthly limit
 // (ANALYTICS_DATAFORSEO_MONTHLY_CALLS), so a competitor is never half paid for. A wrong login ends the pull at the first refusal.
 
-import { AUTHORITY_CALLS, bareHost, bulkAuthority, domainOverview, lastFailure, rankedKeywords, usage, type Authority, type Ranked } from './dataforseo.ts';
+import { AUTHORITY_CALLS, bareHost, bulkAuthority, domainOverview, lastFailure, listedMicro, rankedKeywords, spentBetween, usage, type Authority, type Ranked } from './dataforseo.ts';
 import { brandTerms, canEditKeywords, windowStart } from './keywords.ts';
 import { configured } from './keys.ts';
 import { citedAt, namedIn, type Source } from './monid.ts';
@@ -248,6 +252,11 @@ export async function refreshWarRoom(q: Query, env: Env, only?: string[]): Promi
   return { results, calls: (await usage(q, env)).calls - before, capped, skipped };
 }
 
+// Monid's listed prices for the paid half: one competitor's pull (overview, then its top KEYWORD_LIMIT keywords), and the
+// three authority calls for n domains.
+const pullMicro = () => listedMicro('/dataforseo_labs/google/domain_rank_overview/live', 1) + listedMicro('/dataforseo_labs/google/ranked_keywords/live', KEYWORD_LIMIT);
+const authorityMicro = (n: number) => ['/backlinks/bulk_ranks/live', '/backlinks/bulk_backlinks/live', '/backlinks/bulk_referring_domains/live'].reduce((a, p) => a + listedMicro(p, n), 0);
+
 // ---------- The war room ----------
 
 export async function warRoom(q: Query, env: Env, request?: Request) {
@@ -278,7 +287,9 @@ export async function warRoom(q: Query, env: Env, request?: Request) {
         snapshotAt: iso(s?.taken_at), authority: authority(c.domain), gaps: gapsOf(top, gscKeys, brands)
       };
     }),
-    suggested, refreshCalls: comps.length * REFRESH_CALLS, authorityCalls: AUTHORITY_CALLS
+    suggested, refreshCalls: comps.length * REFRESH_CALLS, authorityCalls: AUTHORITY_CALLS,
+    refreshCost: use.via === 'monid' ? pullMicro() / 1e6 : null,
+    authorityCost: use.via === 'monid' ? authorityMicro(new Set([own, ...comps.map(c => c.domain)].filter(Boolean)).size) / 1e6 : null
   };
 }
 
@@ -322,14 +333,18 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (action === 'refresh') {
     if (!configured(env, 'dataforseo')) return refuse(409, NOT_SET);
     const domain = url.searchParams.get('domain');
+    const before = await usage(q, env);
     const r = await refreshWarRoom(q, env, domain ? [domain] : undefined);
-    return json({ ok: true, ...r, spend: await usage(q, env) });
+    const after = await usage(q, env);
+    return json({ ok: true, ...r, cost: spentBetween(before, after), spend: after });
   }
   if (action === 'authority') {
     if (!configured(env, 'dataforseo')) return refuse(409, NOT_SET);
+    const before = await usage(q, env);
     const r = await refreshAuthority(q, env, request);
     if (!r.ok) return refuse(r.capped ? 409 : 502, r.error || 'Could not look up authority.');
-    return json({ ok: true, calls: r.calls, rows: r.rows, spend: await usage(q, env) });
+    const after = await usage(q, env);
+    return json({ ok: true, calls: r.calls, cost: spentBetween(before, after), rows: r.rows, spend: after });
   }
   return refuse(400, 'That is not a competitors request.');
 }

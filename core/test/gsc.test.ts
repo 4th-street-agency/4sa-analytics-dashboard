@@ -2,7 +2,7 @@
 // call goes through env.fetch, which these tests replace with fakeGoogle().
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { accessToken, callback, connect, REVOKED, SCOPE } from '../server/google.ts';
+import { accessToken, apiOff, callback, connect, domainOfProperty, fixOf, needsConnect, propertyFor, REVOKED, SCOPE } from '../server/google.ts';
 import { search } from '../server/gsc.ts';
 import { cron, jobIds, runJobNow } from '../server/jobs.ts';
 import { moduleStatus } from '../server/keys.ts';
@@ -208,7 +208,7 @@ test('no matching property stores an error listing what the user can see', async
   const row = await googleRow(q);
   assert.equal(row.property, null);
   assert.ok(row.grant_sealed, 'the grant is kept, so adding access later needs no new Connect');
-  assert.equal(row.error, 'No Search Console property for sample.test. This Google user can see sc-domain:other.test, https://third.test/. Give it access to sample.test, or connect with a user that has it.');
+  assert.equal(row.error, 'No Search Console property matches Your site, sample.test. This Google user can see sc-domain:other.test, https://third.test/. Pick one of them, or set Your site to the domain you track.');
   // Nothing at all.
   const none = await setup({ sites: () => [200, {}] });
   await callback(back(none.cookie, { code: 'c', state: await startConnect(none.env, none.cookie) }), none.env);
@@ -216,7 +216,8 @@ test('no matching property stores an error listing what the user can see', async
   // Listing failed: reported as a failure, not as no access.
   const fail = await setup({ sites: () => [500, { error: { code: 500, message: 'Backend error' } }] });
   await callback(back(fail.cookie, { code: 'c', state: await startConnect(fail.env, fail.cookie) }), fail.env);
-  assert.equal((await googleRow(fail.q)).error, 'Search Console did not list the properties (500: Backend error). Connect Search Console again.');
+  // A Google outage is not fixed by connecting again: Sync now lists the properties again.
+  assert.equal((await googleRow(fail.q)).error, 'Search Console did not list the properties (500: Backend error). Select Sync now to try again.');
   // A failed exchange stores nothing.
   const ex = await setup({ exchange: () => [400, { error: 'invalid_grant', error_description: 'Bad Request' }] });
   const r = await callback(back(ex.cookie, { code: 'c', state: await startConnect(ex.env, ex.cookie) }), ex.env);
@@ -423,9 +424,11 @@ test('a Google error records a failed run and keeps the rows already stored', as
   const revoked = await runSync({ ...env, fetch: fakeGoogle({ refresh: () => [400, { error: 'invalid_grant' }] }, []) });
   assert.deepEqual([revoked.error, revoked.more], [REVOKED, false]);
   assert.equal(await count(q), before);
-  // No property picked: a failed run naming the reason.
+  // No property picked: the run lists the properties again, and fails naming what it found.
   await q(`UPDATE a_google SET property = NULL, error = 'No Search Console property for sample.test.' WHERE id = 1`);
-  assert.equal((await runSync(env)).error, 'No Search Console property for sample.test.');
+  const none = 'This Google user cannot see any Search Console property. Connect with a user that has access to sample.test.';
+  assert.equal((await runSync(env)).error, none);
+  assert.equal((await googleRow(q)).error, none, 'stored where the pages read it');
 });
 
 // ---------- Task 1.3: GET content/search ----------
@@ -580,4 +583,165 @@ test('disconnect: DELETE content/search?grant=1 clears the grant, same origin on
   assert.equal(revoke.form!.get('token'), '1//refresh-secret-1', 'Google is asked to revoke it too');
   assert.equal(Number((await q(`SELECT count(*)::int AS n FROM a_gsc_rows`))[0]!.n), SEED.length, 'the rows stay');
   assert.equal((await page(env, cookie)).body.connected, false);
+});
+
+// ---------- The Search Console API turned off in the Cloud project ----------
+// Google's real answer, as a live Preview got it (the project number is a neutral fake). The message is long: the
+// activation link in it was cut to "overview?" when only the message was read, so the structured fields are what count.
+const PROJECT = '123456789012';
+const OFF_MESSAGE = `Google Search Console API has not been used in project ${PROJECT} before or it is disabled. Enable it by visiting https://console.developers.google.com/apis/api/searchconsole.googleapis.com/overview?project=${PROJECT} then retry. If you enabled this API recently, wait a few minutes for the action to propagate to our systems and retry.`;
+const ACTIVATE = `https://console.developers.google.com/apis/api/searchconsole.googleapis.com/overview?project=${PROJECT}`;
+const API_OFF_403: [number, unknown] = [403, { error: {
+  code: 403, message: OFF_MESSAGE, status: 'PERMISSION_DENIED',
+  errors: [{ message: OFF_MESSAGE, domain: 'usageLimits', reason: 'accessNotConfigured', extendedHelp: 'https://console.developers.google.com' }],
+  details: [
+    { '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'SERVICE_DISABLED', domain: 'googleapis.com',
+      metadata: { service: 'searchconsole.googleapis.com', consumer: `projects/${PROJECT}`, activationUrl: ACTIVATE, serviceTitle: 'Google Search Console API', containerInfo: PROJECT } },
+    { '@type': 'type.googleapis.com/google.rpc.LocalizedMessage', locale: 'en-US', message: OFF_MESSAGE },
+    { '@type': 'type.googleapis.com/google.rpc.Help', links: [{ description: 'Google developers console API activation', url: ACTIVATE }] }
+  ] } }];
+const OFF_TEXT = `Turn on the Google Search Console API in Google Cloud project ${PROJECT}, wait a few minutes, then select Sync now.`;
+
+test('the API turned off: read from Google\'s structured error, with the project kept in the link, and never a reason to connect again', () => {
+  const stored = apiOff(API_OFF_403[0], API_OFF_403[1] as Record<string, unknown>)!;
+  assert.equal(stored, `${OFF_TEXT} ${ACTIVATE}`);
+  assert.deepEqual(fixOf(stored), { text: OFF_TEXT, url: ACTIVATE });
+  assert.equal(needsConnect(stored), false, 'turning the API on is the fix, not a new Connect');
+  // Only the old errors[] reason and the message: the link is built from the project number in it.
+  const bare = apiOff(403, { error: { code: 403, message: OFF_MESSAGE, errors: [{ reason: 'accessNotConfigured' }] } })!;
+  assert.equal(fixOf(bare)!.url, `https://console.cloud.google.com/apis/library/searchconsole.googleapis.com?project=${PROJECT}`);
+  // A link that is not Google's own console is never used.
+  const odd = apiOff(403, { error: { details: [{ reason: 'SERVICE_DISABLED', metadata: { consumer: `projects/${PROJECT}`, activationUrl: 'https://evil.example/?project=' + PROJECT } }] } })!;
+  assert.equal(fixOf(odd)!.url, `https://console.cloud.google.com/apis/library/searchconsole.googleapis.com?project=${PROJECT}`);
+  // Any other 403 is not this.
+  assert.equal(apiOff(403, { error: { code: 403, message: 'User does not have sufficient permission for site.', errors: [{ reason: 'forbidden' }] } }), null);
+  assert.equal(apiOff(500, { error: { details: [{ reason: 'SERVICE_DISABLED' }] } }), null);
+  // Which errors a new Connect fixes.
+  assert.equal(needsConnect(REVOKED), true);
+  assert.equal(needsConnect('Search Console answered 403: User does not have sufficient permission for site.'), true);
+  assert.equal(needsConnect('Search Console answered 500: Internal error encountered.'), false);
+  assert.equal(needsConnect(null), false);
+});
+
+test('the API off at Connect: the stored error says to turn it on, and Sync now lists the property again and clears it', async () => {
+  let off = true;
+  const { q, env, cookie, calls } = await setup({
+    sites: () => (off ? API_OFF_403 : [200, { siteEntry: [{ siteUrl: 'sc-domain:sample.test', permissionLevel: 'siteOwner' }] }]),
+    query: body => [200, { rows: dailyRows(body) }]
+  }, { CRON_SECRET: CRON });
+  await callback(back(cookie, { code: 'c', state: await startConnect(env, cookie) }), env);
+  let row = await googleRow(q);
+  assert.deepEqual([row.property, !!row.grant_sealed, row.error], [null, true, `${OFF_TEXT} ${ACTIVATE}`]);
+  let p = await page(env, cookie);
+  assert.deepEqual([p.body.connected, p.body.error, p.body.fix, p.body.reconnect], [true, `${OFF_TEXT} ${ACTIVATE}`, { text: OFF_TEXT, url: ACTIVATE }, false]);
+  let g = (await moduleStatus(env, q)).find(m => m.key === 'google')!;
+  assert.deepEqual([g.ok, g.connected, g.fix, g.reconnect], [false, true, { text: OFF_TEXT, url: ACTIVATE }, false], 'the Connections row carries the same fix');
+  // Sync now before it is turned on: still off, said once, the same way.
+  const post = () => search(new Request(`${SITE}/admin/api/content/search?action=sync`, { method: 'POST', headers: { cookie, origin: SITE } }), env).then(async r => ({ status: r.status, body: await r.json() as any }));
+  const early = await post();
+  assert.equal(early.status, 502);
+  assert.equal((await googleRow(q)).error, `${OFF_TEXT} ${ACTIVATE}`);
+  // Turned on: Sync now picks the property, pulls, and the error is gone, with no new Connect.
+  off = false; calls.length = 0;
+  const now = await post();
+  assert.deepEqual([now.status, now.body.ok], [200, true]);
+  row = await googleRow(q);
+  assert.deepEqual([row.property, row.error], ['sc-domain:sample.test', null]);
+  assert.ok(ranges(calls).length > 0, 'it pulled in the same run');
+  p = await page(env, cookie);
+  assert.deepEqual([p.body.error, p.body.fix, p.body.reconnect], [null, null, false]);
+  g = (await moduleStatus(env, q)).find(m => m.key === 'google')!;
+  assert.deepEqual([g.ok, g.fix, g.property, g.account, !!g.lastSyncAt], [true, null, 'sc-domain:sample.test', 'person@sample.test', true]);
+});
+
+test('the API off during a sync: stored as the error, and the next good sync clears it', async () => {
+  let off = true;
+  const { q, env } = await setup({ query: body => (off ? API_OFF_403 : [200, { rows: dailyRows(body) }]) }, { CRON_SECRET: CRON });
+  await connected(q, env);
+  const failed = await runSync(env);
+  assert.equal(failed.error, `${OFF_TEXT} ${ACTIVATE}`, 'the job says the same words');
+  assert.equal((await googleRow(q)).error, `${OFF_TEXT} ${ACTIVATE}`);
+  let g = (await moduleStatus(env, q)).find(m => m.key === 'google')!;
+  assert.deepEqual([g.ok, g.detail, g.fix!.url], [false, `${OFF_TEXT} ${ACTIVATE}`, ACTIVATE]);
+  off = false;
+  const ok = await runSync(env);
+  assert.equal(ok.error, null);
+  assert.equal((await googleRow(q)).error, null);
+  g = (await moduleStatus(env, q)).find(m => m.key === 'google')!;
+  assert.deepEqual([g.ok, g.fix], [true, null], 'status shows no error');
+});
+
+test('Connect from Settings comes back to Settings, and its state cannot be changed to say otherwise', async () => {
+  const { env, cookie } = await setup({ sites: () => [200, { siteEntry: [{ siteUrl: 'sc-domain:sample.test', permissionLevel: 'siteOwner' }] }] });
+  const res = await connect(get('google/connect?to=settings', cookie), env);
+  const state = new URL(res.headers.get('location')!).searchParams.get('state')!;
+  assert.match(state, /\.s$/);
+  const done = await callback(back(cookie, { code: 'c', state }), env);
+  assert.equal(done.headers.get('location'), '/admin#/settings/connections');
+  const denied = await callback(back(cookie, { error: 'access_denied', state }), env);
+  assert.equal(denied.headers.get('location'), '/admin#/settings/connections?google=denied');
+  // A Settings mark added to a Content state fails the check: the mark is under the hmac.
+  const plain = await startConnect(env, cookie);
+  const forged = await callback(back(cookie, { code: 'c', state: plain + '.s' }), env);
+  assert.equal(forged.headers.get('location'), '/admin#/settings/connections?google=state');
+  const content = await callback(back(cookie, { code: 'c', state: plain }), env);
+  assert.equal(content.headers.get('location'), '/admin#/content/search');
+});
+
+// ---------- Picking a property, and Your site on a Preview ----------
+
+test('propertyFor: sc-domain on the bare domain for www. or not, then https, then http URL properties', () => {
+  assert.equal(propertyFor(['sc-domain:sample.test'], 'www.sample.test'), 'sc-domain:sample.test', 'Your site with www. still finds the domain property');
+  assert.equal(propertyFor(['https://www.sample.test/', 'sc-domain:sample.test'], 'sample.test'), 'sc-domain:sample.test', 'the domain property first');
+  assert.equal(propertyFor(['https://sample.test/'], 'www.sample.test'), 'https://sample.test/');
+  assert.equal(propertyFor(['http://www.sample.test/'], 'sample.test'), 'http://www.sample.test/', 'an old http property');
+  assert.equal(propertyFor(['https://www.sample.test/', 'http://sample.test/'], 'sample.test'), 'https://www.sample.test/', 'https before http');
+  assert.equal(propertyFor(['sc-domain:other.test'], 'sample.test'), null);
+  assert.equal(domainOfProperty('sc-domain:sample.test'), 'sample.test');
+  assert.equal(domainOfProperty('https://www.sample.test/'), 'sample.test');
+});
+
+test('on a Preview, a Google user whose properties are not Your site is offered them to pick, with no new Connect', async () => {
+  const preview = 'my-branch-abc123.vercel.app';
+  const { q, env, cookie } = await setup({
+    sites: () => [200, { siteEntry: [{ siteUrl: 'sc-domain:sample.test', permissionLevel: 'siteOwner' }, { siteUrl: 'https://unverified.test/', permissionLevel: 'siteUnverifiedUser' }] }],
+    query: body => [200, { rows: dailyRows(body) }]
+  }, { site: undefined, CRON_SECRET: CRON });
+  const at = (path: string, init: RequestInit = {}) => new Request(`https://${preview}/admin/api/${path}`, init);
+  // Connect from the preview address: Your site is that address, which no property is for.
+  const res = await connect(new Request(`https://${preview}/admin/api/google/connect`, { headers: { cookie } }), env);
+  const state = new URL(res.headers.get('location')!).searchParams.get('state')!;
+  await callback(new Request(`https://${preview}/admin/api/google/callback?${new URLSearchParams({ code: 'c', state })}`, { headers: { cookie } }), env);
+  const error = `No Search Console property matches Your site, ${preview}. This Google user can see sc-domain:sample.test. Pick one of them, or set Your site to the domain you track.`;
+  assert.equal((await googleRow(q)).error, error);
+  assert.doesNotMatch(error, /Give it access/, 'never asks to give access to a preview address');
+  const p = await (await search(at('content/search', { headers: { cookie } }), env)).json() as any;
+  assert.deepEqual([p.properties, p.siteFromHost, p.reconnect, p.fix], [['sc-domain:sample.test'], true, false, null], 'the one property to offer, and not a reason to connect again');
+  const g = (await moduleStatus(env, q)).find(m => m.key === 'google')!;
+  assert.deepEqual([g.properties, g.siteFromHost], [['sc-domain:sample.test'], true], 'Settings offers the same');
+  const pick = (body: unknown, origin = `https://${preview}`) => search(at('content/search?action=property', { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: JSON.stringify(body) }), env)
+    .then(async r => ({ status: r.status, body: await r.json() as any }));
+  assert.equal((await pick({ property: 'sc-domain:sample.test' }, 'https://elsewhere.test')).status, 403);
+  const bad = await pick({ property: 'sc-domain:not-listed.test' });
+  assert.deepEqual([bad.status, bad.body.field], [400, 'property']);
+  assert.equal((await pick({ property: 'https://unverified.test/' })).status, 400, 'an unverified one is not offered or kept');
+  // One click: the property, and its domain as Your site.
+  const ok = await pick({ property: 'sc-domain:sample.test', site: true });
+  assert.deepEqual([ok.status, ok.body.property, ok.body.domain], [200, 'sc-domain:sample.test', 'sample.test']);
+  const row = await googleRow(q);
+  assert.deepEqual([row.property, row.error, !!row.grant_sealed], ['sc-domain:sample.test', null, true], 'kept with the stored grant; the error is gone');
+  assert.equal((await q(`SELECT domain FROM a_prompt_settings WHERE id = 1`))[0]!.domain, 'sample.test', 'Your site is set too');
+  const after = await (await search(at('content/search', { headers: { cookie } }), env)).json() as any;
+  assert.deepEqual([after.error, after.properties, after.siteFromHost], [null, [], false]);
+  assert.equal((await runSync(env)).error, null, 'and it syncs');
+});
+
+test('changing Your site, then Sync now, finds the property: no reconnect', async () => {
+  const { q, env } = await setup({ sites: () => [200, { siteEntry: [{ siteUrl: 'sc-domain:sample.test', permissionLevel: 'siteOwner' }] }], query: body => [200, { rows: dailyRows(body) }] }, { CRON_SECRET: CRON });
+  await connected(q, env, null);
+  await q(`UPDATE a_google SET error = 'No Search Console property matches Your site, my-branch.vercel.app. This Google user can see sc-domain:sample.test. Pick one of them, or set Your site to the domain you track.' WHERE id = 1`);
+  await q(`UPDATE a_prompt_settings SET domain = 'www.sample.test' WHERE id = 1`);
+  assert.equal((await runSync(env)).error, null);
+  const row = await googleRow(q);
+  assert.deepEqual([row.property, row.error], ['sc-domain:sample.test', null]);
 });

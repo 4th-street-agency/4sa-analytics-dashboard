@@ -8,9 +8,19 @@
 //   PUT    ?id=ID                    { text?, topic?, engines?, active? }   edits, pauses or resumes it. 200 { ok: true, prompt }
 //   DELETE ?id=ID                    deletes it. Its checks stay, so the month's spend does not drop. 200 { ok: true }
 //   POST   ?id=ID&action=run         Run now: asks every engine of that prompt once. 200 { ok: true, results, capped }
+//   POST   ?action=suggest           Suggest prompts: reads the site's home page and up to SUGGEST_PAGES key pages it links
+//                                    to, and asks one AI engine for SUGGEST_COUNT buyer questions (audit.ts suggestFromSite),
+//                                    on the shared Monid cap. Nothing is added or checked: the page lists them to pick from.
+//                                    200 { ok, suggestions, alreadyTracked, understanding, locality, pages, cost, room };
+//                                    409 no MONID_API_KEY or the cap; 502 the home page unreadable or no usable answer.
+//                                    GET answers suggest: { cost, most, left, cap, error }, the listed price and what the
+//                                    cap has left, so the page can say both before anything runs.
 //   PUT    ?action=settings          { domain?, brands?, country?, cadence? }   what to look for. 200 { ok: true, settings }
 // The scheduled sweep is the prompts job in jobs.ts (GET /admin/api/cron): each run checks a batch of the prompt and
 // engine pairs that are due, and says more when pairs are left.
+// Tone is read after a check, never on a read: Run now and the sweep each read the tone of the latest answers that have
+// none (fillTones), with what time they have left, and store it on the answer's row. GET only reads stored tones, so
+// opening a prompt never waits on an AI call; a tone not read yet is null, "Not checked".
 // A refused request answers { ok: false, message, field? }. Every statement is one parameterized query.
 //
 // Rules: a failed call is "no answer", never "not found", and is left out of both shares. Cited and named are two
@@ -18,11 +28,15 @@
 import { randomBytes } from 'node:crypto';
 import { localDate, timezone } from './data.ts';
 import { check, citedAt, DEFAULT_ENGINES, ENGINES, engineOf, namedIn, type Check, type Engine, type Source } from './monid.ts';
-import { competitorsIn, knownTone, listCompetitors, readRunTone, type CompetitorHit, type Tone } from './answers.ts';
+import { competitorsIn, knownTone, listCompetitors, readRunTone, type CompetitorHit } from './answers.ts';
+import { SUGGEST_ENGINE } from './audit-ai.ts';
+import { suggestFromSite } from './audit.ts';
+import { MONID_SCRAPE_MICRO } from './firecrawl.ts';
+import { route as routeOf } from './keys.ts';
 import { canEditPrompts } from './permissions.ts';
 import { db, guard, hit, json, nowOf, requestHosts, sameOrigin, sessionEmail, signedOut, text, type Env, type Query, type Row } from './shared.ts';
 import { registerJob, type JobContext } from './jobs.ts';
-import { canSpend, record } from './spend.ts';
+import { canSpend, record, spent as spentOn } from './spend.ts';
 
 export const MAX_PROMPTS = 50;
 export const TEXT_MIN = 3;
@@ -43,6 +57,15 @@ const SWEEP_PARALLEL = 4;
 const RUN_MS = 150_000;
 const EXCERPT = 600;
 const HISTORY_DAYS = 120;
+
+/** Suggest prompts: how many to ask for, and how many key pages to read beside the home page. */
+export const SUGGEST_COUNT = 15;
+export const SUGGEST_PAGES = 2;
+/** Tones read after one run, at most, and only for answers this recent. */
+const TONE_BATCH = 12;
+const TONE_DAYS = 8;
+/** A tone read through Monid can take 48 seconds; one starts only with this much time left. */
+const TONE_MS = 50_000;
 
 const engineIds = ENGINES.map(e => e.id);
 const refuse = (status: number, message: string, field?: string) => json({ ok: false, message, ...(field ? { field } : {}) }, status);
@@ -66,6 +89,18 @@ export async function readSettings(q: Query, env: Env, request: Request): Promis
     country: String(r.country || 'US'),
     cadence: r.cadence === 'daily' ? 'daily' : 'weekly'
   };
+}
+
+// A host that is a preview or a local one: no AI answer cites it, and crawling it reads a copy of the site.
+export const PREVIEW_HOST = /(\.vercel\.app|\.netlify\.app|\.pages\.dev)$|^(localhost|127\.0\.0\.1)(:\d+)?$/i;
+/**
+ * Why a paid read of Your site must wait, or null: Your site is still only the address the dashboard was opened on (no
+ * domain saved and none in the site's config), or it is a preview address. Then a crawl, an audit or Suggest prompts
+ * would pay to read the wrong site, so they refuse first and say where to set it. what names the action, as "crawled".
+ */
+export function siteNotSet(s: Settings, what: string): string | null {
+  if (s.domainFrom !== 'host' && !PREVIEW_HOST.test(s.domain)) return null;
+  return `Your site is still ${s.domain || 'not set'}, the address this dashboard was opened on, so nothing was ${what}. Set Your site to the domain you track on AI search, Target prompts, under What the checks look for.`;
 }
 
 /** What the checks have cost since the first of this month, in the site's time zone, in micro dollars. */
@@ -136,6 +171,34 @@ async function recordShared(q: Query, env: Env, micro: number): Promise<void> {
   try { await record(q, env, 'monid', 1, micro); } catch (err) { if (!NOT_MIGRATED(err)) throw err; }
 }
 
+/**
+ * Reads the tone of the latest ok answer of each prompt and engine that has none yet (only answers from the last TONE_DAYS,
+ * and only prompts in ids when given), a few at a time, while TONE_MS of the deadline is left. Each tone is stored on its
+ * row (answers.ts readRunTone). Nothing runs without a tone route. Returns how many were read.
+ */
+async function fillTones(q: Query, env: Env, s: Settings, deadline: number, ids?: string[]): Promise<number> {
+  if (!routeOf(env, 'embeddings')) return 0;
+  const rows = await q(
+    `SELECT * FROM (
+       SELECT DISTINCT ON (r.prompt_id, r.engine) r.id, r.ok, r.excerpt, to_jsonb(r) ->> 'tone' AS tone, r.checked_at
+       FROM a_prompt_runs r JOIN a_prompts p ON p.id = r.prompt_id AND p.deleted_at IS NULL
+       WHERE r.ok AND r.checked_at >= $1::timestamptz AND ($2::text[] IS NULL OR r.prompt_id = ANY($2::text[]))
+       ORDER BY r.prompt_id, r.engine, r.checked_at DESC, r.id DESC) l
+     WHERE l.tone IS NULL AND l.excerpt IS NOT NULL ORDER BY l.checked_at DESC LIMIT $3::int`,
+    [new Date(nowOf(env).getTime() - TONE_DAYS * DAY).toISOString(), ids ?? null, TONE_BATCH]
+  );
+  const brand = s.brands[0] || s.domain;
+  let next = 0, read = 0;
+  const worker = async () => {
+    while (next < rows.length && Date.now() + TONE_MS <= deadline) {
+      const r = rows[next++]!;
+      if (await readRunTone(q, env, r, brand)) read++;
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(SWEEP_PARALLEL, rows.length) }, worker));
+  return read;
+}
+
 /** The prompt and engine pairs due a check, oldest first. */
 async function due(q: Query, env: Env, cadence: string, limit: number): Promise<Job[]> {
   const now = nowOf(env).getTime();
@@ -161,9 +224,10 @@ async function sweep({ q, env, request, deadline }: JobContext): Promise<{ more:
   const jobs = await due(q, env, s.cadence, SWEEP_CHECKS);
   const batch = jobs.slice(0, SWEEP_CHECKS);
   const { ran, capped } = await runJobs(q, env, batch, s, deadline, SWEEP_PARALLEL);
+  const tones = await fillTones(q, env, s, deadline);
   const failed = ran.filter(r => r.state === 'none').length;
   return { more: jobs.length > batch.length,
-    note: `${ran.length} ${ran.length === 1 ? 'check' : 'checks'}${failed ? `, ${failed} with no answer` : ''}.${capped ? ` ${capped} held back by the monthly cap.` : ''}` };
+    note: `${ran.length} ${ran.length === 1 ? 'check' : 'checks'}${failed ? `, ${failed} with no answer` : ''}.${capped ? ` ${capped} held back by the monthly cap.` : ''}${tones ? ` Read the tone of ${tones} ${tones === 1 ? 'answer' : 'answers'}.` : ''}` };
 }
 registerJob({ id: 'prompts', every: 'daily', enabled: configured, run: sweep });
 
@@ -180,11 +244,12 @@ function promptOut(r: Row) {
 
 async function list(request: Request, env: Env, q: Query): Promise<Response> {
   const tz = timezone(env), now = nowOf(env);
-  const [s, prompts, spent, tracked] = await Promise.all([
+  const [s, prompts, spent, tracked, suggest] = await Promise.all([
     readSettings(q, env, request),
     q(`SELECT id, text, topic, engines, active, created_by, created_at FROM a_prompts WHERE deleted_at IS NULL ORDER BY created_at, id`, []),
     spentMicro(q, env),
-    listCompetitors(q)
+    listCompetitors(q),
+    readSettings(q, env, request).then(st => suggestQuote(q, env, st))
   ]);
   const runs = await q(
     `SELECT r.prompt_id, r.engine, r.checked_at, r.ok, r.error, r.cited, r.named, r.position, r.sources, r.brands, r.excerpt, to_jsonb(r) ->> 'tone' AS tone
@@ -261,7 +326,8 @@ async function list(request: Request, env: Env, q: Query): Promise<Response> {
     prompts: out,
     trackedCompetitors: tracked.length,
     competitors: [...comp.entries()].sort((x, y) => y[1].answers - x[1].answers || x[0].localeCompare(y[0])).slice(0, 12).map(([d, c]) => [d, c.answers, c.prompts.size]),
-    maxPrompts: MAX_PROMPTS
+    maxPrompts: MAX_PROMPTS,
+    suggest
   });
 }
 
@@ -275,13 +341,9 @@ async function detail(request: Request, env: Env, q: Query, id: string): Promise
     listCompetitors(q),
     readSettings(q, env, request)
   ]);
-  // The tone of each engine's latest ok answer, on the site's own OpenAI or Gemini key (answers.ts). It is read here once
-  // per answer and stored on its row (a_prompt_runs.tone), and is null, "Not checked", without a key. Older checks show
-  // a tone only when one was stored.
-  const brand = s.brands[0] || s.domain, latestOk = new Map<string, Row>();
-  for (const r of runs) if (r.ok && r.excerpt && !latestOk.has(String(r.engine))) latestOk.set(String(r.engine), r);
-  const tones = new Map<string, Tone | null>();
-  await Promise.all([...latestOk.values()].map(async r => { tones.set(String(r.id), await readRunTone(q, env, r, brand)); }));
+  // The tone stored on each answer's row when a check read it (fillTones), or one this process already read. Never an AI
+  // call here: a tone not read yet is null, "Not checked", and the next check or sweep reads it.
+  const brand = s.brands[0] || s.domain;
   return json({ ok: true, prompt: promptOut(p), runs: runs.map(r => {
     const srcs = parsed<Source[]>(r.sources, []), brands = parsed<string[]>(r.brands, []);
     return {
@@ -289,7 +351,7 @@ async function detail(request: Request, env: Env, q: Query, id: string): Promise
       cited: r.cited == null ? null : !!r.cited, named: r.named == null ? null : !!r.named, position: r.position == null ? null : Number(r.position),
       sources: srcs, brands, excerpt: r.excerpt ? String(r.excerpt) : '',
       competitors: r.ok ? competitorsIn(`${r.excerpt || ''} ${brands.join(' ')}`, srcs, tracked) : [],
-      tone: tones.get(String(r.id)) ?? knownTone({ ...r, excerpt: null }),
+      tone: knownTone(r, brand),
       cost: Number(r.cost_micro || 0) / 1e6, attempts: Number(r.attempts || 1)
     };
   }) });
@@ -419,9 +481,60 @@ async function runNow(request: Request, env: Env, q: Query, id: string): Promise
   if (await hit(q, 'prompt-run', HOUR, now) > 20) return refuse(429, 'Run now was used 20 times in the last hour. Try again later.');
   const s = await readSettings(q, env, request);
   const jobs = (p.engines as string[]).map(e => ({ promptId: id, text: String(p.text), engine: engineOf(e) })).filter((j): j is Job => !!j.engine);
-  const { ran, capped } = await runJobs(q, env, jobs, s, Date.now() + RUN_MS, jobs.length);
+  const deadline = Date.now() + RUN_MS;
+  const { ran, capped } = await runJobs(q, env, jobs, s, deadline, jobs.length);
+  // The tone of the answers just stored, while the run has time; any left over are read by the next sweep.
+  if (ran.some(r => r.state !== 'none')) await fillTones(q, env, s, deadline, [id]);
   if (!ran.length && capped) return refuse(409, 'This month\'s spending cap is reached, so nothing was checked. It resets on the 1st, or raise ANALYTICS_MONID_MONTHLY_CAP.');
   return json({ ok: true, results: ran.map(r => ({ engine: r.engine, state: r.state, error: r.error })), capped });
+}
+
+// ---------- Suggest prompts ----------
+
+const usd = (micro: number) => `$${(micro / 1e6).toFixed(2)}`;
+/** This month's spend on the shared Monid ledger (spend.ts), or the prompt checks alone before the rollup migration. */
+async function monidSpent(q: Query, env: Env): Promise<number> {
+  try { return (await spentOn(q, env, 'monid')).micro; } catch (err) { if (NOT_MIGRATED(err)) return spentMicro(q, env); throw err; }
+}
+
+/**
+ * What Suggest prompts costs at Monid's listed prices, before it runs: the page reads (through Monid unless
+ * FIRECRAWL_API_KEY is set) and one answer from the suggesting engine. cost is the usual price, most the hold with the
+ * engine's retry. left is what the shared Monid cap has left this month. error says why it cannot run, or is null.
+ */
+export async function suggestQuote(q: Query, env: Env, s?: Settings): Promise<{ cost: number; most: number; left: number; cap: number; error: string | null }> {
+  const engine = engineOf(SUGGEST_ENGINE)!, cap = capMicro(env);
+  const reads = routeOf(env, 'firecrawl') === 'monid' ? (1 + SUGGEST_PAGES) * MONID_SCRAPE_MICRO : 0;
+  const cost = reads + engine.priceMicro, most = reads + engine.priceMicro * engine.tries;
+  const left = Math.max(0, cap - await monidSpent(q, env));
+  const error = !configured(env) ? 'Add MONID_API_KEY in the hosting settings first. Suggestions are written by an AI engine on the site\'s own Monid account.'
+    : left < most ? `This month's Monid limit of ${usd(cap)} is reached, so nothing can be suggested. It resets on the 1st, or raise ANALYTICS_MONID_MONTHLY_CAP.`
+    : s ? siteNotSet(s, 'read') : null;
+  return { cost: cost / 1e6, most: most / 1e6, left: left / 1e6, cap: cap / 1e6, error };
+}
+
+const promptKey = (t: string) => t.trim().replace(/\s+/g, ' ').toLowerCase();
+
+async function suggest(request: Request, env: Env, q: Query): Promise<Response> {
+  const [s, tracked] = await Promise.all([readSettings(q, env, request), q(`SELECT text FROM a_prompts WHERE deleted_at IS NULL`, [])]);
+  const quote = await suggestQuote(q, env, s);
+  if (quote.error) return refuse(409, quote.error);
+  if (await hit(q, 'prompt-suggest', HOUR, nowOf(env)) > 10) return refuse(429, 'Suggest prompts was used 10 times in the last hour. Try again later.');
+  const before = await monidSpent(q, env);
+  const r = await suggestFromSite(q, env, request, s.domain, { count: SUGGEST_COUNT, morePages: SUGGEST_PAGES });
+  const cost = Math.max(0, (await monidSpent(q, env)) - before) / 1e6;
+  if (!r.prompts.length) {
+    return json({ ok: false, message: r.error || 'No prompts came back. Try again.', cost }, /MONID_API_KEY|limit|cap/.test(r.error || '') ? 409 : 502);
+  }
+  // Only questions a prompt could be: the same checks as Add a prompt, without the ones already tracked or repeated.
+  const have = new Set(tracked.map(t => promptKey(String(t.text)))), seen = new Set<string>(), suggestions: string[] = [];
+  for (const t of r.prompts) {
+    const c = checkPrompt({ text: t }, true), k = promptKey(t);
+    if (!c.ok || have.has(k) || seen.has(k)) continue;
+    seen.add(k); suggestions.push(c.value.text!);
+  }
+  return json({ ok: true, suggestions, alreadyTracked: r.prompts.filter(t => have.has(promptKey(t))).length, understanding: r.understanding, locality: r.locality,
+    pages: r.pages, cost, room: Math.max(0, MAX_PROMPTS - tracked.length) });
 }
 
 // Postgres "undefined table": the site runs this code before the 0.8.0 migration added the prompt tables.
@@ -455,6 +568,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     return rows.length ? json({ ok: true }) : notFound();
   }
   if (method === 'POST' && action === 'run') return id ? runNow(request, env, q, id) : refuse(400, 'Say which prompt, as ?id=.');
+  if (method === 'POST' && action === 'suggest') return id ? refuse(400, 'Suggest prompts is for the whole site, not one prompt.') : suggest(request, env, q);
   const read = await readBody(request);
   if (!read.ok) return read.res;
   if (method === 'PUT' && action === 'settings') {

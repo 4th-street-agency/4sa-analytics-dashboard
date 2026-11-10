@@ -26,6 +26,8 @@
    Proto.promptDetail(id)            one prompt and its checks. Rejects with an HttpError.
    Proto.savePrompt(p, id)  Proto.deletePrompt(id)  Proto.runPrompt(id)  Proto.savePromptSettings(s)
                                      the target prompt writes, resolving like saveFunnel. Each one drops the cache.
+   Proto.suggestPrompts()            POST /admin/api/prompts?action=suggest: questions read from the site's own pages, to
+                                     pick from. Resolves like saveFunnel; adds nothing, so the cache stays.
    Proto.get(path, { force })        GET /admin/api/<path> (for example 'content/search?days=90'), kept 30 seconds per path.
                                      Rejects with an HttpError, like load().
    Proto.write(method, path, body)   POST, PUT or DELETE /admin/api/<path> as JSON. Resolves to { ok, status, message,
@@ -155,8 +157,13 @@
       // One row per optional module (core/server/keys.ts). A module that already has its own row (Monid) keeps that one.
       if (Array.isArray(b.modules)) b.modules.forEach(m => {
         if (!m || typeof m !== 'object' || typeof m.key !== 'string' || rows.some(r => r.key === m.key)) return;
-        rows.push({ key: m.key, name: String(m.name || m.key), ok: m.ok === true, detail: typeof m.detail === 'string' ? m.detail : '', module: true,
-          configured: m.configured === true, set: m.set === true, settings: typeof m.settings === 'string' ? m.settings : '', uses: typeof m.uses === 'string' ? m.uses : '' });
+        const row = { key: m.key, name: String(m.name || m.key), ok: m.ok === true, detail: typeof m.detail === 'string' ? m.detail : '', module: true,
+          configured: m.configured === true, set: m.set === true, settings: typeof m.settings === 'string' ? m.settings : '', uses: typeof m.uses === 'string' ? m.uses : '' };
+        // Search Console also says who connected it, the property, the last good sync, and the fix for its error.
+        if (m.key === 'google') Object.assign(row, { connected: m.connected === true, property: typeof m.property === 'string' ? m.property : null,
+          account: typeof m.account === 'string' ? m.account : null, lastSyncAt: typeof m.lastSyncAt === 'string' ? m.lastSyncAt : null,
+          fix: m.fix && typeof m.fix.url === 'string' && typeof m.fix.text === 'string' ? { text: m.fix.text, url: m.fix.url } : null, reconnect: m.reconnect === true });
+        rows.push(row);
       });
     }
     return { connections: rows, people: Array.isArray(b.people) ? b.people : null };
@@ -239,6 +246,8 @@
   P.deletePrompt = id => dropPrompts(send('DELETE', `prompts?id=${encodeURIComponent(id)}`, undefined, 'target prompts'));
   P.runPrompt = id => dropPrompts(send('POST', `prompts?id=${encodeURIComponent(id)}&action=run`, undefined, 'target prompts'));
   P.savePromptSettings = st => dropPrompts(send('PUT', 'prompts?action=settings', st, 'target prompts'));
+  // Suggest prompts: one paid call that adds nothing, so the cache stays. The page adds the ones picked with savePrompt.
+  P.suggestPrompts = () => send('POST', 'prompts?action=suggest', undefined, 'target prompts');
   P.fmtDay = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', MONTH);
 
   // ---------- Reads and writes for the pages that have their own endpoint (Content, AI audit) ----------
