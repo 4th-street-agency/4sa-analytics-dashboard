@@ -39,3 +39,22 @@ test('known paths reach their handler, unknown paths are 404, and a nested path 
   assert.equal(index.handle, handle, 'index.ts exports handle');
   assert.equal(typeof index.cron, 'function');
 });
+
+test('an answer of 500 or more is logged with its message, and secret setting values are taken out', async () => {
+  const { redact } = await import('../server/router.ts');
+  const env = { MONID_API_KEY: 'mk_live_abcdef123456', ANALYTICS_SECRET: 'zzzzzzzzzzzz', ANALYTICS_TIMEZONE: 'America/Chicago' } as never;
+  assert.equal(redact('refused mk_live_abcdef123456 and zzzzzzzzzzzz in America/Chicago', env), 'refused [redacted] and [redacted] in America/Chicago');
+
+  const lines: string[] = [];
+  const orig = console.error;
+  console.error = (...a: unknown[]) => { lines.push(a.map(String).join(' ')); };
+  try {
+    const saved = ROUTES['content/search'];
+    (ROUTES as Record<string, unknown>)['content/search'] = async () => new Response(JSON.stringify({ ok: false, message: 'The sync failed: 403 with key mk_live_abcdef123456' }), { status: 502, headers: { 'content-type': 'application/json' } });
+    try {
+      const res = await handle(new Request('https://site.test/admin/api/content/search', { method: 'POST' }), env);
+      assert.equal(res.status, 502);
+    } finally { (ROUTES as Record<string, unknown>)['content/search'] = saved; }
+  } finally { console.error = orig; }
+  assert.deepEqual(lines, ['analytics: POST content/search answered 502: The sync failed: 403 with key [redacted]']);
+});
