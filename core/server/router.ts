@@ -2,7 +2,10 @@
 // (INSTALL.md step 4), and every path in ROUTES works without another route file. A specific route file the site
 // already has (data, status, prompts and so on) wins over the catch-all, so nothing that works today changes.
 //   ROUTES   keyed by the path after /admin/api/, for example 'content/search' or 'google/callback'
-//   handle   finds the handler for the request's path; 404 { ok: false, message: 'No such route.' } when there is none
+//   handle   finds the handler for the request's path; 404 { ok: false, message: 'No such route.' } when there is none.
+//            An answer of 500 or more is also written to the server log with its message (the provider's own words
+//            for what went wrong), so the hosting logs show why a call failed. The value of every setting whose name
+//            says it is secret is taken out of the line first.
 //
 // How a workstream fills in its routes: import its handler in its own block below and replace its notBuilt entries.
 // Importing a module also registers its jobs (jobs.ts), so a module with a job and no route is imported here too.
@@ -81,7 +84,32 @@ export async function handle(request: Request, env: Env): Promise<Response> {
   const key = m ? path.slice(m[0].length).replace(/\/+$/, '') : '';
   const route = key && Object.prototype.hasOwnProperty.call(ROUTES, key) ? ROUTES[key] : undefined;
   if (!route) return json({ ok: false, message: 'No such route.' }, 404);
-  return route(request, env);
+  const res = await route(request, env);
+  if (res.status >= 500) await logFailure(request, key, res, env);
+  return res;
+}
+
+const SECRET_NAME = /KEY|SECRET|TOKEN|PASSWORD|DATABASE_URL|LOGIN/i;
+
+/** Takes the value of every secret-named setting out of a line, longest first so no part of one is left behind. */
+export function redact(text: string, env: Env): string {
+  const values = Object.entries(env)
+    .filter(([name, v]) => SECRET_NAME.test(name) && typeof v === 'string' && v.trim().length >= 6)
+    .map(([, v]) => String(v).trim())
+    .sort((a, b) => b.length - a.length);
+  let out = text;
+  for (const v of values) out = out.split(v).join('[redacted]');
+  return out;
+}
+
+async function logFailure(request: Request, key: string, res: Response, env: Env): Promise<void> {
+  let message = '';
+  try {
+    const b = await res.clone().json() as { message?: unknown; error?: unknown };
+    message = String(b.message ?? b.error ?? '');
+  } catch { /* not JSON */ }
+  const line = `analytics: ${request.method} ${key} answered ${res.status}${message ? `: ${message}` : ''}`;
+  console.error(redact(line.replace(/\s+/g, ' ').slice(0, 1000), env));
 }
 
 export default handle;
