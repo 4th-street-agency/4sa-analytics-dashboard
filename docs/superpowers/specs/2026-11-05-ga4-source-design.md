@@ -1,6 +1,6 @@
 # GA4 as a data source for the analytics dashboard
 
-Status: for Isaac's approval, 2026-11-05. Builder-checked. Branch: `feat/ga4-source`, built on `feat/search-rollup` (9bf25c9). To build after 0.8.0 ships, ahead of heatmaps and A/B tests.
+Status: approved by Isaac as written, 2026-11-10: the script is required in GA4 mode, and no-script sites are decided in Part 2. Builder-checked. The build plan is written after 0.8.0 ships. Branch: `feat/ga4-source`, built on `feat/search-rollup` (9bf25c9). To build after 0.8.0 ships, ahead of heatmaps and A/B tests.
 
 ## Why
 
@@ -41,7 +41,7 @@ GA4's API gives totals, never a row per lead, so it cannot supply the lead log, 
 - It captures Google, Microsoft and Meta click ids (`gclid`, `msclkid`, `fbclid`) as a paid flag on the session, so an auto-tagged Ads click is not read as organic. `classify.ts` reads the flag. This fixes the same fault on native sites today, where an Ads click with no UTMs counts as Google organic.
 - It must add the visit's first page to a lead event, because `data.ts` derives `landing` from stored pageviews, which leads-only mode does not have. New nullable column `a_events.lead_landing`; `data.ts` reads it first. The mode must fit the tracker's 3 KB gzip cap (2,817 bytes today).
 
-**The script is required in GA4 mode** for Part 1, where the package is in the site's repo anyway. A no-script path, with leads as totals from mapped GA4 key events, needs a third lead path across every Leads page; it is deferred to Part 2 and decided there. [Isaac to confirm.]
+**The script is required in GA4 mode** for Part 1, where the package is in the site's repo anyway (Isaac, 2026-11-10). A no-script path, with leads as totals from mapped GA4 key events, needs a third lead path across every Leads page; it is deferred to Part 2 and decided there.
 
 **Before the script.** Traffic has history; leads do not. The dashboard keeps a "leads tracked since" date (`a_google.leads_since`, set when GA4 is connected). In a period that starts earlier, lead rate and lead deltas are hidden and a note gives the date, so history never reads as a real drop.
 
