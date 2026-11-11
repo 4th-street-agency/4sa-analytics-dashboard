@@ -293,4 +293,37 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     ok('connections E: Escape on an untouched Add a prompt closes it at once', await add.count() === 0 && await ask.count() === 0);
     await pr.ctx.close();
   }
+  // ---------- F: Agent access shows the endpoint and a connect command ----------
+  {
+    const init = () => { window.__copied = ''; try { Object.defineProperty(navigator, 'clipboard', { value: { writeText: async t => { window.__copied = t; } }, configurable: true }); } catch (err) { /* left as is */ } };
+    const on = modules(G_OK).map(m => m.key === 'mcp' ? { ...m, ok: true, configured: true, set: true, detail: 'Set. No agent has called yet.' } : m);
+    for (const [state, mods] of [['off', modules(G_OK)], ['on', on]]) {
+      const { ctx, page } = await open(1440, 1000, { signedIn: true, conn: { modules: mods } }, { url: CONN, init });
+      await page.waitForSelector('[data-conn="mcp"] [data-mcp-url]');
+      if (state === 'on') {
+        await page.locator('[data-conn="mcp"]').scrollIntoViewIfNeeded();
+        await page.locator('[data-conn="mcp"]').screenshot({ path: path.join(OUT, 'conn-F-mcp-row-1440.png') });
+      }
+      const want = await page.evaluate(() => location.origin + '/admin/api/mcp');
+      const shown = await page.locator('[data-mcp-url]').inputValue();
+      ok(`connections F (${state}): the Agent access URL is this site's origin plus /admin/api/mcp`, shown === want, shown);
+      await page.getByRole('button', { name: 'Copy URL' }).click();
+      ok(`connections F (${state}): Copy URL puts exactly that URL on the clipboard and says Copied`, await page.evaluate(() => window.__copied) === want
+        && /Copied/.test(await page.getByRole('button', { name: /Copied/ }).innerText()), await page.evaluate(() => window.__copied));
+      await page.getByRole('button', { name: 'Copy connect command' }).click();
+      const cmd = await page.evaluate(() => window.__copied);
+      ok(`connections F (${state}): the connect command has the URL and the literal key placeholder, and no real key`,
+        cmd === `claude mcp add --scope user --transport http analytics ${want} --header "Authorization: Bearer \${ANALYTICS_MCP_KEY}"`
+          && !/[A-Za-z0-9_\-]{32,}/.test(cmd.replace(want, '')), cmd);
+      const row = await rowOf(page, 'mcp');
+      ok(`connections F (${state}): the row keeps its status and the one muted key line`, /Give it to an agent separately\./.test(row.text) && /Agent access/.test(row.text)
+        && (state === 'on' ? row.pill === 'Connected' || row.pill === 'On' : row.pill === 'Off'), row.text);
+      await ctx.close();
+    }
+    const o = await open(390, 900, { signedIn: true, conn: { modules: on } }, { url: CONN });
+    await o.page.waitForSelector('[data-mcp-url]');
+    const f = await fits(o.page);
+    ok('connections F: at 390px the Agent access row does not scroll sideways', f.doc <= 0 && f.main <= 0, JSON.stringify(f));
+    await o.ctx.close();
+  }
 }

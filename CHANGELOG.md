@@ -2,6 +2,12 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [Unreleased]
+
+### Added
+
+- **Agent access URL in Settings.** The Agent access row in Settings > Connections shows the site's MCP address (`/admin/api/mcp` on this site) in a read-only field with **Copy URL**, and **Copy connect command**, which copies the `claude mcp add` line with the key left as the placeholder `${ANALYTICS_MCP_KEY}`. The page never reads the key; a line says to give it to an agent separately. The row says whether agent access is on.
+
 ## [0.8.0] 2026-11-11: Search Dashboard rollup, Monid first, AI search and Content tabs
 
 The Search Dashboard's per-client features move into the package: a new **Content** tab, a larger **AI search** tab, and agent access. Every outside service runs on the client's own account and key. Each feature is off, with a locked card that names its setting, until its key is set.

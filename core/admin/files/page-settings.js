@@ -42,6 +42,9 @@
 .pg-settings .pgs-msg:empty { display: none; }
 .pg-settings .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .pg-settings .pgs-int .btn[aria-checked="true"] { background: var(--acc-soft); color: var(--acc-ink); border-color: transparent; }
+.pg-settings .pgs-url { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
+.pg-settings .pgs-url input { flex: 1 1 240px; min-width: 0; font: 500 12px/1.3 ui-monospace, "SF Mono", Menlo, monospace; }
+.pg-settings .pgs-url .btn { min-height: 28px; padding: 4px 10px; font-size: 12.5px; }
 .pg-settings .pgs-spend { grid-column: 1 / -1; display: flex; margin: 6px 0 2px; }
 .pg-settings .pgs-bar { flex: 0 1 320px; height: 6px; border-radius: 3px; background: var(--raised); overflow: hidden; }
 .pg-settings .pgs-bar i { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
@@ -291,6 +294,15 @@
   // An optional module from /admin/api/status modules (core/server/keys.ts). Off says what it unlocks and the setting
   // to add; On or Connected says what it reads; Needs attention says what went wrong, with the fix first for Google.
   // PageSpeed works without a key, so with none set it is On.
+  // Agent access: the endpoint for this site, built in the browser so the package names no domain, and a connect command
+  // that carries the key only as the ${'$'}{ANALYTICS_MCP_KEY} placeholder. The page never reads or shows the key.
+  function mcpControls(c) {
+    const url = (globalThis.location ? location.origin : '') + '/admin/api/mcp';
+    const cmd = `claude mcp add --scope user --transport http analytics ${url} --header "Authorization: Bearer ${'$'}{ANALYTICS_MCP_KEY}"`;
+    const btn = (text, label) => `<button type="button" class="btn" data-copy="${c.esc(text)}">${c.icon('copy', '')}<span>${label}</span></button>`;
+    return `<div class="pgs-url"><input type="text" readonly id="mcp-url" aria-label="Agent access URL" value="${c.esc(url)}" data-mcp-url>${btn(url, 'Copy URL')}${btn(cmd, 'Copy connect command')}</div>`
+      + `<p class="pgs-step muted">The key is the <code>ANALYTICS_MCP_KEY</code> value in your hosting settings. Give it to an agent separately.</p>`;
+  }
   function moduleRow(c, r) {
     const kind = !r.configured ? 'off' : r.ok ? 'on' : 'attention';
     const word = kind === 'off' ? 'Off' : kind === 'attention' ? 'Needs attention' : r.set ? 'Connected' : 'On';
@@ -303,7 +315,7 @@
     // Search Console with an error: the fix comes straight after the error, so the setting names are left out.
     const env = !r.settings || kind === 'off' || (google && kind === 'attention') ? '' : r.set ? `<span>Uses ${codes(c, r.settings)}</span>` : `<span>Optional ${codes(c, r.settings)}</span>`;
     const step = kind === 'off' && !r.set && r.settings ? addStep(c, r.settings) : '';
-    return row(c, r, { name: r.name, kind, word, module: true, sub: `<span>${c.esc(detail)}</span>${env}`, extra: step + (google ? googleControls(c, r) : '') });
+    return row(c, r, { name: r.name, kind, word, module: true, sub: `<span>${c.esc(detail)}</span>${env}`, extra: step + (google ? googleControls(c, r) : '') + (r.key === 'mcp' ? mcpControls(c) : '') });
   }
 
   // Monid: one key, one shared monthly cap. The spend across every feature that runs through it, the cap, the wallet
