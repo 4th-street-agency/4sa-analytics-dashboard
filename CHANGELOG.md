@@ -2,7 +2,7 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
-## [Unreleased]
+## [0.8.0] 2026-11-11: Search Dashboard rollup, Monid first, AI search and Content tabs
 
 The Search Dashboard's per-client features move into the package: a new **Content** tab, a larger **AI search** tab, and agent access. Every outside service runs on the client's own account and key. Each feature is off, with a locked card that names its setting, until its key is set.
 
