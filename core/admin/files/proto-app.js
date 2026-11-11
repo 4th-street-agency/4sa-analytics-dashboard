@@ -11,6 +11,8 @@
     { id: 'ai', icon: 'ai', label: 'AI search', kids: [['referrals', 'AI referrals'], ['prompts', 'Target prompts'], ['map', 'Topic map'], ['audit', 'AI audit']] },
     // The Suggestions badge is the count of open suggestions, from the content module's badges(ctx).
     { id: 'content', icon: 'page', label: 'Content', kids: [['search', 'Search Console'], ['keywords', 'Keywords'], ['map', 'Keyword map'], ['competitors', 'Competitors'], ['health', 'Site health'], ['suggestions', 'Suggestions', 'acc'], ['calendar', 'Calendar']] },
+    // Every live page on one canvas (page-map.js). A site page with the id 'page-map' (0.7.0) is left out in its favor.
+    { id: 'page-map', icon: 'map', label: 'Page map' },
     'sep',
     { id: 'settings', icon: 'gear', label: 'Settings', kids: [['company', 'Company'], ['search-console', 'Search Console'], ['platforms', 'AI platforms'], ['connections', 'Connections'], ['people', 'People']] }
   ];
@@ -183,10 +185,12 @@
   // Pages that read their own endpoint, not the period's data, so they have no period and no freshness line: Target
   // prompts, the AI audit and every Content page. The Content summary reads content/summary, whose score already
   // holds the engaged-visit part, so it needs no period data either.
-  const TIMELESS = new Set(['ai/prompts', 'ai/map', 'ai/audit']);
+  // The Page map reads page-map, whose window is always the 28 days ending yesterday.
+  const TIMELESS = new Set(['ai/prompts', 'ai/map', 'ai/audit', 'page-map']);
   // The two maps open full size at ?view=canvas: the page fills .main (app.fullpage), with no crossfade and no period.
-  const CANVAS = new Set(['ai/map', 'content/map']);
-  const isCanvas = () => !state.missing && CANVAS.has(navKeyOf()) && !!P.query && P.query.view === 'canvas';
+  // The Page map is always a canvas.
+  const CANVAS = new Set(['ai/map', 'content/map']), ALWAYS_CANVAS = new Set(['page-map']);
+  const isCanvas = () => !state.missing && (ALWAYS_CANVAS.has(navKeyOf()) || (CANVAS.has(navKeyOf()) && !!P.query && P.query.view === 'canvas'));
   let wasCanvas = false;
   const navKeyOf = () => state.page ? state.group + '/' + state.page : state.group;
   const timelessPage = () => state.group === 'content' || TIMELESS.has(navKeyOf());
@@ -407,6 +411,8 @@
     const big = () => wrapCard(`<div class="lab">${sk('', '110px')}</div><div class="cbody">${sk('chart')}</div>`);
     const list = () => wrapCard(`<div class="lab">${sk('', '110px')}</div><div class="cbody">${sk('line')}${sk('line')}${sk('line')}${sk('line', '60%')}</div>`);
     if (!state.missing && siteOf(state.group)) return failed ? siteError() : '<p class="sr-only" role="status">Loading</p>' + wrapCard(`<div class="cbody">${sk('chart')}</div>`, 'site-skel');
+    // A page that is always a canvas loads as one card that fills the page.
+    if (!state.missing && ALWAYS_CANVAS.has(navKeyOf())) return '<p class="sr-only" role="status">Loading</p>' + wrapCard(`<div class="cbody">${sk('chart')}</div>`, 'site-skel');
     const summaryLike = !state.page && state.group !== 'settings';
     const body = summaryLike
       ? hl + `<div class="tiles">${tile()}${tile()}${tile()}${tile()}</div><div class="row l21">${big()}${list()}</div><div class="row l111">${list()}${list()}${list()}</div>`
