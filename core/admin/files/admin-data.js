@@ -18,7 +18,32 @@
                                      tagDevice() runs at sign-in and tags the browser unless it was cleared on purpose.
    Proto.saveFunnel(f, id)  Proto.deleteFunnel(id)  Proto.setLeadRemoved(id, removed, note)
                                      POST or PUT /admin/api/funnels (?id= to edit), DELETE ?id=. Resolve to
-                                     { ok, status, message, field, funnel }; they never reject.
+                                     { ok, status, message, field, funnel, body }; they never reject.
+   Proto.prompts({ force })  Proto.promptsNow()  Proto.promptsFresh()  Proto.promptsError()
+                                     /admin/api/prompts, the target prompts (kept for 30 seconds). prompts() rejects
+                                     like load(); promptsNow() is the last answer, or null after a failure, whose
+                                     HTTP status promptsError() gives (503 means the migration has not run).
+   Proto.promptDetail(id)            one prompt and its checks. Rejects with an HttpError.
+   Proto.savePrompt(p, id)  Proto.deletePrompt(id)  Proto.runPrompt(id)  Proto.savePromptSettings(s)
+                                     the target prompt writes, resolving like saveFunnel. Each one drops the cache.
+   Proto.saveSite({ domain, brands, country })
+                                     Your site, from Settings, Connections: the same write as savePromptSettings (PUT
+                                     prompts?action=settings), with only the fields given. Drops the prompts and status caches.
+   Proto.suggestPrompts()            POST /admin/api/prompts?action=suggest: questions read from the site's own pages, to
+                                     pick from. Resolves like saveFunnel; adds nothing, so the cache stays.
+   Proto.get(path, { force })        GET /admin/api/<path> (for example 'content/search?days=90'), kept 30 seconds per path.
+                                     Rejects with an HttpError, like load().
+   Proto.write(method, path, body)   POST, PUT or DELETE /admin/api/<path> as JSON. Resolves to { ok, status, message,
+                                     field, body } and never rejects. Drops every cached get under the same first two
+                                     path segments, so 'content/suggestions?id=3' drops 'content/suggestions'.
+   Proto.peek(path)                  the last cached get answer for that path, of any age, or null. For menu badges.
+   Proto.addPages(group, { summary, pages, hydrate, load, badges })
+                                     adds page builders to a group; several files may add to one group, and every
+                                     hydrate they give runs. badges(ctx) => { pageId: count } sets menu badges; every
+                                     one given to the group is merged. load(page) returns the data promise for a page the same
+                                     call adds (null for none). The app awaits it, passes the answer as ctx.x, and
+                                     after a failure ctx.x is null and Proto.loadError(group, page) is the HTTP status
+                                     (503 means the migration has not run, or the route is not built yet).
    Failures reject with an HttpError: status 401 means signed out, 0 means the network failed.
 
    Endpoint shapes follow docs/mvp-contract.md. Where the contract is open, this file accepts the likely forms and
@@ -93,7 +118,7 @@
     const e = typeof p === 'number' ? [...cache.entries()].reverse().find(([k]) => k === keyOf(p)) : null;
     return e ? e[1].d : current;
   };
-  P.dropCache = () => { cache.clear(); current = null; statusCache = null; };
+  P.dropCache = () => { cache.clear(); current = null; statusCache = null; promptsCache = null; gets.clear(); };
 
   // /admin/api/me: signed in when the answer is ok and carries an email. Accepts { email }, { signedIn, email } and { user: { email } }.
   // People who can sign in may come back as me.people (strings or [email, ...] rows).
@@ -108,7 +133,7 @@
     b = b || {};
     const email = b.email || (b.user && b.user.email) || '';
     const signedIn = b.signedIn !== undefined ? !!b.signedIn : !!email;
-    lastMe = { signedIn, email, env: ENVS.includes(b.env) ? b.env : 'production', people: Array.isArray(b.people) ? b.people : null, canEditFunnels: signedIn && b.canEditFunnels === true };
+    lastMe = { signedIn, email, env: ENVS.includes(b.env) ? b.env : 'production', people: Array.isArray(b.people) ? b.people : null, canEditFunnels: signedIn && b.canEditFunnels === true, sessionDays: Number(b.sessionDays) || 30 };
     return lastMe;
   };
   P.meNow = () => lastMe;
@@ -131,8 +156,34 @@
       rows.push({ key: 'email', name: 'Email', ok: okOf(b.email), detail: detailOf(b.email) });
       if (b.timezone && typeof b.timezone === 'object') rows.push({ key: 'timezone', name: 'Time zone', ok: okOf(b.timezone), detail: detailOf(b.timezone) });
       if (b.internal && typeof b.internal === 'object') rows.push({ key: 'internal', name: 'Internal traffic', ok: okOf(b.internal), detail: detailOf(b.internal), rules: Number(b.internal.rules) || 0 });
+      // Monid: the spend on the shared ledger against the cap, and the wallet balance, as numbers for the meter; what it
+      // turns on comes from its module row.
+      const num = v => typeof v === 'number' && isFinite(v) ? v : null;
+      const monidMod = Array.isArray(b.modules) ? b.modules.find(m => m && m.key === 'monid') : null;
+      if (b.monid && typeof b.monid === 'object') rows.push({ key: 'monid', name: 'Monid', ok: okOf(b.monid), detail: detailOf(b.monid), configured: !!b.monid.configured,
+        spent: num(b.monid.spentMonth), cap: num(b.monid.cap), balance: num(b.monid.balance), uses: monidMod && typeof monidMod.uses === 'string' ? monidMod.uses : '' });
+      // One row per optional module (core/server/keys.ts). A module that already has its own row (Monid) keeps that one.
+      if (Array.isArray(b.modules)) b.modules.forEach(m => {
+        if (!m || typeof m !== 'object' || typeof m.key !== 'string' || rows.some(r => r.key === m.key)) return;
+        const row = { key: m.key, name: String(m.name || m.key), ok: m.ok === true, detail: typeof m.detail === 'string' ? m.detail : '', module: true,
+          configured: m.configured === true, set: m.set === true, settings: typeof m.settings === 'string' ? m.settings : '', uses: typeof m.uses === 'string' ? m.uses : '' };
+        // Search Console also says who connected it, the property, the last good sync, and the fix for its error.
+        // A server that does not say connected (before 0.8.0) is connected when it is configured, so a Connected row
+        // never offers Connect.
+        if (m.key === 'google') Object.assign(row, { connected: typeof m.connected === 'boolean' ? m.connected : m.configured === true, property: typeof m.property === 'string' ? m.property : null,
+          account: typeof m.account === 'string' ? m.account : null, lastSyncAt: typeof m.lastSyncAt === 'string' ? m.lastSyncAt : null,
+          fix: m.fix && typeof m.fix.url === 'string' && typeof m.fix.text === 'string' ? { text: m.fix.text, url: m.fix.url } : null, reconnect: m.reconnect === true,
+          properties: Array.isArray(m.properties) ? m.properties.filter(x => typeof x === 'string') : [], siteFromHost: m.siteFromHost === true });
+        rows.push(row);
+      });
+      // The scheduled jobs (CRON_SECRET), from a server that reports them.
+      if (b.cron && typeof b.cron === 'object') rows.push({ key: 'cron', name: 'Scheduled jobs', ok: b.cron.ok === true, set: b.cron.set === true,
+        lastRunAt: typeof b.cron.lastRunAt === 'string' ? b.cron.lastRunAt : null, detail: '' });
     }
-    return { connections: rows, people: Array.isArray(b.people) ? b.people : null };
+    // Your site: the domain, brand names and country every connection looks for. null from an older server.
+    const st = b.site && typeof b.site === 'object' && typeof b.site.domain === 'string' ? b.site : null;
+    const site = st ? { ok: st.ok !== false, domain: st.domain, domainFrom: String(st.domainFrom || ''), brands: Array.isArray(st.brands) ? st.brands.filter(x => typeof x === 'string') : [], country: typeof st.country === 'string' ? st.country : 'US' } : null;
+    return { connections: rows, people: Array.isArray(b.people) ? b.people : null, site };
   }
   P.status = async ({ force = false } = {}) => {
     if (!force && statusCache && Date.now() - statusCache.at < 30000) return statusCache.s;
@@ -147,7 +198,8 @@
     catch (err) { return { ok: false, status: 0 }; }
   }
   P.login = email => post('login', { email });
-  P.logout = async () => { const r = await post('logout'); P.dropCache(); lastMe = null; return r; };
+  // all: true signs this person out of every browser, not only this one.
+  P.logout = async (all = false) => { const r = await post(all ? 'logout?all=1' : 'logout'); P.dropCache(); lastMe = null; return r; };
 
   // Funnel writes. The answer carries the server's message and the field it names, for the editor to show.
   async function send(method, path, body, what = 'funnels') {
@@ -159,7 +211,7 @@
     try { b = await r.json(); } catch (err) { /* no body */ }
     b = b && typeof b === 'object' ? b : {};
     const fallback = r.status === 401 ? 'You are signed out. Sign in again to save.' : r.status === 403 ? `You cannot change ${what}.` : 'Could not save. Try again.';
-    return { ok: r.ok && b.ok !== false, status: r.status, message: typeof b.message === 'string' ? b.message : (r.ok ? '' : fallback), field: typeof b.field === 'string' ? b.field : '', funnel: b.funnel || null };
+    return { ok: r.ok && b.ok !== false, status: r.status, message: typeof b.message === 'string' ? b.message : (r.ok ? '' : fallback), field: typeof b.field === 'string' ? b.field : '', funnel: b.funnel || null, body: b };
   }
   // The sitemap: AdminConfig.sitemap when set, else the Sitemap lines in robots.txt, else /sitemap.xml and
   // /sitemap-index.xml. Sitemap indexes are followed. Every <loc> becomes a path on this host, so a Preview
@@ -195,5 +247,77 @@
   P.deleteFunnel = id => send('DELETE', `funnels?id=${encodeURIComponent(id)}`);
   // Leave a lead out of the figures (removed: true, with an optional note) or count it again (removed: false).
   P.setLeadRemoved = (id, removed, note) => send('PUT', `leads?id=${encodeURIComponent(id)}`, note ? { removed, note } : { removed }, 'leads');
+  // Target prompts. A failed read keeps its status, so the page can tell a missing migration from a network error.
+  let promptsCache = null;
+  P.prompts = async ({ force = false } = {}) => {
+    if (!force && P.promptsFresh()) return promptsCache.v;
+    try { const v = await getJson(`${API}/prompts`); promptsCache = { v, at: Date.now(), err: 0 }; return v; }
+    catch (err) { promptsCache = { v: null, at: Date.now(), err: err.status || 0 }; throw err; }
+  };
+  P.promptsFresh = () => !!promptsCache && !!promptsCache.v && Date.now() - promptsCache.at < 30000;
+  P.promptsNow = () => promptsCache ? promptsCache.v : null;
+  P.promptsError = () => promptsCache ? promptsCache.err : 0;
+  P.promptDetail = id => getJson(`${API}/prompts?id=${encodeURIComponent(id)}`);
+  const dropPrompts = r => r.then(x => { promptsCache = null; return x; });
+  P.savePrompt = (p, id) => dropPrompts(id ? send('PUT', `prompts?id=${encodeURIComponent(id)}`, p, 'target prompts') : send('POST', 'prompts', p, 'target prompts'));
+  P.deletePrompt = id => dropPrompts(send('DELETE', `prompts?id=${encodeURIComponent(id)}`, undefined, 'target prompts'));
+  P.runPrompt = id => dropPrompts(send('POST', `prompts?id=${encodeURIComponent(id)}&action=run`, undefined, 'target prompts'));
+  P.savePromptSettings = st => dropPrompts(send('PUT', 'prompts?action=settings', st, 'target prompts'));
+  P.saveSite = st => dropPrompts(send('PUT', 'prompts?action=settings', st, 'Your site')).then(r => { statusCache = null; return r; });
+  // Suggest prompts: one paid call that adds nothing, so the cache stays. The page adds the ones picked with savePrompt.
+  P.suggestPrompts = () => send('POST', 'prompts?action=suggest', undefined, 'target prompts');
   P.fmtDay = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', MONTH);
+
+  // ---------- Reads and writes for the pages that have their own endpoint (Content, AI audit) ----------
+  const gets = new Map(); // path -> { v, at } or { p } while in flight
+  const GET_TTL = 30 * 1000;
+  const clean = path => String(path || '').replace(/^\/+/, '');
+  const scopeOf = path => clean(path).split('?')[0].split('/').filter(Boolean).slice(0, 2).join('/');
+  P.get = (path, { force = false } = {}) => {
+    const key = clean(path), e = gets.get(key);
+    if (!force && e && e.p) return e.p;
+    if (!force && e && Date.now() - e.at < GET_TTL) return Promise.resolve(e.v);
+    const p = getJson(`${API}/${key}`).then(v => { gets.set(key, { v, at: Date.now() }); return v; }, err => { if (gets.get(key) === entry) gets.delete(key); throw err; });
+    const entry = { p, v: e ? e.v : null, at: 0 };
+    gets.set(key, entry);
+    return p;
+  };
+  P.peek = path => { const e = gets.get(clean(path)); return e && e.v != null ? e.v : null; };
+  P.dropGets = scope => { if (!scope) { gets.clear(); return; } for (const k of [...gets.keys()]) if (scopeOf(k) === scope) gets.delete(k); };
+  P.write = async (method, path, body) => {
+    if (!['POST', 'PUT', 'DELETE'].includes(method)) return { ok: false, status: 0, message: 'Use POST, PUT or DELETE.', field: '', body: {} };
+    const r = await send(method, clean(path), body, 'this');
+    P.dropGets(scopeOf(path));
+    return { ok: r.ok, status: r.status, message: r.message, field: r.field, body: r.body || {} };
+  };
+
+  // ---------- Page modules that several files add to ----------
+  // Defined here, not in proto-app.js, because the page files run before it. proto-app.js reads P.pageLoader and
+  // replaces P.loadError with the real one.
+  const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
+  const loaders = new Map(); // 'group/page' (or 'group/' for the summary) -> load
+  P.pages = P.pages || {};
+  P.addPages = (group, def) => {
+    def = def || {};
+    const mod = own(P.pages, group) ? P.pages[group] : (P.pages[group] = {});
+    if (typeof def.summary === 'function') mod.summary = def.summary;
+    if (def.pages && typeof def.pages === 'object') mod.pages = Object.assign(own(mod, 'pages') && mod.pages ? mod.pages : {}, def.pages);
+    if (typeof def.hydrate === 'function') {
+      // The first hydrate on the module (a P.register module has one) stays first, then each added one, in order.
+      if (!mod.__hydrates) { mod.__hydrates = typeof mod.hydrate === 'function' ? [mod.hydrate] : []; mod.hydrate = (root, ctx) => mod.__hydrates.forEach(h => { try { h(root, ctx); } catch (err) { console.error(err); } }); }
+      mod.__hydrates.push(def.hydrate);
+    }
+    if (typeof def.badges === 'function') {
+      // Menu badges: every badges(ctx) given to the group counts, merged in order (a later file wins on the same page).
+      if (!mod.__badges) { mod.__badges = typeof mod.badges === 'function' ? [mod.badges] : []; mod.badges = ctx => Object.assign({}, ...mod.__badges.map(b => { try { return b(ctx) || {}; } catch (err) { console.error(err); return {}; } })); }
+      mod.__badges.push(def.badges);
+    }
+    if (typeof def.load === 'function') {
+      if (typeof def.summary === 'function') loaders.set(group + '/', def.load);
+      Object.keys(def.pages || {}).forEach(id => loaders.set(group + '/' + id, def.load));
+    }
+    return mod;
+  };
+  P.pageLoader = (group, page) => loaders.get(group + '/' + (page || '')) || null;
+  P.loadError = () => 0;
 })(globalThis);

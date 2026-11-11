@@ -48,7 +48,7 @@ test('auth end to end: request a link, verify once, the session works, a second 
   assert.equal(v1.status, 303);
   assert.equal(v1.headers.get('location'), '/admin/');
   const setCookie = v1.headers.get('set-cookie')!;
-  for (const part of ['a_session=', 'Path=/admin', 'HttpOnly', 'Secure', 'SameSite=Lax', 'Max-Age=43200']) assert.ok(setCookie.includes(part), part);
+  for (const part of ['a_session=', 'Path=/admin', 'HttpOnly', 'Secure', 'SameSite=Lax', 'Max-Age=2592000']) assert.ok(setCookie.includes(part), part);
   const cookie = setCookie.split(';')[0]!;
   const sessionToken = cookie.split('=')[1]!;
   assert.ok((await q('SELECT t::text AS s FROM a_sessions t')).every(r => !String(r.s).includes(sessionToken)), 'raw session token is not stored');
@@ -93,7 +93,7 @@ test('every admin endpoint refuses without a valid session', async () => {
   }
 });
 
-test('an expired token fails, and a session ends after 12 hours or on logout', async () => {
+test('an expired token fails, and a session ends after 30 idle days or on logout', async () => {
   const { q } = await newDb();
   const clock: Clock = { now: new Date(NOW) };
   const { env, sent } = withMail(makeEnv(q, {}, clock));
@@ -110,8 +110,8 @@ test('an expired token fails, and a session ends after 12 hours or on logout', a
   assert.equal(v.status, 303, 'a token inside 15 minutes works');
   const cookie = v.headers.get('set-cookie')!.split(';')[0]!;
   assert.equal((await me(get('/admin/api/me', cookie), env)).status, 200);
-  clock.now = new Date(clock.now.getTime() + 12 * 3_600_000 + 1000);
-  assert.equal((await me(get('/admin/api/me', cookie), env)).status, 401, 'the session ends after 12 hours');
+  clock.now = new Date(clock.now.getTime() + 30 * 86_400_000 + 1000);
+  assert.equal((await me(get('/admin/api/me', cookie), env)).status, 401, 'the session ends after 30 days without use');
 
   clock.now = new Date(NOW);
   await login(loginReq('person@sample.test'), env);
@@ -139,12 +139,15 @@ test('unknown emails get the same response as allowed ones, and no email is sent
 test('sign-in rate limit trips after 5 per 15 minutes, for an address and for an IP, alike for unknown addresses', async () => {
   const { q } = await newDb();
   const clock: Clock = { now: new Date(NOW) };
-  const { env } = withMail(makeEnv(q, {}, clock));
+  const { env, sent } = withMail(makeEnv(q, {}, clock));
   for (const email of ['person@sample.test', 'stranger@elsewhere.example']) {
-    for (let i = 0; i < LOGIN_LIMIT; i++) assert.equal((await login(loginReq(email), env)).status, 200);
-    const res = await login(loginReq(email), env);
-    assert.equal(res.status, 429, `per address limit for ${email}`);
-    assert.match((await res.json()).message, /Too many/);
+    for (let i = 0; i < LOGIN_LIMIT; i++) assert.equal((await login(loginReq(email, `198.51.100.${i}`), env)).status, 200);
+    // Past the per-address limit the answer is the same as a sent link, so nobody can lock the owner out; nothing is sent.
+    const before = sent.length;
+    const res = await login(loginReq(email, '198.51.100.200'), env);
+    assert.equal(res.status, 200, `per address limit for ${email}`);
+    assert.equal((await res.json()).ok, true);
+    assert.equal(sent.length, before, `no email past the per address limit for ${email}`);
   }
   const ip = '203.0.113.99';
   for (let i = 0; i < LOGIN_LIMIT; i++) await login(loginReq(`p${i}@elsewhere.example`, ip), env);
@@ -178,4 +181,65 @@ test('removing someone from the allowlist ends their session; bad input is refus
   const cross = new Request(`${SITE}/admin/api/login`, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://evil.example' }, body: '{"email":"person@sample.test"}' });
   assert.equal((await login(cross, env)).status, 403);
   assert.equal((await login(loginReq('person@sample.test'), { ...env, ANALYTICS_SECRET: 'c2hvcnQ=' })).status, 500, 'a short secret is refused');
+});
+
+// ---------- Remembered browsers ----------
+
+async function signedIn(env: Env, sent: Array<{ body: { text: string } }>, email = 'person@sample.test') {
+  await login(loginReq(email), env);
+  const v = await verify(new Request(linkIn(sent[sent.length - 1]!.body.text)), env);
+  return { cookie: v.headers.get('set-cookie')!.split(';')[0]!, header: v.headers.get('set-cookie')! };
+}
+const DAY = 86_400_000;
+
+test('a signed-in browser stays signed in for 30 days, renewed while it is used', async () => {
+  const { q } = await newDb();
+  const clock: Clock = { now: new Date(NOW) };
+  const { env, sent } = withMail(makeEnv(q, {}, clock));
+  const { cookie, header } = await signedIn(env, sent);
+  assert.match(header, /Max-Age=2592000/, 'the cookie lasts 30 days');
+  assert.match(header, /HttpOnly; Secure; SameSite=Lax/);
+  assert.match(header, /Path=\/admin/);
+
+  clock.now = new Date(NOW.getTime() + 12 * 3_600_000);
+  const early = await me(get('/admin/api/me', cookie), env);
+  assert.equal(early.status, 200);
+  assert.equal(early.headers.get('set-cookie'), null, 'a session under a day old is not rewritten');
+
+  clock.now = new Date(NOW.getTime() + 10 * DAY);
+  const renewed = await me(get('/admin/api/me', cookie), env);
+  assert.equal(renewed.status, 200);
+  assert.match(renewed.headers.get('set-cookie') || '', new RegExp(`^${cookie.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}; Path=/admin; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000$`), 'the same session, renewed for 30 days');
+
+  clock.now = new Date(NOW.getTime() + 35 * DAY);
+  assert.equal((await me(get('/admin/api/me', cookie), env)).status, 200, 'still signed in past 30 days because it was used on day 10');
+  clock.now = new Date(NOW.getTime() + 70 * DAY);
+  assert.equal((await me(get('/admin/api/me', cookie), env)).status, 401, 'over 30 days without use ends it');
+});
+
+test('ANALYTICS_SESSION_DAYS sets the lifetime from 1 to 90 days; anything else means 30', async () => {
+  for (const [value, days] of [['1', 1], ['90', 90], ['91', 30], ['0', 30], ['seven', 30], ['', 30]] as Array<[string, number]>) {
+    const { q } = await newDb();
+    const clock: Clock = { now: new Date(NOW) };
+    const { env, sent } = withMail(makeEnv(q, { ANALYTICS_SESSION_DAYS: value }, clock));
+    const { cookie, header } = await signedIn(env, sent);
+    assert.match(header, new RegExp(`Max-Age=${days * 86400}$`), `${JSON.stringify(value)} gives ${days} days`);
+    clock.now = new Date(NOW.getTime() + days * DAY + 1000);
+    assert.equal((await me(get('/admin/api/me', cookie), env)).status, 401);
+  }
+});
+
+test('Sign out of every browser ends all of that person\'s sessions and no one else\'s', async () => {
+  const { q } = await newDb();
+  const { env, sent } = withMail(makeEnv(q));
+  const a = await signedIn(env, sent), b = await signedIn(env, sent), other = await signedIn(env, sent, 'colleague@team.sample.test');
+  const all = (cookie: string, origin = SITE) => logout(new Request(`${SITE}/admin/api/logout?all=1`, { method: 'POST', headers: { cookie, origin } }), env);
+  assert.equal((await all(a.cookie, 'https://evil.example')).status, 403);
+  const out = await all(a.cookie);
+  assert.equal(out.status, 200);
+  assert.ok(out.headers.get('set-cookie')!.includes('Max-Age=0'));
+  assert.equal((await me(get('/admin/api/me', a.cookie), env)).status, 401);
+  assert.equal((await me(get('/admin/api/me', b.cookie), env)).status, 401, 'the other browser is signed out too');
+  assert.equal((await me(get('/admin/api/me', other.cookie), env)).status, 200, 'someone else stays signed in');
+  assert.equal((await all('')).status, 401, 'signing out everywhere needs a session');
 });

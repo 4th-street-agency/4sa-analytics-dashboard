@@ -16,7 +16,7 @@ function targetCard(c, f) {
   const steps = f.steps, first = steps[0][1], last = steps[steps.length - 1][1];
   if (!first) return c.empty('No visits recorded yet.');
   const rate = first ? Math.round(last / first * 1000) / 10 : 0;
-  return c.target({ rate, target: f.target, name: f.name, sub: `${c.fmt(last)} of ${c.fmt(first)} finished all ${steps.length} steps`, steps });
+  return c.target({ rate, target: f.target, name: f.name, steps });
 }
 
 // "up 8 from the 28 days before", or the plain counts when either period is a small sample.

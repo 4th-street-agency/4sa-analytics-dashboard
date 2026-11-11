@@ -45,7 +45,7 @@
     const steps = f.steps, first = steps[0][1], last = steps[steps.length - 1][1];
     if (!first) return c.empty('No visits recorded yet.');
     const rate = first ? Math.round(last / first * 1000) / 10 : 0;
-    return c.target({ rate, target: f.target, name: f.name, sub: `${c.fmt(last)} of ${c.fmt(first)} finished all ${steps.length} steps`, steps });
+    return c.target({ rate, target: f.target, name: f.name, steps });
   }
 
   const TYPE = { Form: ['acc', 'Form'], Call: ['neutral', 'Call'], Email: ['neutral', 'Email'] };

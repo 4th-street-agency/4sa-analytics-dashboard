@@ -13,12 +13,71 @@ Framework-free handlers for the analytics MVP. Each one is `(request: Request, e
 | `funnels.ts` | `/admin/api/funnels` (create), `/admin/api/funnels?id=` (edit, delete) | POST, PUT, DELETE | yes, and `canEditFunnels` |
 | `leads.ts` | `/admin/api/leads?id=` (remove a lead from the figures, or restore it) | PUT | yes, and `canRemoveLeads` |
 | `status.ts` | `/admin/api/status`, optional `?env=preview` | GET | yes |
+| `jobs.ts` `cron` | `/admin/api/cron` (through the catch-all) | GET | no: `Authorization: Bearer <CRON_SECRET>` |
+| `router.ts` `handle` | `/admin/api/*`, the catch-all for every path in `ROUTES` (see "The catch-all" below) | any | per route |
 
-`index.ts` re-exports every handler. `permissions.ts` holds the one rule for who may change funnels (see "Funnels" below).
+`index.ts` re-exports every handler. `permissions.ts` holds every rule for who may change what: `canEditFunnels` (see "Funnels" below), `canRemoveLeads`, `canEditPrompts`, `canEditSuggestions`, `canEditKeywords` and `canEditCompetitors` (the same rule as keywords). Each is true for anyone signed in. `gaps.ts` and `keywords.ts` re-export theirs, so imports from there keep working.
+
+## The catch-all (`router.ts`)
+
+One route file serves every path in `ROUTES`, keyed by the path after `/admin/api/`. A specific route file wins over it, so the routes above keep their own files on sites that have them.
+
+| Path | Module | Methods | What it is |
+|---|---|---|---|
+| `cron` | `jobs.ts` | GET | the scheduled jobs (below) |
+| `prompts` | `prompts.ts` | GET, POST, PUT, DELETE | target prompts |
+| `google/connect`, `google/callback` | `google.ts` | GET | Connect Search Console on the client's own Google OAuth app. The callback URI is `https://<domain>/admin/api/google/callback` |
+| `content/search` | `gsc.ts` | GET, POST, DELETE | Search Console figures (`?days=28\|90\|365`), Sync now (`POST ?action=sync`), keep a property (`POST ?action=property`), Disconnect (`DELETE ?grant=1`) |
+| `content/summary` | `score.ts` | GET | the Content summary (below) |
+| `content/suggestions`, `content/calendar` | `gaps.ts` | GET, POST, PUT, DELETE; GET | suggestions, briefs, Push to Notion, the calendar |
+| `content/keywords` | `keywords.ts` | GET, POST, PUT | keyword targets and research |
+| `content/competitors` | `competitors.ts` | GET, POST, DELETE | competitors, the war room, authority |
+| `content/health` | `health.ts` | GET, POST | site health, Run now, and Mark as intended (`POST ?action=ignore` or `restore` with `{ kind, url }`: kept on the finding, out of the open counts, listed in `ignored`) |
+| `ai/audit` | `audit.ts` | GET, POST | the AI audit |
+| `ai/answers` | `answers.ts` | GET | `?view=divergence` or `?view=ideas` |
+| `mcp` | `mcp.ts` | POST | agent access (below) |
+
+An unknown path is `404 { ok: false, message: 'No such route.' }`. To add a route, import the handler in `router.ts` and put it in `ROUTES` under its path; nothing else changes.
+
+## Jobs (`jobs.ts`)
+
+`GET /admin/api/cron` with `Authorization: Bearer <CRON_SECRET>` (a daily Vercel Cron at `0 13 * * *`) runs every registered job that is due, in order: `gsc-sync`, `prompts`, `detect`, `notion-watch`, `measure`, `health` (weekly), `audit` (continuous), `score`, `content-index` (weekly). It answers `{ ok: true, ran: [{ id, more, note, error }], chained }`.
+
+- A job is `{ id, every: 'daily' | 'weekly' | 'continuous', enabled(env), run({ q, env, request, deadline }) }` returning `{ more, note? }`. It registers with `registerJob(job)` when its module is imported; the same id replaces the one there, in place.
+- Daily is once per day in the site time zone, weekly once in 7 days, continuous on every call. A job that returned `more: true` is due again on the next call. Each job runs at most 12 times a day.
+- Each run holds the job's lease (`a_jobs.lease_until`, 330 seconds), so a second call or a Run now click while it runs does nothing and says so. `runJobNow(q, env, request, id)` is Run now: the same lease and bookkeeping.
+- `deadline` is about 240 seconds after the call started. When a job says `more` and has runs left today, the route calls its own URL once more with the same bearer.
+- A job that throws stores its message in `a_jobs.error`, and the next job still runs. A wrong or missing bearer is `401`, and so is any call when `CRON_SECRET` is not set.
+
+The target prompts sweep is the `prompts` job: a bearer `GET` on `/admin/api/prompts` no longer runs it.
+
+## Search Console sync (`gsc.ts`)
+
+The `gsc-sync` job pulls rows by day, query, page and device, final data only. The first run backfills 16 months in 31 day batches, newest first, at most 8 a run, and says `more` until it is done; later runs re-pull the trailing 7 days, which Google revises, plus any days missed. `a_google.synced_from` and `synced_to` hold the range pulled without a gap and are saved after every batch, so a failed run carries on from there instead of starting the backfill again. A Connect that picks another property clears them and drops the old rows.
+
+`POST content/search?action=sync` (signed in, same origin) is Sync now: one batch through `runJobNow`, under the job's lease. `200 { ok, more, note }`; `409` when it is not set up, not connected, or a sync is already running (the second click does nothing and says so); `502` with Google's message when the batch failed. `syncSearchConsole(q, env, request)` is the same call, for agents.
+
+## Content summary (`score.ts`)
+
+`GET content/summary` answers `{ ok, score: { day, today, prev28, byDay: [{ day, score }] }, parts: { search?, ai?, engagement? }, modules: { google: { configured, connected }, dataforseo, firecrawl, notion, monid }, suggestions: { counts: { suggested, in_progress, published, dismissed }, open, top: [3 open, highest priority first] }, published28: [{ id, title, path, publishedAt, measureAfter, measuredAt, verdict, note }], search: { clicks, prev, impressions, from, to }, health: { open, high, checkedAt }, keywords: { write, improve }, audit: { id, domain, kind, status, score, grade, finishedAt } | null }`. `published28` lists suggestions published or measured in the last 28 days. `search` covers the 28 days ending on the newest stored Search Console day; `prev` is null when the 28 days before have no rows. A new site answers zeros, nulls and empty lists, never a made-up figure. `503` before the migration.
+
+The visibility score (the `score` job, daily, `a_scores`): search 0.5, AI answers 0.35, engagement 0.15, with a missing part left out and the weights renormalized. The search part covers the 28 days ending on `max(day)` in `a_gsc_rows` up to the score day.
+
+## Impact (`measure.ts`)
+
+Publishing a suggestion sets `measure_after = published_at + 31 days` (`MEASURE_DELAY_DAYS`: the 28 day after window plus Google's 3 day lag). The `measure` job compares the page in `a_gsc_rows`: before is the 28 days before the publish day, after is the 28 days from the publish day, so they never overlap. It waits while Search Console has not reached the end of the after window, for up to 7 days past `measure_after`.
+
+## Agent access (`mcp.ts`)
+
+`POST /admin/api/mcp` speaks MCP over Streamable HTTP as plain JSON-RPC (initialize, ping, tools/list, tools/call), with no session and no SDK. `Authorization: Bearer <ANALYTICS_MCP_KEY>` is compared in constant time: a wrong or missing key is `401`, and an unset `ANALYTICS_MCP_KEY` is `503`. There are 39 tools (`SERVER_VERSION` `1.0.0`), each a thin wrapper over the module the pages use, with the same checks, caps and refusal messages. Free tools say "Free."; paid ones name their cost. `a_mcp_calls` logs the tool, the time and ok, never the arguments. To connect Claude Code, keep the key out of any shared config (use `--scope user` or an environment variable):
+
+```bash
+claude mcp add --scope user --transport http analytics https://<site-domain>/admin/api/mcp --header "Authorization: Bearer ${ANALYTICS_MCP_KEY}"
+```
 
 ## Env
 
-Read by name, values never logged: `DATABASE_URL`, `ANALYTICS_SECRET`, `ANALYTICS_ALLOWLIST`, `RESEND_API_KEY`, `ADMIN_EMAIL_FROM`, `ANALYTICS_TIMEZONE` (default `America/Chicago`), `ANALYTICS_INTERNAL_IPS` (optional, see `internal.ts`), `ANALYTICS_LEAD_KINDS` (optional, default `form,call,email`, see `leadKinds` in `data.ts`), `VERCEL_ENV`. `migrate.mjs` also reads the optional `ANALYTICS_DEFAULT_FUNNEL` (JSON, see the comment in that file).
+Read by name, values never logged: `DATABASE_URL`, `ANALYTICS_SECRET`, `ANALYTICS_ALLOWLIST`, `RESEND_API_KEY`, `ADMIN_EMAIL_FROM`, `ANALYTICS_TIMEZONE` (default `America/Chicago`), `ANALYTICS_INTERNAL_IPS` (optional, see `internal.ts`), `ANALYTICS_LEAD_KINDS` (optional, default `form,call,email`, see `leadKinds` in `data.ts`), `VERCEL_ENV`, `MONID_API_KEY` and `ANALYTICS_MONID_MONTHLY_CAP` (target prompts, and the default route for DataForSEO, Firecrawl, embeddings, tone and the PageSpeed fallback through `via-monid.ts`, all under the one Monid cap), `CRON_SECRET` (the cron route). The optional modules in `keys.ts`, each off until it has a route (`route()`: its own settings, which win, else Monid for DataForSEO, Firecrawl and embeddings): `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`, `DATAFORSEO_LOGIN` and `DATAFORSEO_PASSWORD` with `ANALYTICS_DATAFORSEO_MONTHLY_CALLS` (default 200), `FIRECRAWL_API_KEY`, `PAGESPEED_API_KEY`, `NOTION_TOKEN`, `OPENAI_API_KEY` or `GEMINI_API_KEY`, `ANALYTICS_MCP_KEY`. `/admin/api/status` lists each module in `modules` by name and never returns a value. `migrate.mjs` also reads the optional `ANALYTICS_DEFAULT_FUNNEL` (JSON, see the comment in that file).
 
 The `env` object can also carry `site: { name, domain }` for `settings.site`. Without it the domain comes from the request host. The other lower-case keys on `Env` (`db`, `fetch`, `now`, `log`, `loginMinMs`) exist for tests; a site leaves them out.
 
@@ -32,7 +91,7 @@ The client is `@neondatabase/serverless` over HTTP (`neon(url).query(text, param
 
 `INSTALL.md` copies `core/` into the site as `analytics/`, so the handlers live at `analytics/server/`. The site installs the driver (`npm install @neondatabase/serverless`) and adds one file per route, as in the table in `INSTALL.md` step 4. Each route must be on demand, so each file has `export const prerender = false`.
 
-The export names are `collect`, `login`, `verify`, `logout`, `me`, `data`, `funnels`, `leads` and `status`. Pass `process.env` as `env`; `site: { name, domain }` is optional (without it `settings.site` uses the request host).
+The export names are `collect`, `login`, `verify`, `logout`, `me`, `data`, `funnels`, `leads`, `prompts`, `status`, `cron` and `handle`. Pass `process.env` as `env`; `site: { name, domain }` is optional (without it `settings.site` uses the request host).
 
 `src/pages/api/a/collect.ts`
 
@@ -86,12 +145,13 @@ export const PUT: APIRoute = ({ request }) => leads(request, process.env);
 | `/api/a/collect` | `POST` | `collect` from `analytics/server/collect.ts` |
 | `/admin/api/login` | `POST` | `login` from `analytics/server/auth.ts` |
 | `/admin/api/verify` | `GET` | `verify` from `analytics/server/auth.ts` |
-| `/admin/api/logout` | `POST` | `logout` from `analytics/server/auth.ts` |
+| `/admin/api/logout` | `POST` | `logout` from `analytics/server/auth.ts` (`?all=1` signs out every browser of the person signed in) |
 | `/admin/api/me` | `GET` | `me` from `analytics/server/auth.ts` |
 | `/admin/api/data` | `GET` | `data` from `analytics/server/data.ts` |
 | `/admin/api/funnels` | `POST`, `PUT`, `DELETE` | `funnels` from `analytics/server/funnels.ts` |
 | `/admin/api/leads` | `PUT` | `leads` from `analytics/server/leads.ts` |
 | `/admin/api/status` | `GET` | `status` from `analytics/server/status.ts` |
+| `/admin/api/*` (every other path) | `GET`, `POST`, `PUT`, `DELETE` | `handle` from `analytics/server/router.ts`, in `src/pages/admin/api/[...path].ts` |
 
 Notes for the mount:
 - Read `process.env` at request time on Vercel (Node runtime), not `import.meta.env`, so secrets are not inlined at build time.
@@ -107,6 +167,13 @@ Notes for the mount:
 - `verify`: `303` to `/admin/` with the cookie, or `303` to `/admin/?signin=expired`.
 - `status`: `{ env, lastEventAt, tracking: { ok, lastEventAt, lastTestEventAt }, database: { ok, detail? }, email: { ok, detail? }, timezone: { ok, zone, detail }, internal: { ok, rules, invalid, visitors28, detail } }`. `timezone.ok` is false when `ANALYTICS_TIMEZONE` is missing or not a real IANA zone. `internal.ok` is false when an `ANALYTICS_INTERNAL_IPS` entry cannot be read; the addresses themselves are never returned.
 - `leads`: `PUT ?id=` with `{ removed: true, note? }` leaves that lead out of every lead figure, and `{ removed: false }` counts it again; `200 { ok: true, removed }`. Nothing is deleted: `a_lead_removals` records who removed it, when, and the note (up to 200 characters). A refusal is `{ ok: false, message }` with `400` (bad id or body), `401` signed out, `403` another site's Origin, `404` no such lead, `413` over 2 KB, `415` not `application/json`.
+- `prompts` (one route for target prompts; `GET`, `POST`, `PUT` and `DELETE`, plus the cron):
+  - `GET` answers `{ ok, configured, settings: { domain, domainFrom, brands, country, cadence }, engines: [{ id, label, price, default }], spend: { month, cap, capped }, summary: { checks, cited, citedShare, namedChecks, named, namedShare, prevChecks, prevCitedShare, lastCheckedAt }, prompts: [{ id, text, topic, engines, active, createdBy, createdAt, latest: { <engine>: { state, checkedAt, position, error } }, lastCheckedAt, trend: [{ day, cited, named, of }], instead: [domain] }], competitors: [[domain, answers, prompts]], maxPrompts }`. A state is `cited`, `named`, `absent` or `none` (no answer). Shares count each prompt and engine's latest answer; failed calls are left out.
+  - `GET ?id=` answers one prompt and its last 60 checks: `{ ok, prompt, runs: [{ engine, checkedAt, state, ok, error, cited, named, position, sources, brands, excerpt, cost, attempts }] }`.
+  - `POST { text, topic?, engines? }` adds a prompt (`201 { ok, prompt }`; engines default to ChatGPT, Gemini and Google AI Mode). `PUT ?id=` with any of `{ text, topic, engines, active }` edits, pauses or resumes it. `DELETE ?id=` deletes it. `POST ?id=&action=run` is Run now (`{ ok, results: [{ engine, state, error }], capped }`), at most once per prompt every 2 minutes and 20 times an hour; it reads the tone of the answers it stored, while it has time. `POST ?action=suggest` is Suggest prompts (`{ ok, suggestions, alreadyTracked, understanding, locality, pages, cost, room }`, adds nothing; 409 without `MONID_API_KEY`, at the cap or with Your site not set; 502 when the home page cannot be read), at most 10 times an hour; the GET's `suggest` is its quote. `PUT ?action=settings` with any of `{ domain, brands, country, cadence }`.
+  - The scheduled sweep is the `prompts` job in `jobs.ts`: each run checks up to 12 prompt and engine pairs that are due, and says `more` when pairs are left. It runs only when `MONID_API_KEY` is set.
+  - A refusal is `{ ok: false, message, field? }` with `400`, `401`, `403` (another site's Origin), `404`, `409` (the question is already tracked, 50 prompts, no `MONID_API_KEY` for Run now, or the cap is reached), `413` over 4 KB, `415`, `429` (Run now too often), or `503` before the migration.
+  - Spending: each check's cost is Monid's reported cost; before a call the price times the tries is held against `ANALYTICS_MONID_MONTHLY_CAP`, so parallel calls never pass it together. Each check is also recorded in `a_spend` (`spend.ts`), the one Monid ledger that the AI audit and the tone of answers share, and a check stops when that ledger would pass the cap. Only `monid.ts` calls Monid.
 - `funnels`: `POST` (create) answers `201 { ok: true, funnel: { id, name, target, pinned, stepDefs } }`, `PUT ?id=` (edit) `200` with the same, `DELETE ?id=` `200 { ok: true }`. A refusal is `{ ok: false, message, field? }` with `400` (the body breaks a rule; `field` is `name`, `target`, `steps` or `steps.N.value` and the like, N from 0), `401` signed out, `403` another site's Origin or not allowed to edit, `404` no such funnel, `409` the name is taken or the site already has 12 funnels, `413` over 8 KB, `415` not `application/json`.
 - `data`: the `Proto.data(p)` shape for `leads`, `traffic`, `ai` (no crawlers or page reads) and `settings.site`, plus `meta: { live, env, from, to, prevFrom, prevTo, lastEventAt, unit, buckets }`. Fields the MVP cannot compute are left out: `leads.formList` (no form starts are tracked), `leads.target`, the `search` and `improve` groups.
 

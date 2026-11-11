@@ -14,3 +14,21 @@ export function canEditFunnels(email: string): boolean {
 export function canRemoveLeads(email: string): boolean {
   return email.trim().length > 0;
 }
+
+/** True when this signed-in email may add, edit, pause, delete and run target prompts, and change what they look for. */
+export function canEditPrompts(email: string): boolean {
+  return email.trim().length > 0;
+}
+
+/** True when this signed-in email may add, edit, schedule and dismiss suggestions, and push their briefs to Notion. */
+export function canEditSuggestions(email: string): boolean {
+  return email.trim().length > 0;
+}
+
+/** True when this signed-in email may change keyword targets and run keyword research: everyone who can sign in. */
+export function canEditKeywords(email: string): boolean {
+  return email.trim().length > 0;
+}
+
+/** Competitors share the keyword rule: whoever may change keyword targets may change the competitor list. */
+export const canEditCompetitors = canEditKeywords;

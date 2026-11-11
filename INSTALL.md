@@ -39,6 +39,7 @@ cp -R /tmp/4sa-analytics/core/. analytics/
 echo "<tag or commit sha>" > analytics/VERSION
 ```
 
+- If the site runs `astro check` or `tsc` across the whole repo, add `analytics` to `exclude` in its `tsconfig.json`. `analytics/test/` imports test-only packages the site does not have.
 - Do not edit files inside `analytics/` except `analytics/admin/config.js`. Updates replace the folder; site-specific code lives outside it.
 - Add the package's one runtime dependency to the site: `@neondatabase/serverless` (the version in `analytics/package.json`), with the site's package manager. The handlers are TypeScript; Astro compiles them, so no build step is added.
 
@@ -81,22 +82,61 @@ Create these files in the site. Each exports `prerender = false` so it runs as a
 | `POST, PUT, DELETE /admin/api/funnels` | `src/pages/admin/api/funnels.ts` | funnels (export all three methods) |
 | `PUT /admin/api/leads` | `src/pages/admin/api/leads.ts` | leads |
 | `GET /admin/api/status` | `src/pages/admin/api/status.ts` | status |
+| `GET, POST, PUT, DELETE /admin/api/*` (every other path) | `src/pages/admin/api/[...path].ts` | handle (export all four methods) |
 
 Each file follows this pattern (names from the server README):
 
 ```ts
 import type { APIRoute } from 'astro';
-import { handleCollect } from '../../../../analytics/server/collect';
+import { collect } from '../../../../analytics/server/collect.ts';
 export const prerender = false;
-export const POST: APIRoute = ({ request }) => handleCollect(request, process.env);
+export const POST: APIRoute = ({ request }) => collect(request, process.env);
 ```
+
+The last row is one catch-all file for every path in `analytics/server/router.ts` (`ROUTES`): the cron, the Content pages, the AI audit, Search Console's connect and callback, and the agent endpoint. New routes in later releases go through it, so they need no new file. A specific file above wins over the catch-all, so the existing files keep working as they are.
+
+```ts
+// src/pages/admin/api/[...path].ts
+import type { APIRoute } from 'astro';
+import { handle } from '../../../../analytics/server/router.ts';
+export const prerender = false;
+const route: APIRoute = ({ request }) => handle(request, process.env);
+export const GET = route;
+export const POST = route;
+export const PUT = route;
+export const DELETE = route;
+```
+
+On a site with plain Vercel functions instead of Astro, the same body goes in `api/admin/[...path].ts`, exporting `GET`, `POST`, `PUT` and `DELETE` that each return `handle(request, process.env)`, with a rule in `vercel.json` that sends every `/admin/api/` path to that one file:
+
+- With `rewrites`: `{ "source": "/admin/api/:path*", "destination": "/api/admin/[...path]" }`. Not yet tried on a live site; check that a new path answers 401, not the 404 page, on the Preview.
+- With legacy `routes`: `{ "src": "/admin/api/(.*)", "dest": "/api/admin/[...path]" }`, placed after any explicit routes the site keeps for its older files. Proven on a live install.
+
+Name the file itself in the destination. A destination built from the captured path, such as `/api/admin/$1`, does not reach a bracketed file: Vercel serves the site's 404 page instead (seen on a live install, 2026-11-10). `handle` reads the original path after `/admin/api/` (or `/api/admin/`), so every route still lands in the right place. Give that function `maxDuration: 300` under `functions` in `vercel.json`.
 
 Serve the static parts:
 
 - The tracker at `/a.js`: copy `analytics/tracker/tracker.js` to `public/a.js` (add the copy to the build, for example a `prebuild` script, so updates flow through).
-- The dashboard at `/admin/`: copy `analytics/admin/` to `public/admin/` the same way. Vercel serves `/admin/` from the static files and `/admin/api/*` from the functions.
-- If the site has security headers (CSP), allow `'self'` for `script-src` and `connect-src` on these paths. The dashboard loads no third-party code.
+- The dashboard at `/admin/`: copy only `analytics/admin/index.html`, `config.js` and `files/` to `public/admin/` the same way. The rest of that folder (README, tests, fixtures, check scripts) is not for publishing. Vercel serves `/admin/` from the static files and `/admin/api/*` from the functions.
+- If the site's tests build a throwaway copy of the site, that copy needs `analytics/` too, and needs the same copy step run before its build.
+- Send security headers on the dashboard, on BOTH `/admin` and `/admin/(.*)`: `/admin/` redirects to `/admin`, so a `/admin/(.*)` rule alone never reaches the page itself. The dashboard loads no third-party code, so this policy is enough. `'unsafe-inline'` for styles is needed because the page builders set style attributes. Proven on a live install.
+  ```json
+  { "source": "/admin", "headers": [
+    { "key": "X-Robots-Tag", "value": "noindex, nofollow" },
+    { "key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" },
+    { "key": "X-Frame-Options", "value": "DENY" },
+    { "key": "X-Content-Type-Options", "value": "nosniff" },
+    { "key": "Referrer-Policy", "value": "same-origin" } ] }
+  ```
+  Repeat the same block with `"source": "/admin/(.*)"`. A site that already has a stricter site-wide CSP keeps it for its own pages and uses this one for `/admin`.
 - Keep `/admin` out of search: add `Disallow: /admin` to `robots.txt` and do not list it in the sitemap. The dashboard also sends `noindex`.
+- Scheduled work (the Search Console sync, target prompts, suggestions, Notion read back, impact measurement, site health, the AI audit, the visibility score and the content index, each as its key is turned on) runs from one daily Vercel Cron on the catch-all route. Add it to `vercel.json`, and give the catch-all up to 300 seconds, since one run waits on outside services:
+
+  ```json
+  { "crons": [{ "path": "/admin/api/cron", "schedule": "0 13 * * *" }] }
+  ```
+
+  Vercel calls the path with `Authorization: Bearer <CRON_SECRET>`. Each job runs only once its key is set (step 7), and a job with work left calls the route again, up to 12 times a day. Projects with Fluid compute (the default on new Vercel projects) already allow 300 seconds. Otherwise set `maxDuration: 300` in the Vercel adapter options in `astro.config.*`, or, on plain Vercel functions, for that file under `functions` in `vercel.json`. On Astro this is one setting for every route on the site. It is a ceiling, not a target: other routes still finish as fast as they did, so give any route of the site's own that calls an outside service its own timeout. A site that had the cron on `/admin/api/prompts` moves it to `/admin/api/cron`: the prompts route no longer runs the sweep.
 
 ## 5. Brand the dashboard (Agent)
 
@@ -126,7 +166,7 @@ Set `ANALYTICS_TIMEZONE` to the same zone in step 7. The two must match: the das
    <script is:inline defer src="/a.js" data-endpoint="/api/a/collect"></script>
    ```
 
-2. In each form's **confirmed success** path (never on submit click, never on validation), add one line, using the form's id as the target:
+2. In the **confirmed success** path of each form that is a lead (never on submit click, never on validation), add one line, using the form's id as the target. Leave the line out of forms that are not leads, such as a careers application or a newsletter signup; only forms that send this event count:
 
    ```js
    window.dispatchEvent(new CustomEvent('analytics:lead', { detail: { kind: 'form', target: 'contact' } }));
@@ -146,16 +186,53 @@ Set `ANALYTICS_TIMEZONE` to the same zone in step 7. The two must match: the das
 | `ANALYTICS_ALLOWLIST` | Who can sign in, comma separated: full emails and `@domain` entries, for example `owner@client.com,@4thstreetagency.com` |
 | `ANALYTICS_TIMEZONE` | The zone from step 1, for example `America/Chicago` |
 | `ANALYTICS_DEFAULT_FUNNEL` | Optional, see step 3. Only when the main form is not on `/contact` |
+| `ANALYTICS_SESSION_DAYS` | Optional. Days a signed-in browser stays signed in after its last visit to the dashboard, from 1 to 90. Default 30 |
 | `ANALYTICS_LEAD_KINDS` | Optional. Which lead kinds count as leads: `form`, `call`, `email`, comma separated. Default all three. Set `form` when the site's phone or email links are not real enquiries; those taps are still shown on Calls and Emails, as clicks |
+| `MONID_API_KEY` | The default route for every paid feature. The client's own Monid key, from their account at app.monid.ai, billed to that account. It turns on Target prompts and the AI visibility part of the AI audit, and, unless the provider's own key below is set, keyword volume and research, competitor keywords and authority (DataForSEO), Site health and the AI audit crawls (Firecrawl), the site content index (embeddings) and the tone of AI answers. When Google limits PageSpeed it measures the page through Monid instead. Twenty prompts on ChatGPT, Gemini and Google AI Mode, weekly, cost about $0.90 a month |
+| `ANALYTICS_MONID_MONTHLY_CAP` | Optional. The most everything that runs through Monid may spend in a calendar month, in US dollars: prompts, the audit, keywords, crawls, embeddings, tone and the PageSpeed fallback share it. Default `5` |
+| `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` | Optional, both together. They turn on Content, Search Console, the ranking suggestions, keyword targets to improve, impact measurement, and the search part of the visibility score. The Owner creates them in the client's own Google Cloud project (see "Search Console" below) |
+| `DATAFORSEO_LOGIN` and `DATAFORSEO_PASSWORD` | Optional override, both together. Without them DataForSEO runs through `MONID_API_KEY`. With them, the API login and password from the client's own DataForSEO account (app.dataforseo.com, API Access) are used instead, for keyword volume and difficulty, keyword research, each competitor's keywords, and domain authority. Domain authority and backlinks use DataForSEO's Backlinks API, which is a separate subscription on that account; without it, everything else works and authority shows DataForSEO's own error |
+| `ANALYTICS_DATAFORSEO_MONTHLY_CALLS` | Optional, only with the override above. The most direct DataForSEO calls in a calendar month, counted in the site's time zone. Default `200`. Every paid button names its calls before it runs and stops at this cap. Through Monid the Monid cap applies instead |
+| `FIRECRAWL_API_KEY` | Optional override. Without it the crawls run through `MONID_API_KEY`. With it, the client's own Firecrawl key (firecrawl.dev, API keys) is used for Site health (a weekly crawl) and the AI audit, billed to that account |
+| `PAGESPEED_API_KEY` | Optional. A key from the client's Google Cloud project with the PageSpeed Insights API enabled. PageSpeed scores in site health and the AI audit work without it at low volume; the key only raises Google's limit. When Google limits a call and `MONID_API_KEY` is set, that page is measured through Monid at $0.005 |
+| `NOTION_TOKEN` | Optional. The secret of an internal integration the Owner creates in the client's Notion workspace (notion.so/my-integrations). It turns on Push to Notion for briefs, and reading their status back. In Notion, open the database the team plans content in, choose Connections, and add the integration; then pick that database on Content, Suggestions |
+| `OPENAI_API_KEY` or `GEMINI_API_KEY` | Optional override, either one. Without them the content index and the tone of answers run through `MONID_API_KEY`. With one, the client's own key is used instead, for the site content index (so briefs can see the pages the site already has and which to link) and the tone of AI answers on Target prompts, billed to that account. Switching between them and Monid re-embeds the site, since each model's vectors are kept apart |
+| `ANALYTICS_MCP_KEY` | Optional. A random value: run `openssl rand -base64 32`. It turns on agent access at `/admin/api/mcp` (see "Agent access" below). Unset, the endpoint answers 503 and lets no one in |
+| `CRON_SECRET` | Needed with `MONID_API_KEY`, the Google pair or any optional key: a random value (`openssl rand -base64 32`). Vercel sends it with each cron call, and the cron route (`/admin/api/cron`) refuses a call without it, so no scheduled job runs until it is set |
 | `ANALYTICS_INTERNAL_IPS` | Optional. The office or home addresses of the team and the client, as single addresses or ranges such as `192.0.2.0/24`, comma separated. Their visits are tagged internal and left out of the figures |
 | `RESEND_API_KEY` | From the client's Resend account (see below) |
 | `ADMIN_EMAIL_FROM` | For example `<Site name> Analytics <analytics@mail.<domain>>` |
+
+**Smallest key set.** Monid first, fewest keys: a site runs every feature on one Monid key and the Google pair, plus the settings every install has. That is:
+
+- Every install: `DATABASE_URL` (added by Neon in step 3), `ANALYTICS_SECRET`, `ANALYTICS_ALLOWLIST`, `ANALYTICS_TIMEZONE`, and `RESEND_API_KEY` with `ADMIN_EMAIL_FROM` (Production refuses to send sign-in links without them).
+- For the features: `MONID_API_KEY`, `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, and `CRON_SECRET` so the scheduled jobs run.
+
+`DATAFORSEO_LOGIN` and `DATAFORSEO_PASSWORD`, `FIRECRAWL_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY`, and `PAGESPEED_API_KEY` are optional overrides: set one only to use the client's own account with that provider, and it then wins over Monid. Two features are not on Monid and keep their own setting: Push to Notion (`NOTION_TOKEN`) and agent access (`ANALYTICS_MCP_KEY`).
+
+What it costs on Monid, at the default settings, for one site in a typical month: about $2.35, inside the default $5 cap. Twenty target prompts checked weekly on the three default engines are about $0.91. The weekly site health crawl of up to 150 pages is about $0.65. One AI audit (150 pages read, the twenty prompts on three engines) is about $0.36. One keyword refresh is about $0.14, one competitor refresh for three competitors about $0.14, and one authority lookup about $0.07. Embedding about 100 pages weekly and reading the tone of answers add about $0.07 together. PageSpeed is free unless Google limits it; if every PageSpeed call in a month fell back to Monid it would add about $0.48. Fifty prompts, or checking prompts daily, needs a higher `ANALYTICS_MONID_MONTHLY_CAP`.
+
+**Search Console (Owner):** every key is the client's, so this is the client's own Google OAuth app, never a 4SA one.
+
+1. In the client's Google Cloud project (console.cloud.google.com), enable the **Google Search Console API**.
+2. Set up the OAuth consent screen, then **publish it to "In production"**. An app left in "Testing" loses Search Console access after 7 days. The only scope asked for is read-only Search Console.
+3. Create an OAuth client of type **Web application**, with the authorized redirect URI `https://<domain>/admin/api/google/callback` (the production domain). Its client ID and secret are `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`.
+4. After deploy, set **Your site** on AI search, Target prompts to the domain you track (without `www.`), so the property, the crawls and the citation checks look for the real site and not this address. Then a Google user with access to the site's Search Console property signs in to `/admin` and selects **Connect Search Console**, either on Settings, Connections or on Content, Search Console. A user owned by the client is best: a grant from an agency user ends when that user loses access. Connect also works from a Preview whose address is an authorized redirect URI; Preview and Production read the same stored grant when they share a database. The first sync backfills 16 months, in batches, over the next runs, or now with **Sync now**. If the page says to turn on the Google Search Console API, step 1 was missed: turn it on in that project, wait a few minutes, then select **Sync now**. If none of the Google user's properties match Your site, the page lists them to pick from.
+5. To connect from a Preview, for example to test before a release reaches Production, first set **Your site** to the real domain on AI search, Target prompts, What the checks look for, and add the Preview's stable address as a second redirect URI: `https://<preview alias>/admin/api/google/callback`. Remove that URI after the test. A Preview that shares Production's database also shares the grant.
+
+**Agent access:** with `ANALYTICS_MCP_KEY` set, Claude Code (or another MCP client) can read and work this site's suggestions, Search Console, keywords, competitors, site health, prompts and audits, with the same checks and spending caps as the pages. Each person connects with the key from their own environment, never from a shared config file:
+
+```bash
+claude mcp add --scope user --transport http analytics https://<domain>/admin/api/mcp --header "Authorization: Bearer ${ANALYTICS_MCP_KEY}"
+```
+
+There are 39 tools. Free ones say so; paid ones name their cost and stop at the same caps, in the same words, as the pages. The call log keeps the tool, the time and whether it worked, never the arguments.
 
 **Email (Owner):** in the client's Resend account, add the domain `mail.<domain>`, add the DNS records Resend shows at the client's DNS host, and wait for Resend to say Verified. Until then, sign-in links work only on Preview, where they are written to the function log. Production refuses to send sign-in links without email and says so.
 
 **Internal traffic:** the team's and the client's own visits are left out of every figure. Anyone who signs in to `/admin` tags that browser automatically. For client staff who never sign in, give them the link `https://<domain>/?internal=1` to open once on each device. Settings > Connections shows the tag and a switch to count internal traffic.
 
-**Agent** checks the names, never the values: `vercel env ls`. Every name above must be present for Preview, and for Production before going live.
+**Agent** checks the names, never the values: `vercel env ls`. Every name above that is not marked Optional must be present for Preview, and for Production before going live, and so must each optional one the client chose to turn on.
 
 ## 8. Verify on a Preview deploy (Agent)
 

@@ -42,11 +42,21 @@
      c.pill(kind, text)                           kind = good|warn|bad|neutral|acc
      c.ring(score)                                0 to 100 score ring, colored by Google thresholds
      c.delta(pair)                                inline delta; a third element 'small' renders it gray with its arrow
-     c.target({rate, target, steps, name, sub})   target bullet body; steps = [[name, count, targetPct?]] draws the ladder
-                                                  from 2 steps; name = a line above the rate; sub replaces "of visits became a lead"
+     c.target({rate, target, steps, name})        Target card body: the rate and its pill, then c.halfFunnel(steps) from 2
+                                                  steps; steps = [[name, count, targetPct?]]; name = a line above the rate
+     c.halfFunnel(steps, {h, big})                the funnel left to right, one image with the whole funnel as its label
+     c.scoreRing(score)                           small 0 to 100 ring: green from 40, amber 20 to 39, red under 20, None for null
+     c.dot(state) c.resultPill(state, position)   cited | named | absent | none | unchecked, as a dot or a pill ("Cited, #2")
+     c.propLabel(id)                              a Search Console property as people read it
+     c.copyBtn(text, {kind})                      "Copy prompt for Claude"; the app copies text to the clipboard
+     c.posDelta(cur, prev) c.numDelta(cur, prev)  position change (a smaller number is up) and count change
+     c.groupTable({cls, cols, groups, sort})      grouped table with a sticky header and sticky group bands (see below)
      c.funnel(steps)                              steps = [[name, count, targetPct?]]
      c.note(text) c.muted(text) c.empty(text)
      c.locked({title, body, action, level})       locked or not-configured state; level = heading level, default 3
+     c.setup(key, text)                           the one step that unlocks a locked card: a link to that connection on
+                                                  Settings, Connections (#/settings/connections?setup=key), which scrolls
+                                                  to its row; key 'site' opens Your site
      c.btn(text, {kind, team, icon, attrs})       kind = primary|quiet; team = true hides it for Client
      c.icon(name)                                 names in Proto.ICONS
      c.fmt(n)                                     1,302
@@ -82,22 +92,28 @@
     copy: '<rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
     lock: '<rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
-    gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>',
+    // A gear, not a sun: a toothed ring around the hub.
+    gear: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+    expand: '<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>',
+    refresh: '<path d="M20 11a8 8 0 0 0-14.5-4.5L4 8"/><path d="M4 3v5h5"/><path d="M4 13a8 8 0 0 0 14.5 4.5L20 16"/><path d="M20 21v-5h-5"/>',
     star: '<path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z"/>',
     chevR: '<path d="M9 6l6 6-6 6"/>',
     device: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18h2"/>',
+    globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
     map: '<path d="M9 4.5L3.5 6.5v13L9 17.5l6 2 5.5-2v-13L15 6.5z"/><path d="M9 4.5v13M15 6.5v13"/>',
     page: '<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/>'
   };
-  const esc = s => String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+  const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   const fmt = x => typeof x === 'number' ? x.toLocaleString('en-US') : x;
   const arrow = d => d === 'up' ? '&#9650;' : d === 'down' ? '&#9660;' : '&#9644;';
+  // The result words, the same everywhere: [pill kind, word].
+  const RESULT = { cited: ['cited', 'Cited'], named: ['named', 'Named'], absent: ['neutral', 'Not found'], none: ['warn', 'No answer'], unchecked: ['', 'Not checked'] };
 
   const c = P.c = {
     esc, fmt,
     icon: (name, cls = 'ic2') => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${ICONS[name] || ''}</svg>`,
     // pair = [dir, text] or [dir, text, 'small']; the small form is gray but keeps the direction's arrow.
-    delta: pair => pair ? `<span class="delta ${pair[0]}${pair[2] === 'small' ? ' small' : ''}"><span aria-hidden="true">${arrow(pair[0])}</span> ${esc(pair[1])}</span>` : '',
+    delta: pair => pair ? `<span class="delta ${esc(pair[0])}${pair[2] === 'small' ? ' small' : ''}"><span aria-hidden="true">${arrow(pair[0])}</span> ${esc(pair[1])}</span>` : '',
     byUnit: unit => unit === 'week' ? 'by week' : unit === 'hour' ? 'by hour' : 'by day',
     hl: (html, label = 'Highlights', action) => `<div class="card hl"><div><small>${esc(label)}</small><p>${html}</p></div>${action ? `<div class="hl-act">${action}</div>` : ''}</div>`,
     tiles: arr => `<div class="tiles${arr.length === 3 ? ' n3' : arr.length === 2 ? ' n2' : ''}">${arr.join('')}</div>`,
@@ -106,7 +122,7 @@
       const num = typeof value === 'number';
       // KPI tiles keep sparklines, overriding the no-sparkline rule for app screens.
       const sp = spark && spark.length ? (() => { const s = spark.slice(-14), m = Math.max(...s, 1); return `<div class="spark">${s.map(v => `<i style="transform:scaleY(${Math.max(v / m, 0.08).toFixed(3)})"></i>`).join('')}</div>`; })() : '';
-      return c.card({ title: label, icon, go, link: go ? '' : null, body: `<div class="v${num ? ' num' : ''}"${num ? ` style="--len:${String(fmt(value)).length}"` : ''}><span class="vn">${fmt(value)}</span>${unit ? `<small>${esc(unit)}</small>` : ''}</div><div class="tfoot">${c.delta(delta)}${sp}</div>`, bodyRaw: true });
+      return c.card({ title: label, icon, go, link: go ? '' : null, body: `<div class="v${num ? ' num' : ''}"${num ? ` style="--len:${String(fmt(value)).length}"` : ''}><span class="vn">${esc(fmt(value))}</span>${unit ? `<small>${esc(unit)}</small>` : ''}</div><div class="tfoot">${c.delta(delta)}${sp}</div>`, bodyRaw: true });
     },
     card: ({ title, icon, go, link, body, cls = '', right, bodyRaw }) => {
       const r = go ? `<span class="r">${link ? esc(link) : ''}${c.icon('chevR', '')}</span>` : (right ? `<span class="r">${right}</span>` : '');
@@ -124,7 +140,7 @@
     },
     list: (rows, { max } = {}) => {
       const top = max ? rows.slice(0, max) : rows, m = Math.max(...top.map(r => +String(r[1]).replace(/[^0-9.]/g, '') || 0), 1);
-      return `<div class="rows">${top.map(([name, v, sub]) => `<div class="r"><span>${esc(name)}</span><b>${fmt(v)}</b><div class="bar"><i style="transform:scaleX(${((+String(v).replace(/[^0-9.]/g, '') || 0) / m).toFixed(3)})"></i></div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div>`).join('')}</div>`;
+      return `<div class="rows">${top.map(([name, v, sub]) => `<div class="r"><span>${esc(name)}</span><b>${esc(fmt(v))}</b><div class="bar"><i style="transform:scaleX(${((+String(v).replace(/[^0-9.]/g, '') || 0) / m).toFixed(3)})"></i></div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div>`).join('')}</div>`;
     },
     table: ({ cols, rows, max, sort }) => {
       const barCol = cols.findIndex(col => col.bar);
@@ -154,28 +170,97 @@
     seg: (name, options, active) => `<div class="lseg" data-seg="${esc(name)}" role="group"><span class="thumb" aria-hidden="true"></span>${options.map(o => { const [val, lab] = Array.isArray(o) ? o : [o, o]; const on = String(val) === String(active); return `<button type="button" data-val="${esc(val)}"${on ? ' class="on"' : ''} aria-pressed="${on}" tabindex="${on ? 0 : -1}">${esc(lab)}</button>`; }).join('')}</div>`,
     pill: (kind, text) => `<span class="pill ${kind}">${esc(text)}</span>`,
     ring: score => `<span class="ring ${score >= 90 ? '' : score >= 50 ? 'warn' : 'bad'}" style="--s:${score}" title="Score ${score} of 100">${score}</span>`,
-    // Target card body: the rate against its target, then the funnel as one strip of steps with the rate between each.
-    // steps = [[name, count, targetPct?], ...]; the step furthest under its target is named in the closing line.
-    // Optional name (a line above the rate, such as the pinned funnel's name) and sub (replaces the line under the rate).
-    target: ({ rate, target, steps, name, sub }) => {
-      const ok = rate >= target, scaleMax = Math.max(target * 1.33, rate * 1.05, 0.1);
-      const w = Math.min(rate / scaleMax * 100, 100), t = Math.min(target / scaleMax * 100, 100);
-      const head = `${name ? `<p class="tg-name">${esc(name)}</p>` : ''}<div class="tg-head"><div class="big2">${rate}<small>%</small></div><div class="tg-meta">${ok ? c.pill('good', '\u2713 On target') : c.pill('warn', '\u25BC Under target')}<span class="muted">Target ${target}%</span></div></div>
-        <p class="muted tg-sub">${esc(sub == null ? 'of visits became a lead' : sub)}</p>
-        <div class="tg-bar"><b style="width:${w.toFixed(1)}%"></b><em style="left:${t.toFixed(1)}%"></em></div>`;
-      if (!steps || steps.length < 2) return head;
-      // The funnel as a vertical ladder: each count with its step, and between steps how many continued, against its target.
-      const rows = steps.map(([name, count, tgt], i) => {
-        const stepRow = `<div class="tg-step"><b>${fmt(count)}</b><span>${esc(name)}</span></div>`;
-        if (!i) return stepRow;
-        const r = Math.round(count / (steps[i - 1][1] || 1) * 100), under = tgt && r < tgt;
-        const words = `${r}% continued${tgt ? (under ? `, under the ${tgt}% target` : `, target ${tgt}%`) : ''}`;
-        return `<div class="tg-link${under ? ' under' : ''}"><i></i><span>${words}</span></div>${stepRow}`;
-      }).join('');
-      // The count column fits the longest count, so a 5 or 6 digit number never breaks.
-      const tgw = Math.max(52, Math.max(...steps.map(s => fmt(s[1]).length)) * 11);
-      return `${head}<div class="tg-funnel" style="--tgw:${tgw}px">${rows}</div>`;
+    // Target card body: the rate and its pill, then the funnel as a half funnel read left to right.
+    // steps = [[name, count, targetPct?], ...]; name is a line above the rate, such as the pinned funnel's name.
+    target: ({ rate, target, steps, name }) => {
+      const ok = rate >= target;
+      const head = `${name ? `<p class="tg-name">${esc(name)}</p>` : ''}<div class="tg-top"><div class="big2">${rate}<small>%</small></div>${ok ? c.pill('good', '\u2713 On target') : c.pill('warn', `\u25BC Under ${target}% target`)}</div>`;
+      return !steps || steps.length < 2 ? head : head + c.halfFunnel(steps, { h: 92 });
     },
+    // Half funnel, left to right. Each step is a bar as tall as its count; the slope between two bars is who continued.
+    // Over each later step: its count and the rate that continued, amber with an arrow when under that step's target
+    // (big adds "target n%" under the rate). The drawing is one image; its aria-label says the whole funnel in words.
+    halfFunnel: (steps, { h = 96, big = false } = {}) => {
+      const n = steps.length, first = steps[0][1] || 1;
+      const bw = 100 / (n + 0.8 * (n - 1)), g = bw * 0.8;
+      const x = i => i * (bw + g), hp = v => Math.min(v / first, 1) * 100;
+      const al = i => i === 0 ? 'a0' : i === n - 1 ? 'a1' : 'am';
+      const lw = bw + g * 0.9, lx = i => i === 0 ? 0 : i === n - 1 ? 100 - lw : x(i) + bw / 2 - lw / 2;
+      const rateOf = i => Math.round(steps[i][1] / (steps[i - 1][1] || 1) * 100);
+      const sentence = steps.map((s, i) => `${s[0]} ${fmt(s[1])}` + (i ? ` (${rateOf(i)}% continued${s[2] ? `, target ${s[2]}%` : ''})` : '')).join(', then ');
+      let slopes = '', bars = '';
+      steps.forEach(([name, count], i) => {
+        bars += `<div class="hf-bar${count ? '' : ' zero'}" style="left:${x(i).toFixed(2)}%;width:${bw.toFixed(2)}%;height:${hp(count).toFixed(2)}%" data-tip="${esc(`<b>${esc(fmt(count))}</b> ${esc(name)}`)}"></div>`;
+        if (i < n - 1) {
+          const x0 = x(i) + bw, x1 = x(i + 1), y0 = 100 - hp(count), y1 = 100 - hp(steps[i + 1][1]), t = steps[i + 1][2];
+          slopes += `<polygon class="slope" points="${x0.toFixed(2)},${y0.toFixed(2)} ${x1.toFixed(2)},${y1.toFixed(2)} ${x1.toFixed(2)},100 ${x0.toFixed(2)},100" data-tip="${esc(`<b>${rateOf(i + 1)}%</b> continued to ${esc(steps[i + 1][0])}${t ? `, target ${t}%` : ''}`)}"></polygon>`;
+        }
+      });
+      const pillOf = i => {
+        if (!i) return '';
+        const r = rateOf(i), t = steps[i][2], under = t && r < t;
+        return `<em class="hf-pill${under ? ' under' : ''}">${under ? '&#9660;' : ''}${r}%</em>${big && t ? `<small class="hf-tgt">target ${t}%</small>` : ''}`;
+      };
+      const nums = steps.map((s, i) => `<span class="${al(i)}" style="left:${lx(i).toFixed(2)}%;width:${lw.toFixed(2)}%"><b>${esc(fmt(s[1]))}</b>${pillOf(i)}</span>`).join('');
+      const names = steps.map((s, i) => `<span class="${al(i)}" style="left:${lx(i).toFixed(2)}%;width:${lw.toFixed(2)}%">${esc(s[0])}</span>`).join('');
+      return `<div class="hf" role="img" aria-label="${esc(sentence)}"><div class="hf-row n" aria-hidden="true">${nums}</div><div class="hf-plot" style="--hfh:${h}px" aria-hidden="true"><svg viewBox="0 0 100 100" preserveAspectRatio="none">${slopes}</svg>${bars}</div><div class="hf-row l" aria-hidden="true">${names}</div></div>`;
+    },
+    // Score ring for a topic or a query: green from 40, amber 20 to 39, red under 20, "None" when there is no score.
+    scoreRing: s => s == null || isNaN(s) ? '<span class="muted">None</span>' : `<span class="ring sm ${s >= 40 ? '' : s >= 20 ? 'warn' : 'bad'}" style="--s:${+s}" title="Score ${+s} of 100">${+s}</span>`,
+    // A result dot: cited, named, absent (Not found), none (No answer) or unchecked (Not checked), with the word for screen readers.
+    dot: state => `<span class="sd ${esc(RESULT[state] ? state : 'unchecked')}" aria-hidden="true"></span><span class="sr-only">${(RESULT[state] || RESULT.unchecked)[1]}</span>`,
+    // The result as a pill, "Cited, #2" when cited with a position. No answer and Not checked are plain words.
+    resultPill: (state, position) => {
+      const r = RESULT[state] || RESULT.unchecked;
+      if (state === 'none') return '<span class="na warn">No answer</span>';
+      if (!RESULT[state] || state === 'unchecked') return '<span class="na">Not checked</span>';
+      return c.pill(r[0], state === 'cited' && position ? `Cited, #${position}` : r[1]);
+    },
+    // A Search Console property as people read it: the stored id keeps its format, the label drops it.
+    propLabel: id => { const s = String(id || ''); return s.startsWith('sc-domain:') ? s.slice(10) : `${s.replace(/^https?:\/\//, '').replace(/\/$/, '')} (URL prefix)`; },
+    // Copy prompt for Claude: the app's hydrate copies data-copy to the clipboard.
+    copyBtn: (text, { kind = '' } = {}) => `<button type="button" class="btn${kind ? ' ' + esc(kind) : ''}" data-copy="${esc(text)}">${c.icon('copy', '')}<span>Copy prompt for Claude</span></button>`,
+    // Position change: a smaller number is better, so a drop in the number is up and green. No earlier position: "New".
+    posDelta: (cur, prev) => {
+      if (cur == null || prev == null || isNaN(cur) || isNaN(prev)) return c.delta(['flat', 'New', 'small']);
+      const d = Math.round((prev - cur) * 10) / 10;
+      return c.delta(d > 0 ? ['up', `${d}`] : d < 0 ? ['down', `${-d}`] : ['flat', '0']);
+    },
+    // Grouped table: one <tbody> per group, its band first (score ring, title, sub, and a cell per column when the group
+    // has one), then its rows. The header and the bands stick while .main scrolls (Proto.stickNow sets --thh); under a
+    // 720px table each row stacks and every cell shows its column label (data-label). Sortable headers are buttons with
+    // data-sort; the page sorts inside each group and redraws.
+    //   cols   [{ key, label, num, sortKey, srOnly, cls }]   the first column holds the band's title and each row's identity
+    //   groups [{ id, ring, title, sub, cells: { key: html }, rows: [{ id, attrs, cells: { key: html } }] }]   ring left out: no ring
+    //   sort   { key, dir } (dir -1 is descending) or null
+    groupTable: ({ cls = '', cols, groups, sort = null }) => {
+      const lab = col => ` data-label="${col.srOnly ? '' : esc(col.label || '')}"`;
+      const head = cols.map(col => {
+        const cl = [col.num ? 'num' : '', col.cls || ''].filter(Boolean).join(' '), clA = cl ? ` class="${esc(cl)}"` : '';
+        if (col.sortKey) {
+          const on = !!sort && sort.key === col.sortKey, dir = on ? (sort.dir < 0 ? 'descending' : 'ascending') : 'none';
+          return `<th scope="col"${clA} aria-sort="${dir}"><button type="button" class="gt-sort${on ? ' on' : ''}" data-sort="${esc(col.sortKey)}">${esc(col.label)}<span class="ar" aria-hidden="true">${on ? (sort.dir < 0 ? '&#9660;' : '&#9650;') : ''}</span></button></th>`;
+        }
+        return `<th scope="col"${clA}>${col.srOnly ? `<span class="sr-only">${esc(col.label || '')}</span>` : esc(col.label || '')}</th>`;
+      }).join('');
+      const body = groups.map(g => {
+        const ring = Object.prototype.hasOwnProperty.call(g, 'ring') ? c.scoreRing(g.ring) : '';
+        const band = cols.map((col, i) => {
+          if (!i) return `<td class="gq"${lab(col)}><div class="gh">${ring}<div><b>${esc(g.title)}</b>${g.sub ? `<span>${esc(g.sub)}</span>` : ''}</div></div></td>`;
+          const v = g.cells && g.cells[col.key];
+          const cl = ['gcc', col.num ? 'num' : '', col.cls || '', v == null || v === '' ? 'ge' : ''].filter(Boolean).join(' ');
+          return `<td class="${esc(cl)}"${lab(col)}>${v == null ? '' : v}</td>`;
+        }).join('');
+        const rows = (g.rows || []).map(r => `<tr${r.attrs ? ' ' + r.attrs : ''}>${cols.map((col, i) => {
+          const cl = [i ? '' : 'qc', col.num ? 'num' : '', col.cls || ''].filter(Boolean).join(' ');
+          const v = r.cells && r.cells[col.key];
+          return `<td${cl ? ` class="${esc(cl)}"` : ''}${lab(col)}>${v == null ? '' : v}</td>`;
+        }).join('')}</tr>`).join('');
+        return `<tbody data-group="${esc(g.id)}"><tr class="grp">${band}</tr>${rows}</tbody>`;
+      }).join('');
+      return `<div class="tblwrap stick"><table class="gt${cls ? ' ' + esc(cls) : ''}"><thead><tr>${head}</tr></thead>${body}</table></div>`;
+    },
+    numDelta: (cur, prev) => { const d = (cur || 0) - (prev || 0); return d ? c.delta(d > 0 ? ['up', fmt(d)] : ['down', fmt(-d)]) : c.delta(['flat', '0', 'small']); },
     // A real funnel, read top to bottom, drawn as one continuous shape: each slice is as wide as its count
     // (a 6% floor keeps the last steps visible), and the outline curves smoothly from one slice into the next.
     // The fill fades from the accent at the top to a lighter tint at the bottom, slice by slice (requested,
@@ -232,6 +317,7 @@
     muted: t => `<p class="muted">${t}</p>`,
     empty: t => `<div class="empty">${esc(t)}</div>`,
     locked: ({ title, body, action, level = 3 }) => { const h = 'h' + Math.min(6, Math.max(2, +level || 3)); return `<div class="locked"><div class="lk">${c.icon('lock', '')}</div><${h} class="lk-h">${esc(title)}</${h}><p>${body}</p>${action || ''}</div>`; },
+    setup: (key, text) => `<a class="btn primary" href="#/settings/connections?setup=${esc(key)}" data-setup="${esc(key)}">${esc(text)}</a>`,
     btn: (text, { kind = '', team, icon, attrs = '' } = {}) => `<button class="btn ${kind}"${team ? ' data-role="team"' : ''} ${attrs}>${icon ? c.icon(icon, '') : ''}${esc(text)}</button>`
   };
 })(globalThis);

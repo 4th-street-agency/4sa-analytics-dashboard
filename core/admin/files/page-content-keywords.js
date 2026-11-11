@@ -1,0 +1,456 @@
+/* Content, Keywords and Competitors (Search Dashboard rollup, Workstream 3).
+   Keywords: the targets to write or improve, the topic map, Refresh and Research. Both pages read their own endpoint
+   (/admin/api/content/keywords, /admin/api/content/competitors) through the page loader, as ctx.x, not the period data.
+   Every paid action says its cost first and spends nothing until it is confirmed: in DataForSEO calls on the site's own
+   DataForSEO login, or in dollars when DataForSEO runs through Monid (x.spend.via 'monid'), where the tile is the month's
+   Monid spend against the shared cap and each confirm uses the server's estimate at Monid's listed prices. A page whose
+   settings are missing shows a locked card that names them; a failed read says so and never reads as zero. */
+(function () {
+  const STYLE = `<style>
+    .pg-kw { display: flex; flex-direction: column; gap: 12px; }
+    .pg-kw-cell b { display: block; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+    .pg-kw-cell .muted { display: block; font-size: 11.5px; margin-top: 1px; overflow-wrap: anywhere; }
+    .pg-kw-path { overflow-wrap: anywhere; color: var(--ink-2); }
+    .pg-kw-open { all: unset; box-sizing: border-box; cursor: pointer; display: block; min-height: 24px; padding: 3px 0; border-radius: 4px; }
+    .pg-kw-open:hover b { text-decoration: underline; text-underline-offset: 2px; }
+    .pg-kw-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .pg-cp-kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; font-size: 13px; margin: 0; }
+    .pg-cp-kv dt { color: var(--ink-3); } .pg-cp-kv dd { margin: 0; overflow-wrap: anywhere; }
+    .pg-cp-h { font-size: 14px; font-weight: 650; margin: 4px 0 0; }
+    @media (max-width: 420px) { .pg-cp-kv { grid-template-columns: minmax(0, 1fr); gap: 2px 0; } .pg-cp-kv dd { margin-bottom: 8px; } }
+    .pg-kw-lacks { margin: 6px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.5; color: var(--ink-2); }
+    .pg-kw-act { display: flex; flex-wrap: wrap; gap: 8px; }
+    .pg-kw-status { flex: 1 0 100%; font-size: 13px; color: var(--ink-2); margin: 0; }
+    .pg-kw-status:empty { display: none; }
+    .pg-kw .btn { min-height: 28px; }
+    .pg-kw-topics { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+    .pg-kw-topic { padding: 10px 0; border-top: 1px solid var(--line); }
+    .pg-kw-topic:first-child { border-top: 0; padding-top: 2px; }
+    .pg-kw-tname { font-size: 14px; font-weight: 650; margin: 0 0 3px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+    .pg-kw-tname .muted { font-weight: 500; font-size: 12.5px; }
+    .pg-kw-topic p { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--ink-2); overflow-wrap: anywhere; }
+    .pg-kw-rej { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+    .pg-kw-rej li { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; padding: 6px 0; border-top: 1px solid var(--line); font-size: 13px; overflow-wrap: anywhere; }
+    .pg-kw-rej li:first-child { border-top: 0; }
+    .fx .pg-kw-help { font-size: 12.5px; color: var(--ink-3); margin-top: 6px; line-height: 1.4; }
+  </style>`;
+
+  const n = v => (v == null ? '' : Number(v).toLocaleString('en-US'));
+  const plural = (v, one, many) => `${n(v)} ${v === 1 ? one : many || one + 's'}`;
+  const fmtDate = iso => { try { return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: (globalThis.AdminConfig || {}).timezone }); } catch (err) { return ''; } };
+  const pathOf = u => { const p = String(u || '').replace(/^https?:\/\/[^/]+/i, ''); return p || '/'; };
+  const none = c => ({ html: `<span class="muted">${c.esc('No data')}</span>`, sort: -1 });
+  const cost = calls => calls === 1 ? '1 DataForSEO call' : `${n(calls)} DataForSEO calls`;
+  // Through Monid: dollars on the shared Monid cap instead of calls.
+  // spend.via is the route the server chose, so the tile follows it alone. A DataForSEO login set on the site wins over
+  // Monid (keys.ts route), which is the one way to see calls here while Monid is connected: the tile says so.
+  const viaMonid = x => !!(x && x.spend && x.spend.via === 'monid');
+  const finite = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
+  const money = v => { const m = Number(v) || 0; return '$' + (m > 0 && m < 0.01 ? m.toFixed(4) : m.toFixed(2)); };
+  const leftUsd = x => Math.max(0, finite(x.spend.monthCap) - finite(x.spend.month));
+  const monthLine = x => `from your ${money(x.spend.monthCap)} a month for every Monid feature (${money(x.spend.month)} spent so far, ${money(leftUsd(x))} left)`;
+  const spentOf = b => (typeof b.cost === 'number' ? `${money(b.cost)} of Monid credit` : cost(b.calls || 0));
+  const spendTile = (c, x, spend) => viaMonid(x)
+    ? c.tile({ label: 'Monid spend', icon: 'pulse', value: money(x.spend.month), unit: `of ${money(x.spend.monthCap)} this month` })
+    : c.tile({ label: spend.via === 'direct' ? 'DataForSEO calls, your own login' : 'DataForSEO calls', icon: 'pulse', value: spend.calls, unit: `of ${n(spend.cap)} this month` });
+  // What the last action said, shown once on the next draw of the page (a write re-renders the page from the server).
+  let notice = '';
+  const takeNotice = () => { const v = notice; notice = ''; return v; };
+  const redraw = () => window.dispatchEvent(new HashChangeEvent('hashchange'));
+
+  function failed(c, group) {
+    if (Proto.loadError('content', group) === 503) return c.card({ body: c.locked({ title: `${group === 'keywords' ? 'Keywords need' : 'Competitors need'} a database update`, body: 'Run the database migration (INSTALL.md step 3), then reload this page.', level: 2 }) });
+    return `<div class="card err"><div class="errmsg"><span>Could not load ${group}.</span><button type="button" class="btn" data-retry>Retry</button></div></div>`;
+  }
+
+  function lockedCard(c, title, body) {
+    return c.card({ body: c.locked({ title, level: 2, body, action: c.setup('monid', 'Set up Monid') }) });
+  }
+  const keyLine = 'Add <code>MONID_API_KEY</code> in your hosting settings, then redeploy. <code>DATAFORSEO_LOGIN</code> and <code>DATAFORSEO_PASSWORD</code> are optional, to use your own DataForSEO account instead.';
+
+  function errorCard(c, x) {
+    return x.error ? c.card({ title: 'DataForSEO needs attention', icon: 'lock', body: `<p>${c.esc(x.error)}</p>${c.muted('Nothing below is shown as zero because of this: a number that could not be fetched reads No data.')}` }) : '';
+  }
+
+  // ---------- Keywords ----------
+  function targetsTable(c, x) {
+    const rows = x.targets.map(t => {
+      const act = t.action === 'improve' ? c.pill('acc', 'Improve') : c.pill('good', 'Write');
+      const where = t.action === 'improve' && t.page ? `<span class="pg-kw-path">${c.esc(pathOf(t.page))}</span>` : '<span class="muted">New page</span>';
+      return [
+        { html: t.action === 'improve'
+          ? `<button type="button" class="pg-kw-open" data-kw-improve="${c.esc(t.keyword)}" aria-haspopup="dialog"><span class="pg-kw-cell"><b>${c.esc(t.keyword)}</b>${t.topic ? `<span class="muted">${c.esc(t.topic)}</span>` : ''}</span></button>`
+          : `<span class="pg-kw-cell"><b>${c.esc(t.keyword)}</b>${t.topic ? `<span class="muted">${c.esc(t.topic)}</span>` : ''}</span>`, sort: t.keyword },
+        { html: act, sort: t.action },
+        { html: where, sort: t.page || '' },
+        t.position == null ? { html: '<span class="muted">Not ranking</span>', sort: 9999 } : { html: n(Math.round(t.position)), sort: t.position },
+        t.volume == null ? none(c) : t.volume,
+        t.difficulty == null ? none(c) : t.difficulty,
+        { html: c.btn('Reject', { kind: 'quiet', attrs: `type="button" data-kw-reject="${c.esc(t.keyword)}" aria-label="Reject ${c.esc(t.keyword)}"` }), sort: '' }
+      ];
+    });
+    return c.table({ cols: [{ label: 'Keyword', strong: true }, { label: 'Do this' }, { label: 'Page' }, { label: 'Position', num: true }, { label: 'Searches a month', num: true, bar: true },
+      { label: 'Difficulty', num: true }, { label: 'Reject', srOnly: true }], rows });
+  }
+
+  function keywordsPage({ c, x }) {
+    if (!x) return STYLE + `<div class="pg-kw">${failed(c, 'keywords')}</div>`;
+    const spend = x.spend || { calls: 0, cap: 200 }, said = takeNotice();
+    const parts = [];
+    const mapLink = '<a class="btn" href="#/content/map" data-go="content/map">Keyword map</a>';
+    const act = x.configured ? `<div class="pg-kw-act">${c.btn('Refresh targets', { kind: 'primary', icon: 'pulse', attrs: 'type="button" data-kw-refresh' })}${c.btn('Research a keyword', { icon: 'search', attrs: 'type="button" data-kw-research' })}${mapLink}</div>` : `<div class="pg-kw-act">${mapLink}</div>`;
+    const status = `<p class="pg-kw-status" role="status" aria-live="polite">${c.esc(said)}</p>`;
+    if (!x.configured) {
+      parts.push(c.hl('Find the pages worth writing and the pages worth improving. Search Console says what already ranks; DataForSEO adds how often each phrase is searched.', 'Highlights', act));
+      parts.push(lockedCard(c, 'Turn on keyword research', `Targets come from your Search Console queries, and DataForSEO fills in search volume and difficulty and suggests phrases you do not rank for. It runs through Monid, or your own DataForSEO account when its login is set, and a refresh uses a few calls, never more than your monthly limit. ${keyLine}`));
+    } else {
+      const w = x.counts.write, i = x.counts.improve;
+      const line = !x.targets.length ? (x.hasSearchData ? 'No targets yet. Refresh to build them from your Search Console queries.' : 'No targets yet. Search Console has no queries to build them from yet.')
+        : `<strong>${plural(w, 'new page')}</strong> to write and <strong>${plural(i, 'page')}</strong> to improve.`;
+      parts.push(c.hl(line, 'Highlights', act + status));
+      parts.push(c.tiles([
+        c.tile({ label: 'Pages to write', icon: 'page', value: w }),
+        c.tile({ label: 'Pages to improve', icon: 'improve', value: i }),
+        spendTile(c, x, spend),
+        c.tile({ label: 'Last refreshed', icon: 'clock', value: x.refreshedAt ? fmtDate(x.refreshedAt).replace(/,? \d{4}$/, '') : 'Never' })
+      ]));
+      const err = errorCard(c, x);
+      if (err) parts.push(err);
+      if (x.targets.length) parts.push(c.card({ title: 'Keyword targets', icon: 'search', right: n(x.targets.length), body: targetsTable(c, x) }));
+      else parts.push(c.card({ title: 'Keyword targets', icon: 'search', body: c.empty(x.hasSearchData ? 'No targets yet.' : 'No Search Console queries yet. Connect Search Console and let the first sync finish.') }));
+      if ((x.rejected || []).length) parts.push(c.card({ title: 'Rejected', icon: 'lock', right: n(x.rejected.length), body:
+        c.muted('Rejected keywords stay out of the list, even after a refresh.') + `<ul class="pg-kw-rej">${x.rejected.map(k => `<li><span>${c.esc(k)}</span>${c.btn('Put back', { kind: 'quiet', attrs: `type="button" data-kw-restore="${c.esc(k)}" aria-label="Put back ${c.esc(k)}"` })}</li>`).join('')}</ul>` }));
+    }
+    return STYLE + `<div class="pg-kw">${parts.join('')}</div>`;
+  }
+
+  // ---------- Sheets and actions (Keywords) ----------
+  const say = (root, msg) => { const el = root.querySelector('.pg-kw-status'); if (el) el.textContent = msg; };
+
+  function confirmRefresh(btn, x, root) {
+    const c = Proto.c, calls = x.refreshCalls, spend = x.spend, left = Math.max(0, spend.cap - spend.calls);
+    if (!calls) { say(root, x.hasSearchData ? 'Nothing to refresh: every number is already saved.' : 'Search Console has no queries yet, so there is nothing to expand from.'); return; }
+    const usd = viaMonid(x) && typeof x.refreshCost === 'number' ? x.refreshCost : null;
+    const over = usd !== null ? (usd > leftUsd(x) ? ' That is more than is left this month, so it stops when the limit is reached.' : '')
+      : calls > left ? ` Only ${n(left)} ${left === 1 ? 'call is' : 'calls are'} left this month, so it will stop when they run out.` : '';
+    const uses = usd !== null ? `This costs about <strong>${c.esc(money(usd))}</strong> of Monid credit, ${c.esc(monthLine(x))}.`
+      : `This uses up to <strong>${c.esc(cost(calls))}</strong>, from your ${n(spend.cap)} a month (${n(spend.calls)} used so far).`;
+    Proto.confirm({ opener: btn, title: 'Refresh keyword targets?', confirmLabel: usd !== null ? `Refresh, about ${money(usd)}` : `Refresh, up to ${calls === 1 ? '1 call' : calls + ' calls'}`,
+      text: `${uses}${c.esc(over)} It expands ${c.esc(plural((x.refreshSeeds || []).length, 'phrase'))} from Search Console and looks up the volume of the rest. Nothing is spent until you confirm.`,
+      onConfirm: async () => {
+        say(root, 'Refreshing. This can take a minute.');
+        root.querySelectorAll('[data-kw-refresh], [data-kw-research]').forEach(b => b.setAttribute('aria-disabled', 'true'));
+        const r = await Proto.write('POST', 'content/keywords?action=refresh', {});
+        const b = r.body || {};
+        notice = !r.ok ? (r.message || 'Could not refresh. Try again.')
+          : `Refreshed with ${spentOf(b)}: ${plural(b.added || 0, 'new target')}, ${plural(b.updated || 0, 'updated')}.${b.error ? ` DataForSEO said: ${b.error}` : ''}${b.message ? ' ' + b.message : ''}`;
+        redraw();
+      } });
+  }
+
+  function openResearch(btn, x) {
+    let busy = false;
+    const usd = viaMonid(x) && typeof x.researchCost === 'number' ? x.researchCost : null;
+    const s = Proto.sheet({ opener: btn, title: 'Research a keyword', saveLabel: usd !== null ? `Research, about ${money(usd)}` : 'Research, 1 call', rerender: false, onSave: ({ err }) => {
+      if (busy) return false;
+      const input = s.body.querySelector('#kw-seed');
+      if (input.value.trim().length < 3) { err('Write a phrase of at least 3 characters.', input); return false; }
+      busy = true;
+      Proto.write('POST', 'content/keywords?action=research', { seed: input.value.trim() }).then(r => {
+        busy = false;
+        if (!r.ok) { err(r.message || 'Could not research that. Try again.', input); return; }
+        const ideas = (r.body && r.body.ideas) || [];
+        notice = `Researched "${input.value.trim()}" with ${r.body && typeof r.body.cost === 'number' ? spentOf(r.body) : cost((r.body && r.body.calls) || 1)}: ${plural(ideas.length, 'idea')} kept as targets.`;
+        s.close();
+        redraw();
+      });
+      return false;
+    } });
+    const left = Math.max(0, x.spend.cap - x.spend.calls);
+    s.body.innerHTML = `<div><label class="fl" for="kw-seed">Phrase to expand</label><input id="kw-seed" type="text" maxlength="80" placeholder="For example: a service or a problem">
+      <p class="pg-kw-help">Finds phrases that contain it, with how often each is searched. The ones you do not rank for become Write targets. ${usd !== null ? `This costs about ${money(usd)} of Monid credit (${money(leftUsd(x))} left this month).` : `This uses 1 DataForSEO call (${n(left)} left this month).`}</p></div>`;
+  }
+
+  async function change(root, btn, keyword, status, said) {
+    btn.setAttribute('aria-disabled', 'true');
+    const r = await Proto.write('PUT', `content/keywords?keyword=${encodeURIComponent(keyword)}`, { status });
+    notice = r.ok ? said : (r.message || 'Could not change that. Try again.');
+    redraw();
+  }
+
+  // Improve sheet: what the payload says about the phrase and its page, and a brief to hand to Claude.
+  const copyBtn = (c, text) => (c.copyBtn ? c.copyBtn(text) : `<button type="button" class="btn" data-copy="${c.esc(text)}">${c.icon ? c.icon('copy', '') : ''}Copy prompt for Claude</button>`);
+  const siteName = () => String((globalThis.AdminConfig || {}).domain || 'the site');
+  function lacks(t) {
+    const out = [];
+    if (t.position == null) out.push('The page does not rank for this phrase yet, so it may not cover it.');
+    else if (t.position > 20) out.push(`It ranks at position ${Math.round(t.position)}, beyond the second page of results.`);
+    else if (t.position > 10) out.push(`It ranks at position ${Math.round(t.position)}, on the second page of results.`);
+    else out.push(`It ranks at position ${Math.round(t.position)}, on the first page. The gain is in moving up the page.`);
+    if (t.difficulty != null) out.push(`Difficulty is ${n(t.difficulty)} of 100${t.difficulty >= 60 ? ', so it needs a clearly better page than the ones ranking' : ''}.`);
+    if (t.volume == null) out.push('Search volume has not been looked up yet.');
+    return out;
+  }
+  function improveBrief(t) {
+    return `Improve the page ${pathOf(t.page)} on ${siteName()} so it ranks higher for "${t.keyword}". ${lacks(t).join(' ')} ${t.volume != null ? `About ${n(t.volume)} searches a month. ` : ''}Make the page answer the phrase directly near the top, cover the questions people ask around it, and keep the title and headings specific to it. Make the change in the site code, then list the files you changed.`;
+  }
+  function openImprove(opener, x, keyword) {
+    const c = Proto.c, t = x.targets.find(r => r.keyword === keyword && r.action === 'improve');
+    if (!t) return;
+    const s = Proto.sheet({ opener, title: t.keyword, saveLabel: 'Done', rerender: false, onSave: () => true });
+    s.host.querySelector('.fx-foot .quiet').hidden = true;
+    const kv = [['Page', pathOf(t.page)], ['Position', t.position == null ? 'Not ranking' : String(Math.round(t.position))], ['Searches a month', t.volume == null ? 'No data' : n(t.volume)], ['Difficulty', t.difficulty == null ? 'No data' : n(t.difficulty)]];
+    if (t.topic) kv.unshift(['Topic', t.topic]);
+    s.body.innerHTML = `<dl class="pg-cp-kv">${kv.map(([a, b]) => `<dt>${c.esc(a)}</dt><dd>${c.esc(b)}</dd>`).join('')}</dl>
+      <div><p class="pg-cp-h">What the page lacks</p><ul class="pg-kw-lacks">${lacks(t).map(l => `<li>${c.esc(l)}</li>`).join('')}</ul></div>
+      <div class="pg-kw-act">${copyBtn(c, improveBrief(t))}</div>`;
+    if (Proto.hydrate) Proto.hydrate(s.body);
+  }
+
+  function hydrateKeywords(root, ctx) {
+    const pg = root.querySelector('.pg-kw:not(.pg-cp)');
+    if (!pg || pg.dataset.kwReady) return;
+    pg.dataset.kwReady = '1';
+    pg.addEventListener('click', e => {
+      const b = e.target.closest('[data-kw-refresh], [data-kw-research], [data-kw-reject], [data-kw-restore], [data-kw-improve]');
+      if (!b || b.getAttribute('aria-disabled') === 'true') return;
+      e.stopPropagation();
+      const x = ctx.x;
+      if (!x) return;
+      if (b.matches('[data-kw-refresh]')) confirmRefresh(b, x, pg);
+      else if (b.matches('[data-kw-research]')) openResearch(b, x);
+      else if (b.matches('[data-kw-improve]')) openImprove(b, x, b.dataset.kwImprove);
+      else if (b.matches('[data-kw-reject]')) change(pg, b, b.dataset.kwReject, 'rejected', `Rejected "${b.dataset.kwReject}". It stays out, even after a refresh.`);
+      else change(pg, b, b.dataset.kwRestore, 'open', `Put "${b.dataset.kwRestore}" back.`);
+    });
+  }
+
+  // ---------- Competitors ----------
+  const pct = v => (v == null ? null : `${v.toLocaleString('en-US', { maximumFractionDigits: 1 })}%`);
+  // A share with its count under it. No answers yet is not 0%.
+  const shareCell = (c, count, total, share) => total
+    ? { html: `<span class="pg-kw-cell"><b>${c.esc(pct(share))}</b><span class="muted">${c.esc(`${n(count)} of ${plural(total, 'answer')}`)}</span></span>`, sort: share }
+    : { html: '<span class="muted">No answers yet</span>', sort: -1 };
+  const orNone = (c, v) => (v == null ? none(c) : v);
+
+  function competitorsTable(c, x) {
+    const rows = x.competitors.map(k => [
+      { html: `<button type="button" class="pg-kw-open" data-cp-open="${c.esc(k.domain)}"><span class="pg-kw-cell"><b>${c.esc(k.name)}</b><span class="muted">${c.esc(k.domain)}</span></span></button>`, sort: k.name.toLowerCase() },
+      shareCell(c, k.aiNamed, k.answers, k.aiNamedShare),
+      shareCell(c, k.aiCited, k.answers, k.aiCitedShare),
+      orNone(c, k.organicKeywords),
+      k.authority && k.authority.rank != null ? k.authority.rank : none(c),
+      k.snapshotAt ? k.gaps.length : none(c)
+    ]);
+    return c.table({ cols: [{ label: 'Competitor', strong: true }, { label: 'Named in AI answers', num: true, bar: true }, { label: 'Cited in AI answers', num: true },
+      { label: 'Organic keywords', num: true }, { label: 'Authority', num: true }, { label: 'Keyword gaps', num: true }], rows });
+  }
+
+  function suggestedCard(c, x) {
+    const list = x.suggested || [];
+    if (!list.length) return '';
+    return c.card({ title: 'Cited most in answers', icon: 'ai', right: n(list.length), body:
+      c.muted('These sites are cited across several of your target prompts and are not on your list. A directory or a publication is not a competitor, so add only the ones that are.') +
+      `<ul class="pg-kw-rej">${list.map(s => `<li><span><strong>${c.esc(s.domain)}</strong> <span class="muted">${c.esc(`cited in ${plural(s.answers, 'answer')}, ${plural(s.prompts, 'prompt')}`)}</span></span>${c.btn('Add', { kind: 'quiet', icon: 'plus', attrs: `type="button" data-cp-suggest="${c.esc(s.domain)}" aria-label="Add ${c.esc(s.domain)} as a competitor"` })}</li>`).join('')}</ul>` });
+  }
+
+  // Brands the AI answers named (stored with each check, so this costs nothing). With a website, one click adds it; without
+  // one the add sheet opens with the name filled in, for the website to be typed.
+  function namedCard(c, x) {
+    const list = x.namedBrands || [];
+    if (!list.length) return '';
+    return c.card({ title: 'Named in AI answers', icon: 'ai', right: n(list.length), body:
+      c.muted('Businesses the answers recommended that are not on your list. The website is the cited source that looks like theirs, so check it before you add it.') +
+      `<ul class="pg-kw-rej">${list.map((b, i) => `<li><span><strong>${c.esc(b.name)}</strong> <span class="muted">${c.esc(`${b.domain ? b.domain + '. ' : 'Website not in the answers. '}Named in ${plural(b.answers, 'answer')}, ${plural(b.prompts, 'prompt')}`)}</span></span>${c.btn(b.domain ? 'Add as competitor' : 'Add with a website', { kind: 'quiet', icon: 'plus', attrs: `type="button" data-cp-brand="${i}" aria-label="${c.esc(b.domain ? `Add as competitor: ${b.name} (${b.domain})` : `Add with a website: ${b.name}`)}"` })}</li>`).join('')}</ul>` });
+  }
+
+  function competitorsPage({ c, x }) {
+    if (!x) return STYLE + `<div class="pg-kw pg-cp">${failed(c, 'competitors')}</div>`;
+    const spend = x.spend || { calls: 0, cap: 200 }, said = takeNotice(), list = x.competitors || [], S = x.site || {};
+    const parts = [];
+    const buttons = [c.btn('Add a competitor', { kind: 'primary', icon: 'plus', attrs: 'type="button" data-cp-add' })];
+    // Authority is looked up for the site itself too, so it needs no competitor to start from; keywords are per competitor.
+    if (x.configured && list.length) buttons.push(c.btn('Refresh keywords', { icon: 'pulse', attrs: 'type="button" data-cp-refresh' }));
+    if (x.configured && (list.length || S.domain)) buttons.push(c.btn('Refresh authority', { icon: 'rank', attrs: 'type="button" data-cp-authority' }));
+    const status = `<p class="pg-kw-status" role="status" aria-live="polite">${c.esc(said)}</p>`;
+    const line = !list.length ? 'No competitors yet. Add the businesses you compete with to see how often AI answers name and cite them next to you.'
+      : !S.answers ? `<strong>${plural(list.length, 'competitor')}</strong> tracked. There are no AI answers from the last ${x.windowDays} days yet, so there is no share to compare. Add target prompts to start.`
+      : `Your site is cited in <strong>${c.esc(pct(S.aiCitedShare))}</strong> of the last ${x.windowDays} days of AI answers${S.aiNamedShare != null ? ` and named in <strong>${c.esc(pct(S.aiNamedShare))}</strong>` : ''}. ${plural(list.length, 'competitor')} tracked.`;
+    parts.push(c.hl(line, 'Highlights', `<div class="pg-kw-act">${buttons.join('')}</div>${status}`));
+    parts.push(c.tiles([
+      c.tile({ label: 'Competitors tracked', icon: 'users', value: list.length }),
+      c.tile({ label: 'Your site cited', icon: 'check', value: S.aiCitedShare == null ? 'No answers yet' : S.aiCitedShare, unit: S.aiCitedShare == null ? '' : '%' }),
+      c.tile({ label: 'Your authority', icon: 'rank', value: S.authority && S.authority.rank != null ? S.authority.rank : 'No data', unit: S.authority && S.authority.rank != null ? 'of 100' : '' }),
+      spendTile(c, x, spend)
+    ]));
+    if (!x.configured) parts.push(lockedCard(c, 'Turn on competitor keywords and authority', `AI share below is free and always current. Each competitor's keywords and the authority numbers come from DataForSEO, through Monid or your own DataForSEO account: keywords take 2 calls per competitor and authority takes 3 calls in all, only when you ask. ${keyLine}`));
+    const err = errorCard(c, x);
+    if (err) parts.push(err);
+    parts.push(c.card({ title: 'War room', icon: 'rank', right: n(list.length), body: list.length ? competitorsTable(c, x) : c.empty('No competitors yet.') }));
+    const nb = namedCard(c, x);
+    if (nb) parts.push(nb);
+    const sg = suggestedCard(c, x);
+    if (sg) parts.push(sg);
+    return STYLE + `<div class="pg-kw pg-cp">${parts.join('')}</div>`;
+  }
+
+  // The sheet for one competitor: what the pages above summarise, and each keyword gap with Make a suggestion.
+  const suggestionOf = (k, g) => ({
+    title: `Compete for "${g.keyword}"`,
+    summary: `${k.name} ranks number ${g.position} for "${g.keyword}", which is searched about ${n(g.volume)} times a month. Your site has no Search Console impressions for it in the last 28 days.${g.url ? ` Their page: ${g.url}` : ''}`,
+    priority: g.volume >= 500 ? 'p1' : g.volume >= 150 ? 'p2' : 'p3',
+    kind: 'competitor-gap',
+    evidence: { keyword: g.keyword, competitor: k.name, competitorDomain: k.domain, competitorPosition: g.position, competitorUrl: g.url || '', volume: g.volume, difficulty: g.difficulty == null ? '' : g.difficulty, traffic: g.traffic == null ? '' : g.traffic }
+  });
+
+  function sheetBody(c, k, x, done, msg) {
+    const A = k.authority;
+    const kv = [
+      ['Website', k.domain], ['Other names', k.aliases.length ? k.aliases.join(', ') : 'None'],
+      ['Named in AI answers', k.answers ? `${n(k.aiNamed)} of ${plural(k.answers, 'answer')} (${pct(k.aiNamedShare)})` : 'No answers yet'],
+      ['Cited in AI answers', k.answers ? `${n(k.aiCited)} of ${plural(k.answers, 'answer')} (${pct(k.aiCitedShare)})` : 'No answers yet'],
+      ['Organic keywords', k.organicKeywords == null ? 'No data. Refresh keywords to look it up.' : n(k.organicKeywords)],
+      ['Estimated organic visits', k.organicTraffic == null ? 'No data' : `${n(k.organicTraffic)} a month`],
+      ['Authority', A && A.rank != null ? `${A.rank} of 100, ${A.backlinks == null ? 'no backlink count' : plural(A.backlinks, 'backlink')}${A.referringDomains == null ? '' : `, ${plural(A.referringDomains, 'referring site')}`}` : 'No data. Refresh authority to look it up.'],
+      ['Keywords looked up', k.snapshotAt ? fmtDate(k.snapshotAt) : 'Not yet']
+    ];
+    const gaps = k.gaps.length ? c.table({ cols: [{ label: 'Keyword', strong: true }, { label: 'Their position', num: true }, { label: 'Searches a month', num: true, bar: true }, { label: 'Difficulty', num: true }, { label: 'Suggestion', srOnly: true }],
+      rows: k.gaps.map((g, i) => [g.keyword, g.position, g.volume, g.difficulty == null ? none(c) : g.difficulty,
+        done.has(g.keyword) ? { html: c.pill('good', 'Suggested'), sort: '1' } : { html: c.btn('Make a suggestion', { kind: 'quiet', attrs: `type="button" data-cp-gap="${i}" aria-label="${c.esc('Make a suggestion for ' + g.keyword)}"` }), sort: '' }]) })
+      : c.muted(k.snapshotAt ? `No keyword gaps: nothing it ranks in the top 10 for has 50 or more searches a month and is missing from your Search Console.` : 'Refresh keywords to see what this competitor ranks for that you do not.');
+    return `<dl class="pg-cp-kv">${kv.map(([a, b]) => `<dt>${c.esc(a)}</dt><dd>${c.esc(b)}</dd>`).join('')}</dl>
+      <div class="pg-kw-act">${x.configured ? c.btn(viaMonid(x) && typeof x.refreshCost === 'number' ? `Refresh keywords, about ${money(x.refreshCost)}` : 'Refresh keywords, 2 calls', { icon: 'pulse', attrs: 'type="button" data-cp-one' }) : ''}${c.btn('Remove', { kind: 'quiet', attrs: 'type="button" data-cp-remove' })}
+        <p class="pg-kw-status" role="status" aria-live="polite">${c.esc(msg || '')}</p></div>
+      <div><p class="pg-cp-h">Keyword gaps</p>${gaps}</div>`;
+  }
+
+  function openCompetitor(opener, x, domain) {
+    const c = Proto.c, k = x.competitors.find(r => r.domain === domain);
+    if (!k) return;
+    const done = new Set();
+    const s = Proto.sheet({ opener, title: k.name, saveLabel: 'Done', rerender: false, onSave: () => true });
+    s.host.querySelector('.fx-foot .quiet').hidden = true;
+    const draw = msg => Proto.redraw(s.body, sheetBody(c, k, x, done, msg));
+    draw('');
+    s.body.addEventListener('click', async e => {
+      const b = e.target.closest('button');
+      if (!b || b.getAttribute('aria-disabled') === 'true') return;
+      if (b.matches('[data-cp-gap]')) {
+        const g = k.gaps[Number(b.dataset.cpGap)];
+        if (!g) return;
+        b.setAttribute('aria-disabled', 'true');
+        const r = await Proto.write('POST', 'content/suggestions', suggestionOf(k, g));
+        if (r.ok) done.add(g.keyword);
+        draw(r.ok ? `Suggested "${g.keyword}". It is on the Suggestions page.` : (r.status === 503 ? 'Suggestions are not available yet. Try again later.' : (r.message || 'Could not make the suggestion. Try again.')));
+        const again = s.body.querySelector(`[data-cp-gap="${CSS.escape(b.dataset.cpGap)}"]`) || s.body.querySelector('[data-cp-gap]');
+        if (again) again.focus();
+      } else if (b.matches('[data-cp-one]')) refreshConfirm(b, x, [k.domain]);
+      else if (b.matches('[data-cp-remove]')) {
+        Proto.confirm({ opener: b, title: `Remove ${k.name}?`, confirmLabel: 'Remove competitor',
+          text: `${c.esc(k.name)} leaves the list, and its saved keywords and authority are deleted. ${viaMonid(x) ? 'What was already spent stays counted this month.' : 'Calls already spent stay counted this month.'} You can add it again later.`,
+          onConfirm: async () => {
+            const r = await Proto.write('DELETE', `content/competitors?domain=${encodeURIComponent(k.domain)}`);
+            notice = r.ok ? `Removed ${k.name}.` : (r.message || 'Could not remove it. Try again.');
+            s.close(); redraw();
+          } });
+      }
+    });
+  }
+
+  function refreshConfirm(btn, x, only) {
+    const c = Proto.c, count = only ? only.length : x.competitors.length, calls = count * 2, spend = x.spend, left = Math.max(0, spend.cap - spend.calls);
+    const each = viaMonid(x) && typeof x.refreshCost === 'number' ? x.refreshCost : null, usd = each === null ? null : each * count;
+    const fits = Math.min(count, each ? Math.floor(leftUsd(x) / each) : Math.floor(left / 2));
+    const over = fits >= count ? '' : each !== null ? ` Only ${money(leftUsd(x))} is left this month, so it will stop after ${plural(fits, 'competitor')}.`
+      : ` Only ${n(left)} ${left === 1 ? 'call is' : 'calls are'} left this month, so it will stop after ${plural(fits, 'competitor')}.`;
+    const uses = usd !== null ? `This costs about <strong>${c.esc(money(usd))}</strong> of Monid credit (${c.esc(money(each))} for each of ${c.esc(plural(count, 'competitor'))}), ${c.esc(monthLine(x))}.`
+      : `This uses up to <strong>${c.esc(cost(calls))}</strong> (2 for each of ${c.esc(plural(count, 'competitor'))}), from your ${n(spend.cap)} a month (${n(spend.calls)} used so far).`;
+    Proto.confirm({ opener: btn, title: only ? 'Refresh this competitor?' : 'Refresh competitor keywords?', confirmLabel: usd !== null ? `Refresh, about ${money(usd)}` : `Refresh, up to ${calls === 1 ? '1 call' : calls + ' calls'}`,
+      text: `${uses}${c.esc(over)} Each pull saves their organic size and their top 200 keywords. Nothing is spent until you confirm.`,
+      onConfirm: async () => {
+        const root = document.querySelector('.pg-cp');
+        if (root) say(root, 'Refreshing. This can take a minute.');
+        const r = await Proto.write('POST', 'content/competitors?action=refresh' + (only && only.length === 1 ? `&domain=${encodeURIComponent(only[0])}` : ''), {});
+        const b = r.body || {}, bad = (b.results || []).filter(z => !z.ok);
+        notice = !r.ok ? (r.message || 'Could not refresh. Try again.')
+          : `Refreshed ${plural((b.results || []).length - bad.length, 'competitor')} with ${spentOf(b)}.${bad.length ? ` DataForSEO said: ${bad[0].error}` : ''}${b.capped ? ` The monthly limit stopped it${b.skipped ? `, so ${plural(b.skipped, 'competitor')} ${b.skipped === 1 ? 'was' : 'were'} not started` : ''}.` : ''}`;
+        redraw();
+      } });
+  }
+
+  function authorityConfirm(btn, x) {
+    const c = Proto.c, spend = x.spend, left = Math.max(0, spend.cap - spend.calls), calls = x.authorityCalls;
+    const usd = viaMonid(x) && typeof x.authorityCost === 'number' ? x.authorityCost : null;
+    const uses = usd !== null ? `This costs about <strong>${c.esc(money(usd))}</strong> of Monid credit for your site and every competitor together, ${c.esc(monthLine(x))}.${usd > leftUsd(x) ? ' That is more than is left this month, so nothing will be sent.' : ''}`
+      : `This uses <strong>${c.esc(cost(calls))}</strong> for your site and every competitor together, from your ${n(spend.cap)} a month (${n(spend.calls)} used so far, ${n(left)} left).${left < calls ? ' That is not enough this month, so nothing will be sent.' : ''}`;
+    Proto.confirm({ opener: btn, title: 'Refresh authority?', confirmLabel: usd !== null ? `Refresh, about ${money(usd)}` : `Refresh, ${calls} calls`,
+      text: `${uses} Authority comes from the DataForSEO Backlinks service, which is a separate subscription. Nothing is spent until you confirm.`,
+      onConfirm: async () => {
+        const root = document.querySelector('.pg-cp');
+        if (root) say(root, 'Looking up authority.');
+        const r = await Proto.write('POST', 'content/competitors?action=authority', {});
+        notice = r.ok ? `Looked up authority for ${plural(((r.body || {}).rows || []).length, 'site')} with ${spentOf(r.body || {})}.` :  (r.message || 'Could not look up authority. Try again.');
+        redraw();
+      } });
+  }
+
+  function openAdd(opener, prefill) {
+    let busy = false;
+    const s = Proto.sheet({ opener, title: 'Add a competitor', saveLabel: 'Add competitor', rerender: false, onSave: ({ err }) => {
+      if (busy) return false;
+      const f = id => s.body.querySelector(id), domain = f('#cp-domain');
+      if (!domain.value.trim()) { err('Write their website, such as example.com.', domain); return false; }
+      busy = true;
+      Proto.write('POST', 'content/competitors', { domain: domain.value, name: f('#cp-name').value, aliases: f('#cp-aliases').value }).then(r => {
+        busy = false;
+        if (!r.ok) { err(r.message || 'Could not add it. Try again.', r.field === 'name' ? f('#cp-name') : r.field === 'aliases' ? f('#cp-aliases') : domain); return; }
+        notice = `Added ${r.body.competitor.name}. Its share of AI answers shows now; refresh its keywords when you want them.`;
+        s.close(); redraw();
+      });
+      return false;
+    } });
+    s.body.innerHTML = `<div><label class="fl" for="cp-domain">Website</label><input id="cp-domain" type="text" maxlength="100" placeholder="example.com" autocapitalize="none" spellcheck="false"></div>
+      <div><label class="fl" for="cp-name">Name (optional)</label><input id="cp-name" type="text" maxlength="60" placeholder="How AI answers write it">
+        <p class="pg-kw-help">Used to spot them in AI answers. Leave it empty to use the website without its ending.</p></div>
+      <div><label class="fl" for="cp-aliases">Other names (optional)</label><input id="cp-aliases" type="text" maxlength="400" placeholder="Short forms, separated by commas">
+        <p class="pg-kw-help">An answer names them when the name or one of these appears as whole words. Adding a competitor costs nothing.</p></div>`;
+    if (prefill) { const nm = s.body.querySelector('#cp-name'), dm = s.body.querySelector('#cp-domain'); nm.value = prefill; dm.focus(); }
+  }
+
+  function hydrateCompetitors(root, ctx) {
+    const pg = root.querySelector('.pg-cp');
+    if (!pg || pg.dataset.cpReady) return;
+    pg.dataset.cpReady = '1';
+    pg.addEventListener('click', async e => {
+      const b = e.target.closest('[data-cp-open], [data-cp-add], [data-cp-refresh], [data-cp-authority], [data-cp-suggest], [data-cp-brand]');
+      if (!b || b.getAttribute('aria-disabled') === 'true') return;
+      e.stopPropagation();
+      const x = ctx.x;
+      if (!x) return;
+      if (b.matches('[data-cp-open]')) openCompetitor(b, x, b.dataset.cpOpen);
+      else if (b.matches('[data-cp-add]')) openAdd(b);
+      else if (b.matches('[data-cp-refresh]')) refreshConfirm(b, x, null);
+      else if (b.matches('[data-cp-authority]')) authorityConfirm(b, x);
+      else if (b.matches('[data-cp-brand]')) {
+        const nb = (x.namedBrands || [])[Number(b.dataset.cpBrand)];
+        if (!nb) return;
+        if (!nb.domain) { openAdd(b, nb.name); return; }
+        b.setAttribute('aria-disabled', 'true');
+        const r = await Proto.write('POST', 'content/competitors', { domain: nb.domain, name: nb.name });
+        notice = r.ok ? `Added ${r.body.competitor.name}.` : (r.message || 'Could not add it. Try again.');
+        redraw();
+      } else if (b.matches('[data-cp-suggest]')) {
+        b.setAttribute('aria-disabled', 'true');
+        const r = await Proto.write('POST', 'content/competitors', { domain: b.dataset.cpSuggest });
+        notice = r.ok ? `Added ${r.body.competitor.name}.` : (r.message || 'Could not add it. Try again.');
+        redraw();
+      }
+    });
+  }
+
+  Proto.addPages('content', {
+    pages: { keywords: keywordsPage, competitors: competitorsPage },
+    hydrate: (root, ctx) => { hydrateKeywords(root, ctx); hydrateCompetitors(root, ctx); },
+    load: page => (page === 'keywords' ? Proto.get('content/keywords') : page === 'competitors' ? Proto.get('content/competitors') : null)
+  });
+})();

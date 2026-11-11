@@ -1,5 +1,6 @@
 // Shared pieces for the handlers: env, the database client, keyed hashing, responses, rate limits and sessions.
 // Handlers are framework free: (request: Request, env: Env) => Promise<Response>.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHmac, randomBytes } from 'node:crypto';
 import { neon } from '@neondatabase/serverless';
 
@@ -24,8 +25,36 @@ export interface Env {
   ANALYTICS_TIMEZONE?: string;
   /** Optional: addresses and CIDR ranges whose events are tagged internal. See internal.ts. */
   ANALYTICS_INTERNAL_IPS?: string;
+  /** Optional: days a signed-in browser stays signed in without use, 1 to 90. Default 30. See sessionDays(). */
+  ANALYTICS_SESSION_DAYS?: string;
   /** Optional: the lead kinds that count as leads, such as "form". Default form, call and email. See data.ts leadKinds. */
   ANALYTICS_LEAD_KINDS?: string;
+  /** Optional: the site's own Monid key. Target prompts are checked only when it is set. See prompts.ts. */
+  MONID_API_KEY?: string;
+  /** Optional: the most target prompt checks may spend in a calendar month, in US dollars. Default 5. */
+  ANALYTICS_MONID_MONTHLY_CAP?: string;
+  /** Set by Vercel on a project with crons; every call to the cron route (jobs.ts) must carry it. */
+  CRON_SECRET?: string;
+  // The rollup modules (keys.ts). Each is optional and is the client's own account; its feature is off until set.
+  /** Optional: the client's own Google OAuth app, for Connect Search Console. Both are needed. */
+  GOOGLE_OAUTH_CLIENT_ID?: string;
+  GOOGLE_OAUTH_CLIENT_SECRET?: string;
+  /** Optional: the client's DataForSEO API login, for keywords, competitors and authority. Both are needed. */
+  DATAFORSEO_LOGIN?: string;
+  DATAFORSEO_PASSWORD?: string;
+  /** Optional: the most DataForSEO calls in a calendar month. Default 200. See spend.ts. */
+  ANALYTICS_DATAFORSEO_MONTHLY_CALLS?: string;
+  /** Optional: the client's Firecrawl key, for the site health crawl and the AI audit crawl. */
+  FIRECRAWL_API_KEY?: string;
+  /** Optional: a PageSpeed Insights key. PageSpeed works without one at low volume. */
+  PAGESPEED_API_KEY?: string;
+  /** Optional: the client's Notion integration token, for pushing briefs. */
+  NOTION_TOKEN?: string;
+  /** Optional: either one, for the site content index and the tone of AI answers. OpenAI is used when both are set. */
+  OPENAI_API_KEY?: string;
+  GEMINI_API_KEY?: string;
+  /** Optional: a random value; agents send it as a bearer to the per-site MCP endpoint. Refused when unset. */
+  ANALYTICS_MCP_KEY?: string;
   VERCEL_ENV?: string;
   /** Site name and domain for settings.site. The domain falls back to the request host. */
   site?: SiteConfig;
@@ -33,10 +62,14 @@ export interface Env {
   db?: Query;
   /** fetch used for the Resend call. Defaults to the global fetch. */
   fetch?: typeof fetch;
+  /** DNS used by guarded-fetch.ts to check where a user-influenced URL points. Defaults to dns.lookup. Tests set it. */
+  lookup?: (host: string) => Promise<Array<{ address: string; family: number }>>;
   /** Clock. Defaults to the real time. */
   now?: () => Date;
   /** Where the sign-in link goes when email is not set up outside production. Defaults to console.log. */
   log?: (message: string) => void;
+  /** Wait used while an async Monid run finishes. Defaults to a timer. */
+  sleep?: (ms: number) => Promise<void>;
   /** Minimum time a sign-in request takes, so allowed and unknown addresses answer alike. Default 700 ms. */
   loginMinMs?: number;
   [key: string]: unknown;
@@ -63,6 +96,49 @@ export function redact(text: string, raw: unknown): string {
   }
   for (const s of secrets) if (s && s.length >= 4) out = out.split(s).join('[redacted]');
   return out;
+}
+
+/** Setting names whose values are secrets. */
+export const SECRET_NAME = /KEY|SECRET|TOKEN|PASSWORD|DATABASE_URL|LOGIN/i;
+const SECRET_MIN = 4, PART_MIN = 8;
+
+/**
+ * Takes every secret out of a line before it is logged, stored or shown: the value of every setting whose name says
+ * it is secret (4 characters or more), in the forms a provider or a driver echoes it (as is, URL encoded, JSON escaped,
+ * and a run of 8 or more of its first or last characters), the DataForSEO login and password as Basic auth, the
+ * database password and host, any user:password@ in a URL, and any Bearer or Basic credential.
+ * Redact the whole line first, then cut it to length, so a secret cut in half is never left behind. Only the first
+ * REDACT_MAX characters are kept, so a huge message cannot make this slow; every caller cuts to far less than that.
+ */
+export const REDACT_MAX = 20_000;
+export function redactSecrets(text: string, env: Env | Record<string, unknown> = {}): string {
+  let out = redact(String(text).slice(0, REDACT_MAX), env.DATABASE_URL);
+  const values: string[] = [];
+  const add = (v: string) => { if (v && v.length >= SECRET_MIN && !values.includes(v)) values.push(v); };
+  for (const [name, raw] of Object.entries(env)) {
+    if (!SECRET_NAME.test(name) || typeof raw !== 'string') continue;
+    const v = raw.trim();
+    if (v.length < SECRET_MIN) continue;
+    add(v); add(encodeURIComponent(v)); add(JSON.stringify(v).slice(1, -1));
+  }
+  const url = connectionString(env.DATABASE_URL);
+  if (url) { try { const u = new URL(url); add(decodeURIComponent(u.password)); add(u.password); add(u.hostname); } catch { /* not a URL */ } }
+  const login = String(env.DATAFORSEO_LOGIN ?? '').trim(), password = String(env.DATAFORSEO_PASSWORD ?? '').trim();
+  if (login && password) add(Buffer.from(`${login}:${password}`).toString('base64'));
+  const whole = [...values].sort((a, b) => b.length - a.length);
+  for (const v of whole) out = out.split(v).join('[redacted]');
+  // Part of a long secret: the longest run of its first or last characters, 8 or more, that is still in the line.
+  for (const v of whole) {
+    if (v.length < PART_MIN + 4) continue;
+    for (let n = v.length - 1; n >= PART_MIN; n--) {
+      const head = v.slice(0, n), tail = v.slice(-n);
+      if (out.includes(head)) out = out.split(head).join('[redacted]');
+      if (out.includes(tail)) out = out.split(tail).join('[redacted]');
+    }
+  }
+  return out
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@:'"`]+:[^\s/@'"`]+@/gi, '$1[redacted]@')
+    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/g, '$1 [redacted]');
 }
 
 const clients = new Map<string, Query>();
@@ -117,14 +193,17 @@ export function empty(status = 204, headers: Record<string, string> = {}): Respo
   return new Response(null, { status, headers: { ...BASE_HEADERS, ...headers } });
 }
 
+/** The settings of the request being answered (router.ts handle sets it), so guard() can redact them by name. */
+export const envScope = new AsyncLocalStorage<Env>();
+
 /** Turns a missing or broken setting into a plain 500 that names the setting, never its value. */
 export async function guard(fn: () => Promise<Response>): Promise<Response> {
   try {
     return await fn();
   } catch (err) {
     if (err instanceof ConfigError) return text(`The analytics server is not set up: ${err.message}`, 500);
-    // Errors from the database driver can quote the connection string, so it is redacted before logging.
-    console.error(redact(`analytics: ${err instanceof Error ? err.name + ': ' + err.message : 'unknown error'}`, process.env.DATABASE_URL));
+    // Errors from the database driver or a provider can quote a setting, so every secret is taken out before logging.
+    console.error(redactSecrets(`analytics: ${err instanceof Error ? err.name + ': ' + err.message : 'unknown error'}`, { ...process.env, ...envScope.getStore() }).slice(0, 2000));
     return text('Something went wrong on the analytics server.', 500);
   }
 }
@@ -145,10 +224,17 @@ export function requestHosts(request: Request): Set<string> {
   add(request.headers.get('x-forwarded-host'));
   return out;
 }
-/** False only when the browser says the request came from another site. */
+/**
+ * False when the browser says the request came from another site: an Origin for another host, Origin: null (a sandboxed
+ * frame, a data: or file: page, or a redirect from another site), or Sec-Fetch-Site: cross-site. Every browser sends
+ * Origin on a POST, PUT or DELETE fetch, Safari included, so the dashboard's own writes always carry this host. A request
+ * with neither header (not from a browser) still needs a session cookie for every write.
+ */
 export function sameOrigin(request: Request): boolean {
+  if ((request.headers.get('sec-fetch-site') || '').trim().toLowerCase() === 'cross-site') return false;
   const origin = request.headers.get('origin');
-  if (!origin || origin === 'null') return true;
+  if (origin !== null && origin.trim().toLowerCase() === 'null') return false;
+  if (!origin) return true;
   try {
     return requestHosts(request).has(new URL(origin).host.toLowerCase().replace(/^www\./, ''));
   } catch {
@@ -169,7 +255,12 @@ export async function hit(q: Query, key: string, windowMs: number, now: Date): P
 }
 
 export const SESSION_COOKIE = 'a_session';
-export const SESSION_HOURS = 12;
+/** How long a signed-in browser stays signed in without being used: ANALYTICS_SESSION_DAYS, 1 to 90, default 30.
+ * Each visit to the dashboard renews it (see me() in auth.ts), so a browser in regular use stays signed in. */
+export function sessionDays(env: Env): number {
+  const n = Number(String(env.ANALYTICS_SESSION_DAYS ?? '').trim());
+  return Number.isInteger(n) && n >= 1 && n <= 90 ? n : 30;
+}
 
 export function cookieValue(request: Request, name: string): string | null {
   const raw = request.headers.get('cookie');

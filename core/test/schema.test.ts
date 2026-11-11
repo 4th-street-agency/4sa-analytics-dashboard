@@ -1,0 +1,53 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+// @ts-ignore: plain JS module without types
+import { migrate } from '../db/migrate.mjs';
+import { newDb } from './helpers.ts';
+
+// Every table the Search Dashboard rollup reads or writes. Workstreams 1 to 5 code against these names.
+const ROLLUP_TABLES = [
+  'a_google', 'a_gsc_rows', 'a_jobs', 'a_spend', 'a_alerts', 'a_gaps', 'a_keywords', 'a_keyword_targets',
+  'a_competitors', 'a_competitor_snapshots', 'a_authority', 'a_site_issues', 'a_pagespeed', 'a_audits', 'a_audit_pages',
+  'a_scores', 'a_content_chunks', 'a_mcp_calls', 'a_notion'
+];
+
+test('every rollup table exists after the migration and the migration runs twice', async () => {
+  const { q } = await newDb();
+  const names = new Set((await q(`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'`)).map(r => String(r.table_name)));
+  const missing = ROLLUP_TABLES.filter(t => !names.has(t));
+  assert.deepEqual(missing, [], 'every rollup table is created');
+  await migrate(q);
+  for (const t of ['a_google', 'a_notion']) {
+    const n = Number((await q(`SELECT count(*)::int AS n FROM ${t}`))[0]?.n);
+    assert.equal(n, 1, `${t} has its one seeded row after two migrations`);
+  }
+  // The checks the workstreams rely on: a bad status or priority is refused, the single-row tables stay single.
+  await assert.rejects(q(`INSERT INTO a_gaps (kind, title, summary, status, created_by) VALUES ('manual', 't', 's', 'done', 'x')`));
+  await assert.rejects(q(`INSERT INTO a_gaps (kind, title, summary, priority, created_by) VALUES ('manual', 't', 's', 'p4', 'x')`));
+  await assert.rejects(q(`INSERT INTO a_google (id) VALUES (2)`));
+  await assert.rejects(q(`INSERT INTO a_notion (id) VALUES (2)`));
+  const gap = (await q(`INSERT INTO a_gaps (kind, title, summary, created_by) VALUES ('manual', 't', 's', 'x') RETURNING status, priority, evidence, created_at`))[0]!;
+  assert.deepEqual([gap.status, gap.priority, gap.evidence], ['suggested', 'p2', {}]);
+  assert.ok(gap.created_at, 'created_at defaults to now');
+  const job = (await q(`INSERT INTO a_jobs (id) VALUES ('x') RETURNING runs_today`))[0]!;
+  assert.equal(job.runs_today, 0);
+});
+
+test('the integration columns: a_prompt_runs.tone and a_google.synced_from and synced_to, nullable, after two migrations', async () => {
+  const { q } = await newDb();
+  await migrate(q);
+  const cols = await q(`SELECT table_name, column_name, data_type, is_nullable FROM information_schema.columns
+    WHERE (table_name = 'a_prompt_runs' AND column_name = 'tone') OR (table_name = 'a_google' AND column_name IN ('synced_from', 'synced_to'))
+    ORDER BY table_name, column_name`);
+  assert.deepEqual(cols.map(c => [c.table_name, c.column_name, c.data_type, c.is_nullable]), [
+    ['a_google', 'synced_from', 'date', 'YES'], ['a_google', 'synced_to', 'date', 'YES'], ['a_prompt_runs', 'tone', 'text', 'YES']
+  ]);
+});
+
+test('cadence accepts off after the migration, and hourly still fails', async () => {
+  const { q } = await newDb();
+  await migrate(q);
+  await q(`UPDATE a_prompt_settings SET cadence = 'off' WHERE id = 1`);
+  assert.equal(String((await q(`SELECT cadence FROM a_prompt_settings WHERE id = 1`))[0]!.cadence), 'off');
+  await assert.rejects(q(`UPDATE a_prompt_settings SET cadence = 'hourly' WHERE id = 1`));
+});
