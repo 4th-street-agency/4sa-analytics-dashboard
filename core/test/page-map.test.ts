@@ -166,8 +166,11 @@ test('per page: views and leads in the 28 days ending yesterday, Search Console 
   ]);
   await q(`UPDATE a_events SET is_internal = true WHERE id = (SELECT min(id) FROM a_events WHERE ts::date = $1::date)`, [FROM]);
   await insertAll(q, [ev(FROM, '/services', { title: 'Our services' })]);
-  await gsc(q, [[FROM, 'https://sample.test/services', 'design studio', 4, 100, 2], [TO, 'https://sample.test/services/', 'design studio', 1, 100, 4],
-    [TO, 'https://sample.test/services', 'branding', 0, 300, 10], ['2026-09-22', 'https://sample.test/services', 'too early', 50, 500, 1]]);
+  // Search Console uses Content's window: 28 days ending on its last final day (3 days back), here Sep 21 to Oct 18.
+  const GF = '2026-09-21', GT = '2026-10-18';
+  await gsc(q, [[GF, 'https://sample.test/services', 'design studio', 4, 100, 2], [GT, 'https://sample.test/services/', 'design studio', 1, 100, 4],
+    [GT, 'https://sample.test/services', 'branding', 0, 300, 10], ['2026-09-20', 'https://sample.test/services', 'too early', 50, 500, 1],
+    [TO, 'https://sample.test/services', 'not final yet', 70, 700, 1]]);
   await q(`INSERT INTO a_site_issues (kind, url, severity, detail) VALUES
     ('missing-meta-description', 'https://sample.test/services', 'medium', '{}'),
     ('noindex-with-traffic', 'https://sample.test/services', 'high', '{"ignored": {"by": "x", "at": "y"}}'),
@@ -188,7 +191,7 @@ test('per page: views and leads in the 28 days ending yesterday, Search Console 
   assert.equal(s.title, 'Our services', 'the newest title the tracker recorded');
   assert.deepEqual([s.clicks, s.impressions, s.position], [5, 500, 7.2], 'position is weighted by impressions: (2x100 + 4x100 + 10x300) / 500');
   assert.deepEqual(s.queries.map((x: any) => [x.query, x.clicks, x.impressions, x.position]), [['design studio', 5, 200, 3], ['branding', 0, 300, 10]]);
-  assert.equal(r.search.through, TO);
+  assert.deepEqual([r.search.from, r.search.to, r.search.through], [GF, GT, GT], 'the same window as Content, Search Console, not the views window');
   assert.deepEqual([s.issues.count, s.issues.items.map((i: any) => i.label)], [1, ['No meta description']], 'Mark as intended and resolved findings are left out');
   assert.deepEqual([s.cited.answers, s.cited.prompts], [2, ['best design studio']]);
   assert.equal(byPath(r).get('/about').cited.answers, 0, 'only the latest answer to each prompt and engine counts');

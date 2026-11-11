@@ -29,6 +29,7 @@ import { KIND_LABEL, type Kind } from './health.ts';
 import { configured } from './keys.ts';
 import { readSettings, siteNotSet } from './prompts.ts';
 import { db, guard, hit, json, nowOf, sameOrigin, sessionEmail, signedOut, text, type Env, type Query, type Row } from './shared.ts';
+import { searchWindow } from './gsc.ts';
 
 export const DAYS = 28;
 export const SITEMAP_URLS = 500;
@@ -261,7 +262,7 @@ export interface PageMap {
   site: { domain: string; ok: boolean; message: string | null };
   window: { from: string; to: string; days: number };
   sitemap: { ok: boolean; url: string | null; files: number; capped: boolean; error: string | null; skipped?: boolean; count: number };
-  search: { connected: boolean; through: string | null };
+  search: { connected: boolean; through: string | null; from: string; to: string };
   crawl: { pages: number; checkedAt: string | null };
   map: { rows: number; importedAt: string | null; importedBy: string | null; notLive: number } | null;
   counts: { pages: number; notInSitemap: number; withIssues: number; redirects: number; notLive: number };
@@ -294,17 +295,19 @@ export async function pageMap(q: Query, env: Env, request: Request): Promise<Pag
   const tz = timezone(env), today = localDate(nowOf(env), tz), to = addDays(today, -1), from = addDays(to, -(DAYS - 1));
   const s = await readSettings(q, env, request);
   const own = hostKey(s.domain), unset = !own ? 'Your site is not set, so there is no sitemap to read. Set Your site to the domain you track in Settings, Connections.' : siteNotSet(s, 'read');
+  // Search Console uses the window Content > Search Console shows (its data lags about 3 days), so the numbers match.
+  const sw = await searchWindow(q, env, DAYS);
   const [sitemap, gsc, newest, google, queries, tracked, issues, runs] = await Promise.all([
     unset ? Promise.resolve<SitemapRead>({ ok: false, url: null, urls: [], files: 0, capped: false, error: unset, skipped: true }) : readSitemap(env, own),
     q(`SELECT page, sum(clicks)::int AS c, sum(impressions)::int AS i, sum(position::float8 * impressions) AS w FROM a_gsc_rows
-       WHERE day BETWEEN $1::date AND $2::date GROUP BY page`, [from, to]),
-    q(`SELECT max(day)::text AS d FROM a_gsc_rows WHERE day BETWEEN $1::date AND $2::date`, [from, to]),
+       WHERE day BETWEEN $1::date AND $2::date GROUP BY page`, [sw.from, sw.to]),
+    q(`SELECT max(day)::text AS d FROM a_gsc_rows WHERE day BETWEEN $1::date AND $2::date`, [sw.from, sw.to]),
     q(`SELECT grant_sealed IS NOT NULL AS granted FROM a_google WHERE id = 1`, []),
     q(`SELECT page, query, c, i, w FROM (
          SELECT page, query, sum(clicks)::int AS c, sum(impressions)::int AS i, sum(position::float8 * impressions) AS w,
            row_number() OVER (PARTITION BY page ORDER BY sum(clicks) DESC, sum(impressions) DESC, query) AS n
          FROM a_gsc_rows WHERE day BETWEEN $1::date AND $2::date AND query <> '' GROUP BY page, query) t
-       WHERE n <= $3::int`, [from, to, TOP_QUERIES]),
+       WHERE n <= $3::int`, [sw.from, sw.to, TOP_QUERIES]),
     q(`SELECT path, (count(*) FILTER (WHERE type = 'pageview'))::int AS views,
          (count(*) FILTER (WHERE type = 'lead' AND lead_kind = ANY($6::text[])))::int AS leads,
          (array_agg(title ORDER BY ts DESC) FILTER (WHERE type = 'pageview' AND coalesce(title, '') <> ''))[1] AS title
@@ -426,7 +429,7 @@ export async function pageMap(q: Query, env: Env, request: Request): Promise<Pag
     site: { domain: own, ok: !unset, message: unset },
     window: { from, to, days: DAYS },
     sitemap: { ok: sitemap.ok, url: sitemap.url, files: sitemap.files, capped: sitemap.capped, error: sitemap.error, ...(sitemap.skipped ? { skipped: true } : {}), count: sitemap.urls.length },
-    search: { connected: configured(env, 'google') && !!google[0]?.granted, through: (newest[0]?.d as string) || null },
+    search: { connected: configured(env, 'google') && !!google[0]?.granted, through: (newest[0]?.d as string) || null, from: sw.from, to: sw.to },
     crawl: { pages: crawlRows.length, checkedAt: seenAt.length ? new Date(Math.max(...seenAt)).toISOString() : null },
     map: first ? { rows: mapRows.length, importedAt: new Date(first.imported_at as string).toISOString(), importedBy: String(first.imported_by || '') || null, notLive } : null,
     counts: {

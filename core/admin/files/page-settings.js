@@ -5,7 +5,7 @@
                    look for (status.site; saved with Proto.saveSite, the same write as Target prompts' settings). It
                    needs attention while it is still the address the dashboard was opened on, or a preview.
      Platforms     Search Console, Monid (with the month's spend against the cap and the wallet, in one place), the
-                   modules Monid can run or their own keys run (DataForSEO, Firecrawl, embeddings, PageSpeed), Notion,
+                   modules Monid can run or their own keys run (Firecrawl, embeddings, PageSpeed),
                    Agent access and the scheduled jobs (CRON_SECRET).
      Dashboard     tracking, database, email, time zone and internal traffic.
    Each row has one status (Connected or On, Needs attention, Off), what it unlocks while it is off, and one next step:
@@ -461,12 +461,15 @@
 
   // Platforms in the order they depend on each other: Monid and what it runs, then the rest. Search Console and Your site
   // are one line each here, with their own pages.
-  const PLATFORMS = ['monid', 'dataforseo', 'firecrawl', 'embeddings', 'pagespeed', 'notion', 'mcp', 'cron'];
+  // DataForSEO and Notion are not offered as connections (Isaac, 2026-11-11): DataForSEO runs through Monid, and Notion
+  // stays available to a site that sets NOTION_TOKEN without a row here.
+  const NOT_LISTED = ['dataforseo', 'notion'];
+  const PLATFORMS = ['monid', 'firecrawl', 'embeddings', 'pagespeed', 'mcp', 'cron'];
   const pageLink = (c, go, text) => `<div class="pgs-int"><a class="btn" href="#/${go}">${c.esc(text)}</a></div>`;
   function connectionsCard(ctx) {
     const { c, status } = ctx;
     if (!status) return c.card({ title: 'Connections', icon: 'pulse', cls: 'err', body: `<div class="errmsg"><span>Could not load this.</span><button type="button" class="btn" data-retry>Retry</button></div>` });
-    const all = status.connections, by = k => all.find(r => r.key === k);
+    const all = status.connections.filter(r => !NOT_LISTED.includes(r.key)), by = k => all.find(r => r.key === k);
     const platforms = PLATFORMS.map(by).filter(Boolean).concat(all.filter(r => r.module && r.key !== 'google' && !PLATFORMS.includes(r.key)));
     const basics = all.filter(r => !platforms.includes(r) && r.key !== 'google');
     const draw = r => r.key === 'monid' ? monidRow(c, r) : r.key === 'cron' ? cronRow(c, r) : r.module ? moduleRow(c, r, ctx) : baseRow(c, r);

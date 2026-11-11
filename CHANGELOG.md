@@ -2,6 +2,17 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [Unreleased]
+
+### Changed
+
+- Settings > Connections no longer lists DataForSEO or Notion. DataForSEO runs through Monid, and a site that sets its own `DATAFORSEO_LOGIN` and `DATAFORSEO_PASSWORD` or `NOTION_TOKEN` keeps those features as before; `/admin/api/status` still reports both.
+
+### Fixed
+
+- **Page map Search Console dates.** The Page map's search clicks, impressions, positions and top queries now cover the same 28 days as Content > Search Console (ending on Search Console's newest final day), instead of the 28 days ending yesterday, which held only about 25 days of Search Console data. Views and leads keep the 28 days ending yesterday, and the page says which days each covers. Shared through `searchWindow` in `gsc.ts`; the API's `search` gains `from` and `to`.
+- The Page map browser checks no longer fail on a site whose `config.js` sets `pageMap.groups`: they load the site's config without it, and a new check proves a site's own groups come after Home in config order.
+
 ## [0.9.0] 2026-11-11: agent keys, agents write target prompts, Page map
 
 ### Added

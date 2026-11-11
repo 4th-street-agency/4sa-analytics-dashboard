@@ -94,6 +94,14 @@
 
   // ---------- Groups ----------
   const titleCase = s => { let t = s; try { t = decodeURIComponent(s); } catch (err) { /* as is */ } return t.split(/[-_\s]+/).filter(Boolean).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ') || s; };
+  // Search Console figures cover the same window as Content > Search Console, which ends on its newest day (about 3 days
+  // behind), so the line says which days they are when they differ from the views and leads window.
+  function searchLine(c, x, w) {
+    const s = x.search || {};
+    if (s.from && s.to) return s.from === w.from && s.to === w.to ? '' : ` Search Console figures are ${c.esc(day(s.from))} to ${c.esc(day(s.to))}, as on Content, Search Console.`;
+    return s.through && s.through < w.to ? ` Search Console data runs through ${c.esc(day(s.through))}.` : '';
+  }
+
   function configGroups() {
     const pm = (globalThis.AdminConfig || {}).pageMap;
     const list = pm && Array.isArray(pm.groups) ? pm.groups : [];
@@ -177,7 +185,7 @@
     else if (x.sitemap && x.sitemap.capped) out.push(`<p>The sitemap lists more pages than the map reads. The first ${fmt(x.sitemap.count)} are on it.</p>`);
     if (x.truncated) out.push(`<p>${plural(x.truncated, 'more page')} ${x.truncated === 1 ? 'is' : 'are'} left off. The map shows ${fmt(x.pages.length)}: the URL map's rows and the pages with the most visits and clicks.</p>`);
     const w = x.window || {};
-    const search = x.search && x.search.through && x.search.through < w.to ? ` Search Console data runs through ${c.esc(day(x.search.through))}.` : '';
+    const search = searchLine(c, x, w);
     out.push(`<p>Numbers are the ${fmt(w.days || 28)} days from ${c.esc(day(w.from))} to ${c.esc(day(w.to))}.${search}${x.map ? ` URL map of ${plural(x.map.rows, 'row')} imported ${c.esc(when(x.map.importedAt))}${x.map.importedBy ? ' by ' + c.esc(x.map.importedBy) : ''}.` : ''}</p>`);
     return `<div class="pm-notes">${out.join('')}</div>`;
   }
@@ -221,7 +229,7 @@
       ['Average position', fin(p.position) ? p.position.toFixed(1) : 'None'], ['Last status', p.status != null ? String(p.status) : 'Not crawled'],
       ['AI answers citing it', fmt(p.cited ? p.cited.answers : 0)]].map(([k, v]) => `<div><dt>${k}</dt><dd>${c.esc(v)}</dd></div>`).join('');
     const parts = [`${p.title ? `<p>${c.esc(p.title)}</p>` : ''}${live}`,
-      `<div><dl>${nums}</dl><p class="muted">The ${fmt(w.days || 28)} days from ${c.esc(day(w.from))} to ${c.esc(day(w.to))}.${x.search && x.search.through && x.search.through < w.to ? ` Search Console data runs through ${c.esc(day(x.search.through))}.` : ''}</p></div>`];
+      `<div><dl>${nums}</dl><p class="muted">The ${fmt(w.days || 28)} days from ${c.esc(day(w.from))} to ${c.esc(day(w.to))}.${searchLine(c, x, w)}</p></div>`];
     const found = p.sources.map(s => SOURCE[s] || s);
     parts.push(`<div><h3>Found in</h3><p>${found.length ? c.esc(found.join(', ')) + '.' : 'None of the lists: this row is only in the URL map, so the page is not live.'}${p.notInSitemap ? ' Not in the sitemap, so search engines may not find it.' : ''}</p></div>`);
     parts.push(`<div><h3>Top Search Console queries</h3>${p.queries && p.queries.length

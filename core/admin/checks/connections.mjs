@@ -37,6 +37,7 @@ const modules = (google = G_OK, over = {}) => [
   mod('google', 'Google Search Console', 'GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET', google),
   mod('dataforseo', 'DataForSEO', 'DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD', { ok: true, configured: true, detail: 'Uses Monid.' }),
   mod('notion', 'Notion', 'NOTION_TOKEN', over.notion || {}),
+  mod('firecrawl', 'Firecrawl', 'FIRECRAWL_API_KEY', over.firecrawl || {}),
   mod('mcp', 'Agent access', 'ANALYTICS_MCP_KEY')
 ];
 const MONID = {
@@ -150,7 +151,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     const { ctx, page } = await open(1440, 1400, s, { url: CONN });
     await page.waitForSelector('.pgs-item[data-conn="cron"]');
     const keys = await page.evaluate(() => [...document.querySelectorAll('.pgs-item[data-conn]')].map(x => x.dataset.conn));
-    ok('connections B: your accounts first, then platforms in dependency order, then the dashboard rows', keys.join() === 'site,google-line,monid,dataforseo,notion,mcp,cron,tracking,database,email,timezone,internal', keys.join());
+    ok('connections B: your accounts first, then platforms in dependency order, then the dashboard rows, with no DataForSEO or Notion row', keys.join() === 'site,google-line,monid,firecrawl,mcp,cron,tracking,database,email,timezone,internal', keys.join());
     const groups = await page.evaluate(() => [...document.querySelectorAll('.pgs-group')].map(x => x.textContent));
     ok('connections B: three groups, Your accounts, Platforms and Dashboard, as headings', groups.join() === 'Your accounts,Platforms,Dashboard', groups.join());
     const words = await page.evaluate(() => [...new Set([...document.querySelectorAll('.pgs-item[data-conn] .pgs-side .pill')].map(x => x.textContent.trim()))]);
@@ -160,9 +161,10 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
       monid.pill === 'Needs attention' && /\$5\.02 of the \$5\.00 monthly cap/.test(monid.text) && /The cap is reached/.test(monid.text) && /ANALYTICS_MONID_MONTHLY_CAP/.test(monid.text)
         && await page.locator('[data-conn="monid"] .pgs-bar.full i').count() === 1
         && await page.evaluate(() => { const r = document.querySelector('[data-conn="monid"]'); return r.innerHTML.indexOf('The cap is reached') < r.innerHTML.indexOf('pgs-bar'); }), monid.text);
-    const notion = await rowOf(page, 'notion');
-    ok('connections B: an off module is Off (neutral), says what it unlocks and the one step', notion.pill === 'Off' && /What Notion turns on\./.test(notion.text) && /Add NOTION_TOKEN in your hosting settings, then redeploy\./.test(notion.text)
-      && await page.locator('[data-conn="notion"] .pill.neutral').count() === 1, notion.text);
+    const fc = await rowOf(page, 'firecrawl');
+    ok('connections B: an off module is Off (neutral), says what it unlocks and the one step', fc.pill === 'Off' && /What Firecrawl turns on\./.test(fc.text) && /Add FIRECRAWL_API_KEY in your hosting settings, then redeploy\./.test(fc.text)
+      && await page.locator('[data-conn="firecrawl"] .pill.neutral').count() === 1, fc.text);
+    ok('connections B: the server still sends DataForSEO and Notion, and neither has a row', await page.locator('[data-conn="dataforseo"], [data-conn="notion"]').count() === 0);
     const cron = await rowOf(page, 'cron');
     ok('connections B: without CRON_SECRET, scheduled jobs need attention and name the step', cron.pill === 'Needs attention' && /Nothing runs on its own/.test(cron.text) && /Add CRON_SECRET/.test(cron.text), cron.text);
     await page.screenshot({ path: path.join(OUT, 'conn-B-attention-1440.png'), fullPage: true });
