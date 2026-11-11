@@ -111,7 +111,7 @@
     if (ctx.query && ctx.query.view === 'canvas') {
       Proto.maps.mount(root, model(ctx.prompts));
       if (!root.dataset.pmRun) { root.dataset.pmRun = '1'; root.addEventListener('click', e => { const b = e.target.closest('[data-run-det]'); if (b) runDetail(b, root); }); }
-    }
+    } else Proto.maps.fitRings(root);
   }
 
   Proto.addPages('ai', { pages: { map: mapPage }, hydrate });

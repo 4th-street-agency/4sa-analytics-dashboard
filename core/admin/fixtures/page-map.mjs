@@ -14,7 +14,7 @@ const base = (pages, o = {}) => ({
   site: { domain: 'sample.test', ok: true, message: null },
   window: { from: '2026-09-23', to: '2026-10-20', days: 28 },
   sitemap: { ok: true, url: 'https://sample.test/sitemap-index.xml', files: 2, capped: false, error: null, count: pages.filter(p => p.sources.includes('sitemap')).length },
-  search: { connected: true, through: '2026-10-17' },
+  search: { connected: true, through: '2026-10-17', from: '2026-09-20', to: '2026-10-17' },
   crawl: { pages: 6, checkedAt: T },
   map: null,
   counts: { pages: pages.filter(p => p.live).length, notInSitemap: pages.filter(p => p.notInSitemap).length, withIssues: pages.filter(p => p.issues.count).length,

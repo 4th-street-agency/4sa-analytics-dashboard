@@ -303,11 +303,11 @@ try {
     ok('a set time zone shows as Set, with Uses ANALYTICS_TIMEZONE', /Time zone\s*Set/.test(conn) && /Uses ANALYTICS_TIMEZONE/.test(conn), conn.replace(/\s+/g, ' '));
     const mods = await page.evaluate(() => [...document.querySelectorAll('.pgs-item[data-module]')].map(x => [x.dataset.module, x.querySelector('.pill').textContent.trim(), x.querySelector('.sub').textContent.replace(/\s+/g, ' ').trim()]));
     const byKey = Object.fromEntries(mods.map(m => [m[0], m]));
-    ok('Connections has one row per optional module, Monid once, a Monid route as On with its own keys optional, Off as neutral and a provider error as Needs attention',
-      mods.map(m => m[0]).join() === 'dataforseo,firecrawl,embeddings,pagespeed,notion,mcp' && (conn.match(/^Monid$/gm) || []).length === 1
-        && byKey.dataforseo[1] === 'On' && /Uses Monid\.\s*Optional DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD/.test(byKey.dataforseo[2]) && byKey.notion[1] === 'Off'
+    ok('Connections has one row per listed optional module (no DataForSEO or Notion), Monid once, a Monid route as On with its own keys optional, Off as neutral and a provider error as Needs attention',
+      mods.map(m => m[0]).join() === 'firecrawl,embeddings,pagespeed,mcp' && (conn.match(/^Monid$/gm) || []).length === 1
+        && byKey.embeddings[1] === 'On' && /Uses Monid\.\s*Optional OPENAI_API_KEY or GEMINI_API_KEY/.test(byKey.embeddings[2]) && byKey.mcp[1] === 'Off'
         && byKey.firecrawl[1] === 'Needs attention' && /refused the key/.test(byKey.firecrawl[2]) && byKey.pagespeed[1] === 'On'
-        && await page.locator('.pgs-item[data-module="notion"] .pill.neutral').count() === 1, JSON.stringify(mods));
+        && await page.locator('.pgs-item[data-module="mcp"] .pill.neutral').count() === 1, JSON.stringify(mods));
     await ctx.close();
 
     const st = { signedIn: true, tzUnset: true }; const tz = await open(1440, 900, st);

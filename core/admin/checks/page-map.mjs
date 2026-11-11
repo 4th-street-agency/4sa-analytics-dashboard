@@ -35,7 +35,15 @@ const card = (page, p) => page.locator(`.pm-card[data-pm-card="${p}"]`);
 // Reads the page again past Proto.get's 30 second cache, as a later visit would.
 const reread = page => page.evaluate(() => { Proto.dropGets(); window.dispatchEvent(new HashChangeEvent('hashchange')); });
 
-export async function run({ open, ok, BASE, OUT, AXE }) {
+// A site's own pageMap.groups (config.js) would change the default groups these checks expect, so every page here loads
+// that config.js with pageMap left out. The last check below puts a site's groups back and proves they are used.
+const plainConfig = page => page.route('**/admin/config.js', async r => {
+  const res = await r.fetch();
+  await r.fulfill({ response: res, body: (await res.text()) + '\n;if (window.AdminConfig) delete window.AdminConfig.pageMap;\n' });
+});
+
+export async function run({ open: openAny, ok, BASE, OUT, AXE }) {
+  const open = (w, h, s, o = {}) => openAny(w, h, s, { ...o, routes: async page => { await plainConfig(page); if (o.routes) await o.routes(page); } });
   // The page at 1440: menu place, groups, cards, markup shown as text, no period.
   {
     const s = { signedIn: true, pageMap: true };
@@ -52,6 +60,8 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     }));
     ok('page map: a top-level menu item between AI search and Settings, with the map icon, and current on its page',
       m.nav.join() === 'Summary,Leads,Traffic,AI search,Content,Page map,|,Settings' && m.current === 'Page map' && m.icon && m.title === 'Page map', JSON.stringify(m.nav));
+    ok('page map: Search Console figures name their own days, the same as Content, Search Console',
+      /Search Console figures are Sep 20 to Oct 17, as on Content, Search Console\./.test(m.text), m.text.slice(0, 300));
     ok('page map: groups run Home, Pages, then sections, then Redirects', m.heads.join() === 'Home,Pages,Blog,Services,Redirects', m.heads.join());
     ok('page map: one 240px card per page, the full page with no period control', m.cards === 11 && m.full && !m.period && Math.abs(m.width - 240) <= 2, JSON.stringify({ cards: m.cards, width: m.width, period: m.period }));
     ok('page map: a crawled title with <script> in it shows as text and runs nothing', m.scripts === 0 && m.text.includes('<script>alert("title")</script>'));
@@ -264,6 +274,20 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     await reread(page);
     await page.waitForSelector('#signin');
     ok('page map: a 401 goes back to the sign-in card', await page.locator('#signin').isVisible());
+    await ctx.close();
+  }
+
+  // A site's own groups: a config.js with pageMap.groups orders them after Home, before Pages and the sections.
+  {
+    const groups = "{ groups: [{ label: 'Offer', match: ['/services'] }, { label: 'Company', match: ['/about', '/contact'] }] }";
+    const { ctx, page } = await openAny(1440, 900, { signedIn: true, pageMap: true }, { url: BASE + '#/page-map', routes: page => page.route('**/admin/config.js', async r => {
+      const res = await r.fetch();
+      await r.fulfill({ response: res, body: (await res.text()) + `\n;window.AdminConfig = Object.assign(window.AdminConfig || {}, { pageMap: ${groups} });\n` });
+    }) });
+    await ready(page);
+    const heads = await page.evaluate(() => [...document.querySelectorAll('.pm-head h2')].map(x => x.textContent));
+    ok('page map: a site\'s pageMap.groups come after Home, in config order, and their pages leave the default groups',
+      heads[0] === 'Home' && heads[1] === 'Offer' && heads[2] === 'Company' && !heads.includes('Services'), heads.join());
     await ctx.close();
   }
 }

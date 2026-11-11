@@ -329,6 +329,15 @@ async function remove(request: Request, env: Env): Promise<Response> {
   return json({ ok: true });
 }
 
+/** The Search Console window every page shows: days ending on the newest stored day when it is within a week of the last
+ *  final day, else on the last final day. Content > Search Console and the Page map both use it, so their numbers match. */
+export async function searchWindow(q: Query, env: Env, days: number): Promise<{ from: string; to: string }> {
+  const { end } = syncWindow(env);
+  const newest = (await q(`SELECT max(day)::text AS d FROM a_gsc_rows WHERE day <= $1::date`, [end]))[0]?.d as string | null;
+  const to = newest && newest >= addDays(end, -(RECENT_DAYS - 1)) ? newest : end;
+  return { from: addDays(to, -(days - 1)), to };
+}
+
 async function read(request: Request, env: Env): Promise<Response> {
   const raw = new URL(request.url).searchParams.get('days');
   const days = raw === null ? 28 : DAYS.find(d => String(d) === raw);
@@ -338,10 +347,8 @@ async function read(request: Request, env: Env): Promise<Response> {
     q(`SELECT property, grant_sealed IS NOT NULL AS granted, error FROM a_google WHERE id = 1`, []).then(r => r[0] || {}),
     q(`SELECT last_ok_at, error, more FROM a_jobs WHERE id = 'gsc-sync'`, []).then(r => r[0] || {})
   ]);
-  const { end } = syncWindow(env);
-  const newest = (await q(`SELECT max(day)::text AS d FROM a_gsc_rows WHERE day <= $1::date`, [end]))[0]?.d as string | null;
-  const to = newest && newest >= addDays(end, -(RECENT_DAYS - 1)) ? newest : end;
-  const from = addDays(to, -(days - 1)), prevTo = addDays(from, -1), prevFrom = addDays(prevTo, -(days - 1));
+  const { from, to } = await searchWindow(q, env, days);
+  const prevTo = addDays(from, -1), prevFrom = addDays(prevTo, -(days - 1));
   const error = ((g as Row).error as string) || ((job as Row).error as string) || null;
   const site = await readSettings(q, env, request).catch(() => null);
   const base = {

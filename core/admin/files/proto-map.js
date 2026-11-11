@@ -5,7 +5,9 @@
      orderLeaves(items, topicsOf, topicScoreOf, leafScore, tie)  leaves ordered topic by score, then subtopic by mean
                                                   score, then leaf by score, so each topic and subtopic is one span
      halfRing(M)        the condensed half ring: topic ring inside, one tick per leaf colored by leaf.cls, the share in
-                        the center. A tick opens the canvas with that leaf picked.
+                        the center. A tick opens the canvas with that leaf picked. A topic label shows only when its box
+                        fits inside its segment (a step smaller before it is hidden, never under 11px); fitRings(root)
+                        re-measures in the browser, on load and when the ring's width changes.
      card(M)            the condensed card: half ring, M.summary() under it, Open canvas
      canvas(M)          the full canvas: back link and legend, the stage, the zoom buttons, the side panel
      mount(root, M, { onPick })  pan (drag), zoom (wheel, ctrl+wheel and Safari gestures as trackpad pinch, two pointer
@@ -37,21 +39,80 @@
   }
   const scoreWord = s => s == null ? 'none' : s;
 
-  // Condensed: a half ring read left to right.
+  // Condensed: a half ring read left to right. The topic ring labels a segment only when the label's box lies inside it.
+  const HR = { C: 210, CY: 200, R0: 74, R1a: 78, R1b: 146, R2a: 152, R2b: 186, W: 420, TOP: 12, H: 190 };
+  // Label sizes in rendered px, largest first. The last is the smallest label size the dashboard uses (axis labels, 11px);
+  // a label that does not fit at it is hidden, and the table under the ring names every topic. PAD is the clear space
+  // kept between a label box and the segment's edges. CH and LH estimate a box (width per character, height) as a
+  // factor of the font size before the browser can measure it.
+  const LABEL = { sizes: [12.5, 11.5, 11], PAD: 3, CH: 0.6, LH: 1.25 };
+  // True when the box (w by h, centered at cx, cy) lies inside the annular sector R1a..R1b between angles a0 and a1,
+  // keeping PAD clear of the arcs and of both radial edges. Nine points: the corners, the edge middles and the center.
+  function boxInSector(cx, cy, w, h, a0, a1) {
+    for (const x of [cx - w / 2, cx, cx + w / 2]) for (const y of [cy - h / 2, cy, cy + h / 2]) {
+      const dx = x - HR.C, dy = y - HR.CY, d = Math.hypot(dx, dy);
+      let t = Math.atan2(dy, dx); if (t < 0) t += Math.PI * 2;
+      if (d < HR.R1a + LABEL.PAD || d > HR.R1b - LABEL.PAD || (t - a0) * d < LABEL.PAD || (a1 - t) * d < LABEL.PAD) return false;
+    }
+    return true;
+  }
+  // The label's center: the segment's angular middle at the ring band's radial middle.
+  const labelAt = (a0, a1) => { const m = (a0 + a1) / 2, r = (HR.R1a + HR.R1b) / 2; return [HR.C + r * Math.cos(m), HR.CY + r * Math.sin(m)]; };
+  // The largest size, in user units, at which a label of this length fits its segment, or 0. The box is estimated here,
+  // before the browser can measure it. scale is rendered px per user unit.
+  function labelSize(text, a0, a1, scale) {
+    const [x, y] = labelAt(a0, a1);
+    for (const px of LABEL.sizes) {
+      const fs = px / scale;
+      if (boxInSector(x, y, text.length * fs * LABEL.CH, fs * LABEL.LH, a0, a1)) return fs;
+    }
+    return 0;
+  }
   function halfRing(M) {
-    const ordered = M.leaves(), n = Math.max(ordered.length, 1), C = 210, CY = 200, R0 = 74, R1a = 78, R1b = 146, R2a = 152, R2b = 186;
+    const ordered = M.leaves(), n = Math.max(ordered.length, 1), { C, CY, R0, R1a, R1b, R2a, R2b } = HR;
     const step = Math.PI / n, ang = i => Math.PI + i * step;
     let g = '', lab = '';
     spansOf(ordered, p => p.topic).forEach((s, j) => {
-      const a0 = ang(s.i), a1 = ang(s.i + s.n), m = (a0 + a1) / 2, rr = (R1a + R1b) / 2 + 6;
-      g += `<path class="w t1${j % 2 ? ' b' : ''}" d="${arc(C, CY, R1a, R1b, a0, a1)}" data-tip="${esc(`<b>${esc(s.k)}</b>, score ${scoreWord(M.topicScore(s.k))}`)}"/>`;
-      if (a1 - a0 > 0.36) lab += `<text class="hl1" x="${num(C + rr * Math.cos(m))}" y="${num(CY + rr * Math.sin(m) + 4)}" text-anchor="middle">${esc(M.shortTopic(s.k))}</text>`;
+      const a0 = ang(s.i), a1 = ang(s.i + s.n), name = M.shortTopic(s.k), word = `${name}, score ${scoreWord(M.topicScore(s.k))}`;
+      // The title names the segment whether or not its label shows.
+      g += `<path class="w t1${j % 2 ? ' b' : ''}" data-seg="${j}" d="${arc(C, CY, R1a, R1b, a0, a1)}" data-tip="${esc(`<b>${esc(s.k)}</b>, score ${scoreWord(M.topicScore(s.k))}`)}"><title>${esc(word)}</title></path>`;
+      const fs = labelSize(name, a0, a1, 1), [x, y] = labelAt(a0, a1);
+      lab += `<text class="hl1${fs ? '' : ' off'}" data-seg="${j}" data-a0="${num(a0, 4)}" data-a1="${num(a1, 4)}" x="${num(x)}" y="${num(y)}" text-anchor="middle"${fs ? ` style="font-size:${num(fs)}px"` : ''}>${esc(name)}</text>`;
     });
     const gap = Math.min(0.012, step * 0.12);
     ordered.forEach((p, i) => { g += `<path class="tick ${esc(p.cls)}" d="${arc(C, CY, R2a, R2b, ang(i) + gap, ang(i + 1) - gap)}" data-open="${esc(p.id)}" data-map-base="${esc(M.base)}" data-tip="${esc(p.tip)}"/>`; });
-    const ce = M.center(), hr = R0 - 8, half = `M ${C - hr} ${CY} A ${hr} ${hr} 0 0 1 ${C + hr} ${CY}`;
-    const ctr = `<path class="ctr" d="M ${C - R0} ${CY} A ${R0} ${R0} 0 0 1 ${C + R0} ${CY} Z"/><path class="trk" d="${half}" pathLength="100"/><path class="prog" d="${half}" pathLength="100" stroke-dasharray="${num(ce.pct || 0, 2)} 100"/><text class="cn" x="${C}" y="${CY - 26}" text-anchor="middle">${esc(ce.num)}</text><text class="cs" x="${C}" y="${CY - 9}" text-anchor="middle">${esc(ce.short)}</text>`;
-    return `<svg viewBox="0 0 420 206" role="img" aria-label="${esc(M.sentence())}">${g}${ctr}${lab}</svg>`;
+    // The score arc is the track's own path, so it has the track's radius, width and start: the track's left end. The dash
+    // is in user units (a share of the half circle's length) so it does not depend on pathLength, which Safari ignores for dashes.
+    const ce = M.center(), hr = R0 - 8, half = `M ${C - hr} ${CY} A ${hr} ${hr} 0 0 1 ${C + hr} ${CY}`, len = Math.PI * hr, fill = Math.min(100, Math.max(0, ce.pct || 0)) / 100 * len;
+    const ctr = `<path class="ctr" d="M ${C - R0} ${CY} A ${R0} ${R0} 0 0 1 ${C + R0} ${CY} Z"/><path class="trk" d="${half}"/><path class="prog" d="${half}" stroke-dasharray="${num(fill, 2)} ${num(len + 1, 2)}"/><text class="cn" x="${C}" y="${CY - 26}" text-anchor="middle">${esc(ce.num)}</text><text class="cs" x="${C}" y="${CY - 9}" text-anchor="middle">${esc(ce.short)}</text>`;
+    return `<svg viewBox="0 ${HR.TOP} ${HR.W} ${HR.H}" role="img" aria-label="${esc(M.sentence())}">${g}${ctr}${lab}</svg>`;
+  }
+  // In the browser, size each topic label by measuring it: the first size that fits its segment, else hidden. Runs on
+  // the ring's own width, so a narrow phone screen (smaller scale, larger labels in user units) hides more.
+  function fitRing(svg) {
+    const scale = svg.getBoundingClientRect().width / HR.W;
+    if (!scale) return;
+    svg.querySelectorAll('.hl1').forEach(t => {
+      const a0 = +t.dataset.a0, a1 = +t.dataset.a1, [x, y] = labelAt(a0, a1);
+      t.classList.remove('off');
+      let fit = 0;
+      for (const px of LABEL.sizes) {
+        const fs = px / scale; t.style.fontSize = fs + 'px';
+        const b = t.getBBox();
+        if (boxInSector(b.x + b.width / 2, b.y + b.height / 2, b.width, b.height, a0, a1)) { fit = fs; break; }
+      }
+      t.classList.toggle('off', !fit);
+    });
+  }
+  // Fit every half ring under root now and whenever its width changes.
+  function fitRings(root) {
+    if (!root || typeof root.querySelectorAll !== 'function') return;
+    root.querySelectorAll('.mp-hr svg').forEach(svg => {
+      fitRing(svg);
+      if (typeof ResizeObserver === 'undefined') return;
+      const ro = new ResizeObserver(() => fitRing(svg)); ro.observe(svg);
+      if (P.onLeave) P.onLeave(() => ro.disconnect());
+    });
   }
   const card = M => c.card({ title: M.title, icon: 'map', cls: 'mp-card', right: `<a class="btn" href="#/${esc(M.base)}?view=canvas" data-canvas>${c.icon('expand', '')}Open canvas</a>`,
     body: `<div class="mp-cm"><div class="mp-hr">${halfRing(M)}</div><div class="mp-cms">${M.summary()}</div></div>` });
@@ -234,5 +295,5 @@
     P.navigate(`${t.dataset.mapBase}?view=canvas&sel=${encodeURIComponent(t.dataset.open)}`);
   });
 
-  P.maps = { orderLeaves, halfRing, card, canvas, mount, panZoom, cut, byScore, spansOf };
+  P.maps = { orderLeaves, halfRing, fitRings, card, canvas, mount, panZoom, cut, byScore, spansOf };
 })(globalThis);
