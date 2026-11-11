@@ -154,7 +154,20 @@ const defaults = {
 
 The header comment in that file describes each field.
 
-A site can also add its own pages to the dashboard menu, such as a page map, with `pages` in the same object. The script for each lives in the site, outside `analytics/`. See "Site pages" in `analytics/admin/README.md`.
+A site can also add its own pages to the dashboard menu, such as a launch plan, with `pages` in the same object. The script for each lives in the site, outside `analytics/`. See "Site pages" in `analytics/admin/README.md`.
+
+**Page map.** Every site gets a **Page map** in the menu, between Content and Settings: one card for every live page, found in the sitemap, Search Console, recorded visits and the site health crawl, with its last 28 days (views, leads, search clicks, open issues). It needs no setting and makes no paid call. It reads the sitemap from Your site's own domain, so set Your site first on a Preview (step 7). Cards are grouped as Home, Pages (top-level pages with nothing under them), one group per first path segment, and Redirects. To group pages your own way, add `pageMap` to the same object; the first group whose prefix matches a path wins, and anything left falls back to the default groups:
+
+```js
+pageMap: {
+  groups: [
+    { label: 'Company', match: ['/about', '/team', '/careers'] },
+    { label: 'Legal', match: ['/privacy-policy', '/terms'] }
+  ]
+}
+```
+
+**URL map for a migration.** A site that moved from another platform can lay its URL map over the Page map: on the Page map, **Import URL map** takes a CSV with a header line and one row per old address. It reads `old_url` (required), `new_url`, `decision`, `reason`, `notes`, `status_code`, `live_status` and `redirect_target`, plus `has_clicks` and `has_backlinks`, so both of the formats our migrations write import as they are. `keep`, `retire`, `review`, `ignore` and `new` read as written, and any other decision shows as it is. A retire or redirect puts the old URL in the Redirects group and adds "was /old-path, 301" to the page it sends people to. A row whose old URL is not live still shows, marked Not live. Up to 5,000 rows and 1 MB. Importing again replaces the map; **Remove URL map** deletes it.
 
 Set `ANALYTICS_TIMEZONE` to the same zone in step 7. The two must match: the dashboard's Today and "yesterday" come from `config.js`, and the server counts days in `ANALYTICS_TIMEZONE`. If that setting is missing or misspelled, Settings > Connections shows a Time zone row that says "Check this".
 
@@ -246,6 +259,7 @@ Open a PR in the site repo and let Vercel build the Preview. Before checking any
 6. Click a phone or email link on the Preview, wait a minute, pick **Today** in the period control, and see one Call or Email lead in Leads > All leads. The 7D, 28D and 90D periods end yesterday, so today's events show only under Today. Production figures never include preview events, and the tracker's test event from check 3 never shows anywhere.
 7. An address not on the allowlist gets the same "If that address can sign in" message and no email.
 8. `/admin` is not indexed: `robots.txt` disallows it and the page sends `noindex`.
+9. **Page map** lists the site's pages, and its notes line does not say the sitemap could not be read (or, with Your site still the preview address, says the sitemap was not read and why).
 
 If any check fails, fix it before asking to go live, or report it plainly.
 

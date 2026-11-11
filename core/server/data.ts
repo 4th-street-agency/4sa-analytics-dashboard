@@ -129,7 +129,7 @@ export function windowOf(url: URL, now: Date, tz: string): Window | string {
 // A lead someone removed in the dashboard (a_lead_removals) is left out the same way, until it is restored.
 const DAYS = `ts >= (($2::date)::timestamp AT TIME ZONE $4::text)
     AND ts < ((($3::date) + 1)::timestamp AT TIME ZONE $4::text)`;
-const WINDOW = `env = $1::text AND NOT is_test AND (NOT is_internal OR $5::bool)
+export const WINDOW = `env = $1::text AND NOT is_test AND (NOT is_internal OR $5::bool)
     AND ${DAYS}
     AND NOT (type = 'lead' AND lead_kind = 'email' AND btrim(split_part(coalesce(lead_target, ''), '?', 1)) = '')
     AND NOT (type = 'lead' AND id IN (SELECT event_id FROM a_lead_removals))`;

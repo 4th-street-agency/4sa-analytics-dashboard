@@ -22,22 +22,23 @@ The install step reads these values from the site's own config and writes them i
 | `api` | `"/admin/api"` | Optional base path of the data API. |
 | `sitemap` | auto | Optional path, or list of paths, of the sitemap the funnel editor's page picker lists pages from. When unset, the picker reads the `Sitemap:` lines in `/robots.txt`, then tries `/sitemap.xml` and `/sitemap-index.xml`. Sitemap indexes are followed, and every URL becomes a path on the current host, so a Preview reads its own copy. |
 | `pages` | none | The site's own pages, added to the menu. See "Site pages" below. |
+| `pageMap` | none | Optional groups for the Page map: `{ groups: [{ label, match: ['/prefix', ...] }] }`. See "Page map" below. |
 
 ## Site pages
 
-A site can add its own pages to the dashboard, for example a page map. Each one gets an item in the menu, between AI search and Settings, and the hash route `#/<id>`. Its code lives in the site, outside `analytics/`, so package updates never touch it.
+A site can add its own pages to the dashboard, for example a launch plan. Each one gets an item in the menu, after the core pages and before Settings, and the hash route `#/<id>`. Its code lives in the site, outside `analytics/`, so package updates never touch it.
 
 Declare each page in `config.js`, in the `defaults` object:
 
 ```js
 pages: [
-  { id: 'page-map', label: 'Page map', icon: 'map', script: '/admin/site/page-map.js', layout: 'full' }
+  { id: 'launch-plan', label: 'Launch plan', icon: 'map', script: '/admin/site/launch-plan.js', layout: 'full' }
 ]
 ```
 
 | Field | What it does |
 | --- | --- |
-| `id` | Lowercase letters, digits and hyphens, up to 40 characters, starting with a letter. It becomes `#/<id>`. It cannot be a core page id (`summary`, `leads`, `traffic`, `ai`, `settings`). |
+| `id` | Lowercase letters, digits and hyphens, up to 40 characters, starting with a letter. It becomes `#/<id>`. It cannot be a core page id (`summary`, `leads`, `traffic`, `ai`, `content`, `page-map`, `settings`). |
 | `label` | The menu item and the page title. |
 | `icon` | A core icon name (`map`, `page`, `search`, `eye` and the rest of `Proto.ICONS` in `files/proto-components.js`). Default `page`. |
 | `script` | A path on this site. It must be same origin. Serve it from outside `analytics/`, and from somewhere the build does not wipe: for example keep the source in the site's own folder and copy it to `public/admin/site/` in the same prebuild step that copies `analytics/admin/`. |
@@ -50,10 +51,10 @@ An entry that breaks a rule is left out of the menu, with a console warning that
 The dashboard loads the script once, the first time someone opens the page, and only when they are signed in. The script registers the page:
 
 ```js
-Proto.sitePage('page-map', {
+Proto.sitePage('launch-plan', {
   mount(el, ctx) {
     // Build the page inside el. Fetch your data from your own route, gated with the package's session check.
-    fetch(ctx.api + '/page-map', { signal: ctx.signal }).then(r => {
+    fetch(ctx.api + '/launch-plan', { signal: ctx.signal }).then(r => {
       if (r.status === 401) return ctx.signedOut();
       return r.json();
     }).then(data => { /* draw */ }).catch(() => {});
@@ -72,7 +73,7 @@ Proto.sitePage('page-map', {
 | `api` | The data API base, `config.api` or `/admin/api`. |
 | `config` | The whole `AdminConfig`. |
 | `theme` | `'light'` or `'dark'` when the page mounts. The page follows later changes on its own if it styles with the dashboard's CSS variables (`--card`, `--ink`, `--ink-2`, `--line`, `--raised`, `--accent` and the rest). |
-| `query` | The hash's query, for example `{ q: 'pricing' }` for `#/page-map?q=pricing`. |
+| `query` | The hash's query, for example `{ q: 'pricing' }` for `#/launch-plan?q=pricing`. |
 | `signal` | An `AbortSignal`, aborted when the page is unmounted. Pass it to every `fetch` and every `addEventListener` on `window` or `document`, and they clean up on their own. |
 | `navigate(path)` | Go to another dashboard page, for example `ctx.navigate('traffic/pages')`. |
 | `signedOut()` | Call it on a 401 from your own route. It shows the sign-in card, as the core pages do. |
@@ -94,6 +95,23 @@ The dashboard listens for keys only while the phone menu or a sheet (a dialog) i
 
 - Skip your keys when the target is an input, a textarea or a select, and when a dialog is open (`document.querySelector('.fx-host')`).
 - On `window` wheel listeners, act only when `el.contains(event.target)`, so the menu still scrolls.
+
+## Page map
+
+`#/page-map` (`files/page-map.js`) puts every live page of the site on one canvas, from `GET /admin/api/page-map` (`server/page-map.ts`). The pages are the union of the sitemap, Search Console, recorded visits and the latest site health crawl, each with its last 28 days. A site that imported a URL map sees each row's decision on its card, and old URLs it retires or redirects in a Redirects group.
+
+Groups, in this order: Home for `/`; the groups in `pageMap.groups`, in config order; Pages, for a top-level page with nothing under it; one group per first path segment with two or more pages, title-cased (`/case-studies/a` goes in Case Studies); then Redirects. A configured group takes every page whose path is one of its `match` prefixes or is under one (`'/blog'` takes `/blog` and `/blog/a`; `'/blog/'` takes only what is under it; `'/'` takes only the home page). The first group that matches wins.
+
+```js
+pageMap: {
+  groups: [
+    { label: 'Company', match: ['/about', '/team', '/careers'] },
+    { label: 'Legal', match: ['/privacy-policy', '/terms'] }
+  ]
+}
+```
+
+Card places and the zoom are kept per browser, in `localStorage` under `4sa-page-map:<domain>:v1`. Reset layout clears them.
 
 ## Checks
 

@@ -388,3 +388,33 @@ ALTER TABLE a_prompt_runs ADD COLUMN IF NOT EXISTS tone text;
 ALTER TABLE a_google ADD COLUMN IF NOT EXISTS synced_from date;
 
 ALTER TABLE a_google ADD COLUMN IF NOT EXISTS synced_to date;
+
+-- Page map (page-map.ts): the site's own URL map, imported as CSV, one row per old URL in file order. An import
+-- replaces every row; Remove URL map deletes them. decision is kept as written (keep, retire, review, ignore, new or
+-- anything else); the page shows an unknown one as it is.
+CREATE TABLE IF NOT EXISTS a_page_map (
+  id bigserial PRIMARY KEY,
+  row_no int NOT NULL,
+  old_url text NOT NULL,
+  old_path text NOT NULL,
+  new_url text,
+  decision text,
+  reason text,
+  notes text,
+  status_code text,
+  live_status text,
+  redirect_target text,
+  has_clicks text,
+  has_backlinks text,
+  imported_by text NOT NULL,
+  imported_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Site health's latest complete crawl (health.ts): one row per page as the site means it (pagesOf), with the status
+-- and title the crawl saw. Each complete crawl replaces it. The Page map reads it.
+CREATE TABLE IF NOT EXISTS a_crawl_pages (
+  url text PRIMARY KEY,
+  status int,
+  title text,
+  seen_at timestamptz NOT NULL
+);

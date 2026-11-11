@@ -11,7 +11,8 @@
 // missing-alt-text. A page with Search Console impressions in the latest 28 days of Search Console data raises the severity (high, medium,
 // low), because a fault on a page nobody reaches is housekeeping and the same fault on a page earning impressions
 // costs traffic now. Findings are reconciled, not appended: one still present has last_seen moved, one that is gone
-// gets resolved_at, and one that comes back is open again with its first sighting kept.
+// gets resolved_at, and one that comes back is open again with its first sighting kept. The pages of each complete
+// crawl, with the status and title it saw, are kept in a_crawl_pages for the Page map (storeCrawl).
 //
 // The health job (weekly, on with MONID_API_KEY or FIRECRAWL_API_KEY) runs in batches: it starts one Firecrawl crawl of up to 150 pages
 // and waits for it up to 120 seconds; a crawl still going is picked up by the next run (its id is in the job's note,
@@ -204,6 +205,26 @@ export async function reconcile(q: Query, env: Env, findings: Finding[]): Promis
   return { found: findings.length, resolved: gone.length };
 }
 
+/**
+ * Keeps the pages of one complete crawl in a_crawl_pages (the Page map reads them): each page with the status and title
+ * the crawl saw, and every page this crawl did not see goes. Before the migration that adds the table it does nothing,
+ * so the health job keeps working.
+ */
+export async function storeCrawl(q: Query, env: Env, pages: FcPage[]): Promise<void> {
+  const at = nowOf(env).toISOString(), seen = new Map<string, FcPage>();
+  for (const p of pages) { const u = cut(p.url, URL_MAX); if (u && !seen.has(u)) seen.set(u, p); }
+  try {
+    if (seen.size) {
+      await q(`INSERT INTO a_crawl_pages (url, status, title, seen_at) SELECT x.u, x.s, x.t, $4::timestamptz FROM unnest($1::text[], $2::int[], $3::text[]) AS x(u, s, t)
+         ON CONFLICT (url) DO UPDATE SET status = EXCLUDED.status, title = EXCLUDED.title, seen_at = EXCLUDED.seen_at`,
+      [[...seen.keys()], [...seen.values()].map(p => p.status), [...seen.values()].map(p => cut((p.title || '').trim(), TITLE_MAX) || null), at]);
+    }
+    await q(`DELETE FROM a_crawl_pages WHERE seen_at < $1::timestamptz`, [at]);
+  } catch (err) {
+    if (!NOT_MIGRATED(err)) throw err;
+  }
+}
+
 // ---------- PageSpeed ----------
 
 /** The pages to measure: the top 10 by Search Console impressions in 28 days, else the home page. */
@@ -262,6 +283,7 @@ async function runHealth({ q, env, request, deadline }: JobContext): Promise<{ m
     if (!read.length) throw new Error('The crawl found no pages. The site may be blocking Firecrawl, or the domain may be wrong.');
     const findings = findIssues(read, await trafficByPage(q, env));
     const { resolved } = await reconcile(q, env, findings);
+    await storeCrawl(q, env, pagesOf(read));
     checked = `Checked ${read.length.toLocaleString('en-US')} pages: ${findings.length.toLocaleString('en-US')} ${findings.length === 1 ? 'finding' : 'findings'}, ${resolved.toLocaleString('en-US')} resolved.`;
   }
   const ps = await pagespeedBatch(q, env, s.domain, deadline);

@@ -2,6 +2,28 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [Unreleased]
+
+### Added
+
+- **Page map** (a new menu item between Content and Settings, `#/page-map`). One card for every live page of the site on a canvas, built from data the dashboard already has, with no paid call. The pages are the union of the sitemap (read on Your site's own domain through the guarded fetch, at most 500 page URLs), the pages in Search Console data, the paths the tracker recorded in production and the latest site health crawl, one card per path. Each card shows the path, the page title when the crawl or the tracker knows it, views, leads and search clicks for the 28 days ending yesterday, its open site health issues (or OK once crawled), and a Not in sitemap mark for a live page the sitemap leaves out. A card opens a sheet with impressions, average position, the top Search Console queries, the open issues with a link to Site health, the target prompts whose latest answer cites it, and a link to the live page.
+  - Cards sit in groups (Home, Pages, one group per first path segment, Redirects) and can be dragged anywhere; the places and the zoom are kept in the browser. Drag empty space to pan, scroll to move, Cmd or Ctrl and scroll to zoom, 100%, Fit and Reset layout. Search filters on path, title, decision and note. Arrow keys move a focused card.
+  - `pageMap: { groups: [{ label, match: ['/prefix', ...] }] }` in `config.js` sets a site's own groups (`INSTALL.md` step 5).
+  - A sitemap that cannot be read is said plainly, never shown as no pages; the other lists still show.
+- **URL map overlay.** Import URL map takes the CSV a migration writes (`old_url` required; `new_url`, `decision`, `reason`, `notes`, `status_code`, `live_status`, `redirect_target`, `has_clicks`, `has_backlinks`) and lays it on the Page map: each row's decision and note on its card, old URLs that are retired or redirected in a Redirects group, and "was /old-path, 301" on the page they now reach. Rows whose old URL is not live still show, marked Not live. Up to 5,000 rows and 1 MB. Importing again replaces it; Remove URL map deletes it.
+- New route `GET, POST, DELETE /admin/api/page-map` through the catch-all (`POST ?action=import`). New tables `a_page_map` (the URL map) and `a_crawl_pages` (the pages of the latest site health crawl, with the status and title it saw, written by the health job from now on).
+
+### Changed
+
+- The ring maps (Topic map and Keyword map) and the Page map share one pan and zoom (`Proto.maps.panZoom` in `proto-map.js`). The ring maps behave as before.
+- A site page can no longer use the id `page-map`; an entry that does is left out of the menu with a console warning, as for any core id.
+
+**Action needed:**
+
+- Run the migration (`INSTALL.md` step 3) for Preview and Production. It adds `a_page_map` and `a_crawl_pages` and is safe to run again. Until it runs, the Page map says it needs a database update; every other page works, and the health job carries on.
+- A site with its own Page map site page (an entry with the id `page-map` in `pages` in `analytics/admin/config.js`) removes it once on this release: the entry, its script, and its own route file at `/admin/api/page-map` (for example `src/pages/admin/api/page-map.ts`), which would otherwise answer instead of the catch-all. Any build step that only fed that page can go too. Then import the site's URL map CSV on the Page map, if it has one.
+- The cards' crawl status and titles fill in after the next site health crawl (weekly, or Run now on Content > Site health).
+
 ## [0.8.0] 2026-11-11: Search Dashboard rollup, Monid first, AI search and Content tabs
 
 The Search Dashboard's per-client features move into the package: a new **Content** tab, a larger **AI search** tab, and agent access. Every outside service runs on the client's own account and key. Each feature is off, with a locked card that names its setting, until its key is set.
