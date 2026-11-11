@@ -14,7 +14,11 @@
    the Your site sheet. Settings reads ctx.status (from /admin/api/status, see Proto.status) and ctx.me, not the period data.
    The Search Console row connects, syncs, picks a property, connects again and disconnects, with the same server flow
    as Content, Search Console: Connect goes to /admin/api/google/connect?to=settings, so Google sends the person back
-   here (with ?google=<reason> when it did not finish). */
+   here (with ?google=<reason> when it did not finish).
+   The Agent access row shows the MCP address with Copy URL, the agent keys from /admin/api/agent-keys (the page's load,
+   ctx.x: name, Full or Read only, the first characters, last used, Revoke behind a confirm) and Create agent key. A new
+   key is shown once, in a sheet with the URL, the Claude Code command, a JSON snippet and the key, each with a copy
+   button. Closing the sheet empties it and drops the key. */
 (function () {
   const STYLE = `<style>
 .pg-settings { display: flex; flex-direction: column; gap: 12px; }
@@ -88,6 +92,21 @@
   .pg-settings .pgs-item .pgs-side { justify-self: start; }
 }
 .fx .pgs-help { font-size: 12.5px; color: var(--ink-3); margin-top: 6px; line-height: 1.4; }
+.pg-settings .pgs-keys { grid-column: 1 / -1; list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.pg-settings .pgs-key { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; font-size: 12.5px; min-width: 0; }
+.pg-settings .pgs-key-name { font-weight: 600; font-size: 13px; overflow-wrap: anywhere; min-width: 0; }
+.pg-settings .pgs-key-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; color: var(--ink-3); flex: 1 1 180px; min-width: 0; }
+.pg-settings .pgs-key .btn { margin-left: auto; min-height: 28px; padding: 4px 10px; font-size: 12.5px; }
+.fx .pgs-once { font-size: 14px; line-height: 1.5; margin: 0; }
+.fx .pgs-rv { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; align-items: start; }
+.fx .pgs-rv-l { grid-column: 1 / -1; font-size: 13px; font-weight: 500; }
+.fx .pgs-rv code { display: block; min-width: 0; font: 500 12px/1.45 ui-monospace, "SF Mono", Menlo, monospace; padding: 8px 10px; border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; }
+.fx .pgs-rv .btn { min-height: 34px; }
+.fx .pgs-scope { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.fx .pgs-scope legend { font-size: 13px; font-weight: 500; margin-bottom: 6px; padding: 0; }
+.fx .pgs-scope label { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; align-items: start; min-height: 24px; padding: 7px 2px; font-size: 14px; line-height: 1.4; cursor: pointer; }
+.fx .pgs-scope input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--accent); }
+.fx .pgs-scope small { display: block; color: var(--ink-3); font-size: 12.5px; }
 </style>`;
   const wrap = parts => `${STYLE}<div class="pg-settings">${parts.join('')}</div>`;
   const ago = iso => (Proto.ago ? Proto.ago(iso) : String(iso));
@@ -294,16 +313,91 @@
   // An optional module from /admin/api/status modules (core/server/keys.ts). Off says what it unlocks and the setting
   // to add; On or Connected says what it reads; Needs attention says what went wrong, with the fix first for Google.
   // PageSpeed works without a key, so with none set it is On.
-  // Agent access: the endpoint for this site, built in the browser so the package names no domain, and a connect command
-  // that carries the key only as the ${'$'}{ANALYTICS_MCP_KEY} placeholder. The page never reads or shows the key.
-  function mcpControls(c) {
-    const url = (globalThis.location ? location.origin : '') + '/admin/api/mcp';
-    const cmd = `claude mcp add --scope user --transport http analytics ${url} --header "Authorization: Bearer ${'$'}{ANALYTICS_MCP_KEY}"`;
-    const btn = (text, label) => `<button type="button" class="btn" data-copy="${c.esc(text)}">${c.icon('copy', '')}<span>${label}</span></button>`;
-    return `<div class="pgs-url"><input type="text" readonly id="mcp-url" aria-label="Agent access URL" value="${c.esc(url)}" data-mcp-url>${btn(url, 'Copy URL')}${btn(cmd, 'Copy connect command')}</div>`
-      + `<p class="pgs-step muted">The key is the <code>ANALYTICS_MCP_KEY</code> value in your hosting settings. Give it to an agent separately.</p>`;
+  // Agent access: the endpoint for this site, built in the browser so the package names no domain, Copy URL, and the
+  // agent keys (agent-keys.ts). x is GET /admin/api/agent-keys: { master, keys }; err is its HTTP status when it failed
+  // (503 before the migration). A key is only ever on screen in the sheet that opens once it is made.
+  const endpoint = () => (globalThis.location ? location.origin : '') + '/admin/api/mcp';
+  let keyMsg = '';
+  const SCOPE = { full: 'Full', read: 'Read only' };
+  function mcpControls(c, x, err) {
+    const url = endpoint();
+    const said = keyMsg; keyMsg = '';
+    const msg = `<p class="pgs-msg" role="status" aria-live="polite">${c.esc(said)}</p>`;
+    const urlRow = `<div class="pgs-url"><input type="text" readonly id="mcp-url" aria-label="Agent access URL" value="${c.esc(url)}" data-mcp-url><button type="button" class="btn" data-copy="${c.esc(url)}">${c.icon('copy', '')}<span>Copy URL</span></button></div>`;
+    if (!x || !Array.isArray(x.keys)) {
+      if (err === 503) return urlRow + `<p class="pgs-step">Agent keys need a database update. Run the database migration (INSTALL.md step 3), then reload this page.</p>`;
+      return urlRow + `<div class="pgs-int"><span>Could not load the agent keys.</span><button type="button" class="btn" data-retry>Retry</button></div>`;
+    }
+    const live = x.keys.filter(k => k && !k.revokedAt);
+    const list = live.length ? `<ul class="pgs-keys" aria-label="Agent keys">${live.map(k => {
+      const label = String(k.label || 'Agent key');
+      return `<li class="pgs-key"><span class="pgs-key-name">${c.esc(label)}</span>${c.pill('neutral', SCOPE[k.scope] || 'Full')}<span class="pgs-key-meta"><code>${c.esc(k.prefix || 'ak_')}&hellip;</code><span>${k.lastUsedAt ? `Last used ${c.esc(ago(k.lastUsedAt))}` : 'Never used'}</span></span><button type="button" class="btn quiet" data-key-revoke="${c.esc(k.id)}" data-key-label="${c.esc(label)}" aria-label="Revoke ${c.esc(label)}">Revoke</button></li>`;
+    }).join('')}</ul>` : '';
+    const note = x.master && !live.length ? `<p class="pgs-step">Agents connect with the ${codes(c, 'ANALYTICS_MCP_KEY')} key from the hosting settings. You can also create a key here.</p>`
+      : x.master ? `<p class="pgs-step muted">${codes(c, 'ANALYTICS_MCP_KEY')} from the hosting settings also works, with full access.</p>` : '';
+    const create = `<div class="pgs-int pgs-acts">${c.btn('Create agent key', { kind: live.length || x.master ? '' : 'primary', attrs: 'type="button" data-key-create' })}</div>`;
+    return urlRow + note + list + create + msg;
   }
-  function moduleRow(c, r) {
+  // Create agent key: a name and Full or Read only. The answer's key goes straight to the reveal sheet.
+  function openCreate(opener) {
+    let busy = false;
+    const dirty = () => { const f = s.body.querySelector('#ak-label'); return !!f && !!f.value.trim(); };
+    const s = Proto.sheet({ opener, title: 'Create agent key', saveLabel: 'Create key', rerender: false, dirty, onSave: ({ err }) => {
+      if (busy) return false;
+      const label = s.body.querySelector('#ak-label'), scope = s.body.querySelector('input[name="ak-scope"]:checked');
+      if (!label.value.trim()) { err('Give the key a name.', label); return false; }
+      busy = true;
+      Proto.write('POST', 'agent-keys', { label: label.value, scope: scope ? scope.value : 'full' }).then(r => {
+        busy = false;
+        if (!r.ok || typeof (r.body && r.body.secret) !== 'string') { err(r.message || 'Could not create the key. Try again.', r.field === 'scope' ? scope : label); return; }
+        const made = r.body.key || {};
+        s.close();
+        reveal(opener, r.body.secret, String(made.label || label.value));
+      });
+      return false;
+    } });
+    s.body.innerHTML = `<div><label class="fl" for="ak-label">Name</label><input id="ak-label" type="text" maxlength="60" autocomplete="off" placeholder="Who or what will use it">
+        <p class="pgs-help">Shown in the list, so you know which key to revoke later.</p></div>
+      <fieldset class="pgs-scope"><legend>Access</legend>
+        <label><input type="radio" name="ak-scope" value="full" checked><span>Full<small>Reads everything, changes suggestions and runs the tools that cost money, within the monthly caps.</small></span></label>
+        <label><input type="radio" name="ak-scope" value="read"><span>Read only<small>Reads everything. Cannot change anything or spend money.</small></span></label>
+      </fieldset>`;
+  }
+  // The new key, once: the URL, the Claude Code command, a JSON snippet and the key, each with a copy button. Closing
+  // the sheet empties it, so the key leaves the page, and the row is drawn again with the new key in the list.
+  function reveal(opener, secret, label) {
+    const c = Proto.c, url = endpoint();
+    let parts = [
+      ['URL', 'Copy URL', url],
+      ['Claude Code command', 'Copy command', `claude mcp add --scope user --transport http analytics ${url} --header "Authorization: Bearer ${secret}"`],
+      ['JSON for other MCP clients', 'Copy JSON', JSON.stringify({ mcpServers: { analytics: { type: 'http', url, headers: { Authorization: `Bearer ${secret}` } } } })],
+      ['Key', 'Copy key', secret]
+    ];
+    secret = '';
+    const s = Proto.sheet({ opener, title: 'Agent key created', saveLabel: 'Done', done: true, rerender: false, onClose: () => {
+      s.body.innerHTML = '';
+      parts = null;
+      keyMsg = `Created ${label}.`;
+      redrawStatus('.pg-settings [data-key-create]');
+    } });
+    s.body.innerHTML = `<p class="pgs-once"><strong>Copy the key now. It will not be shown again.</strong></p>${parts.map(([name, copy, value], i) =>
+      `<div class="pgs-rv"><span class="pgs-rv-l" id="ak-rv-${i}">${c.esc(name)}</span><code>${c.esc(value)}</code><button type="button" class="btn" data-copy="${c.esc(value)}">${c.icon('copy', '')}<span>${c.esc(copy)}</span></button></div>`).join('')}`;
+    Proto.hydrate(s.body);
+  }
+  if (globalThis.document) document.addEventListener('click', e => {
+    const b = e.target.closest && e.target.closest('.pg-settings [data-key-create], .pg-settings [data-key-revoke]');
+    if (!b || b.getAttribute('aria-disabled') === 'true') return;
+    if (b.matches('[data-key-create]')) { openCreate(b); return; }
+    const id = b.dataset.keyRevoke, label = b.dataset.keyLabel || 'this key';
+    Proto.confirm({ opener: b, title: `Revoke ${label}?`, confirmLabel: 'Revoke key',
+      text: 'Agents that use this key lose access at once. This cannot be undone; create a new key to connect again.',
+      onConfirm: async () => {
+        const r = await Proto.write('DELETE', `agent-keys?id=${encodeURIComponent(id)}`);
+        keyMsg = r.ok ? `Revoked ${label}.` : (r.message || 'Could not revoke the key. Try again.');
+        redrawStatus('.pg-settings [data-key-create]');
+      } });
+  });
+  function moduleRow(c, r, ctx) {
     const kind = !r.configured ? 'off' : r.ok ? 'on' : 'attention';
     const word = kind === 'off' ? 'Off' : kind === 'attention' ? 'Needs attention' : r.set ? 'Connected' : 'On';
     const google = r.key === 'google';
@@ -314,8 +408,10 @@
     if (google && r.connected && kind !== 'off') detail += r.lastSyncAt ? ` Last synced ${ago(r.lastSyncAt)}.` : ' Not synced yet.';
     // Search Console with an error: the fix comes straight after the error, so the setting names are left out.
     const env = !r.settings || kind === 'off' || (google && kind === 'attention') ? '' : r.set ? `<span>Uses ${codes(c, r.settings)}</span>` : `<span>Optional ${codes(c, r.settings)}</span>`;
-    const step = kind === 'off' && !r.set && r.settings ? addStep(c, r.settings) : '';
-    return row(c, r, { name: r.name, kind, word, module: true, sub: `<span>${c.esc(detail)}</span>${env}`, extra: step + (google ? googleControls(c, r) : '') + (r.key === 'mcp' ? mcpControls(c) : '') });
+    // Agent access needs no hosting setting: a key can be created on its row, so it never sends people to hosting.
+    const step = kind === 'off' && !r.set && r.settings && r.key !== 'mcp' ? addStep(c, r.settings) : '';
+    const keys = r.key === 'mcp' ? mcpControls(c, ctx && ctx.x, Proto.loadError ? Proto.loadError('settings', 'connections') : 0) : '';
+    return row(c, r, { name: r.name, kind, word, module: true, sub: `<span>${c.esc(detail)}</span>${env}`, extra: step + (google ? googleControls(c, r) : '') + keys });
   }
 
   // Monid: one key, one shared monthly cap. The spend across every feature that runs through it, the cap, the wallet
@@ -373,7 +469,7 @@
     const all = status.connections, by = k => all.find(r => r.key === k);
     const platforms = PLATFORMS.map(by).filter(Boolean).concat(all.filter(r => r.module && r.key !== 'google' && !PLATFORMS.includes(r.key)));
     const basics = all.filter(r => !platforms.includes(r) && r.key !== 'google');
-    const draw = r => r.key === 'monid' ? monidRow(c, r) : r.key === 'cron' ? cronRow(c, r) : r.module ? moduleRow(c, r) : baseRow(c, r);
+    const draw = r => r.key === 'monid' ? monidRow(c, r) : r.key === 'cron' ? cronRow(c, r) : r.module ? moduleRow(c, r, ctx) : baseRow(c, r);
     const S = status.site, g = by('google');
     const siteLine = S ? row(c, { key: 'site' }, { name: 'Your site', kind: S.ok ? 'on' : 'attention', word: S.ok ? 'Set' : 'Needs attention', sub: `<span>${c.esc(S.domain || 'Not set')}</span>`, extra: pageLink(c, 'settings/company', 'Open Company') }) : '';
     const gKind = !g ? 'off' : !g.configured ? 'off' : g.ok ? 'on' : 'attention';
@@ -479,6 +575,6 @@
       people: ctx => wrap([peopleCard(ctx)])
     },
     hydrate(root, ctx) { if (ctx && ctx.page !== 'people') takeSetup(root, ctx); },
-    load: page => (page === 'platforms' ? Proto.prompts({ force: true }) : null)
+    load: page => (page === 'platforms' ? Proto.prompts({ force: true }) : page === 'connections' ? Proto.get('agent-keys', { force: true }) : null)
   });
 })();

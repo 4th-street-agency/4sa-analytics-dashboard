@@ -35,7 +35,7 @@ import { registerJob, runJobNow, type Job, type JobContext } from './jobs.ts';
 import { configured, route as routeOf } from './keys.ts';
 import { DEFAULT_ENGINES, engineOf } from './monid.ts';
 import { PAGESPEED_TIMEOUT_MS, run as pagespeed } from './pagespeed.ts';
-import { capMicro, PREVIEW_HOST, readSettings, siteNotSet } from './prompts.ts';
+import { capMicro, PREVIEW_HOST, readSettings, siteName as siteNameOf, siteNotSet } from './prompts.ts';
 import { reserve, settle, spent } from './spend.ts';
 import { db, guard, hit, json, nowOf, sameOrigin, sessionEmail, signedOut, text, type Env, type Query, type Row } from './shared.ts';
 
@@ -339,10 +339,10 @@ export async function createAudit(q: Query, env: Env, request: Request, input: {
   if (domain === s.domain && siteNotSet(s, 'audited')) return { ok: false, status: 409, message: siteNotSet(s, 'audited')!, field: 'domain' };
   const comp = (await q(`SELECT domain, name, aliases FROM a_competitors WHERE domain = $1::text OR domain = $2::text`, [domain, 'www.' + domain]))[0];
   const kind: AuditKind = domain === s.domain ? 'site' : comp ? 'competitor' : 'other';
-  const siteName = String(env.site?.name || '').trim();
-  const names = kind === 'site' ? [siteName, ...s.brands, domain] : kind === 'competitor' ? [String(comp!.name), ...((comp!.aliases as string[]) || []), domain] : [domain];
+  const ownName = siteNameOf(env, s) || '';
+  const names = kind === 'site' ? [ownName, ...s.brands, domain] : kind === 'competitor' ? [String(comp!.name), ...((comp!.aliases as string[]) || []), domain] : [domain];
   const label = kind === 'site' ? 'This site' : kind === 'competitor' ? String(comp!.name) : 'Other site';
-  const name = kind === 'site' ? (siteName || s.brands[0] || domain) : kind === 'competitor' ? String(comp!.name) : domain;
+  const name = kind === 'site' ? (ownName || domain) : kind === 'competitor' ? String(comp!.name) : domain;
   if (!prompts) prompts = (await q(`SELECT text FROM a_prompts WHERE active AND deleted_at IS NULL ORDER BY created_at, id LIMIT 30`, [])).map(r => String(r.text));
   const result: Result = { v: AUDIT_FORMULA_VERSION, kind, label, name, names: [...new Set(names.map(n => n.trim()).filter(n => n.length >= 2))].slice(0, 10),
     country: s.country, tries: {}, errors: {}, ai: aiStart(prompts, DEFAULT_ENGINES) };

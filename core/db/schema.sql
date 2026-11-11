@@ -388,3 +388,24 @@ ALTER TABLE a_prompt_runs ADD COLUMN IF NOT EXISTS tone text;
 ALTER TABLE a_google ADD COLUMN IF NOT EXISTS synced_from date;
 
 ALTER TABLE a_google ADD COLUMN IF NOT EXISTS synced_to date;
+
+-- Agent keys (0.8.1): keys the dashboard issues for the MCP endpoint, beside the optional ANALYTICS_MCP_KEY setting.
+-- Only the SHA-256 hash of a key is stored, never the key. key_prefix is its first characters ("ak_" and 8 more), shown
+-- in Settings and used to find the row before the hashes are compared. scope 'read' sees and calls only the read only
+-- tools. A revoked key keeps its row (revoked_at), so its calls stay explained in a_mcp_calls.
+CREATE TABLE IF NOT EXISTS a_mcp_keys (
+  id bigserial PRIMARY KEY,
+  label text NOT NULL,
+  scope text NOT NULL CHECK (scope IN ('full', 'read')),
+  key_hash text NOT NULL UNIQUE,
+  key_prefix text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  created_by text NOT NULL,
+  last_used_at timestamptz,
+  revoked_at timestamptz
+);
+
+CREATE INDEX IF NOT EXISTS a_mcp_keys_prefix ON a_mcp_keys (key_prefix);
+
+-- Which key made an agent call: an a_mcp_keys id, or null for ANALYTICS_MCP_KEY. Never the key itself.
+ALTER TABLE a_mcp_calls ADD COLUMN IF NOT EXISTS key_id bigint;

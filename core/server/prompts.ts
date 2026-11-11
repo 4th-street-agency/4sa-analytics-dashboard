@@ -93,6 +93,14 @@ export async function readSettings(q: Query, env: Env, request: Request): Promis
   };
 }
 
+/**
+ * The site's name: the route's site.name when it passes one, else the first brand name on Settings, Company (the same
+ * list as What the checks look for), else null. The route files INSTALL.md gives pass plain process.env, with no site.
+ */
+export function siteName(env: Env, s: Pick<Settings, 'brands'>): string | null {
+  return String(env.site?.name || '').trim() || String(s.brands[0] || '').trim() || null;
+}
+
 // A host that is a preview or a local one: no AI answer cites it, and crawling it reads a copy of the site.
 export const PREVIEW_HOST = /(\.vercel\.app|\.netlify\.app|\.pages\.dev)$|^(localhost|127\.0\.0\.1)(:\d+)?$/i;
 /**
@@ -572,6 +580,17 @@ async function update(q: Query, id: string, v: PromptInput): Promise<Response> {
   return exists ? taken() : notFound();
 }
 
+/** Deletes a prompt: it stops being checked and leaves the page. Its checks stay, so the month's spend does not drop. */
+async function remove(q: Query, id: string, now: Date): Promise<Response> {
+  const rows = await q(`UPDATE a_prompts SET deleted_at = $2::timestamptz, active = false WHERE id = $1::text AND deleted_at IS NULL RETURNING id`, [id, now.toISOString()]);
+  return rows.length ? json({ ok: true }) : notFound();
+}
+
+// The page's writes, for the agent tools in mcp.ts, so an agent adds, edits and deletes a prompt and changes the
+// settings through exactly the code the page uses. Each answers the same Response as the route; who is what the page
+// records as the admin's email.
+export { create as createPrompt, update as updatePrompt, remove as deletePrompt, saveSettings as savePromptSettings, ID as PROMPT_ID };
+
 async function saveSettings(q: Query, env: Env, request: Request, v: SettingsInput, email: string): Promise<Response> {
   try {
     await q(
@@ -743,11 +762,7 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (id && !ID.test(id)) return refuse(400, 'Say which prompt, as ?id=.');
   if (method === 'GET') return id ? detail(request, env, q, id) : list(request, env, q);
   if (!canEditPrompts(email)) return refuse(403, 'You cannot change target prompts.');
-  if (method === 'DELETE') {
-    if (!id) return refuse(400, 'Say which prompt, as ?id=.');
-    const rows = await q(`UPDATE a_prompts SET deleted_at = $2::timestamptz, active = false WHERE id = $1::text AND deleted_at IS NULL RETURNING id`, [id, nowOf(env).toISOString()]);
-    return rows.length ? json({ ok: true }) : notFound();
-  }
+  if (method === 'DELETE') return id ? remove(q, id, nowOf(env)) : refuse(400, 'Say which prompt, as ?id=.');
   if (method === 'POST' && action === 'run') return id ? runNow(request, env, q, id) : refuse(400, 'Say which prompt, as ?id=.');
   if (method === 'POST' && action === 'suggest') return id ? refuse(400, 'Suggest prompts is for the whole site, not one prompt.') : suggest(request, env, q);
   const read = await readBody(request);

@@ -15,7 +15,7 @@ const KEY = 'mcp-key-for-tests-0123456789-abcdefgh';
 const TOOLS = ['get_client', 'get_client_modules', 'search_queries', 'sync_gsc', 'list_gaps', 'get_gap', 'create_gap', 'update_gap', 'schedule_gap', 'list_calendar',
   'get_content_pipeline', 'push_to_notion', 'inspect_notion_database', 'get_brief', 'research_keywords', 'get_keyword_data', 'list_keyword_targets', 'reject_keyword_target',
   'refresh_keyword_targets', 'get_topic_map', 'suggest_competitors', 'get_war_room', 'refresh_war_room', 'get_domain_authority', 'get_stored_authority',
-  'refresh_domain_authority', 'get_site_health', 'run_site_audit', 'list_ai_citations', 'get_prompt_detail', 'run_ai_platform_prompts', 'find_platform_divergence',
+  'refresh_domain_authority', 'get_site_health', 'run_site_audit', 'list_ai_citations', 'get_prompt_detail', 'add_target_prompts', 'update_target_prompt', 'delete_target_prompt', 'set_prompt_settings', 'run_ai_platform_prompts', 'find_platform_divergence',
   'list_alerts', 'get_client_content', 'index_client_site', 'list_audits', 'get_audit', 'create_audit', 'suggest_audit_prompts'];
 // The tools that can spend money on the site's own accounts. Their descriptions say so.
 const PAID = ['research_keywords', 'get_keyword_data', 'refresh_keyword_targets', 'refresh_war_room', 'get_domain_authority', 'refresh_domain_authority', 'run_site_audit',
@@ -299,7 +299,8 @@ test('the call log keeps the tool, the time and whether it worked, never the arg
   await tool(env, 'get_keyword_data', { keywords: [marker] });
   await tool(env, 'get_gap', { gapId: 'not-a-number' });
   const rows = await q(`SELECT * FROM a_mcp_calls ORDER BY id`);
-  assert.deepEqual(Object.keys(rows[0]!).sort(), ['called_at', 'id', 'ok', 'tool'], 'the table has no place for arguments');
+  assert.deepEqual(Object.keys(rows[0]!).sort(), ['called_at', 'id', 'key_id', 'ok', 'tool'], 'the table has no place for arguments or a key');
+  assert.ok(rows.every(r => r.key_id === null), 'the master key is logged as no agent key');
   assert.deepEqual(rows.map(r => [r.tool, r.ok]), [['create_gap', true], ['get_gap', false], ['get_keyword_data', false], ['get_gap', false]]);
   assert.ok(!JSON.stringify(rows).includes(marker), 'no argument value is in the log');
   assert.equal(new Date(rows[0]!.called_at as string).toISOString(), '2026-10-21T17:00:00.000Z', 'the site clock');
