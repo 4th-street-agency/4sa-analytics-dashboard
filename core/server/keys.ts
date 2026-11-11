@@ -149,6 +149,8 @@ export async function moduleStatus(env: Env, q: Query): Promise<ModuleRow[]> {
         return on(has(env, 'OPENAI_API_KEY') ? 'Uses OpenAI.' : 'Uses Gemini.', jobError('embeddings'));
       case 'mcp':
         if (!set) return off();
+        // Shorter than mcp.ts KEY_MIN (32): the endpoint answers 503, so the row says why instead of reading as on.
+        if (String(env.ANALYTICS_MCP_KEY ?? '').trim().length < 32) return off('Off: ANALYTICS_MCP_KEY must be at least 32 characters. Set a long random value.');
         return on(mcp?.last ? `Last agent call ${when(mcp.last, timezone(env))}.` : 'Set. No agent has called yet.');
       default:
         if (!set) return off();

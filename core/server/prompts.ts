@@ -31,12 +31,13 @@ import { check, citedAt, DEFAULT_ENGINES, ENGINES, engineOf, namedIn, type Check
 import { competitorsIn, knownTone, listCompetitors, readRunTone, type CompetitorHit } from './answers.ts';
 import { SUGGEST_ENGINE } from './audit-ai.ts';
 import { suggestFromSite } from './audit.ts';
+import { publicHost } from './audit-checks.ts';
 import { MONID_SCRAPE_MICRO } from './firecrawl.ts';
 import { route as routeOf } from './keys.ts';
 import { canEditPrompts } from './permissions.ts';
 import { db, guard, hit, json, nowOf, requestHosts, sameOrigin, sessionEmail, signedOut, text, type Env, type Query, type Row } from './shared.ts';
 import { registerJob, type JobContext } from './jobs.ts';
-import { canSpend, record, spent as spentOn } from './spend.ts';
+import { reserve, settle, spent as spentOn, type Hold } from './spend.ts';
 
 export const MAX_PROMPTS = 50;
 export const TEXT_MIN = 3;
@@ -100,7 +101,7 @@ export const PREVIEW_HOST = /(\.vercel\.app|\.netlify\.app|\.pages\.dev)$|^(loca
  */
 export function siteNotSet(s: Settings, what: string): string | null {
   if (s.domainFrom !== 'host' && !PREVIEW_HOST.test(s.domain)) return null;
-  return `Your site is still ${s.domain || 'not set'}, the address this dashboard was opened on, so nothing was ${what}. Set Your site to the domain you track on AI search, Target prompts, under What the checks look for.`;
+  return `Your site is still ${s.domain || 'not set'}, the address this dashboard was opened on, so nothing was ${what}. Set Your site to the domain you track in Settings, Connections.`;
 }
 
 /** What the checks have cost since the first of this month, in the site's time zone, in micro dollars. */
@@ -135,12 +136,13 @@ async function store(q: Query, env: Env, job: Job, c: Check, s: Settings): Promi
 
 /**
  * Runs the jobs a few at a time. Before each call the most it can cost (price times tries) is held against the cap,
- * so parallel calls never pass it together; the hold becomes the real cost when the call returns. Jobs that would pass
+ * in one statement on the shared ledger, so parallel calls never pass it together; the hold becomes the real cost when
+ * the call returns. Jobs that would pass
  * the cap are not run and leave no row.
  */
 async function runJobs(q: Query, env: Env, jobs: Job[], s: Settings, deadline: number, parallel: number): Promise<{ ran: Ran[]; capped: number }> {
   const cap = capMicro(env);
-  let spent = await spentMicro(q, env), capped = 0, next = 0, held = 0;
+  let spent = await monidSpent(q, env), capped = 0, next = 0;
   const ran: Ran[] = [];
   const worker = async () => {
     while (next < jobs.length) {
@@ -148,14 +150,14 @@ async function runJobs(q: Query, env: Env, jobs: Job[], s: Settings, deadline: n
       const hold = job.engine.priceMicro * job.engine.tries;
       if (spent + hold > cap) { capped++; continue; }
       if (Date.now() + 15_000 > deadline) continue;
-      spent += hold; held += hold;
-      // The shared Monid ledger (spend.ts) also counts the AI audit and the tone of answers. Holds are added before
-      // the await, so parallel workers see each other's.
-      if (!(await sharedRoom(q, env, held))) { spent -= hold; held -= hold; capped++; continue; }
+      spent += hold;
+      // The shared Monid ledger (spend.ts) also counts the AI audit and the tone of answers. The hold is taken there in
+      // one statement (reserve), so parallel workers, other requests and other features never pass the cap together.
+      const shared = await sharedHold(q, env, hold);
+      if (!shared) { spent -= hold; capped++; continue; }
       const c = await check(env, job.engine, job.text, s.country, deadline);
       spent += c.costMicro - hold;
-      await recordShared(q, env, c.costMicro);
-      held -= hold;
+      await settleShared(q, shared, c.costMicro);
       ran.push(await store(q, env, job, c, s));
     }
   };
@@ -163,12 +165,13 @@ async function runJobs(q: Query, env: Env, jobs: Job[], s: Settings, deadline: n
   return { ran, capped };
 }
 
-// Before the rollup migration there is no a_spend table: then only this route's own cap applies, as before.
-async function sharedRoom(q: Query, env: Env, micro: number): Promise<boolean> {
-  try { return await canSpend(q, env, 'monid', 0, micro); } catch (err) { if (NOT_MIGRATED(err)) return true; throw err; }
+// Before the rollup migration there is no a_spend table: then only this route's own cap applies, as before ('none').
+async function sharedHold(q: Query, env: Env, micro: number): Promise<Hold | 'none' | null> {
+  try { return await reserve(q, env, 'monid', 1, micro); } catch (err) { if (NOT_MIGRATED(err)) return 'none'; throw err; }
 }
-async function recordShared(q: Query, env: Env, micro: number): Promise<void> {
-  try { await record(q, env, 'monid', 1, micro); } catch (err) { if (!NOT_MIGRATED(err)) throw err; }
+async function settleShared(q: Query, hold: Hold | 'none', micro: number): Promise<void> {
+  if (hold === 'none') return;
+  try { await settle(q, hold, 1, micro); } catch (err) { if (!NOT_MIGRATED(err)) throw err; }
 }
 
 /**
@@ -247,7 +250,8 @@ async function list(request: Request, env: Env, q: Query): Promise<Response> {
   const [s, prompts, spent, tracked, suggest] = await Promise.all([
     readSettings(q, env, request),
     q(`SELECT id, text, topic, engines, active, created_by, created_at FROM a_prompts WHERE deleted_at IS NULL ORDER BY created_at, id`, []),
-    spentMicro(q, env),
+    // The shared ledger, which the cap is counted against, so the page's spend matches Settings, Connections.
+    monidSpent(q, env),
     listCompetitors(q),
     readSettings(q, env, request).then(st => suggestQuote(q, env, st))
   ]);
@@ -401,7 +405,8 @@ export function checkSettings(raw: unknown): Checked<SettingsInput> {
   if (o.domain !== undefined) {
     if (o.domain !== null && typeof o.domain !== 'string') return bad('The domain must be text.', 'domain');
     const d = String(o.domain || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/^www\./, '');
-    if (d && !/^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/.test(d)) return bad('Enter the domain only, for example example.com.', 'domain');
+    // A public host name only (audit-checks.ts publicHost): no IP address, no localhost, no .internal or .local name.
+    if (d && (d.length > 253 || !publicHost(d))) return bad('Enter the domain only, for example example.com.', 'domain');
     v.domain = d || null;
   }
   if (o.brands !== undefined) {
@@ -492,8 +497,9 @@ async function runNow(request: Request, env: Env, q: Query, id: string): Promise
 // ---------- Suggest prompts ----------
 
 const usd = (micro: number) => `$${(micro / 1e6).toFixed(2)}`;
-/** This month's spend on the shared Monid ledger (spend.ts), or the prompt checks alone before the rollup migration. */
-async function monidSpent(q: Query, env: Env): Promise<number> {
+/** This month's spend on the shared Monid ledger (spend.ts), the total the cap is checked against, or the prompt checks
+ *  alone before the rollup migration. What the Target prompts page and Settings > Connections show. */
+export async function monidSpent(q: Query, env: Env): Promise<number> {
   try { return (await spentOn(q, env, 'monid')).micro; } catch (err) { if (NOT_MIGRATED(err)) return spentMicro(q, env); throw err; }
 }
 

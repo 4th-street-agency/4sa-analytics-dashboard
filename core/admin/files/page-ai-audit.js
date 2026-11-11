@@ -77,7 +77,7 @@
     const ai = !(L.configured || {}).monid ? 'AI visibility is left out until MONID_API_KEY is set.'
       : L.prompts ? `AI visibility asks ${n(L.prompts)} target ${L.prompts === 1 ? 'prompt' : 'prompts'} on ${engines}, through your own Monid account. Spent this month: ${usd((L.spend || {}).month)} of ${usd((L.spend || {}).cap)}.`
       : 'Add target prompts on AI search, Target prompts, so the audit can ask AI engines about them.';
-    return c.card({ title: 'Run an audit', icon: 'search', body: `<form class="pg-au-form" novalidate>
+    return c.card({ title: 'Run an audit', icon: 'search', body: `<form class="pg-au-form fields" novalidate>
       <label class="fl" for="au-domain">Domain</label>
       <div class="pg-au-row"><input id="au-domain" type="text" inputmode="url" autocomplete="off" spellcheck="false" value="${c.esc(site)}" aria-describedby="au-help au-msg">${c.btn('Run audit', { kind: 'primary', attrs: 'type="submit" data-au-run' })}</div>
       ${picks ? `<div class="chips" role="group" aria-label="Pick a site">${picks}</div>` : ''}
@@ -100,7 +100,7 @@
     const audits = Array.isArray(L.audits) ? L.audits : [], parts = [];
     parts.push(c.hl('See how ready a site is for AI answers: whether AI crawlers may reach it, can read it without JavaScript and can quote it, and whether AI engines name or cite it.'));
     if (!(L.configured || {}).firecrawl) {
-      parts.push(c.card({ body: c.locked({ title: 'Turn on the AI audit', level: 2, body:
+      parts.push(c.card({ body: c.locked({ title: 'Turn on the AI audit', level: 2, action: c.setup('monid', 'Set up Monid'), body:
         'The audit reads up to 150 pages through Firecrawl, checks whether AI crawlers can reach them, read them without JavaScript and quote them, and asks ChatGPT, Perplexity and Google AI Mode your target prompts. Add <code>MONID_API_KEY</code> in your hosting settings, then redeploy. <code>FIRECRAWL_API_KEY</code> is optional, to read pages on your own Firecrawl account instead.' }) }));
     } else parts.push(formCard(c, L));
     parts.push(c.card({ title: 'Audits', icon: 'page', right: audits.length ? n(audits.length) : '', body: audits.length ? auditsTable(c, audits) : c.empty('No audits yet.') }));

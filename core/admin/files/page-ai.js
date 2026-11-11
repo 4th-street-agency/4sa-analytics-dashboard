@@ -4,8 +4,11 @@
    Target prompts read ctx.prompts (Proto.prompts(), /admin/api/prompts), not the period data. The summary also reads
    content/summary as ctx.x, for the AI part of the visibility score and the newest AI audit.
    Suggest prompts (next to Add a prompt) says what it costs and what the Monid limit has left first, then reads the
-   site's own pages and lists buyer questions to tick; only the ticked ones are added. On a Preview with no site domain
-   set, What the checks look for says the checks look for this address and offers to set the real domain. */
+   site's own pages and lists buyer questions to tick; only the ticked ones are added. What the checks look for shows
+   Your site, the brand names and the country, which are set in one place, Settings, Connections (Edit your site goes
+   there), and How often, which is changed here. On a Preview with no site domain set, it says the checks look for this
+   address and links to Your site. The month's spend tile opens the Monid row there, where the spend, the cap and the
+   wallet are. */
 (function () {
   const SPOT = {
     ChatGPT: 'chatgpt.com, or a link ChatGPT tagged',
@@ -127,14 +130,14 @@
   const onPreview = s => s.domainFrom === 'host' && ((Proto.env && Proto.env() !== 'production') || PREVIEW_HOST.test(String(s.domain || '')));
   function lookFor(c, P) {
     const s = P.settings || {}, brands = Array.isArray(s.brands) ? s.brands : [];
-    const hint = onPreview(s) ? `<p class="pg-pr-hint" data-pr-preview>This looks like a preview address. Citation checks look for <strong>${c.esc(s.domain)}</strong> among the sources of each AI answer, and no answer cites a preview. Set your real domain so the checks look for that.<br>${c.btn('Set your domain', { attrs: 'type="button" data-pr-settings="domain"' })}</p>` : '';
+    const hint = onPreview(s) ? `<p class="pg-pr-hint" data-pr-preview>This looks like a preview address. Citation checks look for <strong>${c.esc(s.domain)}</strong> among the sources of each AI answer, and no answer cites a preview. Set your real domain so the checks look for that.<br>${c.setup('site', 'Set your site')}</p>` : '';
     return c.card({ title: 'What the checks look for', icon: 'search', body:
       `<dl class="pg-pr-kv">
         <dt>Your site</dt><dd>${c.esc(s.domain || 'Not set')}${s.domainFrom === 'host' ? ' <span class="muted">(this address)</span>' : ''}</dd>
         <dt>Brand names</dt><dd>${brands.length ? c.esc(brands.join(', ')) : 'None set. Add them to count the answers that name you.'}</dd>
         <dt>Asks from</dt><dd>${c.esc(s.country || 'US')}</dd>
         <dt>How often</dt><dd>${s.cadence === 'daily' ? 'Every day' : 'Every week'}</dd>
-      </dl>${hint}<div class="pg-ai-foot">${c.btn('Change', { attrs: 'type="button" data-pr-settings' })}</div>` });
+      </dl>${hint}<div class="pg-ai-foot pg-pr-actions">${onPreview(s) ? '' : `<a class="btn" href="#/settings/connections?setup=site" data-pr-site>Edit your site</a>`}${c.btn('Change how often', { attrs: 'type="button" data-pr-settings' })}</div>` });
   }
 
   // The competitors the team tracks (Content, Competitors) that the latest answers name or cite.
@@ -223,7 +226,7 @@
     const parts = [];
     if (!P.configured) {
       parts.push(c.hl('Track the questions you want AI answers to cite you for. Write your prompts now; checks start when the Monid key is added.', 'Highlights', add));
-      parts.push(c.card({ body: c.locked({ title: 'Turn on AI answer checks', level: 2, body:
+      parts.push(c.card({ body: c.locked({ title: 'Turn on AI answer checks', level: 2, action: c.setup('monid', 'Set up Monid'), body:
         'Each prompt is put to ChatGPT, Perplexity and Google AI Mode on a schedule, through your own Monid account, and this page shows whether the answers cite your site or name your brand. Twenty prompts checked weekly cost about $0.90 a month. Add <code>MONID_API_KEY</code> in your hosting settings, then redeploy.' }) }));
     } else {
       const capped = spend.capped ? ` Checks are paused for the rest of the month: this month's ${usd(spend.cap)} cap is reached.` : '';
@@ -235,7 +238,7 @@
         c.tile({ label: 'Cited in AI answers', icon: 'check', value: S.citedShare == null ? 'None yet' : S.citedShare, unit: S.citedShare == null ? '' : '%', delta: ptsDelta(S.citedShare, S.prevCitedShare) }),
         c.tile({ label: 'Named in AI answers', icon: 'ai', value: S.namedShare == null ? (((P.settings || {}).brands || []).length ? 'None yet' : 'Add names') : S.namedShare, unit: S.namedShare == null ? '' : '%' }),
         c.tile({ label: 'Prompts checked', icon: 'search', value: active, unit: active === list.length ? '' : `of ${list.length}` }),
-        c.tile({ label: 'Spent this month', icon: 'pulse', value: usd(spend.month), unit: `of ${usd(spend.cap)}` })
+        c.tile({ label: 'Spent this month', icon: 'pulse', value: usd(spend.month), unit: `of ${usd(spend.cap)}`, go: 'settings/connections?setup=monid' })
       ]));
     }
     parts.push(c.card({ title: 'Target prompts', icon: 'ai', right: `${list.length} of ${P.maxPrompts || 50}`, body: promptsTable(c, P) }));
@@ -419,7 +422,10 @@
     const c = c0(), P = Proto.promptsNow() || {}, editing = !!p;
     let on = editing ? p.engines.slice() : engineList(P).filter(e => e.default).map(e => e.id);
     let busy = false;
-    const s = Proto.sheet({ opener, title: editing ? 'Edit prompt' : 'Add a prompt', saveLabel: editing ? 'Save' : 'Add prompt', rerender: false, onSave: ({ err }) => {
+    // Typed text is not thrown away by Escape or Cancel without asking.
+    const was = { text: editing ? p.text : '', topic: editing ? (p.topic || '') : '' };
+    const dirty = () => { const t = s.body.querySelector('#pr-text'), o = s.body.querySelector('#pr-topic'); return !!t && (t.value.trim() !== was.text.trim() || o.value.trim() !== was.topic.trim()); };
+    const s = Proto.sheet({ opener, title: editing ? 'Edit prompt' : 'Add a prompt', saveLabel: editing ? 'Save' : 'Add prompt', rerender: false, dirty, onSave: ({ err }) => {
       if (busy) return false;
       const text = s.body.querySelector('#pr-text'), topic = s.body.querySelector('#pr-topic');
       if (!text.value.trim()) { err('Write the question.', text); return false; }
@@ -451,28 +457,22 @@
     cost();
   }
 
+  // How often the prompts are checked. Your site, the brand names and the country are set on Settings, Connections.
   function openSettings(opener) {
     const c = c0(), P = Proto.promptsNow() || {}, st = P.settings || {};
     let cadence = st.cadence === 'daily' ? 'daily' : 'weekly', busy = false;
-    const s = Proto.sheet({ opener, title: 'What the checks look for', saveLabel: 'Save', rerender: false, onSave: ({ err }) => {
+    const s = Proto.sheet({ opener, title: 'How often checks run', saveLabel: 'Save', rerender: false, onSave: ({ err }) => {
       if (busy) return false;
-      const f = id => s.body.querySelector(id);
       busy = true;
-      Proto.savePromptSettings({ domain: f('#pr-domain').value, brands: f('#pr-brands').value, country: f('#pr-country').value, cadence }).then(r => {
+      Proto.savePromptSettings({ cadence }).then(r => {
         busy = false;
-        if (!r.ok) { err(r.message || 'Could not save. Try again.', f({ domain: '#pr-domain', brands: '#pr-brands', country: '#pr-country' }[r.field] || '#pr-domain')); return; }
+        if (!r.ok) { err(r.message || 'Could not save. Try again.', s.body.querySelector('[data-cad]')); return; }
         s.close(); refreshPage('[data-pr-settings]');
       });
       return false;
     } });
-    s.body.innerHTML = `<div><label class="fl" for="pr-domain">Your site</label><input id="pr-domain" type="text" value="${c.esc(st.domainFrom === 'settings' ? st.domain : '')}" placeholder="${c.esc(st.domain || 'example.com')}">
-        <p class="pg-pr-help">An answer cites you when one of its sources is on this domain or a subdomain. Leave it empty to use ${c.esc(st.domain || 'this site')}.</p></div>
-      <div><label class="fl" for="pr-brands">Brand names</label><input id="pr-brands" type="text" value="${c.esc((st.brands || []).join(', '))}" placeholder="Your name, and any short form people use">
-        <p class="pg-pr-help">Separate names with commas. An answer names you when one of them appears in its text as whole words.</p></div>
-      <div class="grid2"><div><label class="fl" for="pr-country">Ask from country</label><input id="pr-country" type="text" maxlength="2" value="${c.esc(st.country || 'US')}" autocapitalize="characters">
-        <p class="pg-pr-help">A two letter code, such as US or CA.</p></div>
-        <div><span class="fl" id="pr-cad-l">How often</span><div class="chips" role="group" aria-labelledby="pr-cad-l">${[['weekly', 'Every week'], ['daily', 'Every day']].map(([v, l]) => `<button type="button" class="chip" data-cad="${v}" aria-pressed="${cadence === v}">${l}</button>`).join('')}</div>
-        <p class="pg-pr-help">Daily checks cost about 7 times as much.</p></div></div>`;
+    s.body.innerHTML = `<div><span class="fl" id="pr-cad-l">How often</span><div class="chips" role="group" aria-labelledby="pr-cad-l">${[['weekly', 'Every week'], ['daily', 'Every day']].map(([v, l]) => `<button type="button" class="chip" data-cad="${v}" aria-pressed="${cadence === v}">${l}</button>`).join('')}</div>
+        <p class="pg-pr-help">Daily checks cost about 7 times as much.</p></div>`;
     s.body.addEventListener('click', e => {
       const b = e.target.closest('[data-cad]'); if (!b) return;
       cadence = b.dataset.cad;

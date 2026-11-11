@@ -385,6 +385,8 @@
   // Loading and error states, one card at a time. Loading is a flat gray bar the size of the value, no shimmer.
   const sk = (cls, w) => `<span class="skbar ${cls || ''}"${w ? ` style="width:${w}"` : ''}></span>`;
   function skeletonHtml(failed) {
+    // A failed load is one error for the whole page, not the same error on every card.
+    if (failed && !(!state.missing && siteOf(state.group))) return `<div class="card err page-err" role="alert"><div class="errmsg"><span>Could not load this page. Check the connection, then try again.</span><button type="button" class="btn" data-retry>Retry</button></div></div>`;
     const wrapCard = (inner, extra) => failed
       ? `<div class="card err ${extra || ''}"><div class="errmsg"><span>Could not load this.</span><button type="button" class="btn" data-retry>Retry</button></div></div>`
       : `<div class="card skel ${extra || ''}" aria-hidden="true">${inner}</div>`;
@@ -404,6 +406,7 @@
     unmountSite();
     content.className = ''; content.setAttribute('aria-busy', failed ? 'false' : 'true');
     content.innerHTML = skeletonHtml(failed);
+    markEnv(failed);
     if (g) settle(g);
   }
 
@@ -473,6 +476,7 @@
     } catch (err) { html = `<div class="notbuilt">This page failed to render: ${c.esc(err.message)}</div>`; console.error(err); }
     content.className = ''; void content.offsetWidth;
     content.innerHTML = html;
+    markEnv(false);
     content.className = dir === 'first' ? '' : 'in-' + dir;
     if (top) main.scrollTop = 0;
     if (g) settle(g);
@@ -499,7 +503,9 @@
   const FOCUSABLE = 'a[href], button:not([disabled]):not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), select:not([disabled]), textarea:not([disabled]), [tabindex="0"]';
   function closeSheets() { sheets.slice().reverse().forEach(h => h.__close(false)); }
   P.closeSheets = closeSheets;
-  P.sheet = ({ opener, title, saveLabel, onSave, rerender = true }) => {
+  // dirty(), when given, says whether the sheet holds typed changes: then Escape, the scrim, Cancel and Close ask before
+  // discarding them.
+  P.sheet = ({ opener, title, saveLabel, onSave, rerender = true, dirty = null }) => {
     const n = ++uid, host = document.createElement('div');
     host.className = 'fx-host';
     host.innerHTML = `<div class="fx-scrim"></div><div class="fx-wrap"><div class="fx" role="dialog" aria-modal="true" aria-labelledby="fx-h-${n}">
@@ -548,7 +554,7 @@
     };
     const onKey = e => {
       if (sheets[sheets.length - 1] !== host) return; // only the top open sheet answers the keyboard
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); dismiss(); return; }
       if (e.key === 'Tab') {
         const els = [...dlg.querySelectorAll(FOCUSABLE)].filter(x => x.getClientRects().length);
         if (!els.length) return;
@@ -569,10 +575,18 @@
       if (focusBack) restoreFocus();
     }
     host.__close = close;
+    // Closing by the person: with typed changes, ask first. Discard closes this sheet; Cancel goes back to it.
+    function dismiss() {
+      if (closing) return;
+      let changed = false; try { changed = !!(dirty && dirty()); } catch (err) { changed = false; }
+      if (!changed) { close(); return; }
+      const from = dlg.contains(document.activeElement) ? document.activeElement : save;
+      P.confirm({ opener: from, title: 'Discard your changes?', confirmLabel: 'Discard', text: 'What you typed here is not saved.', onConfirm: () => close(false) });
+    }
     document.addEventListener('keydown', onKey, true);
     window.addEventListener('scroll', fit, true); window.addEventListener('resize', fit);
-    host.querySelector('.fx-scrim').addEventListener('click', () => close());
-    host.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => close()));
+    host.querySelector('.fx-scrim').addEventListener('click', () => dismiss());
+    host.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => dismiss()));
     save.addEventListener('click', () => {
       if (busy || closing) return; // a double click never saves twice
       busy = true; save.setAttribute('aria-disabled', 'true');
@@ -679,7 +693,7 @@
       bs.forEach((b, j) => b.classList.toggle('dim', j !== i));
       const r = el.getBoundingClientRect(), br = bs[i].getBoundingClientRect();
       const parts = stack.length > 1 ? stack.map(s => `<div class="muted" style="font-size:11.5px">${c.esc(s.name)}: ${c.fmt(s.values[i] || 0)}</div>`).join('') : '';
-      tip.innerHTML = `<b>${c.fmt(totals[i])}</b> ${plural(totals[i], noun)}${parts}<div class="muted" style="font-size:11.5px">${when(i)}</div>`;
+      tip.innerHTML = `<b>${c.fmt(totals[i])}</b> ${c.esc(plural(totals[i], noun))}${parts}<div class="muted" style="font-size:11.5px">${when(i)}</div>`;
       tip.style.left = Math.min(Math.max(br.left - r.left + br.width / 2, 50), r.width - 50) + 'px'; tip.classList.add('show');
       if (announce) live.textContent = `${when(i)}: ${c.fmt(totals[i])} ${plural(totals[i], noun)}${stack.length > 1 ? ', ' + stack.map(s => `${s.name} ${c.fmt(s.values[i] || 0)}`).join(', ') : ''}.`;
     };
@@ -823,10 +837,14 @@
   const syncDark = () => app.classList.toggle('dark', dark.matches);
   syncDark(); if (dark.addEventListener) dark.addEventListener('change', syncDark);
 
-  // The chip says whose events are on screen: Live on production, Preview data or Local data on any other deploy.
-  function markEnv() {
+  // The chip says whose events are on screen: Live on production, Preview data or Local data on any other deploy, and
+  // Not loaded while the page's data failed to load, so it never claims Live over an error.
+  function markEnv(failed) {
     const e = P.env ? P.env() : 'production', chip = $('#live');
-    if (!chip || e === 'production') return;
+    if (!chip) return;
+    chip.classList.toggle('off', !!failed);
+    if (failed) { chip.classList.remove('pre'); chip.lastChild.textContent = 'Not loaded'; chip.title = 'This page\'s data could not be loaded.'; return; }
+    if (e === 'production') { chip.lastChild.textContent = 'Live'; chip.removeAttribute('title'); return; }
     chip.classList.add('pre');
     chip.lastChild.textContent = e === 'preview' ? 'Preview data' : 'Local data';
     chip.title = `This ${e === 'preview' ? 'Preview' : 'local'} deploy shows its own test traffic, not the live site.`;

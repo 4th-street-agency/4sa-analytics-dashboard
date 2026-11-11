@@ -521,7 +521,7 @@
         const most = P.slice().sort((a, b) => b[1] - a[1])[0];
         const leads = P.slice().sort((a, b) => b[5] - a[5])[0];
         const leaky = P.filter(r => r[1] > 0).sort((a, b) => b[4] - a[4])[0];
-        const time = t => ({ html: t, sort: secs(t) });
+        const time = t => ({ html: c.esc(t), sort: secs(t) });
         const all = {
           cols: [{ label: 'Page', strong: true }, { label: 'Views', num: true, bar: true }, { label: 'Visitors', num: true }, { label: 'Average time', num: true }, { label: 'Exit rate', num: true }, { label: 'Leads', num: true }],
           rows: P.slice().sort((a, b) => b[1] - a[1]).map(r => [r[0], r[1], r[2], time(r[3]), pctCell(r[4]), r[5]]), sort: 1
@@ -591,7 +591,7 @@
         const lead = countries[0], phone = devices && devices[0];
         const count = pct => Math.round(T.visitors * pct / 100).toLocaleString('en-US');
         const hl = [];
-        if (phone) hl.push(`<strong>${phone[1]}%</strong> of visitors were on a ${phone[0].toLowerCase()}.`);
+        if (phone) hl.push(`<strong>${c.esc(phone[1])}%</strong> of visitors were on a ${c.esc(String(phone[0]).toLowerCase())}.`);
         if (nv) hl.push(`<strong>${nv[0][1]}%</strong> were new to the site.`);
         if (lead && lead[1] > 0) hl.push(`Most came from ${/^United/.test(lead[0]) ? 'the ' : ''}<strong>${c.esc(lead[0])}</strong>, ${Math.round(rate(lead[1], T.visitors))}% of all visitors.`);
         const top = [];

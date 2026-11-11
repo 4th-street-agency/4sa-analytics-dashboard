@@ -215,7 +215,7 @@ test('Firecrawl: the direct key wins; through Monid a scrape and a map read the 
   assert.match(String((await scrape(none.env, 'https://sample.test/') as any).error), /MONID_API_KEY nor FIRECRAWL_API_KEY/);
 });
 
-test('a crawl through Monid: the run id comes back as monid:<id>, is picked up later, and its pages are paid for once read', async () => {
+test('a crawl through Monid: the run id comes back as monid:<id>, is picked up later, and is recorded once, at its hold, when it starts', async () => {
   const page = (p: string) => ({ rawHtml: `<title>${p}</title>`, metadata: { sourceURL: `https://sample.test${p}`, statusCode: 200, title: p } });
   for (const output of [{ success: true, status: 'completed', total: 2, completed: 2, data: [page('/'), page('/a')] }, [page('/'), page('/a')]]) {
     const pending: Reply = { body: { runId: 'x', status: 'RUNNING' } };
@@ -226,19 +226,20 @@ test('a crawl through Monid: the run id comes back as monid:<id>, is picked up l
     assert.match(id, /^monid:run\d+$/);
     const [run] = m.runs();
     assert.deepEqual([run!.provider, run!.endpoint, run!.input.limit, run!.input.scrapeOptions.formats], ['firecrawl', '/crawl', 20, ['rawHtml']]);
-    assert.deepEqual(await spent(m.q, m.env, 'monid'), { units: 0, micro: 0 }, 'nothing is recorded while it runs');
+    assert.deepEqual(await spent(m.q, m.env, 'monid'), { units: 1, micro: 20_000 }, 'the page limit at the listed $0.001 each, recorded when it starts');
     const second = await crawl(m.env, 'https://sample.test/', { limit: 20, id, waitMs: 10_000 });
     assert.ok(second.ok && second.done, JSON.stringify(second));
     assert.deepEqual((second as any).pages.map((p: any) => p.url), ['https://sample.test/', 'https://sample.test/a']);
     assert.ok(m.seen.some(s => s.url === `${MONID}/runs/${id.slice('monid:'.length)}`), 'polled at /v1/runs/:id');
-    assert.deepEqual(await spent(m.q, m.env, 'monid'), { units: 1, micro: 2000 }, 'two pages at the listed $0.001 each');
+    assert.deepEqual(await spent(m.q, m.env, 'monid'), { units: 1, micro: 20_000 }, 'reading it finished records nothing more');
     assert.equal(m.runs().length, 1, 'one run for the whole crawl');
   }
-  // A Monid run that is gone (404) is started again, as a Firecrawl crawl past its 24 hours is.
+  // A Monid run that answers 404 may still be going and billing: it keeps its id and is looked at again, never started over.
   const g = await world({ monid: () => ({ later: [done([page('/')], 1000)] }) }, MONID_ONLY);
-  const again = await crawl(g.env, 'https://sample.test/', { limit: 5, id: 'monid:gone1234', waitMs: 10_000 });
-  assert.ok(again.ok && again.done && (again as any).id !== 'monid:gone1234');
-  assert.deepEqual(await spent(g.env.db!, g.env, 'monid'), { units: 1, micro: 1000 }, 'the reported cost when Monid sends one');
+  const again = await crawl(g.env, 'https://sample.test/', { limit: 5, id: 'monid:gone1234', waitMs: 0 });
+  assert.ok(again.ok && !again.done && (again as any).id === 'monid:gone1234');
+  assert.equal(g.runs().length, 0, 'no new crawl was started');
+  assert.deepEqual(await spent(g.env.db!, g.env, 'monid'), { units: 0, micro: 0 }, 'nothing more is recorded');
   // The whole page limit must fit under the cap before a crawl starts.
   const capped = await world({ monid: () => ({ later: [done([])] }) }, MONID_ONLY);
   await record(capped.q, capped.env, 'monid', 1, 4_900_000);
@@ -381,7 +382,7 @@ test('the weekly health job keeps a Monid crawl id in its note and picks it up o
   const second = await healthJob.run(ctx(250_000));
   assert.match(String(second.note), /^Checked 2 pages/, 'the second run read the same Monid crawl');
   assert.equal(m.runs().filter(r => r.endpoint === '/crawl').length, 1, 'no second crawl was started');
-  assert.equal((await spent(m.q, m.env, 'monid')).micro, 2000);
+  assert.equal((await spent(m.q, m.env, 'monid')).micro, 150_000, 'the crawl is recorded once, at its 150 page hold, when it starts; the pick up records nothing');
 });
 
 // ---------- Keywords and Competitors count dollars through Monid ----------

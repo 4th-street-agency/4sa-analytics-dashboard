@@ -9,9 +9,10 @@
 //                              embedded and stored in a_content_chunks. A re-index replaces a page's chunks. It does a
 //                              batch a run and says more when pages are left. A failure is thrown, so the run is
 //                              recorded as failed on the Embeddings row in Settings > Connections.
-// Sitemap and page fetches go through env.fetch. At most MAX_PAGES pages are indexed, at most MAX_CHUNKS chunks each.
+// Sitemap and page fetches go through guarded-fetch.ts (env.fetch, every hop checked). At most MAX_PAGES pages are indexed, at most MAX_CHUNKS chunks each.
 import { configured } from './keys.ts';
 import { embed, modelFor } from './embed.ts';
+import { guardedFetch } from './guarded-fetch.ts';
 import { registerJob, type Job, type JobContext } from './jobs.ts';
 import { readSettings } from './prompts.ts';
 import { nowOf, type Env, type Query, type Row } from './shared.ts';
@@ -93,9 +94,11 @@ const locs = (xml: string) => [...xml.matchAll(/<loc>\s*(?:<!\[CDATA\[)?\s*([^<\
 const host = (u: string) => { try { return new URL(u).hostname.toLowerCase().replace(/^www\./, ''); } catch { return ''; } };
 
 async function getText(env: Env, url: string): Promise<{ status: number; body: string }> {
-  const f = env.fetch || fetch, ac = new AbortController(), timer = setTimeout(() => ac.abort(), FETCH_MS);
+  const ac = new AbortController(), timer = setTimeout(() => ac.abort(), FETCH_MS);
   try {
-    const res = await f(url, { headers: { accept: 'text/html,application/xml;q=0.9,*/*;q=0.5', 'user-agent': 'AnalyticsContentIndex/1' }, redirect: 'follow', signal: ac.signal });
+    // Every hop of a redirect is checked (guarded-fetch.ts): a sitemap cannot send the server to its own network.
+    const res = await guardedFetch(env, url, { headers: { accept: 'text/html,application/xml;q=0.9,*/*;q=0.5', 'user-agent': 'AnalyticsContentIndex/1' }, signal: ac.signal });
+    if (!res) return { status: 0, body: '' };
     return { status: res.status, body: res.ok ? await res.text() : '' };
   } catch {
     return { status: 0, body: '' };

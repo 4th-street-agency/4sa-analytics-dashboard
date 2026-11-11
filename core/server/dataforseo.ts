@@ -19,7 +19,7 @@
 // A 401 means the login is wrong. A call that was refused by the cap is not a failure of the login and leaves it alone.
 import { route } from './keys.ts';
 import { capMicro } from './prompts.ts';
-import { dataforseoCap, canSpend, record, spent } from './spend.ts';
+import { dataforseoCap, reserve, spent } from './spend.ts';
 import { nowOf, type Env, type Query } from './shared.ts';
 import { paidRun } from './via-monid.ts';
 
@@ -75,7 +75,8 @@ function readBody(json: Body, viaMonid: boolean): { ok: true; tasks: Task[] } | 
   const login = (code: unknown) => !viaMonid && LOGIN_CODES.has(Number(code));
   if (login(json.status_code)) return { ok: false, error: LOGIN_WRONG, login: true };
   if (json.status_code && json.status_code !== 20000) return { ok: false, error: `DataForSEO error ${json.status_code}: ${plain(json.status_message) || 'unknown'}.` };
-  const tasks = Array.isArray(json.tasks) ? json.tasks : [];
+  // Only objects are tasks: a null or a number in the list is left out instead of throwing after the call was paid for.
+  const tasks = (Array.isArray(json.tasks) ? json.tasks : []).filter((t): t is Task => !!t && typeof t === 'object' && !Array.isArray(t));
   for (const t of tasks) {
     if (login(t.status_code)) return { ok: false, error: LOGIN_WRONG, login: true };
     if (t.status_code && t.status_code !== 20000) return { ok: false, error: `DataForSEO task error ${t.status_code}: ${plain(t.status_message) || 'unknown'}.` };
@@ -134,7 +135,7 @@ export function monidBody(output: unknown, shape: 'list' | 'items'): Body | null
 /** How many results a task's answer carries, for the per result part of the listed price. */
 function resultCount(tasks: Task[], shape: 'list' | 'items'): number {
   let n = 0;
-  for (const t of tasks) for (const r of Array.isArray(t.result) ? t.result : []) n += shape === 'list' ? 1 : isObj(r) && Array.isArray(r.items) ? r.items.length : 0;
+  for (const t of tasks) if (isObj(t)) for (const r of Array.isArray(t.result) ? t.result : []) n += shape === 'list' ? (isObj(r) ? 1 : 0) : isObj(r) && Array.isArray(r.items) ? r.items.length : 0;
   return n;
 }
 
@@ -171,7 +172,9 @@ export async function call(q: Query, env: Env, path: string, body: unknown[]): P
   const how = route(env, 'dataforseo');
   if (!how) return { ok: false, error: NOT_SET };
   if (how === 'monid') return viaMonid(q, env, path, body);
-  if (!(await canSpend(q, env, 'dataforseo', 1, 0))) return { ok: false, capped: true, error: capMessage(env) };
+  // The call is counted before it starts, in one statement that also checks the cap (spend.ts reserve), so parallel calls
+  // cannot pass the limit together. It is never given back: a call that may have reached DataForSEO is billable.
+  if (!(await reserve(q, env, 'dataforseo', 1, 0))) return { ok: false, capped: true, error: capMessage(env) };
   const auth = Buffer.from(`${String(env.DATAFORSEO_LOGIN).trim()}:${String(env.DATAFORSEO_PASSWORD).trim()}`).toString('base64');
   const f = env.fetch || fetch;
   const ac = new AbortController(), timer = setTimeout(() => ac.abort(), TIMEOUT_MS);
@@ -179,14 +182,11 @@ export async function call(q: Query, env: Env, path: string, body: unknown[]): P
   try {
     res = await f(`${BASE}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Basic ${auth}` }, body: JSON.stringify(body), signal: ac.signal });
   } catch {
-    // The call may have reached DataForSEO, so it counts against the month.
-    await record(q, env, 'dataforseo', 1, 0);
+    // The call may have reached DataForSEO, so it stays counted against the month.
     const error = ac.signal.aborted ? `DataForSEO did not answer within ${TIMEOUT_MS / 1000} seconds.` : 'DataForSEO could not be reached.';
     await setFailure(q, env, error);
     return { ok: false, error };
   } finally { clearTimeout(timer); }
-  // Counted before the answer is read: a call that reached DataForSEO is billable whether or not the answer is good.
-  await record(q, env, 'dataforseo', 1, 0);
   const fail = async (error: string, login = false): Promise<Called> => { await setFailure(q, env, error); return { ok: false, error, ...(login ? { login: true } : {}) }; };
   if (res.status === 401) return fail(LOGIN_WRONG, true);
   let json = null as Body | null;
@@ -273,7 +273,7 @@ export async function keywordData(q: Query, env: Env, keywords: string[]): Promi
   const r = await call(q, env, '/keywords_data/google_ads/search_volume/live', [{ keywords: missing, location_name: LOCATION_NAME, language_code: LANGUAGE_CODE }]);
   if (!r.ok) return { rows, error: r.error, calls: 0 };
   const result = r.tasks[0]?.result;
-  const items = (Array.isArray(result) ? result : []) as Array<Record<string, unknown>>;
+  const items = (Array.isArray(result) ? result : []).filter(isObj);
   const got = new Map<string, Metrics>();
   for (const it of items) {
     const keyword = cleanKeyword(it.keyword);
@@ -291,8 +291,9 @@ export async function keywordData(q: Query, env: Env, keywords: string[]): Promi
 // ---------- Labs and Backlinks ----------
 
 const labsItems = (t: Task | undefined): Array<Record<string, any>> => {
-  const first = Array.isArray(t?.result) ? (t!.result as Array<{ items?: unknown }>)[0] : null;
-  return first && Array.isArray(first.items) ? (first.items as Array<Record<string, any>>) : [];
+  const first = isObj(t) && Array.isArray(t.result) ? (t.result as unknown[])[0] : null;
+  // Only objects are items: a null or a number in the list is left out instead of throwing after the call was paid for.
+  return isObj(first) && Array.isArray(first.items) ? (first.items as unknown[]).filter(isObj) as Array<Record<string, any>> : [];
 };
 export const bareHost = (input: string): string =>
   String(input ?? '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/[/?#].*$/, '').replace(/:\d+$/, '');

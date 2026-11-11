@@ -41,7 +41,9 @@ async function buildAll(ctx: any, label: string) {
   assert.equal(meInfo.signedIn, true, `${label}: signed in through /me`);
   assert.ok(Array.isArray(meInfo.people) && meInfo.people.length > 0, `${label}: people come back on /me`);
   assert.deepEqual(plain(st.connections.map((r: any) => r.key)), ['tracking', 'database', 'email', 'timezone', 'internal', 'monid',
-    'google', 'dataforseo', 'firecrawl', 'pagespeed', 'notion', 'embeddings', 'mcp']);
+    'google', 'dataforseo', 'firecrawl', 'pagespeed', 'notion', 'embeddings', 'mcp', 'cron']);
+  // Your site (0.8.1) comes back on status for Settings, Connections.
+  assert.equal(typeof st.site.domain, 'string', `${label}: Your site is on status`);
   let runs = 0;
   for (const p of [7, 28, 90]) {
     const d = await P.load(p, null, { force: true });

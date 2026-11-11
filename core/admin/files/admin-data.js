@@ -26,6 +26,9 @@
    Proto.promptDetail(id)            one prompt and its checks. Rejects with an HttpError.
    Proto.savePrompt(p, id)  Proto.deletePrompt(id)  Proto.runPrompt(id)  Proto.savePromptSettings(s)
                                      the target prompt writes, resolving like saveFunnel. Each one drops the cache.
+   Proto.saveSite({ domain, brands, country })
+                                     Your site, from Settings, Connections: the same write as savePromptSettings (PUT
+                                     prompts?action=settings), with only the fields given. Drops the prompts and status caches.
    Proto.suggestPrompts()            POST /admin/api/prompts?action=suggest: questions read from the site's own pages, to
                                      pick from. Resolves like saveFunnel; adds nothing, so the cache stays.
    Proto.get(path, { force })        GET /admin/api/<path> (for example 'content/search?days=90'), kept 30 seconds per path.
@@ -153,20 +156,34 @@
       rows.push({ key: 'email', name: 'Email', ok: okOf(b.email), detail: detailOf(b.email) });
       if (b.timezone && typeof b.timezone === 'object') rows.push({ key: 'timezone', name: 'Time zone', ok: okOf(b.timezone), detail: detailOf(b.timezone) });
       if (b.internal && typeof b.internal === 'object') rows.push({ key: 'internal', name: 'Internal traffic', ok: okOf(b.internal), detail: detailOf(b.internal), rules: Number(b.internal.rules) || 0 });
-      if (b.monid && typeof b.monid === 'object') rows.push({ key: 'monid', name: 'Monid', ok: okOf(b.monid), detail: detailOf(b.monid), configured: !!b.monid.configured });
+      // Monid: the spend on the shared ledger against the cap, and the wallet balance, as numbers for the meter; what it
+      // turns on comes from its module row.
+      const num = v => typeof v === 'number' && isFinite(v) ? v : null;
+      const monidMod = Array.isArray(b.modules) ? b.modules.find(m => m && m.key === 'monid') : null;
+      if (b.monid && typeof b.monid === 'object') rows.push({ key: 'monid', name: 'Monid', ok: okOf(b.monid), detail: detailOf(b.monid), configured: !!b.monid.configured,
+        spent: num(b.monid.spentMonth), cap: num(b.monid.cap), balance: num(b.monid.balance), uses: monidMod && typeof monidMod.uses === 'string' ? monidMod.uses : '' });
       // One row per optional module (core/server/keys.ts). A module that already has its own row (Monid) keeps that one.
       if (Array.isArray(b.modules)) b.modules.forEach(m => {
         if (!m || typeof m !== 'object' || typeof m.key !== 'string' || rows.some(r => r.key === m.key)) return;
         const row = { key: m.key, name: String(m.name || m.key), ok: m.ok === true, detail: typeof m.detail === 'string' ? m.detail : '', module: true,
           configured: m.configured === true, set: m.set === true, settings: typeof m.settings === 'string' ? m.settings : '', uses: typeof m.uses === 'string' ? m.uses : '' };
         // Search Console also says who connected it, the property, the last good sync, and the fix for its error.
-        if (m.key === 'google') Object.assign(row, { connected: m.connected === true, property: typeof m.property === 'string' ? m.property : null,
+        // A server that does not say connected (before 0.8.0) is connected when it is configured, so a Connected row
+        // never offers Connect.
+        if (m.key === 'google') Object.assign(row, { connected: typeof m.connected === 'boolean' ? m.connected : m.configured === true, property: typeof m.property === 'string' ? m.property : null,
           account: typeof m.account === 'string' ? m.account : null, lastSyncAt: typeof m.lastSyncAt === 'string' ? m.lastSyncAt : null,
-          fix: m.fix && typeof m.fix.url === 'string' && typeof m.fix.text === 'string' ? { text: m.fix.text, url: m.fix.url } : null, reconnect: m.reconnect === true });
+          fix: m.fix && typeof m.fix.url === 'string' && typeof m.fix.text === 'string' ? { text: m.fix.text, url: m.fix.url } : null, reconnect: m.reconnect === true,
+          properties: Array.isArray(m.properties) ? m.properties.filter(x => typeof x === 'string') : [], siteFromHost: m.siteFromHost === true });
         rows.push(row);
       });
+      // The scheduled jobs (CRON_SECRET), from a server that reports them.
+      if (b.cron && typeof b.cron === 'object') rows.push({ key: 'cron', name: 'Scheduled jobs', ok: b.cron.ok === true, set: b.cron.set === true,
+        lastRunAt: typeof b.cron.lastRunAt === 'string' ? b.cron.lastRunAt : null, detail: '' });
     }
-    return { connections: rows, people: Array.isArray(b.people) ? b.people : null };
+    // Your site: the domain, brand names and country every connection looks for. null from an older server.
+    const st = b.site && typeof b.site === 'object' && typeof b.site.domain === 'string' ? b.site : null;
+    const site = st ? { ok: st.ok !== false, domain: st.domain, domainFrom: String(st.domainFrom || ''), brands: Array.isArray(st.brands) ? st.brands.filter(x => typeof x === 'string') : [], country: typeof st.country === 'string' ? st.country : 'US' } : null;
+    return { connections: rows, people: Array.isArray(b.people) ? b.people : null, site };
   }
   P.status = async ({ force = false } = {}) => {
     if (!force && statusCache && Date.now() - statusCache.at < 30000) return statusCache.s;
@@ -246,6 +263,7 @@
   P.deletePrompt = id => dropPrompts(send('DELETE', `prompts?id=${encodeURIComponent(id)}`, undefined, 'target prompts'));
   P.runPrompt = id => dropPrompts(send('POST', `prompts?id=${encodeURIComponent(id)}&action=run`, undefined, 'target prompts'));
   P.savePromptSettings = st => dropPrompts(send('PUT', 'prompts?action=settings', st, 'target prompts'));
+  P.saveSite = st => dropPrompts(send('PUT', 'prompts?action=settings', st, 'Your site')).then(r => { statusCache = null; return r; });
   // Suggest prompts: one paid call that adds nothing, so the cache stays. The page adds the ones picked with savePrompt.
   P.suggestPrompts = () => send('POST', 'prompts?action=suggest', undefined, 'target prompts');
   P.fmtDay = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', MONTH);

@@ -23,7 +23,7 @@
 //   report      the score: a weighted average over the pillars that have a number
 // A step that throws is tried once more on the next run, then its error goes into the report and the audit carries on,
 // so a failed crawl still ends with a report on what could be measured.
-import { aiBatch, aiStart, parsePrompts, suggestFromHome, summarizeAi, type AiState, type AiVisibility } from './audit-ai.ts';
+import { aiBatch, aiStart, parsePrompts, suggestFromHome, summarizeAi, SUGGEST_ENGINE, type AiState, type AiVisibility } from './audit-ai.ts';
 import { gradePage, gradeSiteSignals, hostOf, letter, normalDomain, origin, PAGE_PILLAR_LABEL, PAGE_PILLARS, rawFetch,
   type Finding, type PagePillar, type Severity, type SiteSignals } from './audit-checks.ts';
 import { map, scrape, type FcPage } from './firecrawl.ts';
@@ -32,7 +32,7 @@ import { configured } from './keys.ts';
 import { DEFAULT_ENGINES, engineOf } from './monid.ts';
 import { PAGESPEED_TIMEOUT_MS, run as pagespeed } from './pagespeed.ts';
 import { capMicro, PREVIEW_HOST, readSettings, siteNotSet } from './prompts.ts';
-import { spent } from './spend.ts';
+import { reserve, settle, spent } from './spend.ts';
 import { db, guard, hit, json, nowOf, sameOrigin, sessionEmail, signedOut, text, type Env, type Query, type Row } from './shared.ts';
 
 /** Bumped to 2 when the performance pillar joined the rubric; a v1 and a v2 score answer slightly different questions. */
@@ -430,11 +430,20 @@ export async function suggestFromSite(q: Query, env: Env, request: Request, rawD
   const domain = normalDomain(rawDomain);
   if (!domain) return none('Enter a public domain, for example example.com.');
   if (!configured(env, 'firecrawl')) return none('Add MONID_API_KEY (or FIRECRAWL_API_KEY) to read the home page.');
+  if (!String(env.MONID_API_KEY || '').trim()) return none('Add MONID_API_KEY to suggest prompts.');
+  // The answer's hold is taken first, in one statement against the shared cap, so requests that cannot be answered are
+  // refused before they pay for any page read. The page reads then hold their own price as they run (via-monid.ts).
+  const engine = engineOf(SUGGEST_ENGINE)!;
+  const hold = await reserve(q, env, 'monid', 1, engine.priceMicro * engine.tries);
+  if (!hold) return none('The monthly Monid cap (ANALYTICS_MONID_MONTHLY_CAP) is reached, so no prompts were suggested.');
   const home = await scrape(env, origin(domain) + '/');
-  if (!home.ok || !home.page.markdown.trim()) return none('The home page could not be read, so there is nothing to base suggestions on.');
+  if (!home.ok || !home.page.markdown.trim()) {
+    await settle(q, hold, 0, 0);
+    return none('The home page could not be read, so there is nothing to base suggestions on.');
+  }
   const urls = keyPages(home.page, domain, opts.morePages ?? 0);
   const more = (await Promise.all(urls.map(u => scrape(env, u, { timeoutMs: 30_000, formats: ['markdown'] })))).flatMap(r => (r.ok && r.page.markdown.trim() ? [r.page] : []));
-  const s = await suggestFromHome(q, env, home.page, (await readSettings(q, env, request)).country, { count: opts.count, more });
+  const s = await suggestFromHome(q, env, home.page, (await readSettings(q, env, request)).country, { count: opts.count, more, hold });
   return { ...s, pages: 1 + more.length };
 }
 

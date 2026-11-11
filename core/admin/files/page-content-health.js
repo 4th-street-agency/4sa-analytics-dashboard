@@ -78,7 +78,7 @@
     }
     if (x.notReady) return STYLE + `<div class="pg-stub" data-stub="content/health">${c.card({ body: c.locked({ title: 'Site health is not available yet', body: c.esc(x.message || 'Run the database migration (INSTALL.md step 3), then reload this page.'), level: 2 }) })}</div>`;
     if (!x.configured) {
-      return STYLE + `<div class="pg-hl">${c.hl('Find the technical problems that cost this site search traffic, starting with the pages that earn it.')}${c.card({ body: c.locked({ title: 'Turn on site health', level: 2, body:
+      return STYLE + `<div class="pg-hl">${c.hl('Find the technical problems that cost this site search traffic, starting with the pages that earn it.')}${c.card({ body: c.locked({ title: 'Turn on site health', level: 2, action: c.setup('monid', 'Set up Monid'), body:
         'Once a week the site is crawled through Firecrawl, up to 150 pages, and checked for broken pages, pages hidden from search, missing or repeated titles, missing descriptions and images without alt text. A problem on a page that earns Search Console impressions ranks higher. PageSpeed scores come with it. Add <code>MONID_API_KEY</code> in your hosting settings, then redeploy. <code>FIRECRAWL_API_KEY</code> is optional, to crawl on your own Firecrawl account instead.' }) })}</div>`;
     }
     const counts = x.counts || { open: 0, high: 0 }, issues = Array.isArray(x.issues) ? x.issues : [], speed = Array.isArray(x.pagespeed) ? x.pagespeed : [];

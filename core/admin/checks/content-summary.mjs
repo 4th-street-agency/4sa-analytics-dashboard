@@ -22,7 +22,8 @@ export async function mock(ep, req, url, s, answer) {
     (s.syncPosts = s.syncPosts || []).push({ type: req.headers()['content-type'] || '' });
     if (s.syncRunning) return answer(409, { ok: false, message: LEASE });
     s.syncRunning = true;
-    await new Promise(r => setTimeout(r, 1200));
+    // A test can hold the sync open (s.syncGate, a promise) so a second click lands while it runs, whatever the load.
+    await (s.syncGate || new Promise(r => setTimeout(r, 1200)));
     s.syncRunning = false;
     return answer(200, { ok: true, more: false, note: 'Synced sc-domain:sample.test from 2025-06-18 to 2026-10-18. 1,204 rows this run.' });
   }
@@ -159,9 +160,10 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     await failed.ctx.close();
   }
 
-  // Sync now on Search Console: the first click runs a batch; a second click while it runs gets the lease message.
+  // Sync now on Search Console: the first click runs a batch, and the button is disabled while it runs, so a second
+  // click sends nothing. A sync the daily run already holds answers with the lease message.
   {
-    const s = { signedIn: true, search: 'data', syncNow: true };
+    let release; const s = { signedIn: true, search: 'data', syncNow: true, syncGate: new Promise(r => { release = r; }) };
     const { ctx, page } = await open(1440, 1000, s, { url: BASE + '#/content/search' });
     const btn = page.locator('[data-gsc-sync]');
     await btn.waitFor();
@@ -169,15 +171,22 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     const gets0 = s.hits.filter(h => h.startsWith('GET content/search')).length;
     await btn.click();
     await page.waitForFunction(() => /Syncing/.test(document.querySelector('[data-gsc-sync]').textContent));
-    ok('sync now: the first click says it is syncing', /Syncing with Search Console/.test(await page.locator('.pg-gsc-sync-msg').innerText()));
-    await btn.click();
-    await page.waitForFunction(l => document.querySelector('.pg-gsc-sync-msg').textContent === l, LEASE);
-    ok('sync now: a second click while it runs gets the lease message', true);
-    await page.screenshot({ path: path.join(OUT, 'search-sync-now-lease-1440.png') });
+    ok('sync now: the first click says it is syncing and disables the button', /Syncing with Search Console/.test(await page.locator('.pg-gsc-sync-msg').innerText()) && await btn.getAttribute('aria-disabled') === 'true');
+    // The button is aria-disabled now, so Playwright will not click it; a person still can, so dispatch the click.
+    await btn.dispatchEvent('click'); await page.waitForTimeout(200);
+    release();
     await page.waitForFunction(() => /Synced\. The figures below are up to date\./.test(document.querySelector('#content').innerText));
-    ok('sync now: two POSTs as JSON, and the page reads again when the sync is done', (s.syncPosts || []).length === 2 && s.syncPosts.every(p => p.type.startsWith('application/json'))
+    ok('sync now: a double click sends one POST, as JSON, and the page reads again when the sync is done', (s.syncPosts || []).length === 1 && s.syncPosts.every(p => p.type.startsWith('application/json'))
       && s.hits.filter(h => h.startsWith('GET content/search')).length > gets0, JSON.stringify(s.syncPosts));
     await ctx.close();
+    // The daily run holds the lease: the click says so, and the button is ready again.
+    const held = { signedIn: true, search: 'data', syncNow: true, syncRunning: true };
+    const h = await open(1440, 1000, held, { url: BASE + '#/content/search' });
+    await h.page.locator('[data-gsc-sync]').click();
+    await h.page.waitForFunction(l => document.querySelector('.pg-gsc-sync-msg').textContent === l, LEASE);
+    ok('sync now: while the daily run holds the lease, the click gets the lease message and the button comes back', await h.page.locator('[data-gsc-sync]').getAttribute('aria-disabled') === null);
+    await h.page.screenshot({ path: path.join(OUT, 'search-sync-now-lease-1440.png') });
+    await h.ctx.close();
   }
 
   // A sheet opened from inside another: when it closes, focus goes back to its opener inside the parent sheet.

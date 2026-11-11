@@ -11,7 +11,7 @@ import { record } from '../server/spend.ts';
 import type { Env, Query } from '../server/shared.ts';
 import { makeEnv, newDb, signIn, SITE } from './helpers.ts';
 
-const KEY = 'mcp-key-for-tests-0123456789';
+const KEY = 'mcp-key-for-tests-0123456789-abcdefgh';
 const TOOLS = ['get_client', 'get_client_modules', 'search_queries', 'sync_gsc', 'list_gaps', 'get_gap', 'create_gap', 'update_gap', 'schedule_gap', 'list_calendar',
   'get_content_pipeline', 'push_to_notion', 'inspect_notion_database', 'get_brief', 'research_keywords', 'get_keyword_data', 'list_keyword_targets', 'reject_keyword_target',
   'refresh_keyword_targets', 'get_topic_map', 'suggest_competitors', 'get_war_room', 'refresh_war_room', 'get_domain_authority', 'get_stored_authority',

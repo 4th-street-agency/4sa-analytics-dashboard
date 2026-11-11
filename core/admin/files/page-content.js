@@ -118,7 +118,8 @@
 
   // One card per area. go makes the whole card a link to the area's page; an area that is off says which setting turns it on.
   function area(c, { title, icon, go, off, body }) {
-    if (off) return c.card({ title, icon: 'lock', go, link: 'Set up', cls: 'pg-cs-area pg-cs-off', body: `<p>${off}</p>` });
+    // Off: the card leads to the one step that turns it on, its row on Settings, Connections.
+    if (off) return c.card({ title, icon: 'lock', go: `settings/connections?setup=${off.key}`, link: 'Set up', cls: 'pg-cs-area pg-cs-off', body: `<p>${off.text}</p>` });
     return c.card({ title, icon, go, link: 'Open', cls: 'pg-cs-area', body });
   }
   function areas(c, x) {
@@ -136,13 +137,13 @@
     const calBody = `<p class="big">${fmt(counts.published || 0)}</p><p>published in all. The calendar shows target dates and publish days, by month.</p>`;
     const cards = [
       area(c, { title: 'Search Console', icon: 'search', go: 'content/search', body: searchBody,
-        off: G.configured ? '' : `Off until ${code(c, ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET'])} are set, from the site's own Google OAuth app.` }),
+        off: G.configured ? '' : { key: 'google', text: `Off until ${code(c, ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET'])} are set, from the site's own Google OAuth app.` } }),
       area(c, { title: 'Keywords', icon: 'rank', go: 'content/keywords', body: kwBody,
-        off: M.dataforseo ? '' : `Off until ${code(c, ['MONID_API_KEY'])} is set. ${code(c, ['DATAFORSEO_LOGIN', 'DATAFORSEO_PASSWORD'])} are optional, for the site's own DataForSEO account.` }),
+        off: M.dataforseo ? '' : { key: 'monid', text: `Off until ${code(c, ['MONID_API_KEY'])} is set. ${code(c, ['DATAFORSEO_LOGIN', 'DATAFORSEO_PASSWORD'])} are optional, for the site's own DataForSEO account.` } }),
       area(c, { title: 'Competitors', icon: 'users', go: 'content/competitors', body: cpBody,
-        off: M.dataforseo || M.monid ? '' : `Off until ${code(c, ['MONID_API_KEY'])} is set, for AI share, keywords and authority. ${code(c, ['DATAFORSEO_LOGIN', 'DATAFORSEO_PASSWORD'])} are optional, for keywords and authority on the site's own DataForSEO account.` }),
+        off: M.dataforseo || M.monid ? '' : { key: 'monid', text: `Off until ${code(c, ['MONID_API_KEY'])} is set, for AI share, keywords and authority. ${code(c, ['DATAFORSEO_LOGIN', 'DATAFORSEO_PASSWORD'])} are optional, for keywords and authority on the site's own DataForSEO account.` } }),
       area(c, { title: 'Site health', icon: 'pulse', go: 'content/health', body: hlBody,
-        off: M.firecrawl ? '' : `Off until ${code(c, ['MONID_API_KEY'])} is set. ${code(c, ['FIRECRAWL_API_KEY'])} is optional, for the site's own Firecrawl account.` }),
+        off: M.firecrawl ? '' : { key: 'monid', text: `Off until ${code(c, ['MONID_API_KEY'])} is set. ${code(c, ['FIRECRAWL_API_KEY'])} is optional, for the site's own Firecrawl account.` } }),
       area(c, { title: 'Suggestions', icon: 'idea', go: 'content/suggestions', body: sgBody }),
       area(c, { title: 'Calendar', icon: 'clock', go: 'content/calendar', body: calBody })
     ];

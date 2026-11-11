@@ -254,7 +254,7 @@ test('Suggest prompts says plainly why it cannot run: no key, the cap, an unread
   assert.match((await blank.call('GET')).body.suggest.error, /Your site is still sample\.test, the address this dashboard was opened on/);
   const r3 = await blank.call('POST', '?action=suggest');
   assert.equal(r3.status, 409);
-  assert.match(r3.body.message, /Set Your site to the domain you track on AI search, Target prompts, under What the checks look for\./);
+  assert.match(r3.body.message, /Set Your site to the domain you track in Settings, Connections\./);
   assert.equal(blank.calls.length, 0, 'nothing was read or asked');
   assert.equal((await blank.call('POST', '?id=pabcdefg&action=suggest')).status, 400);
 

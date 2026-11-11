@@ -7,7 +7,7 @@
 // A run can finish COMPLETED with the provider's own error inside (a 503 from Google AI Mode, a 504 from Perplexity),
 // so success means a final COMPLETED status AND a 2xx providerResponse.httpStatus AND an answer with text or sources.
 // Anything else is "no answer": it is stored as a failed check and never read as "not found".
-import type { Env } from './shared.ts';
+import { redactSecrets, type Env } from './shared.ts';
 
 export const MONID = 'https://api.monid.ai/v1';
 
@@ -42,6 +42,8 @@ export interface Check {
   costMicro: number;
   runId: string | null;
   attempts: number;
+  /** The run was left going or lost: it may still answer and bill, so check() does not start another. */
+  unresolved?: boolean;
 }
 
 export const hostOf = (url: string): string => {
@@ -129,10 +131,12 @@ async function callJson(env: Env, url: string, init: RequestInit, timeoutMs: num
   } finally { clearTimeout(t); }
 }
 
+/** The most one run is ever recorded as costing, in micro dollars ($1,000, the highest cap): a larger or broken report is cut to it. */
+export const MAX_RUN_MICRO = 1_000_000_000;
 /** The run's own cost when Monid reports one, in micro dollars, else null. */
 function reportedOf(b: RunBody): number | null {
   const c = b.billing?.reportedCost ?? b.billing?.actualCost;
-  return c && typeof c.value === 'number' && (!c.unit || c.unit === 'MICRO_DOLLAR') ? Math.max(0, Math.round(c.value)) : null;
+  return c && typeof c.value === 'number' && Number.isFinite(c.value) && (!c.unit || c.unit === 'MICRO_DOLLAR') ? Math.min(MAX_RUN_MICRO, Math.max(0, Math.round(c.value))) : null;
 }
 
 /** One request to Monid: which provider and endpoint, and its input (one task, with the provider's own field names). */
@@ -159,20 +163,28 @@ const NOT_IN_TIME = 'Monid did not answer in time.';
 const TOO_LONG = 'The answer took too long.';
 const headersOf = (key: string) => ({ authorization: `Bearer ${key}`, 'content-type': 'application/json', accept: 'application/json' });
 
+/** A provider's own words, with every secret taken out before they are stored, shown or logged, then cut to length. */
+const own = (env: Env, s: unknown, max: number) => redactSecrets(String(s), { ...process.env, ...env }).replace(/\s+/g, ' ').slice(0, max);
+
 /** A run that has reached a final status: COMPLETED with a 2xx from the provider, or why not. label names the provider. */
-function settle(status: number, b: RunBody, runId: string | null, label: string): RunResult {
+function settle(env: Env, status: number, b: RunBody, runId: string | null, label: string): RunResult {
   const reportedMicro = reportedOf(b);
-  const http = Number(b.providerResponse?.httpStatus ?? (status < 300 ? 200 : status));
+  // A status that is not a number (a provider sent "oops") is an error, never a success.
+  const sent = b.providerResponse?.httpStatus ?? (status < 300 ? 200 : status);
+  const http = typeof sent === 'number' || (typeof sent === 'string' && /^\d{3}$/.test(sent)) ? Number(sent) : NaN;
   if (b.status !== 'COMPLETED') {
-    const why = b.status === 'TIMED_OUT' ? TOO_LONG : b.status === 'BLOCKED' ? `Monid blocked the run${b.reason ? ': ' + b.reason : ''}.` : 'Monid could not run it.';
-    return { ok: false, kind: 'final', error: why, reportedMicro, runId, http };
+    const why = b.status === 'TIMED_OUT' ? TOO_LONG : b.status === 'BLOCKED' ? `Monid blocked the run${b.reason ? ': ' + own(env, b.reason, 200) : ''}.` : 'Monid could not run it.';
+    return { ok: false, kind: 'final', error: why, reportedMicro, runId, ...(Number.isFinite(http) ? { http } : {}) };
   }
-  if (http < 200 || http >= 300) {
+  if (!Number.isFinite(http) || http < 200 || http >= 300) {
     const msg = b.providerResponse?.error?.message;
-    return { ok: false, kind: 'provider', error: `${label} answered with an error (${http})${msg ? ': ' + String(msg).slice(0, 120) : ''}.`, reportedMicro, runId, http };
+    return { ok: false, kind: 'provider', error: `${label} answered with an error (${Number.isFinite(http) ? http : 'no status'})${msg ? ': ' + own(env, msg, 120) : ''}.`, reportedMicro, runId, ...(Number.isFinite(http) ? { http } : {}) };
   }
   return { ok: true, output: b.output, reportedMicro, runId };
 }
+
+/** A look at a started run that did not say where it is: a 5xx, a 429, a 404 or an answer that is not JSON. The run may still be going and billing. */
+const unclear = (status: number, body: RunBody | null) => status >= 500 || status === 429 || status === 404 || body === null;
 
 /**
  * Starts one run and, unless wait is false, polls it until a final status or the deadline (a Date.now() time). Every
@@ -199,9 +211,11 @@ export async function run(env: Env, key: string, req: RunRequest, deadline: numb
     await sleepOf(env)(POLL_MS);
     try { res = await callJson(env, `${MONID}/runs/${encodeURIComponent(runId)}`, { headers }, Math.max(1000, deadline - now())); }
     catch { return { ok: false, kind: 'lost', error: NOT_IN_TIME, reportedMicro: null, runId }; }
+    // The run started; a look that does not say where it is leaves it lost (it may still bill), never final.
+    if (unclear(res.status, res.body)) return { ok: false, kind: 'lost', error: NOT_IN_TIME, reportedMicro: null, runId };
     b = res.body || {};
   }
-  return settle(res.status, b, runId, label);
+  return settle(env, res.status, b, runId, label);
 }
 
 /** One look at a run started earlier (GET /v1/runs/:id), without waiting: pending while it is still going. */
@@ -212,9 +226,11 @@ export async function runStatus(env: Env, key: string, runId: string, timeoutMs:
   const b = res.body || {};
   if (res.status === 401 || res.status === 403) return { ok: false, kind: 'key', error: KEY_REFUSED, reportedMicro: null, runId };
   if (res.status === 402) return { ok: false, kind: 'wallet', error: WALLET_EMPTY, reportedMicro: null, runId };
-  if (res.status === 404) return { ok: false, kind: 'final', error: 'Monid has no such run.', reportedMicro: null, runId, http: 404 };
+  // A run this package started: a look that does not say where it is (404 included) leaves it lost, so it is looked at
+  // again later and never started over while it may still be billing.
+  if (unclear(res.status, res.body)) return { ok: false, kind: 'lost', error: NOT_IN_TIME, reportedMicro: null, runId };
   if (res.status === 202 || (res.status < 300 && (!b.status || !FINAL.has(b.status)))) return { ok: false, kind: 'pending', error: TOO_LONG, reportedMicro: null, runId };
-  return settle(res.status, b, runId, label);
+  return settle(env, res.status, b, runId, label);
 }
 
 /** One call: start the run, wait for an async run until the deadline, and say whether an answer came back. */
@@ -222,8 +238,9 @@ async function once(env: Env, key: string, engine: Engine, prompt: string, count
   const r = await run(env, key, { provider: engine.provider, endpoint: engine.endpoint, input: engine.input(prompt, country) }, deadline, { label: engine.label });
   // The run's own cost when Monid reports one. Provider errors are not charged; a run left going (or lost) may be.
   if (!r.ok) {
-    const costMicro = r.kind === 'pending' || r.kind === 'lost' ? engine.priceMicro : r.reportedMicro ?? 0;
-    return { ok: false, error: r.error, answer: null, costMicro, runId: r.runId, attempts: 1 };
+    const unresolved = r.kind === 'pending' || r.kind === 'lost';
+    const costMicro = unresolved ? engine.priceMicro : r.reportedMicro ?? 0;
+    return { ok: false, error: r.error, answer: null, costMicro, runId: r.runId, attempts: 1, ...(unresolved ? { unresolved: true } : {}) };
   }
   const costMicro = r.reportedMicro ?? engine.priceMicro;
   const answer = readAnswer(r.output);
@@ -245,6 +262,8 @@ export async function check(env: Env, engine: Engine, prompt: string, country: s
     cost += last.costMicro;
     last = { ...last, costMicro: cost, attempts: i };
     if (last.ok || FINAL_ERRORS.test(last.error || '')) break;
+    // A run left going or lost may still answer and bill: another run would pay twice for one answer.
+    if (last.unresolved) break;
   }
   return last!;
 }

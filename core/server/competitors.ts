@@ -98,6 +98,8 @@ export async function addCompetitor(q: Query, env: Env, email: string, input: { 
 /** Removes a competitor with its snapshots and authority. False when it is not on the list. */
 export async function removeCompetitor(q: Query, domainRaw: string): Promise<boolean> {
   const domain = bareHost(domainRaw);
+  // Only an address the add path would have kept can be on the list; anything else (a NUL byte, say) is not sent to SQL.
+  if (!DOMAIN.test(domain)) return false;
   const rows = await q(`DELETE FROM a_competitors WHERE domain = $1::text RETURNING domain`, [domain]);
   if (!rows.length) return false;
   await q(`DELETE FROM a_competitor_snapshots WHERE domain = $1::text`, [domain]);
@@ -322,6 +324,7 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (method === 'DELETE') {
     const domain = bareHost(url.searchParams.get('domain') || '');
     if (!domain) return refuse(400, 'Say which competitor, as ?domain=.', 'domain');
+    if (!DOMAIN.test(domain)) return refuse(400, 'That is not a website address. Write it like example.com.', 'domain');
     return (await removeCompetitor(q, domain)) ? json({ ok: true }) : refuse(404, 'That competitor is not on the list. Reload the page.');
   }
   const read = await readBody(request);

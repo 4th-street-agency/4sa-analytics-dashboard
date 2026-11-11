@@ -139,12 +139,15 @@ test('unknown emails get the same response as allowed ones, and no email is sent
 test('sign-in rate limit trips after 5 per 15 minutes, for an address and for an IP, alike for unknown addresses', async () => {
   const { q } = await newDb();
   const clock: Clock = { now: new Date(NOW) };
-  const { env } = withMail(makeEnv(q, {}, clock));
+  const { env, sent } = withMail(makeEnv(q, {}, clock));
   for (const email of ['person@sample.test', 'stranger@elsewhere.example']) {
-    for (let i = 0; i < LOGIN_LIMIT; i++) assert.equal((await login(loginReq(email), env)).status, 200);
-    const res = await login(loginReq(email), env);
-    assert.equal(res.status, 429, `per address limit for ${email}`);
-    assert.match((await res.json()).message, /Too many/);
+    for (let i = 0; i < LOGIN_LIMIT; i++) assert.equal((await login(loginReq(email, `198.51.100.${i}`), env)).status, 200);
+    // Past the per-address limit the answer is the same as a sent link, so nobody can lock the owner out; nothing is sent.
+    const before = sent.length;
+    const res = await login(loginReq(email, '198.51.100.200'), env);
+    assert.equal(res.status, 200, `per address limit for ${email}`);
+    assert.equal((await res.json()).ok, true);
+    assert.equal(sent.length, before, `no email past the per address limit for ${email}`);
   }
   const ip = '203.0.113.99';
   for (let i = 0; i < LOGIN_LIMIT; i++) await login(loginReq(`p${i}@elsewhere.example`, ip), env);

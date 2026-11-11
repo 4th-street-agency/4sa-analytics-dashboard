@@ -70,19 +70,25 @@ function cutBytes(s: string, max: number): string {
 
 // ---------- Storing rows ----------
 
+/** Clicks and impressions of one row, at most: far under the int column's range, so rows folded together still fit. */
+const MAX_COUNT = 100_000_000;
+
 interface Clean { day: string; query: string; page: string; device: string; clicks: number; impressions: number; pos: number }
 
 /** Google's rows as stored: cleaned, cut, and with duplicate keys after cutting folded into one (sums, weighted position). */
 function clean(rows: Row[]): Clean[] {
   const out = new Map<string, Clean>();
   const text = (v: unknown) => String(v ?? '').replace(/\u0000/g, '');
+  // A count is a whole number that fits the int column; a broken one (1e20, "x") never fails the whole sync.
+  const count = (v: unknown) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(MAX_COUNT, Math.max(0, n)) : 0; };
   for (const r of rows) {
+    if (!r || typeof r !== 'object' || Array.isArray(r)) continue;
     const keys = Array.isArray(r.keys) ? r.keys : [];
     const day = text(keys[0]);
     if (!dayRe.test(day)) continue;
     const c: Clean = {
       day, query: cutBytes(text(keys[1]), QUERY_BYTES), page: cutBytes(text(keys[2]), PAGE_BYTES), device: text(keys[3] || 'unknown').toLowerCase().slice(0, 20),
-      clicks: Math.max(0, Math.round(Number(r.clicks) || 0)), impressions: Math.max(0, Math.round(Number(r.impressions) || 0)), pos: Number(r.position) || 0
+      clicks: count(r.clicks), impressions: count(r.impressions), pos: Math.min(1000, Math.max(0, Number(r.position) || 0))
     };
     const k = `${c.day}\n${c.query}\n${c.page}\n${c.device}`, had = out.get(k);
     if (!had) { out.set(k, c); continue; }
@@ -125,13 +131,16 @@ async function pullRange(p: Pull, start: string, end: string): Promise<{ done: b
       body: JSON.stringify({ startDate: start, endDate: end, dimensions: ['date', 'query', 'page', 'device'], rowLimit: PAGE_ROWS, startRow, type: 'web', dataState: 'final' }),
       signal: AbortSignal.timeout(60_000)
     });
-    let body: Row = {};
-    try { body = (await res.json()) as Row; } catch { /* not JSON */ }
+    let body: Row = {}, read = false;
+    try { body = (await res.json()) as Row; read = !!body && typeof body === 'object' && !Array.isArray(body); } catch { /* not JSON */ }
     if (!res.ok) {
       const off = apiOff(res.status, body || {});
       if (off) { await setError(p.q, off); throw new Error(off); }
       throw new Error(`Search Console answered ${res.status}: ${googleMessage(body || {})}`);
     }
+    // A 200 that is not a JSON object (a proxy's HTML page, say) is a failure, never "no rows": read as zero rows, the days
+    // would be marked synced and never pulled again.
+    if (!read) throw new Error(`Search Console sent an answer that could not be read (${res.status}).`);
     const page = Array.isArray(body?.rows) ? (body.rows as Row[]) : [];
     if (page.length) await upsert(p.q, clean(page));
     rows += page.length;
@@ -238,7 +247,7 @@ registerJob(syncJob);
 //     siteFromHost says Your site is still only this address (no domain set), so a page can offer the one property.
 //   DELETE ?grant=1   signed in, same origin: Disconnect. Forgets the grant and asks Google to revoke it. 200 { ok: true }
 //   POST ?action=property  { property, site? }   signed in, same origin: keeps a property this grant can see (listed
-//                     again to check), with no new Connect; site: true also sets Your site (Target prompts) to its domain.
+//                     again to check), with no new Connect; site: true also sets Your site (Settings, Connections) to its domain.
 //                     200 { ok, property, domain }; 400 a property the grant cannot see; 409 not connected
 //   POST ?action=sync signed in, same origin: Sync now. One batch of the gsc-sync job under the cron's lease.
 //                     200 { ok, more, note }; 409 not set up, not connected, or a sync already running (a second click

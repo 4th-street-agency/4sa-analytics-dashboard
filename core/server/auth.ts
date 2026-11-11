@@ -66,14 +66,18 @@ export async function login(request: Request, env: Env): Promise<Response> {
     const email = normalEmail(raw);
     if (!email) return json({ ok: false, message: 'Enter a valid email address.' }, 400);
 
-    // 5 per 15 minutes per IP and per address. The address is hashed, so a_rate holds no emails.
+    // 5 per 15 minutes per IP (refused) and per address (answered as sent, but no email goes). The address is hashed, so
+    // a_rate holds no emails.
     const [byIp, byEmail] = await Promise.all([
       hit(q, `login:ip:${keyedHash(env, 'ip', clientIp(request))}`, LOGIN_WINDOW_MS, now),
       hit(q, `login:email:${keyedHash(env, 'email', email)}`, LOGIN_WINDOW_MS, now)
     ]);
-    if (byIp > LOGIN_LIMIT || byEmail > LOGIN_LIMIT) {
+    if (byIp > LOGIN_LIMIT) {
       return json({ ok: false, message: 'Too many sign-in requests. Wait 15 minutes and try again.' }, 429, { 'retry-after': '900' });
     }
+    // Over the per-address limit: the answer is the same as when a link is sent, and nothing is sent. A refusal here would
+    // let anyone lock the owner out of the sign-in form by asking for links to their address from other IPs.
+    if (byEmail > LOGIN_LIMIT) return json({ ok: true, message: SENT });
 
     if (allowed(env, email)) {
       const token = randomToken();
@@ -164,15 +168,19 @@ export async function logout(request: Request, env: Env): Promise<Response> {
 }
 
 // A session in use is renewed for another full lifetime once it is a day old, so a browser that keeps opening the
-// dashboard stays signed in. One write a day at most; the cookie is reissued with the same token.
+// dashboard stays signed in. One write a day at most; the cookie is reissued with the same token. A session is never
+// renewed once it is SESSION_MAX_DAYS old, so a stolen cookie cannot be kept alive for ever: it ends at most one
+// lifetime after that, and the person signs in again by email.
+export const SESSION_MAX_DAYS = 90;
 async function renew(request: Request, env: Env): Promise<Record<string, string>> {
   const token = cookieValue(request, SESSION_COOKIE);
   if (!token || token.length > 100) return {};
   const now = nowOf(env), days = sessionDays(env);
   const rows = await db(env)(
     `UPDATE a_sessions SET expires_at = $3::timestamptz
-     WHERE hash = $1::text AND expires_at > $2::timestamptz AND expires_at < $4::timestamptz RETURNING hash`,
-    [keyedHash(env, 'session', token), now.toISOString(), new Date(now.getTime() + days * DAY_MS).toISOString(), new Date(now.getTime() + (days - 1) * DAY_MS).toISOString()]
+     WHERE hash = $1::text AND expires_at > $2::timestamptz AND expires_at < $4::timestamptz AND created_at > $5::timestamptz RETURNING hash`,
+    [keyedHash(env, 'session', token), now.toISOString(), new Date(now.getTime() + days * DAY_MS).toISOString(), new Date(now.getTime() + (days - 1) * DAY_MS).toISOString(),
+      new Date(now.getTime() - SESSION_MAX_DAYS * DAY_MS).toISOString()]
   );
   return rows.length ? { 'set-cookie': sessionCookie(token, days * 86400) } : {};
 }

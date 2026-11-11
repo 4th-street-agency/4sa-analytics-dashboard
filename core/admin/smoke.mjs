@@ -104,6 +104,40 @@ for (const [pname, P] of [['none', null], ...promptShapes()]) for (const [vname,
   if (why.length) { console.log(`FAIL ai/prompts ${pname} ${vname}: ${why.join('; ')}`); fail++; }
 }
 console.log(`${fail > failPrompts ? 'FAIL' : 'ok  '} ai/prompts: 7 answers x 4 shapes`);
+// Settings, Connections: Your site, Monid, Search Console and the scheduled jobs in each state the status can carry,
+// including an older server that sends none of the 0.8.1 fields. Every row has one status pill; a site that needs
+// attention says so; no broken value.
+const failConn = fail;
+{
+  const base = [{ key: 'tracking', name: 'Tracking', ok: true, lastEventAt: '2026-10-21T15:00:00Z', detail: '' }, { key: 'database', name: 'Database', ok: true, detail: '' }, { key: 'email', name: 'Email', ok: true, detail: '' }];
+  const g = o => ({ key: 'google', name: 'Google Search Console', module: true, ok: true, configured: true, set: true, settings: 'GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET', uses: 'Connects Search Console.',
+    detail: 'Reads sc-domain:sample.test.', connected: true, property: 'sc-domain:sample.test', account: 'a@b.co', lastSyncAt: '2026-10-21T12:00:00Z', fix: null, reconnect: false, properties: [], siteFromHost: false, ...o });
+  const monid = o => ({ key: 'monid', name: 'Monid', ok: true, configured: true, detail: '$1.84 of the $5.00 monthly cap spent this month.', spent: 1.84, cap: 5, balance: 12.5, uses: 'Checks target prompts.', ...o });
+  const GS = { ok: g({}), apiOff: g({ ok: false, detail: 'Turn on the Google Search Console API.', fix: { text: 'Turn on the Google Search Console API.', url: 'https://console.cloud.google.com/apis/library/searchconsole.googleapis.com' } }),
+    pick: g({ ok: false, detail: 'No Search Console property matches Your site.', properties: ['sc-domain:sample.test', 'https://www.sample.test/'], siteFromHost: true }),
+    revoked: g({ ok: false, detail: 'The Google grant was revoked or expired.', reconnect: true }), waiting: g({ ok: false, configured: false, connected: false, detail: 'The settings are in.' }),
+    off: g({ ok: false, configured: false, set: false, connected: false, detail: 'Off.' }) };
+  const MS = { on: monid({}), capped: monid({ ok: false, spent: 5.02 }), low: monid({ balance: 0.4 }), unread: monid({ ok: false, balance: null }), off: monid({ ok: false, configured: false, spent: 0 }), old: monid({ spent: null, cap: null, balance: null }) };
+  const SS = { set: { ok: true, domain: 'sample.test', domainFrom: 'site', brands: ['Sample Co'], country: 'US' }, preview: { ok: false, domain: 'my-branch.vercel.app', domainFrom: 'host', brands: [], country: 'US' }, old: null };
+  const CS = { on: { key: 'cron', name: 'Scheduled jobs', ok: true, set: true, lastRunAt: '2026-10-21T13:00:00Z', detail: '' }, never: { key: 'cron', name: 'Scheduled jobs', ok: true, set: true, lastRunAt: null, detail: '' }, off: { key: 'cron', name: 'Scheduled jobs', ok: false, set: false, lastRunAt: null, detail: '' }, old: null };
+  const S = ctx.Proto.pages.settings;
+  for (const [gn, gr] of Object.entries(GS)) for (const [mn, mr] of Object.entries(MS)) for (const [sn, site] of Object.entries(SS)) for (const [cn, cron] of Object.entries(CS)) {
+    const st = { connections: [...base, mr, gr, ...(cron ? [cron] : [])], people: null, site };
+    runs += 2;
+    const why = [];
+    for (const html of [S.pages.connections({ c: ctx.Proto.c, status: st, me: MES[0], query: {}, page: 'connections' }), S.summary({ c: ctx.Proto.c, status: st, me: MES[0], query: {}, page: null })]) {
+      for (const x of ['undefined', 'NaN', '[object Object]', '\u2014', '\u2013', 'null']) if (html.includes(x)) why.push(`contains ${x}`);
+      const rows = (html.match(/class="pgs-item" id="conn-/g) || []).length, pills = (html.match(/<div class="pgs-side"><span class="pill /g) || []).length;
+      if (rows !== st.connections.length || pills !== rows) why.push(`${rows} rows, ${pills} pills for ${st.connections.length} connections`);
+      if (site && !site.ok && !html.includes('Set your site')) why.push('a site that needs attention has no Set your site');
+      if (!site && html.includes('pgs-site-card')) why.push('an older server still shows a Your site card');
+      if (gn === 'apiOff' && !/data-gsc-fix/.test(html)) why.push('the API fix is missing');
+      if (gn === 'pick' && !/data-gsc-pick/.test(html)) why.push('the property picker is missing');
+    }
+    if (why.length) { console.log(`FAIL settings/connections google=${gn} monid=${mn} site=${sn} cron=${cn}: ${[...new Set(why)].join('; ')}`); fail++; }
+  }
+}
+console.log(`${fail > failConn ? 'FAIL' : 'ok  '} settings/connections: 6 Search Console x 6 Monid x 3 Your site x 4 scheduled jobs`);
 // The per-workstream fixtures: each file's shapes() of a page's own endpoint answer (ctx.x).
 const FIX = path.join(dir, 'fixtures');
 for (const f of fs.readdirSync(FIX).filter(f => f.endsWith('.mjs')).sort()) {

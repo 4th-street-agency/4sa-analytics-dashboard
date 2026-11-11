@@ -17,7 +17,7 @@
 // A job that throws records the message in a_jobs.error (a failed run, never "nothing found") and the next job still runs.
 import { timingSafeEqual } from 'node:crypto';
 import { localDate, timezone } from './data.ts';
-import { db, guard, json, nowOf, redact, type Env, type Query, type Row } from './shared.ts';
+import { db, guard, json, nowOf, redactSecrets, type Env, type Query, type Row } from './shared.ts';
 
 export interface JobContext { q: Query; env: Env; request: Request; deadline: number }
 export interface Job {
@@ -57,7 +57,8 @@ function isDue(job: Job, row: Row | undefined, today: string, tz: string): boole
   return job.every === 'weekly' ? dayNumber(today) - dayNumber(last) >= 7 : last < today;
 }
 
-const message = (err: unknown) => redact(err instanceof Error ? err.message : String(err), process.env.DATABASE_URL).slice(0, 500);
+// Every secret is taken out before the error is stored on a_jobs, answered by the cron route or logged.
+const message = (err: unknown, env: Env) => redactSecrets(err instanceof Error ? err.message : String(err), { ...process.env, ...env }).slice(0, 500);
 
 /** Takes the lease, runs one batch, records it and lets the lease go. held: true when another run has the lease. */
 async function runOne(q: Query, env: Env, request: Request, job: Job, deadline: number): Promise<Ran & { held: boolean; runsToday: number }> {
@@ -74,7 +75,7 @@ async function runOne(q: Query, env: Env, request: Request, job: Job, deadline: 
     const r = await job.run({ q, env, request, deadline });
     out = { id: job.id, more: !!r?.more, note: r?.note ? String(r.note).slice(0, 500) : null, error: null };
   } catch (err) {
-    out = { id: job.id, more: false, note: null, error: message(err) };
+    out = { id: job.id, more: false, note: null, error: message(err, env) };
   }
   const done = nowOf(env);
   const rows = await q(
@@ -148,7 +149,7 @@ async function callSelf(request: Request, env: Env): Promise<void> {
   const wait = new Promise<void>(resolve => { timer = setTimeout(resolve, SELF_CALL_WAIT_MS); });
   const call = Promise.resolve()
     .then(() => f(request.url, { method: 'GET', headers: { authorization: `Bearer ${String(env.CRON_SECRET)}` } }))
-    .then(() => undefined, err => { console.error(`analytics: the cron could not call itself: ${message(err)}`); });
+    .then(() => undefined, err => { console.error(`analytics: the cron could not call itself: ${message(err, env)}`); });
   await Promise.race([call, wait]);
   clearTimeout(timer);
 }

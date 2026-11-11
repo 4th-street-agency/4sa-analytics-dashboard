@@ -119,7 +119,16 @@ Serve the static parts:
 - The tracker at `/a.js`: copy `analytics/tracker/tracker.js` to `public/a.js` (add the copy to the build, for example a `prebuild` script, so updates flow through).
 - The dashboard at `/admin/`: copy only `analytics/admin/index.html`, `config.js` and `files/` to `public/admin/` the same way. The rest of that folder (README, tests, fixtures, check scripts) is not for publishing. Vercel serves `/admin/` from the static files and `/admin/api/*` from the functions.
 - If the site's tests build a throwaway copy of the site, that copy needs `analytics/` too, and needs the same copy step run before its build.
-- If the site has security headers (CSP), allow `'self'` for `script-src` and `connect-src` on these paths. The dashboard loads no third-party code.
+- Send security headers on the dashboard, on BOTH `/admin` and `/admin/(.*)`: `/admin/` redirects to `/admin`, so a `/admin/(.*)` rule alone never reaches the page itself. The dashboard loads no third-party code, so this policy is enough. `'unsafe-inline'` for styles is needed because the page builders set style attributes. Proven on a live install.
+  ```json
+  { "source": "/admin", "headers": [
+    { "key": "X-Robots-Tag", "value": "noindex, nofollow" },
+    { "key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" },
+    { "key": "X-Frame-Options", "value": "DENY" },
+    { "key": "X-Content-Type-Options", "value": "nosniff" },
+    { "key": "Referrer-Policy", "value": "same-origin" } ] }
+  ```
+  Repeat the same block with `"source": "/admin/(.*)"`. A site that already has a stricter site-wide CSP keeps it for its own pages and uses this one for `/admin`.
 - Keep `/admin` out of search: add `Disallow: /admin` to `robots.txt` and do not list it in the sitemap. The dashboard also sends `noindex`.
 - Scheduled work (the Search Console sync, target prompts, suggestions, Notion read back, impact measurement, site health, the AI audit, the visibility score and the content index, each as its key is turned on) runs from one daily Vercel Cron on the catch-all route. Add it to `vercel.json`, and give the catch-all up to 300 seconds, since one run waits on outside services:
 

@@ -48,7 +48,9 @@ test('the Content summary: a new site shows a locked card naming each missing se
   assert.match(n, /No visibility score yet/);
   for (const setting of ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET', 'DATAFORSEO_LOGIN', 'FIRECRAWL_API_KEY', 'MONID_API_KEY', 'NOTION_TOKEN']) assert.ok(n.includes(`<code>${setting}</code>`), setting);
   assert.equal((n.match(/pg-cs-area pg-cs-off/g) || []).length, 4, 'Search Console, Keywords, Competitors and Site health are locked; Suggestions and Calendar work without a key');
-  for (const go of ['content/search', 'content/keywords', 'content/competitors', 'content/health', 'content/suggestions', 'content/calendar']) assert.ok(n.includes(`data-go="${go}"`), go);
+  // An area that is off leads to its one step on Settings, Connections; the others to their own page.
+  for (const go of ['settings/connections?setup=google', 'settings/connections?setup=monid', 'content/suggestions', 'content/calendar']) assert.ok(n.includes(`data-go="${go}"`), go);
+  assert.equal((n.match(/data-go="settings\/connections\?setup=monid"/g) || []).length, 3, 'Keywords, Competitors and Site health turn on with Monid');
   const f = build(full());
   assert.deepEqual(bad(f), []);
   assert.equal((f.match(/pg-cs-area pg-cs-off/g) || []).length, 0);

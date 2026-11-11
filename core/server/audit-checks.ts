@@ -7,9 +7,10 @@
 // info). Every check keeps what it observed ("133 chars"), and findings are the checks that scored under 60, so a
 // pillar can never disagree with the findings beside it.
 //
-// Plain fetches go through env.fetch, to public host names only (no IP addresses, no localhost or internal names),
+// Plain fetches go through guarded-fetch.ts: public host names on ports 80 and 443 whose addresses are all public,
 // following at most 5 redirects, each checked the same way.
 import type { FcPage } from './firecrawl.ts';
+import { guardedFetch } from './guarded-fetch.ts';
 import type { Env } from './shared.ts';
 
 export type Severity = 'high' | 'medium' | 'low';
@@ -40,22 +41,14 @@ export const hostOf = (url: string): string => { try { return new URL(url).hostn
 
 export interface RawFetch { ok: boolean; status: number | null; html: string; textLength: number | null }
 
-/** A GET with the audit's user agent, through env.fetch, following redirects only to public hosts. */
+/** A GET with the audit's user agent, through the guarded fetch: public addresses on ports 80 and 443 only, every redirect checked. */
 async function rawGet(env: Env, url: string, accept: string): Promise<{ status: number; text: string } | null> {
-  const f = env.fetch || fetch;
-  let target = url;
-  for (let hop = 0; hop <= 5; hop++) {
-    let u: URL;
-    try { u = new URL(target); } catch { return null; }
-    if (!/^https?:$/.test(u.protocol) || !publicHost(u.hostname)) return null;
-    const ac = new AbortController(), t = setTimeout(() => ac.abort(), RAW_TIMEOUT_MS);
-    try {
-      const r = await f(u.toString(), { headers: { 'user-agent': USER_AGENT, accept }, redirect: 'manual', signal: ac.signal });
-      if (r.status >= 300 && r.status < 400 && r.headers.get('location')) { target = new URL(r.headers.get('location')!, u).toString(); continue; }
-      return { status: r.status, text: (await r.text()).slice(0, RAW_MAX) };
-    } catch { return null; } finally { clearTimeout(t); }
-  }
-  return null;
+  const ac = new AbortController(), t = setTimeout(() => ac.abort(), RAW_TIMEOUT_MS);
+  try {
+    const r = await guardedFetch(env, url, { headers: { 'user-agent': USER_AGENT, accept }, signal: ac.signal });
+    if (!r || (r.status >= 300 && r.status < 400)) return null;
+    return { status: r.status, text: (await r.text()).slice(0, RAW_MAX) };
+  } catch { return null; } finally { clearTimeout(t); }
 }
 
 /** The page without a JavaScript engine, which is what most AI crawlers get. textLength null means unknown. */

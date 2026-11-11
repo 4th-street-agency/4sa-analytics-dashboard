@@ -162,11 +162,14 @@ export async function callback(request: Request, env: Env): Promise<Response> {
     if (url.searchParams.get('error')) return refused('denied');
     const code = url.searchParams.get('code') || '';
     if (!code || code.length > 2048) return refused('failed');
-    const ex = await call(env, TOKEN_URL, form(env, { grant_type: 'authorization_code', code, redirect_uri: redirectUri(request) }));
-    if (ex.status !== 200 || typeof ex.body.access_token !== 'string') return refused('failed');
+    // Google not answering, or not in time, is the same as a refused exchange: back to the page with ?google=failed.
+    const ex = await call(env, TOKEN_URL, form(env, { grant_type: 'authorization_code', code, redirect_uri: redirectUri(request) })).catch(() => null);
+    if (!ex || ex.status !== 200 || typeof ex.body.access_token !== 'string') return refused('failed');
     if (typeof ex.body.refresh_token !== 'string' || !ex.body.refresh_token) return refused('notoken');
     const q = db(env);
-    const { property, error } = await findProperty(env, String(ex.body.access_token), await propertyDomain(q, env, request));
+    // The grant is kept even when the properties cannot be listed now; Sync now lists them again.
+    const { property, error } = await findProperty(env, String(ex.body.access_token), await propertyDomain(q, env, request))
+      .catch(() => ({ property: null, error: 'Search Console did not answer when the properties were listed. Select Sync now to try again.' }));
     try {
       // Rows belong to one property. A Connect that picks another one drops the old rows, so they never mix.
       const before = (await q(`SELECT property FROM a_google WHERE id = 1`, []))[0]?.property ?? null;
@@ -201,7 +204,8 @@ export async function listProperties(env: Env, token: string): Promise<{ sites: 
     || (listed.status === 401 || listed.status === 403
       ? `Search Console did not list the properties (${listed.status}: ${googleMessage(listed.body)}). Connect Search Console again.`
       : `Search Console did not list the properties (${listed.status}: ${googleMessage(listed.body)}). Select Sync now to try again.`) };
-  const entries = Array.isArray(listed.body.siteEntry) ? (listed.body.siteEntry as Row[]) : [];
+  // Only objects are entries: a null or a number in the list is left out instead of throwing.
+  const entries = (Array.isArray(listed.body.siteEntry) ? listed.body.siteEntry as unknown[] : []).filter((s): s is Row => !!s && typeof s === 'object' && !Array.isArray(s));
   return { sites: entries.filter(s => typeof s.siteUrl === 'string' && s.permissionLevel !== 'siteUnverifiedUser').map(s => String(s.siteUrl)), error: null };
 }
 

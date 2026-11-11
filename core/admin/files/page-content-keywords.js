@@ -60,7 +60,7 @@
   }
 
   function lockedCard(c, title, body) {
-    return c.card({ body: c.locked({ title, level: 2, body }) });
+    return c.card({ body: c.locked({ title, level: 2, body, action: c.setup('monid', 'Set up Monid') }) });
   }
   const keyLine = 'Add <code>MONID_API_KEY</code> in your hosting settings, then redeploy. <code>DATAFORSEO_LOGIN</code> and <code>DATAFORSEO_PASSWORD</code> are optional, to use your own DataForSEO account instead.';
 

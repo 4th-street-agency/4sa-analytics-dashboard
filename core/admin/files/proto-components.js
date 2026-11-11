@@ -47,6 +47,9 @@
      c.funnel(steps)                              steps = [[name, count, targetPct?]]
      c.note(text) c.muted(text) c.empty(text)
      c.locked({title, body, action, level})       locked or not-configured state; level = heading level, default 3
+     c.setup(key, text)                           the one step that unlocks a locked card: a link to that connection on
+                                                  Settings, Connections (#/settings/connections?setup=key), which scrolls
+                                                  to its row; key 'site' opens Your site
      c.btn(text, {kind, team, icon, attrs})       kind = primary|quiet; team = true hides it for Client
      c.icon(name)                                 names in Proto.ICONS
      c.fmt(n)                                     1,302
@@ -86,10 +89,11 @@
     star: '<path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z"/>',
     chevR: '<path d="M9 6l6 6-6 6"/>',
     device: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18h2"/>',
+    globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
     map: '<path d="M9 4.5L3.5 6.5v13L9 17.5l6 2 5.5-2v-13L15 6.5z"/><path d="M9 4.5v13M15 6.5v13"/>',
     page: '<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/>'
   };
-  const esc = s => String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+  const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   const fmt = x => typeof x === 'number' ? x.toLocaleString('en-US') : x;
   const arrow = d => d === 'up' ? '&#9650;' : d === 'down' ? '&#9660;' : '&#9644;';
 
@@ -97,7 +101,7 @@
     esc, fmt,
     icon: (name, cls = 'ic2') => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${ICONS[name] || ''}</svg>`,
     // pair = [dir, text] or [dir, text, 'small']; the small form is gray but keeps the direction's arrow.
-    delta: pair => pair ? `<span class="delta ${pair[0]}${pair[2] === 'small' ? ' small' : ''}"><span aria-hidden="true">${arrow(pair[0])}</span> ${esc(pair[1])}</span>` : '',
+    delta: pair => pair ? `<span class="delta ${esc(pair[0])}${pair[2] === 'small' ? ' small' : ''}"><span aria-hidden="true">${arrow(pair[0])}</span> ${esc(pair[1])}</span>` : '',
     byUnit: unit => unit === 'week' ? 'by week' : unit === 'hour' ? 'by hour' : 'by day',
     hl: (html, label = 'Highlights', action) => `<div class="card hl"><div><small>${esc(label)}</small><p>${html}</p></div>${action ? `<div class="hl-act">${action}</div>` : ''}</div>`,
     tiles: arr => `<div class="tiles${arr.length === 3 ? ' n3' : arr.length === 2 ? ' n2' : ''}">${arr.join('')}</div>`,
@@ -106,7 +110,7 @@
       const num = typeof value === 'number';
       // KPI tiles keep sparklines, overriding the no-sparkline rule for app screens.
       const sp = spark && spark.length ? (() => { const s = spark.slice(-14), m = Math.max(...s, 1); return `<div class="spark">${s.map(v => `<i style="transform:scaleY(${Math.max(v / m, 0.08).toFixed(3)})"></i>`).join('')}</div>`; })() : '';
-      return c.card({ title: label, icon, go, link: go ? '' : null, body: `<div class="v${num ? ' num' : ''}"${num ? ` style="--len:${String(fmt(value)).length}"` : ''}><span class="vn">${fmt(value)}</span>${unit ? `<small>${esc(unit)}</small>` : ''}</div><div class="tfoot">${c.delta(delta)}${sp}</div>`, bodyRaw: true });
+      return c.card({ title: label, icon, go, link: go ? '' : null, body: `<div class="v${num ? ' num' : ''}"${num ? ` style="--len:${String(fmt(value)).length}"` : ''}><span class="vn">${esc(fmt(value))}</span>${unit ? `<small>${esc(unit)}</small>` : ''}</div><div class="tfoot">${c.delta(delta)}${sp}</div>`, bodyRaw: true });
     },
     card: ({ title, icon, go, link, body, cls = '', right, bodyRaw }) => {
       const r = go ? `<span class="r">${link ? esc(link) : ''}${c.icon('chevR', '')}</span>` : (right ? `<span class="r">${right}</span>` : '');
@@ -124,7 +128,7 @@
     },
     list: (rows, { max } = {}) => {
       const top = max ? rows.slice(0, max) : rows, m = Math.max(...top.map(r => +String(r[1]).replace(/[^0-9.]/g, '') || 0), 1);
-      return `<div class="rows">${top.map(([name, v, sub]) => `<div class="r"><span>${esc(name)}</span><b>${fmt(v)}</b><div class="bar"><i style="transform:scaleX(${((+String(v).replace(/[^0-9.]/g, '') || 0) / m).toFixed(3)})"></i></div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div>`).join('')}</div>`;
+      return `<div class="rows">${top.map(([name, v, sub]) => `<div class="r"><span>${esc(name)}</span><b>${esc(fmt(v))}</b><div class="bar"><i style="transform:scaleX(${((+String(v).replace(/[^0-9.]/g, '') || 0) / m).toFixed(3)})"></i></div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div>`).join('')}</div>`;
     },
     table: ({ cols, rows, max, sort }) => {
       const barCol = cols.findIndex(col => col.bar);
@@ -232,6 +236,7 @@
     muted: t => `<p class="muted">${t}</p>`,
     empty: t => `<div class="empty">${esc(t)}</div>`,
     locked: ({ title, body, action, level = 3 }) => { const h = 'h' + Math.min(6, Math.max(2, +level || 3)); return `<div class="locked"><div class="lk">${c.icon('lock', '')}</div><${h} class="lk-h">${esc(title)}</${h}><p>${body}</p>${action || ''}</div>`; },
+    setup: (key, text) => `<a class="btn primary" href="#/settings/connections?setup=${esc(key)}" data-setup="${esc(key)}">${esc(text)}</a>`,
     btn: (text, { kind = '', team, icon, attrs = '' } = {}) => `<button class="btn ${kind}"${team ? ' data-role="team"' : ''} ${attrs}>${icon ? c.icon(icon, '') : ''}${esc(text)}</button>`
   };
 })(globalThis);

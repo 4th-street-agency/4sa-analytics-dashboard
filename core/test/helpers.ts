@@ -39,6 +39,9 @@ export function makeEnv(q: Query, over: Partial<Env> = {}, clock: Clock = { now:
     now: () => clock.now,
     loginMinMs: 0,
     log: () => {},
+    // Every name resolves to a public documentation address, so no test asks a real DNS server. A test of the guard
+    // passes its own.
+    lookup: async () => [{ address: '203.0.113.10', family: 4 }],
     ...over
   };
 }

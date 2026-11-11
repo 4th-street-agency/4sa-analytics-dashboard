@@ -4,11 +4,11 @@
 //
 // Every prompt runs on every engine, prompt by prompt, so if the cap stops the run every engine has answered the same
 // leading prompts. Before each call the most it can cost (price times tries) is held against the shared Monid cap
-// (spend.ts canSpend); after it, what it really cost is recorded. A failed answer is "no answer": kept in the
+// (spend.ts reserve, one statement); after it, the hold is settled to what it really cost. A failed answer is "no answer": kept in the
 // transcript with its reason and left out of every rate and the score. When no answer came back at all, the pillar
 // is not measured and is left out of the audit's score (the Search Dashboard scored it a neutral 50).
 import { check, citedAt, DEFAULT_ENGINES, engineOf, namedIn, type Engine } from './monid.ts';
-import { canSpend, record } from './spend.ts';
+import { reserve, settle, type Hold } from './spend.ts';
 import { extractJsonLd, letter, type Finding } from './audit-checks.ts';
 import type { FcPage } from './firecrawl.ts';
 import type { Env, Query } from './shared.ts';
@@ -66,18 +66,18 @@ export async function aiBatch(q: Query, env: Env, s: AiState, who: { domain: str
   if (!String(env.MONID_API_KEY || '').trim()) { s.skipped = 'MONID_API_KEY is not set, so AI visibility was not measured.'; return true; }
   if (!s.prompts.length || !s.engines.length) { s.skipped = 'No prompts were set for this audit. Add target prompts on AI search, Target prompts, or send prompts with the audit.'; return true; }
   const planned = s.prompts.length * s.engines.length;
-  let held = 0;
   const worker = async () => {
     while (s.next < planned && !s.capped && !s.stopped) {
       if (deadline - Date.now() < START_MS) return;
       // The call is taken before the first await, so two workers never take the same one.
       const i = s.next++, engine = engineOf(s.engines[i % s.engines.length]!) as Engine, prompt = s.prompts[Math.floor(i / s.engines.length)]!;
-      const hold = engine.priceMicro * engine.tries;
-      held += hold;
-      if (!(await canSpend(q, env, 'monid', 0, held))) { held -= hold; s.capped = { ran: s.results.length, planned }; return; }
+      // Held against the shared cap in one statement before the call, so parallel workers and other features cannot pass it.
+      const hold = await reserve(q, env, 'monid', 1, engine.priceMicro * engine.tries);
+      if (!hold) { s.capped = { ran: s.results.length, planned }; return; }
+      // An earlier call was refused while this hold was taken: give it back, so the run stops at the same leading prompts.
+      if (s.capped || s.stopped) { await settle(q, hold, 0, 0); return; }
       const c = await check(env, engine, prompt, who.country, Math.min(deadline - 3000, Date.now() + AI_CALL_MS));
-      await record(q, env, 'monid', 1, c.costMicro);
-      held -= hold;
+      await settle(q, hold, 1, c.costMicro);
       cost(c.costMicro);
       const a = c.answer, text = a ? a.text : '';
       const domains = a ? [...new Set(a.sources.map(x => x.domain))] : [];
@@ -232,19 +232,21 @@ export const SUGGEST_ENGINE = 'perplexity';
  * through Monid (one paid call, under the cap). Suggestions only: someone reads them before an audit runs on them or
  * they are tracked. count is how many to ask for: SUGGESTION_COUNT for an audit.
  */
-export async function suggestFromHome(q: Query, env: Env, home: FcPage, country: string, opts: { count?: number; more?: FcPage[] } = {}): Promise<{ prompts: string[]; understanding: string | null; locality: string; error: string | null }> {
+export async function suggestFromHome(q: Query, env: Env, home: FcPage, country: string, opts: { count?: number; more?: FcPage[]; hold?: Hold } = {}): Promise<{ prompts: string[]; understanding: string | null; locality: string; error: string | null }> {
   const count = Math.max(1, Math.min(SUGGESTION_MAX, opts.count ?? SUGGESTION_COUNT)), more = (opts.more || []).filter(p => p.markdown.trim());
   const locality = detectLocality(home.html);
   const engine = engineOf(SUGGEST_ENGINE) as Engine;
   if (!String(env.MONID_API_KEY || '').trim()) return { prompts: [], understanding: null, locality, error: 'Add MONID_API_KEY to suggest prompts.' };
-  if (!(await canSpend(q, env, 'monid', 0, engine.priceMicro * engine.tries))) return { prompts: [], understanding: null, locality, error: 'The monthly Monid cap (ANALYTICS_MONID_MONTHLY_CAP) is reached, so no prompts were suggested.' };
+  // A hold the caller already took (suggestFromSite takes it before reading any page), else one taken here.
+  const hold = opts.hold ?? await reserve(q, env, 'monid', 1, engine.priceMicro * engine.tries);
+  if (!hold) return { prompts: [], understanding: null, locality, error: 'The monthly Monid cap (ANALYTICS_MONID_MONTHLY_CAP) is reached, so no prompts were suggested.' };
   const localRule = locality
     ? `\n\nThis business operates in: ${locality}.\nAt least ${localCount(count)} of the ${count} questions must name one of those places, the way a local customer would type it.`
     : '\n\nNo location could be established from the page, so write questions that do not assume one.';
   const context = [`URL: ${home.url}`, home.title ? `Title: ${home.title}` : '', home.meta.description ? `Description: ${home.meta.description}` : '', '', home.markdown.slice(0, 4000)].filter(Boolean).join('\n');
   const others = more.map(p => [`URL: ${p.url}`, p.title ? `Title: ${p.title}` : '', '', p.markdown.slice(0, MORE_CHARS)].filter(Boolean).join('\n'));
   const c = await check(env, engine, `${instruction(count, others.length > 0)}${localRule}\n\n---\n\n${[context, ...others].join('\n\n---\n\n')}`, country, Date.now() + AI_CALL_MS);
-  await record(q, env, 'monid', 1, c.costMicro);
+  await settle(q, hold, 1, c.costMicro);
   if (!c.ok || !c.answer) return { prompts: [], understanding: null, locality, error: c.error || 'No answer.' };
   const { understanding, prompts } = parseSuggestions(c.answer.text, count);
   return prompts.length ? { prompts, understanding, locality, error: null } : { prompts: [], understanding, locality, error: 'The answer came back but no usable prompts could be read from it.' };

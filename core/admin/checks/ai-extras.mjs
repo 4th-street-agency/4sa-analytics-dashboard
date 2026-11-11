@@ -50,7 +50,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
       const card = t => [...document.querySelectorAll('[data-pr-extras] .card')].find(x => { const l = x.querySelector('.lab > span'); return l && l.textContent.trim() === t; });
       const dis = card('Engines disagree'), ideas = card('Prompt ideas');
       return { head, rows, dis: dis && dis.innerText.replace(/\s+/g, ' '), ideas: ideas && [...ideas.querySelectorAll('.pg-pr-rows .pg-pr-main')].map(x => x.textContent.trim()), adds: ideas ? ideas.querySelectorAll('[data-pr-idea]').length : 0,
-        tiles: [...document.querySelectorAll('.pg-pr .tiles .lab > span')].length };
+        tiles: [...document.querySelectorAll('.pg-pr .tiles .lab > span:first-child')].length };
     });
     ok('ai-extras: the prompts table has a Competitors column that says named and cited, None seen, and wraps a long domain',
       m.head.includes('Competitors') && /rival\.example named, cited/.test(m.rows[0]) && /a-very-long-competitor-domain-name-for-wrapping\.example cited/.test(m.rows[0]) && /rival\.example named/.test(m.rows[1]) && m.rows[2] === 'None seen', JSON.stringify(m.rows));

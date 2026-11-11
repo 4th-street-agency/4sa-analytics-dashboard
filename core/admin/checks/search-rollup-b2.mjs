@@ -152,7 +152,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
   // ---------- C: the Preview hint ----------
   {
     const preview = promptsWith({ settings: { domain: 'my-branch-abc123.vercel.app', domainFrom: 'host', brands: ['Sample Co'], country: 'US', cadence: 'weekly' } });
-    const s = { signedIn: true, b2: {}, env: 'preview', prompts: preview };
+    const s = { signedIn: true, b2: {}, env: 'preview', prompts: preview, site: { ok: false, domain: 'my-branch-abc123.vercel.app', domainFrom: 'host', brands: ['Sample Co'], country: 'US' } };
     const { ctx, page } = await open(1440, 900, s, { url: PR });
     await page.waitForSelector('[data-pr-preview]');
     const t = await page.locator('[data-pr-preview]').innerText();
@@ -161,9 +161,11 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     await page.screenshot({ path: path.join(OUT, 'b2-C-preview-hint-1440.png'), fullPage: true });
     const v = await axeOn(page, '.pg-pr');
     ok('b2 C: axe on Target prompts with the hint: 0 violations', v.length === 0, v.join('; '));
-    await page.locator('[data-pr-preview] button').focus(); await page.keyboard.press('Enter');
-    await page.getByRole('dialog', { name: 'What the checks look for' }).waitFor(); await page.waitForTimeout(450);
-    ok('b2 C: Set your domain opens the settings with focus on Your site', await page.evaluate(() => document.activeElement && document.activeElement.id === 'pr-domain'));
+    // Your site is set in one place, Settings, Connections: the hint's link goes there and opens it, focus on the domain.
+    await page.locator('[data-pr-preview] a[data-setup="site"]').focus(); await page.keyboard.press('Enter');
+    await page.getByRole('dialog', { name: 'Your site' }).waitFor(); await page.waitForTimeout(450);
+    ok('b2 C: Set your site goes to Settings, Connections and opens Your site with focus on the domain',
+      /#\/settings\/connections/.test(page.url()) && !/setup=/.test(page.url()) && await page.evaluate(() => document.activeElement && document.activeElement.id === 'site-domain'), page.url());
     await ctx.close();
     const prod = await open(1440, 900, { signedIn: true, b2: {}, prompts: promptsWith() }, { url: PR });
     await prod.page.waitForSelector('.pg-pr-kv');

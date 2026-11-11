@@ -12,7 +12,7 @@
 // Nothing else in this file changes.
 import { cron } from './jobs.ts';
 import { prompts } from './prompts.ts';
-import { json, type Env } from './shared.ts';
+import { envScope, json, redactSecrets, type Env } from './shared.ts';
 
 // Workstream 1 (Search Console) imports.
 import { callback as googleCallback, connect as googleConnect } from './google.ts';
@@ -84,32 +84,25 @@ export async function handle(request: Request, env: Env): Promise<Response> {
   const key = m ? path.slice(m[0].length).replace(/\/+$/, '') : '';
   const route = key && Object.prototype.hasOwnProperty.call(ROUTES, key) ? ROUTES[key] : undefined;
   if (!route) return json({ ok: false, message: 'No such route.' }, 404);
-  const res = await route(request, env);
+  const res = await envScope.run(env, () => route(request, env));
   if (res.status >= 500) await logFailure(request, key, res, env);
   return res;
 }
 
-const SECRET_NAME = /KEY|SECRET|TOKEN|PASSWORD|DATABASE_URL|LOGIN/i;
-
-/** Takes the value of every secret-named setting out of a line, longest first so no part of one is left behind. */
-export function redact(text: string, env: Env): string {
-  const values = Object.entries(env)
-    .filter(([name, v]) => SECRET_NAME.test(name) && typeof v === 'string' && v.trim().length >= 6)
-    .map(([, v]) => String(v).trim())
-    .sort((a, b) => b.length - a.length);
-  let out = text;
-  for (const v of values) out = out.split(v).join('[redacted]');
-  return out;
-}
+/** Takes every secret out of a line (shared.ts redactSecrets). */
+export const redact = (text: string, env: Env): string => redactSecrets(text, env);
 
 async function logFailure(request: Request, key: string, res: Response, env: Env): Promise<void> {
   let message = '';
   try {
     const b = await res.clone().json() as { message?: unknown; error?: unknown };
-    message = String(b.message ?? b.error ?? '');
+    // A JSON-RPC error is an object: its message is what says what went wrong.
+    const e = b.error && typeof b.error === 'object' ? (b.error as { message?: unknown }).message : b.error;
+    message = String(b.message ?? e ?? '');
   } catch { /* not JSON */ }
   const line = `analytics: ${request.method} ${key} answered ${res.status}${message ? `: ${message}` : ''}`;
-  console.error(redact(line.replace(/\s+/g, ' ').slice(0, 1000), env));
+  // Redacted before it is cut, so a secret that crosses the cut is never left half in the line.
+  console.error(redact(line.replace(/\s+/g, ' '), env).slice(0, 1000));
 }
 
 export default handle;

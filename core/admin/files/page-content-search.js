@@ -4,7 +4,8 @@
      not set up      a locked card that names GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET and what else it needs
      not connected   the same card with Connect Search Console (a link to /admin/api/google/connect)
      connected       highlights, the range, Sync now, four tiles, clicks by day, devices, queries, pages, movers, and Disconnect
-   A grant or sync that fails shows Google's message once, above the figures, with the remedy that fits it first: Turn on
+   Sync now is disabled while its request runs, so a double click sends one; a sync the daily run already holds answers
+   with the server's lease message. A grant or sync that fails shows Google's message once, above the figures, with the remedy that fits it first: Turn on
    the Search Console API (x.fix, a link to Google's console) when the API is off in the Cloud project, else Connect
    again for a token or permission problem (x.reconnect). Connect again stays as a second action whenever there is an
    error. While there is one, the highlights and the empty state say no data has come yet because of it, never that the
@@ -22,7 +23,6 @@
   const STYLE = `<style>
     .pg-gsc { display: flex; flex-direction: column; gap: 12px; }
     .pg-gsc .tbl td.k-id, .pg-gsc .pg-gsc-wrap { overflow-wrap: anywhere; word-break: break-word; }
-    .pg-gsc .hl .hl-act { max-width: 100%; }
     .pg-gsc-fresh { font-size: 12.5px; color: var(--ink-3); margin: 0; line-height: 1.45; }
     .pg-gsc-sync { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; }
     .pg-gsc-sync .pg-gsc-fresh { flex: 1 1 260px; }
@@ -35,7 +35,6 @@
     .pg-gsc a.btn { text-decoration: none; }
     .pg-gsc-acts { display: flex; flex-wrap: wrap; gap: 8px; }
     .pg-gsc .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-    @container (max-width: 560px) { .pg-gsc .hl { flex-direction: column; } .pg-gsc .hl .hl-act { align-self: flex-start; } }
   </style>`;
 
   const fmt = n => Number(n || 0).toLocaleString('en-US');
@@ -89,7 +88,7 @@
     const need = 'It needs three things: <code>GOOGLE_OAUTH_CLIENT_ID</code> and <code>GOOGLE_OAUTH_CLIENT_SECRET</code> from the site\'s own Google OAuth app, that app set to "In production" (a "Testing" app loses access after 7 days), and a Google user with access to the site\'s Search Console property, who selects Connect.';
     const action = x.configured
       ? `<a class="btn primary" href="${c.esc(API)}/google/connect">${c.icon('search', '')}Connect Search Console</a>`
-      : '<p>Add both settings in the hosting settings, then redeploy.</p>';
+      : c.setup('google', 'Set up Search Console');
     return c.card({ body: c.locked({ title: 'Connect Search Console', level: 2, action,
       body: `See the clicks, impressions, queries and pages Google search sends to this site, from its own Search Console. ${need}` }) });
   }
@@ -153,7 +152,7 @@
       const note = Proto.propertyNote(list, !!x.siteFromHost);
       const again = x.configured ? `<a class="btn" href="${c.esc(API)}/google/connect" data-gsc-reconnect>Connect again</a>` : '';
       return `<div class="pg-gsc-alert" role="alert">${c.card({ title: 'Pick the property to read', icon: 'lock',
-        body: `<p>${c.esc(x.error)}</p>${note ? `<p>${c.esc(note)}</p>` : ''}<div class="pg-gsc-acts">${pick}<a class="btn" href="#/ai/prompts" data-gsc-site-link>Set Your site</a>${again}</div>` })}</div>`;
+        body: `<p>${c.esc(x.error)}</p>${note ? `<p>${c.esc(note)}</p>` : ''}<div class="pg-gsc-acts">${pick}<a class="btn" href="#/settings/connections?setup=site" data-gsc-site-link>Set your site</a>${again}</div>` })}</div>`;
     }
     const fix = x.fix && x.fix.url ? x.fix : null;
     const again = x.configured ? `<a class="btn${!fix && x.reconnect ? ' primary' : ''}" href="${c.esc(API)}/google/connect" data-gsc-reconnect>Connect again</a>` : '';
@@ -266,13 +265,13 @@
     if (seg) seg.addEventListener('segchange', e => { if (e.detail && DAYS.includes(String(e.detail.value))) Proto.navigate(`content/search?days=${e.detail.value}`); });
     const sync = root.querySelector('[data-gsc-sync]');
     if (sync) sync.addEventListener('click', async () => {
+      // One request at a time: the button is disabled while its sync runs, as Run now is, so a double click sends one.
+      if (sync.getAttribute('aria-disabled') === 'true') return;
       const msg = root.querySelector('.pg-gsc-sync-msg');
-      const first = !sync.dataset.running;
-      if (first) { sync.dataset.running = '1'; sync.lastChild.textContent = 'Syncing'; if (msg) msg.textContent = 'Syncing with Search Console. This can take a few minutes.'; }
+      sync.setAttribute('aria-disabled', 'true'); sync.lastChild.textContent = 'Syncing';
+      if (msg) msg.textContent = 'Syncing with Search Console. This can take a few minutes.';
       const r = await Proto.write('POST', 'content/search?action=sync', {});
-      // A second click while the first runs: the server says a sync is already running, and the first carries on.
-      if (!first) { if (msg && !r.ok) msg.textContent = r.message || 'A sync is already running.'; return; }
-      delete sync.dataset.running;
+      sync.removeAttribute('aria-disabled');
       // A sync Google refused: draw the page again, so the attention card shows the reason, once, with its remedy.
       if (!r.ok && r.status === 502) { syncFlash = 'The sync did not finish. What to do is in the card above.'; window.dispatchEvent(new HashChangeEvent('hashchange')); return; }
       if (!r.ok) { sync.lastChild.textContent = 'Sync now'; if (msg) msg.textContent = r.message || 'Could not sync. Try again.'; return; }

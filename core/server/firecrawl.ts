@@ -13,7 +13,7 @@
 // carry a key, and a failed call says why in plain words ({ ok: false, error }), never as an empty result.
 import { route } from './keys.ts';
 import type { Env } from './shared.ts';
-import { look, obj, paidRun, recordMonid } from './via-monid.ts';
+import { look, obj, paidRun } from './via-monid.ts';
 
 export const FIRECRAWL = 'https://api.firecrawl.dev/v2';
 export const CRAWL_TIMEOUT_MS = 120_000;
@@ -161,7 +161,7 @@ export async function map(env: Env, url: string, { limit = 150, timeoutMs = CALL
 export async function startCrawl(env: Env, url: string, { limit = 150, formats = ['rawHtml'] }: { limit?: number; formats?: string[] } = {}): Promise<{ ok: true; id: string } | Fail> {
   const input = { url, limit, scrapeOptions: { formats, onlyMainContent: false } };
   if (route(env, 'firecrawl') === 'monid') {
-    // The whole page limit is held against the cap now; the cost is recorded when crawlStatus reads the pages.
+    // The whole page limit is held against the cap and recorded as the crawl's cost now, once; crawlStatus records nothing.
     const r = await paidRun(env, { provider: 'firecrawl', endpoint: '/crawl', input, label: 'Firecrawl', holdMicro: MONID_PAGE_MICRO * limit, priceMicro: 0, timeoutMs: CALL_TIMEOUT_MS, wait: false });
     if (!r.ok && r.kind !== 'pending') return { ok: false, error: r.error };
     // A run that finished at once is read by crawlStatus all the same, from Monid's copy of it.
@@ -175,18 +175,18 @@ export async function startCrawl(env: Env, url: string, { limit = 150, formats =
 
 export interface CrawlState { ok: true; status: 'scraping' | 'completed' | 'failed'; total: number; completed: number; pages: FcPage[] }
 
-/** A crawl started through Monid: one look at its run. Its cost is recorded once, when the run is read finished. */
+/** A crawl started through Monid: one look at its run. Records nothing: its cost was recorded once, when it started (via-monid.ts paidRun). */
 async function monidCrawlStatus(env: Env, runId: string): Promise<CrawlState | Fail> {
   if (!RUN_ID.test(runId)) return { ok: false, error: 'That crawl id is not one Monid gave.', status: 404 };
   const r = await look(env, runId, CALL_TIMEOUT_MS, 'Firecrawl');
   if (!r.ok) {
-    if (r.kind === 'pending') return { ok: true, status: 'scraping', total: 0, completed: 0, pages: [] };
-    if (r.reportedMicro) await recordMonid(env, r.reportedMicro);
+    // Still going, or a look that did not say (monid.ts lost): the crawl keeps its id and is looked at again later, so a
+    // run that may still be billing is never started over.
+    if (r.kind === 'pending' || r.kind === 'lost') return { ok: true, status: 'scraping', total: 0, completed: 0, pages: [] };
     return { ok: false, error: r.error, ...(r.http === 404 ? { status: 404 } : {}) };
   }
   const got = monidCrawlPages(r.output), pages: FcPage[] = [];
   for (const d of got.pages) { const p = pageOf(d); if (p) pages.push(p); }
-  await recordMonid(env, r.reportedMicro ?? MONID_PAGE_MICRO * got.pages.length);
   if (got.failed && !pages.length) return { ok: true, status: 'failed', total: 0, completed: 0, pages: [] };
   return { ok: true, status: 'completed', total: pages.length, completed: pages.length, pages };
 }

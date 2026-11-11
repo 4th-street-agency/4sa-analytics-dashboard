@@ -117,7 +117,15 @@ function mockApi(page, s) {
         const p = { id: 'pnew' + s.pr.prompts.length + 'abcd', text: b.text.trim(), topic: b.topic || '', engines: b.engines, active: true, createdBy: 'owner@sample.test', createdAt: new Date().toISOString(), latest: {}, lastCheckedAt: null, trend: [], instead: [] };
         s.pr.prompts.push(p); return json(route, 201, { ok: true, prompt: p });
       }
-      if (m === 'PUT' && action === 'settings') { const st = s.pr.settings; Object.assign(st, { brands: String(b.brands).split(',').map(x => x.trim()).filter(Boolean), country: b.country.toUpperCase(), cadence: b.cadence }); return json(route, 200, { ok: true, settings: st }); }
+      if (m === 'PUT' && action === 'settings') {
+        // Only the fields sent change, as on the server: Target prompts sends cadence, Settings sends Your site.
+        const st = s.pr.settings;
+        if (b.brands !== undefined) st.brands = String(b.brands).split(',').map(x => x.trim()).filter(Boolean);
+        if (b.country !== undefined) st.country = String(b.country).toUpperCase();
+        if (b.cadence !== undefined) st.cadence = b.cadence;
+        if (b.domain !== undefined) { st.domain = b.domain || st.domain; st.domainFrom = b.domain ? 'settings' : st.domainFrom; }
+        return json(route, 200, { ok: true, settings: st });
+      }
       if (m === 'PUT') { const p = find(); Object.assign(p, b); return json(route, 200, { ok: true, prompt: p }); }
       if (m === 'DELETE') { s.pr.prompts = s.pr.prompts.filter(x => x.id !== id); return json(route, 200, { ok: true }); }
     }
@@ -129,7 +137,10 @@ function mockApi(page, s) {
         : { ok: true, rules: 1, invalid: 0, visitors28: 3, detail: '1 address rule in ANALYTICS_INTERNAL_IPS. 3 internal visitors in the last 28 days.' },
       monid: s.monidOff ? { ok: false, configured: false, balance: null, spentMonth: 0, cap: 5, detail: 'Off. Add MONID_API_KEY, the site\'s own Monid key, to check target prompts in AI answers.' }
         : { ok: true, configured: true, balance: 2.5, spentMonth: 0.42, cap: 5, detail: '$0.42 of the $5.00 monthly cap spent this month. Wallet balance $2.50.' },
-      modules: s.modules || STATUS_MODULES });
+      modules: s.modules || STATUS_MODULES,
+      // Your site and the scheduled jobs (0.8.1), with the state's own when it sets them.
+      site: s.site === undefined ? { ok: true, domain: 'sample.test', domainFrom: 'site', brands: ['Sample Co'], country: 'US' } : s.site,
+      cron: s.cron === undefined ? { ok: true, set: true, lastRunAt: new Date(Date.now() - 5 * 3600e3).toISOString() } : s.cron });
     if (ep === 'data') {
       if (!s.signedIn) return json(route, 401, { error: 'signed out' });
       if (s.dataStatus && s.dataStatus !== 200) return json(route, s.dataStatus, { error: 'boom' });
@@ -289,11 +300,11 @@ try {
     ok('a set time zone shows as Set, with Uses ANALYTICS_TIMEZONE', /Time zone\s*Set/.test(conn) && /Uses ANALYTICS_TIMEZONE/.test(conn), conn.replace(/\s+/g, ' '));
     const mods = await page.evaluate(() => [...document.querySelectorAll('.pgs-item[data-module]')].map(x => [x.dataset.module, x.querySelector('.pill').textContent.trim(), x.querySelector('.sub').textContent.replace(/\s+/g, ' ').trim()]));
     const byKey = Object.fromEntries(mods.map(m => [m[0], m]));
-    ok('Connections has one row per optional module, Monid once, a Monid route as On with its own keys optional, Off as neutral and a provider error as Check this',
-      mods.map(m => m[0]).join() === 'google,dataforseo,firecrawl,pagespeed,notion,embeddings,mcp' && (conn.match(/^Monid$/gm) || []).length === 1
+    ok('Connections has one row per optional module, Monid once, a Monid route as On with its own keys optional, Off as neutral and a provider error as Needs attention',
+      mods.map(m => m[0]).join() === 'google,dataforseo,firecrawl,embeddings,pagespeed,notion,mcp' && (conn.match(/^Monid$/gm) || []).length === 1
         && byKey.google[1] === 'Connected' && /Uses GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET/.test(byKey.google[2])
         && byKey.dataforseo[1] === 'On' && /Uses Monid\.\s*Optional DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD/.test(byKey.dataforseo[2]) && byKey.notion[1] === 'Off'
-        && byKey.firecrawl[1] === 'Check this' && /refused the key/.test(byKey.firecrawl[2]) && byKey.pagespeed[1] === 'On'
+        && byKey.firecrawl[1] === 'Needs attention' && /refused the key/.test(byKey.firecrawl[2]) && byKey.pagespeed[1] === 'On'
         && await page.locator('.pgs-item[data-module="notion"] .pill.neutral').count() === 1, JSON.stringify(mods));
     await ctx.close();
 
@@ -302,7 +313,7 @@ try {
     await tz.page.evaluate(() => { location.hash = '#/settings/connections'; }); await tz.page.waitForSelector('.pgs-list');
     await tz.page.waitForFunction(() => !document.querySelector('.ghost') && /Time zone/.test(document.querySelector('.pgs-list').textContent));
     const tzc = (await tz.page.locator('.pgs-list').innerText()).replace(/\s+/g, ' ');
-    ok('a missing time zone shows Check this and Needs ANALYTICS_TIMEZONE', /Time zone Check this/.test(tzc) && /Needs ANALYTICS_TIMEZONE/.test(tzc) && /Not set\./.test(tzc), tzc);
+    ok('a missing time zone shows Needs attention and Needs ANALYTICS_TIMEZONE', /Time zone Needs attention/.test(tzc) && /Needs ANALYTICS_TIMEZONE/.test(tzc) && /Not set\./.test(tzc), tzc);
     await tz.page.screenshot({ path: path.join(OUT, 'connections-timezone-1440.png') });
     await tz.ctx.close();
 
@@ -322,6 +333,10 @@ try {
     await it.page.evaluate(() => { location.hash = '#/settings/connections'; }); await it.page.waitForSelector('[data-int="show"]');
     const ic = (await it.page.locator('.pgs-list').innerText()).replace(/\s+/g, ' ');
     ok('Connections shows Internal traffic as Left out, with the rule count, Uses ANALYTICS_INTERNAL_IPS and this device tagged', /Internal traffic Left out/.test(ic) && /1 address rule/.test(ic) && /Uses ANALYTICS_INTERNAL_IPS/.test(ic) && /This device: tagged as internal/.test(ic) && /\?internal=1/.test(ic), ic);
+    // Internal traffic is the last row now, below the fold at 900px: let the page finish sliding in, then bring the
+    // control into view as a person would.
+    await it.page.waitForTimeout(500);
+    await it.page.evaluate(() => document.querySelector('[data-int="show"]').scrollIntoView({ block: 'center' }));
     await it.page.locator('[data-int="show"]').click();
     await it.page.waitForSelector('#intchip');
     const back = await it.page.waitForSelector('.pg-settings [data-int="show"][aria-checked="true"]', { state: 'visible', timeout: 5000 }).then(() => true, () => false);
@@ -332,12 +347,14 @@ try {
     await it.page.evaluate(() => { location.hash = '#/summary'; }); await it.page.waitForSelector('.tiles .v');
     ok('Show internal traffic turns on, adds the Internal included chip, and the data request asks for internal=1', sw === 'true' && chip.trim() === 'Internal included' && si.hits.includes('GET data?p=28&internal=1'), `${sw} ${chip} ${si.hits.join(' | ')}`);
     await it.page.evaluate(() => { location.hash = '#/settings/connections'; }); await it.page.waitForSelector('[data-int="device-off"]');
+    await it.page.waitForTimeout(500);
+    await it.page.evaluate(() => document.querySelector('[data-int="device-off"]').scrollIntoView({ block: 'center' }));
     await it.page.locator('[data-int="device-off"]').click();
     await it.page.waitForSelector('[data-int="device-on"]');
     // Focus moves to the redrawn control once the page has redrawn, so give it a moment.
     const focused = await it.page.waitForFunction(() => document.activeElement && document.activeElement.dataset && document.activeElement.dataset.int === 'device-on', null, { timeout: 2000 }).then(() => true, () => false);
     const devInfo = await it.page.evaluate(() => ({ tag: localStorage.getItem('_4sa_i'), active: document.activeElement ? document.activeElement.outerHTML.slice(0, 80) : null }));
-    ok('Stop tagging this device clears the tag to 0 and keeps focus on the device control', devInfo.tag === '0' && /not tagged/.test(await it.page.locator('.pgs-int').first().innerText()) && focused, JSON.stringify(devInfo));
+    ok('Stop tagging this device clears the tag to 0 and keeps focus on the device control', devInfo.tag === '0' && /not tagged/.test(await it.page.locator('[data-conn="internal"] .pgs-int').first().innerText()) && focused, JSON.stringify(devInfo));
     await it.ctx.close();
     const cleared = { signedIn: true }; const cl = await open(1440, 900, cleared, { init: () => { try { localStorage.setItem('_4sa_i', '0'); } catch (e) {} } });
     await cl.page.waitForSelector('.tiles .v');
@@ -362,7 +379,7 @@ try {
     await bd.page.waitForSelector('[data-int="show"]');
     const bc = (await bd.page.locator('.pgs-list').innerText()).replace(/\s+/g, ' ');
     const over = await bd.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    ok('an unreadable address rule shows Check this, and the row fits a 390px phone', /Internal traffic Check this/.test(bc) && over <= 0, `${bc} overflow ${over}`);
+    ok('an unreadable address rule shows Needs attention, and the row fits a 390px phone', /Internal traffic Needs attention/.test(bc) && over <= 0, `${bc} overflow ${over}`);
     await bd.page.screenshot({ path: path.join(OUT, 'connections-internal-390.png') });
     await bd.ctx.close();
   }
@@ -378,11 +395,14 @@ try {
     const s2 = { signedIn: true, dataStatus: 500 }; const o = await open(1440, 900, s2);
     await o.page.waitForSelector('.card.err');
     const cards = await o.page.locator('.card.err').count(), retries = await o.page.getByRole('button', { name: 'Retry' }).count();
-    ok('a 500 on data shows "Could not load this." and Retry on each card', cards >= 8 && retries === cards && (await text(o.page)).includes('Could not load this.'), `${cards} cards, ${retries} Retry`);
+    const chip500 = (await o.page.locator('#live').innerText()).trim();
+    ok('a 500 on data shows one page error with Retry, not one per card, and the chip says Not loaded instead of Live',
+      cards === 1 && retries === 1 && (await text(o.page)).includes('Could not load this page.') && chip500 === 'Not loaded' && await o.page.locator('#live.off').count() === 1, `${cards} cards, ${retries} Retry, chip ${chip500}`);
+    await o.page.screenshot({ path: path.join(OUT, 'data-500-summary-1440.png') });
     s2.dataStatus = 200;
     await o.page.getByRole('button', { name: 'Retry' }).first().click();
     await o.page.waitForSelector('.tiles .v');
-    ok('Retry refetches and renders the page', (await text(o.page)).includes(fmt(L28)), (await text(o.page)).slice(0, 300));
+    ok('Retry refetches and renders the page, and the chip says Live again', (await text(o.page)).includes(fmt(L28)) && (await o.page.locator('#live').innerText()).trim() === 'Live' && await o.page.locator('#live.off').count() === 0, (await text(o.page)).slice(0, 300));
     await o.ctx.close();
     // 401 on data
     const s3 = { signedIn: true, dataStatus: 401 }; const u = await open(1440, 900, s3);
@@ -895,7 +915,7 @@ try {
     const s = { signedIn: true };
     const { ctx, page } = await open(1440, 900, s, { url: PR });
     await page.waitForSelector('.pg-pr .tiles');
-    const m0 = await page.evaluate(() => ({ tiles: [...document.querySelectorAll('.pg-pr .tiles .lab > span')].map(x => x.textContent.trim()), cited: !!document.querySelector('.pg-pr .pill.good') && /Cited, #2/.test(document.querySelector('.pg-pr .tbl').innerText),
+    const m0 = await page.evaluate(() => ({ tiles: [...document.querySelectorAll('.pg-pr .tiles .lab > span:first-child')].map(x => x.textContent.trim()), cited: !!document.querySelector('.pg-pr .pill.good') && /Cited, #2/.test(document.querySelector('.pg-pr .tbl').innerText),
       period: !document.querySelector('#period').hidden, fresh: !document.querySelector('#fresh').hidden, data: performance.getEntriesByType('resource').some(r => /\/admin\/api\/data/.test(r.name)) }));
     ok('Target prompts shows Cited, Named, Prompts checked and Spent this month, a cited answer with its place, and no period or freshness line',
       JSON.stringify(m0.tiles) === JSON.stringify(['Cited in AI answers', 'Named in AI answers', 'Prompts checked', 'Spent this month']) && m0.cited && !m0.period && !m0.fresh, JSON.stringify(m0));
@@ -955,20 +975,22 @@ try {
     await page.waitForFunction(() => !document.querySelector('[data-pr-open="pk1a2b3c4d"]') && !document.querySelector('.fx-host:not(.fx-closing)'));
     ok('Delete asks first, sends DELETE, closes both sheets and removes the row', s.promptWrites.some(w => w.method === 'DELETE' && w.id === 'pk1a2b3c4d'));
 
-    // What the checks look for.
+    // What the checks look for: How often is changed here; Your site, brand names and country are set on Settings,
+    // Connections (checks/connections.mjs), and Edit your site links there.
+    ok('What the checks look for links to Your site on Settings, Connections, and has no site fields of its own',
+      (await page.locator('[data-pr-site]').getAttribute('href')) === '#/settings/connections?setup=site');
     await page.locator('[data-pr-settings]').click();
-    const st = page.getByRole('dialog', { name: 'What the checks look for' }); await st.waitFor(); await page.waitForTimeout(450);
-    await page.locator('#pr-brands').fill('Sample Co, SampleCo');
-    await page.locator('#pr-country').fill('ca');
+    const st = page.getByRole('dialog', { name: 'How often checks run' }); await st.waitFor(); await page.waitForTimeout(450);
+    ok('the How often sheet has no domain, names or country fields', await st.locator('#pr-domain, #pr-brands, #pr-country').count() === 0);
     await st.locator('[data-cad="daily"]').click();
     // The chips fade their colors over 0.15s; axe reads contrast mid-fade if it runs at once.
     await page.waitForTimeout(400);
     v = await axeAll(page, '.fx');
     await st.getByRole('button', { name: 'Save' }).click();
-    await page.waitForFunction(() => /SampleCo/.test(document.querySelector('.pg-pr-kv').textContent));
+    await page.waitForFunction(() => /Every day/.test(document.querySelector('.pg-pr-kv').textContent));
     const sw = s.promptWrites.find(w => w.action === 'settings');
-    ok('the settings sheet sends PUT ?action=settings with names, country and cadence, and the card shows them; axe 0 violations',
-      sw && sw.body.brands === 'Sample Co, SampleCo' && sw.body.country === 'ca' && sw.body.cadence === 'daily' && /Every day/.test(await page.locator('.pg-pr-kv').innerText()) && v.length === 0, JSON.stringify({ sw, v }));
+    ok('the How often sheet sends PUT ?action=settings with the cadence only, and the card shows it; axe 0 violations',
+      sw && JSON.stringify(sw.body) === '{"cadence":"daily"}' && /Every day/.test(await page.locator('.pg-pr-kv').innerText()) && v.length === 0, JSON.stringify({ sw, v }));
     await ctx.close();
 
     // Dark mode.
@@ -988,7 +1010,7 @@ try {
     ok('axe on Target prompts without a key: 0 violations', v.length === 0, v.join('; '));
     await off.page.goto(BASE + '#/settings/connections'); await off.page.waitForSelector('.pg-settings .pgs-item');
     const row = await off.page.evaluate(() => [...document.querySelectorAll('.pgs-item')].find(x => /Monid/.test(x.querySelector('.name').textContent)).innerText);
-    ok('Settings > Connections shows Monid as Off and the key as optional', /Off/.test(row) && /Optional MONID_API_KEY/.test(row.replace(/\s+/g, ' ')), row);
+    ok('Settings > Connections shows Monid as Off with the one step that turns it on', /Off/.test(row) && /Add MONID_API_KEY in your hosting settings, then redeploy\./.test(row.replace(/\s+/g, ' ')), row);
     await off.ctx.close();
     const mig = await open(1440, 900, { signedIn: true, promptsStatus: 503 }, { url: PR });
     await mig.page.waitForSelector('.pg-pr .locked');
