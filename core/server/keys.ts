@@ -14,6 +14,7 @@
 //                             and change the Search Console connection (fix: google.ts fixOf, the link that turns the API on)
 // A module's last failure shows on its row: a_google.error, a_notion.error, or the error of the job that uses it
 // (JOB_OF below), so a key that is set but wrong never reads as fine.
+import { activeKeys } from './agent-keys.ts';
 import { timezone } from './data.ts';
 import { fixOf, needsConnect, visibleOf } from './google.ts';
 import type { Env, Query, Row } from './shared.ts';
@@ -46,7 +47,7 @@ export const MODULES: Module[] = [
   { id: 'embeddings', name: 'Embeddings', env: ['OPENAI_API_KEY', 'GEMINI_API_KEY'], optional: true,
     uses: 'Indexes the site\'s own pages so briefs can see what it already covers, and reads the tone of AI answers.' },
   { id: 'mcp', name: 'Agent access', env: ['ANALYTICS_MCP_KEY'], optional: true,
-    uses: 'Lets Claude and other agents read and work this site\'s suggestions at /admin/api/mcp.' }
+    uses: 'Lets Claude and other agents read and work this site\'s suggestions at /admin/api/mcp, with an agent key from Settings, Connections, or ANALYTICS_MCP_KEY.' }
 ];
 
 const has = (env: Env, name: string) => !!String(env[name] ?? '').trim();
@@ -99,6 +100,8 @@ export interface ModuleRow {
   connected?: boolean; property?: string | null; account?: string | null; lastSyncAt?: string | null; fix?: { text: string; url: string } | null; reconnect?: boolean;
   /** Google only: the properties to pick from when none is Your site, and whether Your site is still only the request host. */
   properties?: string[]; siteFromHost?: boolean;
+  /** Agent access only: unrevoked agent keys (agent-keys.ts), null before the migration that adds them. */
+  keys?: number | null;
 }
 
 const MIGRATE = 'Run the database migration (INSTALL.md step 3) to use this.';
@@ -107,13 +110,16 @@ const when = (v: unknown, tz: string) => new Date(v as string).toLocaleDateStrin
 export async function moduleStatus(env: Env, q: Query): Promise<ModuleRow[]> {
   let migrated = true;
   const safe = <T>(p: Promise<T>, empty: T): Promise<T> => p.catch(err => { if (missingTable(err)) { migrated = false; return empty; } throw err; });
-  const [google, notion, jobs, mcp, synced, siteSaved] = await Promise.all([
+  const [google, notion, jobs, mcp, synced, siteSaved, agentKeys] = await Promise.all([
     safe(googleRow(q), null),
     safe(q(`SELECT database_title, error FROM a_notion WHERE id = 1`, []).then(r => r[0] || null), null),
     safe(q(`SELECT id, error FROM a_jobs WHERE error IS NOT NULL`, []), [] as Row[]),
     safe(q(`SELECT max(called_at) AS last FROM a_mcp_calls`, []).then(r => r[0] || null), null),
     safe(q(`SELECT last_ok_at FROM a_jobs WHERE id = 'gsc-sync'`, []).then(r => r[0]?.last_ok_at ?? null), null),
-    safe(q(`SELECT domain FROM a_prompt_settings WHERE id = 1`, []).then(r => !!String(r[0]?.domain || '').trim()), false)
+    safe(q(`SELECT domain FROM a_prompt_settings WHERE id = 1`, []).then(r => !!String(r[0]?.domain || '').trim()), false),
+    // Unrevoked agent keys (agent-keys.ts), null before the migration that adds them. Not part of "migrated": a site that
+    // has not run that one yet keeps every other row as it was.
+    activeKeys(q).catch(() => null)
   ]);
   const jobError = (id: ModuleId) => (JOB_OF[id] || []).map(j => jobs.find(r => r.id === j)?.error).find(Boolean) as string | undefined;
   const monid = has(env, 'MONID_API_KEY');
@@ -147,11 +153,19 @@ export async function moduleStatus(env: Env, q: Query): Promise<ModuleRow[]> {
       case 'embeddings':
         if (!set) return off();
         return on(has(env, 'OPENAI_API_KEY') ? 'Uses OpenAI.' : 'Uses Gemini.', jobError('embeddings'));
-      case 'mcp':
-        if (!set) return off();
-        // Shorter than mcp.ts KEY_MIN (32): the endpoint answers 503, so the row says why instead of reading as on.
-        if (String(env.ANALYTICS_MCP_KEY ?? '').trim().length < 32) return off('Off: ANALYTICS_MCP_KEY must be at least 32 characters. Set a long random value.');
-        return on(mcp?.last ? `Last agent call ${when(mcp.last, timezone(env))}.` : 'Set. No agent has called yet.');
+      case 'mcp': {
+        // On with ANALYTICS_MCP_KEY (32 characters or more, as mcp.ts KEY_MIN) or with any unrevoked agent key.
+        const keys = agentKeys ?? 0, master = set && String(env.ANALYTICS_MCP_KEY ?? '').trim().length >= 32;
+        const extra = { keys: agentKeys };
+        if (!master && !keys) {
+          // A short key: the endpoint answers 503, so the row says why instead of reading as on.
+          if (set) return { ...off('Off: ANALYTICS_MCP_KEY must be at least 32 characters. Set a long random value, or create an agent key in Settings, Connections.'), ...extra };
+          return { ...off(), ...extra };
+        }
+        const last = mcp?.last ? `Last agent call ${when(mcp.last, timezone(env))}.` : 'No agent has called yet.';
+        const how = keys ? `${keys} agent ${keys === 1 ? 'key' : 'keys'}${master ? ' and ANALYTICS_MCP_KEY' : ''}.` : 'Set.';
+        return { ...on(`${how} ${last}`), ...extra };
+      }
       default:
         if (!set) return off();
         return on('Set.', jobError(m.id));

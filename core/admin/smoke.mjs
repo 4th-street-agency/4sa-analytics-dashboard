@@ -27,7 +27,7 @@ const sample = ctx.Proto.data; // admin-data.js replaces Proto.data with the liv
 for (const f of ['config.js', 'files/admin-data.js']) vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), ctx, { filename: f });
 for (const s of scripts.filter(x => !missingScripts.includes(x))) vm.runInContext(fs.readFileSync(path.join(dir, s), 'utf8'), ctx, { filename: s });
 const SUBS = { summary: [], leads: ['all', 'forms', 'calls', 'emails'], traffic: ['sources', 'pages', 'funnels', 'audience'], ai: ['referrals', 'prompts', 'map', 'audit'],
-  content: ['search', 'keywords', 'map', 'competitors', 'health', 'suggestions', 'calendar'], settings: ['company', 'search-console', 'platforms', 'connections', 'people'] };
+  content: ['search', 'keywords', 'map', 'competitors', 'health', 'suggestions', 'calendar'], settings: ['company', 'search-console', 'platforms', 'connections', 'people'], 'page-map': [] };
 const status = { connections: [{ key: 'tracking', name: 'Tracking', ok: true, lastEventAt: '2026-10-21T15:00:00Z', detail: '' }, { key: 'database', name: 'Database', ok: true, detail: '' }, { key: 'email', name: 'Email', ok: false, detail: '' }], people: null };
 
 // Read only and a funnel editor, so both versions of every page are built.
@@ -145,6 +145,40 @@ const failConn = fail;
   }
 }
 console.log(`${fail > failConn ? 'FAIL' : 'ok  '} settings/connections: 6 Search Console x 6 Monid x 3 Your site x 4 scheduled jobs`);
+// Settings, Connections, Agent access: the row with each agent keys answer (fixtures/agent-keys.mjs), off, on with the
+// master key and on with agent keys. One Revoke per live key, never a revoked one, never a hash, the name escaped, the
+// create button whenever the list loaded, and never a step that sends people to the hosting settings.
+const failKeys = fail;
+{
+  const K = await import(pathToFileURL(path.join(dir, 'fixtures', 'agent-keys.mjs')).href);
+  const base = [{ key: 'tracking', name: 'Tracking', ok: true, lastEventAt: '2026-10-21T15:00:00Z', detail: '' }, { key: 'database', name: 'Database', ok: true, detail: '' }];
+  const mcpRow = o => ({ key: 'mcp', name: 'Agent access', module: true, ok: false, configured: false, set: false, settings: 'ANALYTICS_MCP_KEY', uses: 'Lets agents in.', detail: 'Off. Lets agents in.', ...o });
+  const ROWS = { off: mcpRow({}), master: mcpRow({ ok: true, configured: true, set: true, detail: 'Set. No agent has called yet.' }), keys: mcpRow({ ok: true, configured: true, detail: '2 agent keys. No agent has called yet.' }) };
+  const X = { none: [K.keysAnswer('none'), 0], master: [K.keysAnswer('master'), 0], list: [K.keysAnswer('list'), 0], failed: [null, 404], migrate: [null, 503] };
+  const S = ctx.Proto.pages.settings, keepErr = ctx.Proto.loadError;
+  for (const [rn, r] of Object.entries(ROWS)) for (const [xn, [x, err]] of Object.entries(X)) {
+    runs++;
+    ctx.Proto.loadError = () => err;
+    const why = [];
+    let html = '';
+    try { html = S.pages.connections({ c: ctx.Proto.c, status: { connections: [...base, r], people: null, site: null }, me: MES[0], query: {}, page: 'connections', x }); }
+    catch (e) { why.push(`threw ${e.message}`); }
+    for (const bad of ['undefined', 'NaN', '[object Object]', '\u2014', '\u2013', 'null', 'hash']) if (html.includes(bad)) why.push(`contains ${bad}`);
+    const live = x ? x.keys.filter(k => !k.revokedAt).length : 0;
+    if ((html.match(/data-key-revoke=/g) || []).length !== live) why.push(`Revoke buttons for ${live} live keys`);
+    if (x && /Old agent/.test(html)) why.push('a revoked key is listed');
+    if (html.includes('<img src=x')) why.push('a key name is not escaped');
+    if (!/data-mcp-url/.test(html) || !/Copy URL/.test(html)) why.push('the URL and Copy URL are missing');
+    if (/Copy connect command|Give it to an agent separately|Add <code>ANALYTICS_MCP_KEY<\/code> in your hosting settings/.test(html)) why.push('the hosting setting placeholder is still there');
+    if (!!x !== /data-key-create/.test(html)) why.push('Create agent key shows exactly when the list loaded');
+    if (xn === 'master' && !/You can also create a key here\./.test(html)) why.push('the master key alone does not say a key can be created here');
+    if (xn === 'migrate' && !/Agent keys need a database update/.test(html)) why.push('before the migration it does not say so');
+    if (xn === 'failed' && !/data-retry/.test(html)) why.push('a failed read has no Retry');
+    if (why.length) { console.log(`FAIL settings/connections agent access row=${rn} keys=${xn}: ${why.join('; ')}`); fail++; }
+  }
+  ctx.Proto.loadError = keepErr;
+}
+console.log(`${fail > failKeys ? 'FAIL' : 'ok  '} settings/connections: Agent access, 3 row states x 5 agent keys answers`);
 // The map renderer (proto-map.js): the half ring, the card and the canvas for a model over 50 prompts, 3 prompts and
 // none. Each must build without a throw and without "NaN", "undefined" or a dash.
 {

@@ -107,6 +107,8 @@ export const PUT = route;
 export const DELETE = route;
 ```
 
+These files pass plain `process.env`, so the site's name (what agents read from `get_client`, and the name the AI audit reports for the site) is the first brand name on Settings, Company. A route that passes `{ ...process.env, site: { name } }` sets it there instead.
+
 On a site with plain Vercel functions instead of Astro, the same body goes in `api/admin/[...path].ts`, exporting `GET`, `POST`, `PUT` and `DELETE` that each return `handle(request, process.env)`, with a rule in `vercel.json` that sends every `/admin/api/` path to that one file:
 
 - With `rewrites`: `{ "source": "/admin/api/:path*", "destination": "/api/admin/[...path]" }`. Not yet tried on a live site; check that a new path answers 401, not the 404 page, on the Preview.
@@ -154,7 +156,20 @@ const defaults = {
 
 The header comment in that file describes each field.
 
-A site can also add its own pages to the dashboard menu, such as a page map, with `pages` in the same object. The script for each lives in the site, outside `analytics/`. See "Site pages" in `analytics/admin/README.md`.
+A site can also add its own pages to the dashboard menu, such as a launch plan, with `pages` in the same object. The script for each lives in the site, outside `analytics/`. See "Site pages" in `analytics/admin/README.md`.
+
+**Page map.** Every site gets a **Page map** in the menu, between Content and Settings: one card for every live page, found in the sitemap, Search Console, recorded visits and the site health crawl, with its last 28 days (views, leads, search clicks, open issues). It needs no setting and makes no paid call. It reads the sitemap from Your site's own domain, so set Your site first on a Preview (step 7). Cards are grouped as Home, Pages (top-level pages with nothing under them), one group per first path segment, and Redirects. To group pages your own way, add `pageMap` to the same object; the first group whose prefix matches a path wins, and anything left falls back to the default groups:
+
+```js
+pageMap: {
+  groups: [
+    { label: 'Company', match: ['/about', '/team', '/careers'] },
+    { label: 'Legal', match: ['/privacy-policy', '/terms'] }
+  ]
+}
+```
+
+**URL map for a migration.** A site that moved from another platform can lay its URL map over the Page map: on the Page map, **Import URL map** takes a CSV with a header line and one row per old address. It reads `old_url` (required), `new_url`, `decision`, `reason`, `notes`, `status_code`, `live_status` and `redirect_target`, plus `has_clicks` and `has_backlinks`, so both of the formats our migrations write import as they are. `keep`, `retire`, `review`, `ignore` and `new` read as written, and any other decision shows as it is. A retire or redirect puts the old URL in the Redirects group and adds "was /old-path, 301" to the page it sends people to. A row whose old URL is not live still shows, marked Not live. Up to 5,000 rows and 1 MB. Importing again replaces the map; **Remove URL map** deletes it.
 
 Set `ANALYTICS_TIMEZONE` to the same zone in step 7. The two must match: the dashboard's Today and "yesterday" come from `config.js`, and the server counts days in `ANALYTICS_TIMEZONE`. If that setting is missing or misspelled, Settings > Connections shows a Time zone row that says "Check this".
 
@@ -197,7 +212,7 @@ Set `ANALYTICS_TIMEZONE` to the same zone in step 7. The two must match: the das
 | `PAGESPEED_API_KEY` | Optional. A key from the client's Google Cloud project with the PageSpeed Insights API enabled. PageSpeed scores in site health and the AI audit work without it at low volume; the key only raises Google's limit. When Google limits a call and `MONID_API_KEY` is set, that page is measured through Monid at $0.005 |
 | `NOTION_TOKEN` | Optional. The secret of an internal integration the Owner creates in the client's Notion workspace (notion.so/my-integrations). It turns on Push to Notion for briefs, and reading their status back. In Notion, open the database the team plans content in, choose Connections, and add the integration; then pick that database on Content, Suggestions |
 | `OPENAI_API_KEY` or `GEMINI_API_KEY` | Optional override, either one. Without them the content index and the tone of answers run through `MONID_API_KEY`. With one, the client's own key is used instead, for the site content index (so briefs can see the pages the site already has and which to link) and the tone of AI answers on Target prompts, billed to that account. Switching between them and Monid re-embeds the site, since each model's vectors are kept apart |
-| `ANALYTICS_MCP_KEY` | Optional. A random value: run `openssl rand -base64 32`. It turns on agent access at `/admin/api/mcp` (see "Agent access" below). Unset, the endpoint answers 503 and lets no one in |
+| `ANALYTICS_MCP_KEY` | Optional, and not needed once a key is created on Settings, Connections, Agent access. A random value of 32 characters or more: run `openssl rand -base64 32`. It is a master key with full access to `/admin/api/mcp` (see "Agent access" below). With it unset and no agent key created, the endpoint answers 503 and lets no one in |
 | `CRON_SECRET` | Needed with `MONID_API_KEY`, the Google pair or any optional key: a random value (`openssl rand -base64 32`). Vercel sends it with each cron call, and the cron route (`/admin/api/cron`) refuses a call without it, so no scheduled job runs until it is set |
 | `ANALYTICS_INTERNAL_IPS` | Optional. The office or home addresses of the team and the client, as single addresses or ranges such as `192.0.2.0/24`, comma separated. Their visits are tagged internal and left out of the figures |
 | `RESEND_API_KEY` | From the client's Resend account (see below) |
@@ -208,7 +223,7 @@ Set `ANALYTICS_TIMEZONE` to the same zone in step 7. The two must match: the das
 - Every install: `DATABASE_URL` (added by Neon in step 3), `ANALYTICS_SECRET`, `ANALYTICS_ALLOWLIST`, `ANALYTICS_TIMEZONE`, and `RESEND_API_KEY` with `ADMIN_EMAIL_FROM` (Production refuses to send sign-in links without them).
 - For the features: `MONID_API_KEY`, `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, and `CRON_SECRET` so the scheduled jobs run.
 
-`DATAFORSEO_LOGIN` and `DATAFORSEO_PASSWORD`, `FIRECRAWL_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY`, and `PAGESPEED_API_KEY` are optional overrides: set one only to use the client's own account with that provider, and it then wins over Monid. Two features are not on Monid and keep their own setting: Push to Notion (`NOTION_TOKEN`) and agent access (`ANALYTICS_MCP_KEY`).
+`DATAFORSEO_LOGIN` and `DATAFORSEO_PASSWORD`, `FIRECRAWL_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY`, and `PAGESPEED_API_KEY` are optional overrides: set one only to use the client's own account with that provider, and it then wins over Monid. Push to Notion is not on Monid and keeps its own setting (`NOTION_TOKEN`). Agent access needs no setting: its keys are created on Settings, Connections (`ANALYTICS_MCP_KEY` stays as an optional master key).
 
 What it costs on Monid, at the default settings, for one site in a typical month: about $2.35, inside the default $5 cap. Twenty target prompts checked weekly on the three default engines are about $0.91. The weekly site health crawl of up to 150 pages is about $0.65. One AI audit (150 pages read, the twenty prompts on three engines) is about $0.36. One keyword refresh is about $0.14, one competitor refresh for three competitors about $0.14, and one authority lookup about $0.07. Embedding about 100 pages weekly and reading the tone of answers add about $0.07 together. PageSpeed is free unless Google limits it; if every PageSpeed call in a month fell back to Monid it would add about $0.48. Fifty prompts, or checking prompts daily, needs a higher `ANALYTICS_MONID_MONTHLY_CAP`.
 
@@ -220,13 +235,15 @@ What it costs on Monid, at the default settings, for one site in a typical month
 4. After deploy, set **Your site** on AI search, Target prompts to the domain you track (without `www.`), so the property, the crawls and the citation checks look for the real site and not this address. Then a Google user with access to the site's Search Console property signs in to `/admin` and selects **Connect Search Console**, either on Settings, Connections or on Content, Search Console. A user owned by the client is best: a grant from an agency user ends when that user loses access. Connect also works from a Preview whose address is an authorized redirect URI; Preview and Production read the same stored grant when they share a database. The first sync backfills 16 months, in batches, over the next runs, or now with **Sync now**. If the page says to turn on the Google Search Console API, step 1 was missed: turn it on in that project, wait a few minutes, then select **Sync now**. If none of the Google user's properties match Your site, the page lists them to pick from.
 5. To connect from a Preview, for example to test before a release reaches Production, first set **Your site** to the real domain on AI search, Target prompts, What the checks look for, and add the Preview's stable address as a second redirect URI: `https://<preview alias>/admin/api/google/callback`. Remove that URI after the test. A Preview that shares Production's database also shares the grant.
 
-**Agent access:** with `ANALYTICS_MCP_KEY` set, Claude Code (or another MCP client) can read and work this site's suggestions, Search Console, keywords, competitors, site health, prompts and audits, with the same checks and spending caps as the pages. Each person connects with the key from their own environment, never from a shared config file:
+**Agent access:** Claude Code (or another MCP client) can read and work this site's suggestions, Search Console, keywords, competitors, site health, prompts and audits, with the same checks and spending caps as the pages. Anyone signed in creates a key on Settings, Connections, Agent access, with **Create agent key**: a name, and **Full** or **Read only** (read only keys see only the tools that read, so they cannot change anything or spend money). The key is shown once, with copy buttons for the URL, the Claude Code command with the key filled in, a JSON snippet for other MCP clients, and the key alone. Each person connects from their own environment, never from a shared config file:
 
 ```bash
-claude mcp add --scope user --transport http analytics https://<domain>/admin/api/mcp --header "Authorization: Bearer ${ANALYTICS_MCP_KEY}"
+claude mcp add --scope user --transport http analytics https://<domain>/admin/api/mcp --header "Authorization: Bearer <agent key>"
 ```
 
-There are 39 tools. Free ones say so; paid ones name their cost and stop at the same caps, in the same words, as the pages. The call log keeps the tool, the time and whether it worked, never the arguments.
+Give each agent its own key, so one can be revoked on its own. Only a hash of each key is stored; a lost key cannot be shown again, so revoke it and create another. `ANALYTICS_MCP_KEY`, when set, works as well, with full access.
+
+There are 43 tools. Free ones say so; paid ones name their cost and stop at the same caps, in the same words, as the pages. The call log keeps the tool, the time, whether it worked and which agent key made the call, never the arguments or the key.
 
 **Email (Owner):** in the client's Resend account, add the domain `mail.<domain>`, add the DNS records Resend shows at the client's DNS host, and wait for Resend to say Verified. Until then, sign-in links work only on Preview, where they are written to the function log. Production refuses to send sign-in links without email and says so.
 
@@ -246,6 +263,7 @@ Open a PR in the site repo and let Vercel build the Preview. Before checking any
 6. Click a phone or email link on the Preview, wait a minute, pick **Today** in the period control, and see one Call or Email lead in Leads > All leads. The 7D, 28D and 90D periods end yesterday, so today's events show only under Today. Production figures never include preview events, and the tracker's test event from check 3 never shows anywhere.
 7. An address not on the allowlist gets the same "If that address can sign in" message and no email.
 8. `/admin` is not indexed: `robots.txt` disallows it and the page sends `noindex`.
+9. **Page map** lists the site's pages, and its notes line does not say the sitemap could not be read (or, with Your site still the preview address, says the sitemap was not read and why).
 
 If any check fails, fix it before asking to go live, or report it plainly.
 

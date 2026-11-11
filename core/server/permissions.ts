@@ -32,3 +32,12 @@ export function canEditKeywords(email: string): boolean {
 
 /** Competitors share the keyword rule: whoever may change keyword targets may change the competitor list. */
 export const canEditCompetitors = canEditKeywords;
+
+/**
+ * True when this signed-in email may create and revoke agent keys (Settings > Connections, Agent access): everyone who
+ * can sign in, the same rule as the company settings (Your site, under canEditPrompts). The client has the same access
+ * as the team, so there is no team-only rule here.
+ */
+export function canManageAgentKeys(email: string): boolean {
+  return email.trim().length > 0;
+}

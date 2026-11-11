@@ -9,7 +9,7 @@
 // site is Your site, the domain, brand names and country every other connection looks for (prompts.ts readSettings):
 // ok is false while it is still the address the dashboard was opened on, or a preview (siteNotSet). null before the
 // 0.8.0 migration. cron says whether CRON_SECRET is set and when the scheduled jobs last ran (a_jobs, null before the
-// migration). Both were added in 0.8.1; older pages ignore them. The one outside call is Monid's wallet balance, made
+// migration). Both were added in 0.9.0; older pages ignore them. The one outside call is Monid's wallet balance, made
 // only when MONID_API_KEY is set and given 3 seconds. No setting value is ever returned.
 import { timezoneStatus } from './data.ts';
 import { internalStatus } from './internal.ts';

@@ -2,6 +2,48 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [0.9.0] 2026-11-11: agent keys, agents write target prompts, Page map
+
+### Added
+
+- **Agent access URL in Settings.** The Agent access row in Settings > Connections shows the site's MCP address (`/admin/api/mcp` on this site) in a read-only field with **Copy URL**. The row says whether agent access is on.
+- **Agent keys.** The dashboard now issues its own keys for agent access, so nobody has to read a hosting setting back (hosting providers never show a sensitive value again).
+  - On the Agent access row, **Create agent key** asks for a name and **Full** or **Read only**. The new key is shown once, in a sheet with copy buttons for the URL, the Claude Code command with the key filled in, a JSON snippet for other MCP clients, and the key alone. Closing the sheet takes the key off the page; it cannot be shown again.
+  - The row lists each key by name, scope, its first characters (`ak_xxxxxxxx…`) and when it was last used, with **Revoke** behind a confirm. A revoked key stops working at once.
+  - A key is `ak_` and 40 random characters. Only its SHA-256 hash is stored, in the new table `a_mcp_keys`; the key itself is never stored or logged. `/admin/api/mcp` finds the key by its first characters and compares the hashes in constant time. Wrong keys keep the same 401, the same 429 after 10 from one address, and the same 503 when there is no way in at all.
+  - **Read only** keys list only the read only tools, and calling any other tool answers "This key is read only." They cannot change anything or spend money.
+  - `ANALYTICS_MCP_KEY` keeps working, with full access, and is now optional once a dashboard key exists. With only it set, the row says agents connect with that key and that a key can be created here.
+  - `a_mcp_calls` gains `key_id`, the agent key behind each call (empty for `ANALYTICS_MCP_KEY`), beside the tool. Arguments and keys are never logged.
+  - New route `GET, POST, DELETE /admin/api/agent-keys` (signed in; writes only from the dashboard's own page). Everyone who can sign in may create and revoke keys, the same rule as the company settings. Before the migration it answers 503 and the row says the database needs an update.
+- **Agents can write target prompts.** Four new agent tools (43 in all) work the AI search, Target prompts page through the page's own code, so the checks, the limit of 50 prompts, the duplicate rule (the same words, ignoring case and spacing), the engine names, topics and pausing are the same as on the page:
+  - `add_target_prompts` adds a batch of `{ text, topic?, engines? }` and answers what was added and what was skipped, with why: duplicate, limit or invalid. Adding never runs a check and spends nothing.
+  - `update_target_prompt` changes one prompt's question, topic or engines, or pauses and resumes it.
+  - `delete_target_prompt` deletes one, as Delete prompt does: it stops being checked and leaves the page, and its checks still count toward the month's spend. It is marked destructive.
+  - `set_prompt_settings` changes the schedule (weekly, daily or off), Your site's domain, the brand names and the country, as What the checks look for does.
+  - None is read only, so a Read only key cannot see or call them. Where the page records the person's email, these record the agent key's name, or "master key". The call log keeps only the tool and the key, never the arguments.
+
+- **Page map** (a new menu item between Content and Settings, `#/page-map`). One card for every live page of the site on a canvas, built from data the dashboard already has, with no paid call. The pages are the union of the sitemap (read on Your site's own domain through the guarded fetch, at most 500 page URLs), the pages in Search Console data, the paths the tracker recorded in production and the latest site health crawl, one card per path. Each card shows the path, the page title when the crawl or the tracker knows it, views, leads and search clicks for the 28 days ending yesterday, its open site health issues (or OK once crawled), and a Not in sitemap mark for a live page the sitemap leaves out. A card opens a sheet with impressions, average position, the top Search Console queries, the open issues with a link to Site health, the target prompts whose latest answer cites it, and a link to the live page.
+  - Cards sit in groups (Home, Pages, one group per first path segment, Redirects) and can be dragged anywhere; the places and the zoom are kept in the browser. Drag empty space to pan, scroll to move, Cmd or Ctrl and scroll to zoom, 100%, Fit and Reset layout. Search filters on path, title, decision and note. Arrow keys move a focused card.
+  - `pageMap: { groups: [{ label, match: ['/prefix', ...] }] }` in `config.js` sets a site's own groups (`INSTALL.md` step 5).
+  - A sitemap that cannot be read is said plainly, never shown as no pages; the other lists still show.
+- **URL map overlay.** Import URL map takes the CSV a migration writes (`old_url` required; `new_url`, `decision`, `reason`, `notes`, `status_code`, `live_status`, `redirect_target`, `has_clicks`, `has_backlinks`) and lays it on the Page map: each row's decision and note on its card, old URLs that are retired or redirected in a Redirects group, and "was /old-path, 301" on the page they now reach. Rows whose old URL is not live still show, marked Not live. Up to 5,000 rows and 1 MB. Importing again replaces it; Remove URL map deletes it.
+- New route `GET, POST, DELETE /admin/api/page-map` through the catch-all (`POST ?action=import`). New tables `a_page_map` (the URL map) and `a_crawl_pages` (the pages of the latest site health crawl, with the status and title it saw, written by the health job from now on).
+
+### Changed
+
+- The ring maps (Topic map and Keyword map) and the Page map share one pan and zoom (`Proto.maps.panZoom` in `proto-map.js`). The ring maps behave as before.
+- A site page can no longer use the id `page-map`; an entry that does is left out of the menu with a console warning, as for any core id.
+
+### Fixed
+
+- **The site's name for agents.** `get_client` answered `name: null` on every install, because the route files pass plain `process.env` with no `site`. The name now falls back to the first brand name on Settings, Company, and is null only when neither is set. The AI audit uses the same rule (it already fell back the same way). Brand detection in AI answers and the branded keyword filter already read every brand name, so they are unchanged.
+
+**Action needed:**
+
+- Run the migration (`INSTALL.md` step 3) for Preview and Production, once. It adds the tables `a_mcp_keys`, `a_page_map` and `a_crawl_pages` and the column `a_mcp_calls.key_id`, and is safe to run twice. Until it runs, `ANALYTICS_MCP_KEY` works as before, the Agent access row says agent keys need a database update, and the Page map says it needs a database update.
+- A site with its own Page map site page (an entry with the id `page-map` in `pages` in `analytics/admin/config.js`) removes it once on this release: the entry, its script, and its own route file at `/admin/api/page-map` (for example `src/pages/admin/api/page-map.ts`), which would otherwise answer instead of the catch-all. Any build step that only fed that page can go too. Then import the site's URL map CSV on the Page map, if it has one.
+- The cards' crawl status and titles fill in after the next site health crawl (weekly, or Run now on Content > Site health).
+
 ## [0.8.0] 2026-11-11: Search Dashboard rollup, Monid first, AI search and Content tabs
 
 The Search Dashboard's per-client features move into the package: a new **Content** tab, a larger **AI search** tab, and agent access. Every outside service runs on the client's own account and key. Each feature is off, with a locked card that names its setting, until its key is set.

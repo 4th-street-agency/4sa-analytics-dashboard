@@ -36,6 +36,8 @@ One route file serves every path in `ROUTES`, keyed by the path after `/admin/ap
 | `ai/audit` | `audit.ts` | GET, POST | the AI audit |
 | `ai/answers` | `answers.ts` | GET | `?view=divergence` or `?view=ideas` |
 | `mcp` | `mcp.ts` | POST | agent access (below) |
+| `agent-keys` | `agent-keys.ts` | GET, POST, DELETE | agent keys for `mcp`: list, create (`{ label, scope }`, answers the key once as `secret`), revoke (`DELETE ?id=`) (below) |
+| `page-map` | `page-map.ts` | GET, POST, DELETE | the Page map (below): every live page with its last 28 days, import the URL map (`POST ?action=import`, JSON `{ csv }` or the CSV as `text/csv`), Remove URL map (`DELETE`) |
 
 An unknown path is `404 { ok: false, message: 'No such route.' }`. To add a route, import the handler in `router.ts` and put it in `ROUTES` under its path; nothing else changes.
 
@@ -69,17 +71,32 @@ Publishing a suggestion sets `measure_after = published_at + 31 days` (`MEASURE_
 
 ## Agent access (`mcp.ts`)
 
-`POST /admin/api/mcp` speaks MCP over Streamable HTTP as plain JSON-RPC (initialize, ping, tools/list, tools/call), with no session and no SDK. `Authorization: Bearer <ANALYTICS_MCP_KEY>` is compared in constant time: a wrong or missing key is `401`, and an unset `ANALYTICS_MCP_KEY` is `503`. There are 39 tools (`SERVER_VERSION` `1.0.0`), each a thin wrapper over the module the pages use, with the same checks, caps and refusal messages. Free tools say "Free."; paid ones name their cost. `a_mcp_calls` logs the tool, the time and ok, never the arguments. To connect Claude Code, keep the key out of any shared config (use `--scope user` or an environment variable):
+`POST /admin/api/mcp` speaks MCP over Streamable HTTP as plain JSON-RPC (initialize, ping, tools/list, tools/call), with no session and no SDK. `Authorization: Bearer <key>` takes either key:
+
+- an agent key from Settings, Connections (`agent-keys.ts`): `ak_` and 40 base62 characters. Only its SHA-256 is stored in `a_mcp_keys`, with `key_prefix` (its first 11 characters) to find the row; the hashes are then compared with `timingSafeEqual`. A revoked key is refused. Its scope is `full` or `read`: a read key's `tools/list` has only the tools with `readOnlyHint`, and calling another answers the tool error "This key is read only." `last_used_at` moves at most once a minute.
+- `ANALYTICS_MCP_KEY`, the optional master key with full access, compared in constant time; shorter than 32 characters counts as unset.
+
+A wrong or missing key is `401`, and `429` after 10 from one address in 15 minutes. `503` only when there is no way in at all: no master key and no unrevoked agent key. Before the migration that adds `a_mcp_keys`, or with no database, that is the master key alone, so nothing answers `500`. There are 43 tools (`SERVER_VERSION` `1.0.0`), each a thin wrapper over the module the pages use, with the same checks, caps and refusal messages. Free tools say "Free."; paid ones name their cost. The target prompt writes (`add_target_prompts`, `update_target_prompt`, `delete_target_prompt` with `destructiveHint`, `set_prompt_settings`) call the page's own `createPrompt`, `updatePrompt`, `deletePrompt` and `savePromptSettings` in `prompts.ts`, and record the agent key's name (or "master key") where the page records the email. `a_mcp_calls` logs the tool, the time, ok and `key_id` (null for the master key), never the arguments or a key. To connect Claude Code, keep the key out of any shared config (use `--scope user` or an environment variable):
 
 ```bash
-claude mcp add --scope user --transport http analytics https://<site-domain>/admin/api/mcp --header "Authorization: Bearer ${ANALYTICS_MCP_KEY}"
+claude mcp add --scope user --transport http analytics https://<site-domain>/admin/api/mcp --header "Authorization: Bearer <agent key>"
 ```
+
+`/admin/api/agent-keys` (signed in) lists keys newest first as `{ ok, master, keys: [{ id, label, scope, prefix, createdAt, createdBy, lastUsedAt, revokedAt }] }` (`master` says only whether `ANALYTICS_MCP_KEY` works; no hash is ever returned), creates one with `POST { label, scope }` (`201 { ok, key, secret }`, the key in `secret` this once) and revokes one with `DELETE ?id=`. Writes need the dashboard's own origin (`403`) and `POST` needs JSON (`415`). Who may manage keys is `canManageAgentKeys` in `permissions.ts`: everyone who can sign in. At most 25 live keys; `503` before the migration.
 
 ## Env
 
 Read by name, values never logged: `DATABASE_URL`, `ANALYTICS_SECRET`, `ANALYTICS_ALLOWLIST`, `RESEND_API_KEY`, `ADMIN_EMAIL_FROM`, `ANALYTICS_TIMEZONE` (default `America/Chicago`), `ANALYTICS_INTERNAL_IPS` (optional, see `internal.ts`), `ANALYTICS_LEAD_KINDS` (optional, default `form,call,email`, see `leadKinds` in `data.ts`), `VERCEL_ENV`, `MONID_API_KEY` and `ANALYTICS_MONID_MONTHLY_CAP` (target prompts, and the default route for DataForSEO, Firecrawl, embeddings, tone and the PageSpeed fallback through `via-monid.ts`, all under the one Monid cap), `CRON_SECRET` (the cron route). The optional modules in `keys.ts`, each off until it has a route (`route()`: its own settings, which win, else Monid for DataForSEO, Firecrawl and embeddings): `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`, `DATAFORSEO_LOGIN` and `DATAFORSEO_PASSWORD` with `ANALYTICS_DATAFORSEO_MONTHLY_CALLS` (default 200), `FIRECRAWL_API_KEY`, `PAGESPEED_API_KEY`, `NOTION_TOKEN`, `OPENAI_API_KEY` or `GEMINI_API_KEY`, `ANALYTICS_MCP_KEY`. `/admin/api/status` lists each module in `modules` by name and never returns a value. `migrate.mjs` also reads the optional `ANALYTICS_DEFAULT_FUNNEL` (JSON, see the comment in that file).
 
 The `env` object can also carry `site: { name, domain }` for `settings.site`. Without it the domain comes from the request host. The other lower-case keys on `Env` (`db`, `fetch`, `now`, `log`, `loginMinMs`) exist for tests; a site leaves them out.
+
+## Page map (`page-map.ts`)
+
+Free: no Monid or other paid call. The pages are the union, by path, of four lists, and each page says which listed it: the sitemap (the `Sitemap:` lines in Your site's `robots.txt`, else `/sitemap.xml`, else `/sitemap-index.xml`, one level of index followed; read through `guarded-fetch.ts` on Your site's own domain only, 5 seconds a file, at most 10 files and 500 page URLs), the pages in Search Console data, the paths the tracker recorded in production, and the latest complete site health crawl (`a_crawl_pages`, written by the health job, plus the pages of open findings). Paths lose their query string, fragment and trailing slash and match case-insensitively, as site health does. At most 1,000 pages are listed (the URL map's rows and the busiest pages first); the rest are counted in `truncated`.
+
+Per page, for the 28 days ending yesterday in the site's time zone: views and leads (production, not test, not internal, the counted lead kinds, removed leads left out), Search Console clicks, impressions, impression-weighted position and the top 5 queries, open site health findings (Mark as intended left out), the status the crawl saw, and the target prompts whose latest answer on each engine cites the page. `notInSitemap` is a live page missing from a sitemap that was read. A sitemap that cannot be read is `sitemap: { ok: false, error }`, never an empty list. Your site still this address or a preview address: the sitemap is not read and `site.ok` is false with the reason.
+
+The URL map: a CSV with a header line. Header names are matched in lower case with anything but letters and digits as `_`: `old_url` (or `old`, `old_path`, `from`, `url`; required), `new_url` (or `new`, `to`), `decision` (or `action`), `reason`, `notes`, `status_code` (or `status`), `live_status`, `redirect_target` (or `redirect`, `target`), `has_clicks`, `has_backlinks`. Quoted values may hold commas, quotes (`""`) and line breaks. At most 1 MB and 5,000 rows (413 past either); a file with no `old_url` column, an unclosed quote or no readable rows is a 400 with the reason, and the map stays as it was. A repeated old path keeps its first row. An import replaces the whole map in one statement. Decisions `retire` and `redirect` put the old URL in the Redirects group and add "was <old path>" to the page they send people to (`redirect_target`, else `new_url`), with the 3xx code from `live_status` or `status_code`, or 301 for a retire. Rows whose old URL is on none of the four lists show as not live.
 
 ## Database
 

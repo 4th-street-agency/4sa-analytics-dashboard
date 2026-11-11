@@ -388,3 +388,54 @@ ALTER TABLE a_prompt_runs ADD COLUMN IF NOT EXISTS tone text;
 ALTER TABLE a_google ADD COLUMN IF NOT EXISTS synced_from date;
 
 ALTER TABLE a_google ADD COLUMN IF NOT EXISTS synced_to date;
+
+-- Agent keys: keys the dashboard issues for the MCP endpoint, beside the optional ANALYTICS_MCP_KEY setting.
+-- Only the SHA-256 hash of a key is stored, never the key. key_prefix is its first characters ("ak_" and 8 more), shown
+-- in Settings and used to find the row before the hashes are compared. scope 'read' sees and calls only the read only
+-- tools. A revoked key keeps its row (revoked_at), so its calls stay explained in a_mcp_calls.
+CREATE TABLE IF NOT EXISTS a_mcp_keys (
+  id bigserial PRIMARY KEY,
+  label text NOT NULL,
+  scope text NOT NULL CHECK (scope IN ('full', 'read')),
+  key_hash text NOT NULL UNIQUE,
+  key_prefix text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  created_by text NOT NULL,
+  last_used_at timestamptz,
+  revoked_at timestamptz
+);
+
+CREATE INDEX IF NOT EXISTS a_mcp_keys_prefix ON a_mcp_keys (key_prefix);
+
+-- Which key made an agent call: an a_mcp_keys id, or null for ANALYTICS_MCP_KEY. Never the key itself.
+ALTER TABLE a_mcp_calls ADD COLUMN IF NOT EXISTS key_id bigint;
+
+-- Page map (page-map.ts): the site's own URL map, imported as CSV, one row per old URL in file order. An import
+-- replaces every row; Remove URL map deletes them. decision is kept as written (keep, retire, review, ignore, new or
+-- anything else); the page shows an unknown one as it is.
+CREATE TABLE IF NOT EXISTS a_page_map (
+  id bigserial PRIMARY KEY,
+  row_no int NOT NULL,
+  old_url text NOT NULL,
+  old_path text NOT NULL,
+  new_url text,
+  decision text,
+  reason text,
+  notes text,
+  status_code text,
+  live_status text,
+  redirect_target text,
+  has_clicks text,
+  has_backlinks text,
+  imported_by text NOT NULL,
+  imported_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Site health's latest complete crawl (health.ts): one row per page as the site means it (pagesOf), with the status
+-- and title the crawl saw. Each complete crawl replaces it. The Page map reads it.
+CREATE TABLE IF NOT EXISTS a_crawl_pages (
+  url text PRIMARY KEY,
+  status int,
+  title text,
+  seen_at timestamptz NOT NULL
+);

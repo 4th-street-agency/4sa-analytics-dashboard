@@ -11,6 +11,8 @@
      mount(root, M, { onPick })  pan (drag), zoom (wheel, ctrl+wheel and Safari gestures as trackpad pinch, two pointer
                         pinch), Fit, Reset, a click under 5px of movement picks a leaf. Returns unmount; every listener
                         sits on one AbortController that Proto.onLeave aborts. ?sel=<id> opens with that leaf picked.
+     panZoom(surface, o)  the pan and zoom under mount, for any surface (the Page map uses it with draggable cards).
+                        See its comment for o.
    M = { key, base, title, panelTitle, cv: { R0, R1a, R1b, R2a, R2b, R3a, R3b, RL, GAP, subRadial, subR, cut },
          leaves() => [{ id, topic, sub, cls, label, tip }], topicScore(t), shortTopic(t), topicLine(t),
          center() => { num, sub, short, pct }, sentence(), summary() => html, legend() => html, detail() => html, sel }
@@ -106,16 +108,93 @@
       <section class="mp-cv-panel card" aria-label="${esc(M.panelTitle)}" hidden><div class="lab"><span>${c.icon(M.key === 'ai' ? 'ai' : 'search')}${esc(M.panelTitle)}</span><button type="button" class="iconbtn" data-cv-close aria-label="Close">${X}</button></div><div class="cbody" data-det></div></section>
     </div></div>`;
 
-  // Pan and zoom. Pointer events cover mouse drag, touch drag and two finger pinch; wheel covers mouse wheels and
-  // trackpad pinch (Chrome and Firefox send it as wheel with ctrlKey); Safari's gesture events cover its trackpad pinch.
+  // Pan and zoom for any surface, shared by the ring maps (mount below) and the Page map (page-map.js). One view
+  // { k, tx, ty }: what is drawn at world x shows at x * k + tx. Pointer events cover mouse drag, touch drag and two
+  // finger pinch; wheel covers mouse wheels and trackpad pinch (Chrome and Firefox send it as wheel with ctrlKey);
+  // Safari's gesture events cover its trackpad pinch. o:
+  //   apply(view)     draws the view (required)
+  //   min, max        zoom limits, default 0.2 and 6
+  //   wheel           'zoom' (default): the wheel zooms toward the cursor. 'pan': the wheel pans (shift or a side
+  //                   scroll pans sideways) and ctrl or cmd with the wheel zooms toward the cursor
+  //   grab(e)         optional: on a one pointer press, an object { move(dx, dy), end(moved) } to drag instead of panning
+  //                   (dx and dy in world units), or null to pan
+  //   ignore(e)       optional: true for a press to leave alone, such as one on a button
+  //   onClick(e)      optional: a press that moved under 5px
+  //   onChange(view)  optional: after a pan or a zoom by the pointer, the wheel or a gesture
+  //   signal          the AbortSignal that removes every listener
+  // Returns { view, apply, zoomAt(px, py, f), zoomBy(f), set(k, tx, ty) }; px and py are relative to the surface.
+  function panZoom(surface, o) {
+    const view = { k: 1, tx: 0, ty: 0 }, min = o.min || 0.2, max = o.max || 6, on = { signal: o.signal };
+    const apply = () => o.apply(view);
+    const changed = () => { if (o.onChange) o.onChange(view); };
+    const zoomAt = (px, py, f) => { const k = Math.min(max, Math.max(min, view.k * f)), r = k / view.k; view.tx = px - (px - view.tx) * r; view.ty = py - (py - view.ty) * r; view.k = k; apply(); };
+    const local = e => { const r = surface.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    const pts = new Map(); let moved = 0, last = null, pinch = null, grab = null;
+    surface.addEventListener('pointerdown', e => {
+      if (e.button || (o.ignore && o.ignore(e))) return;
+      try { surface.setPointerCapture(e.pointerId); } catch (err) { /* a synthetic pointer */ }
+      pts.set(e.pointerId, local(e)); moved = 0; last = local(e); surface.classList.add('drag');
+      if (pts.size === 1) grab = o.grab ? o.grab(e) || null : null;
+      else if (grab) { grab.end(false); grab = null; }
+      if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), m: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] }; }
+    }, on);
+    surface.addEventListener('pointermove', e => {
+      if (!pts.has(e.pointerId)) return;
+      const p = local(e); pts.set(e.pointerId, p);
+      if (pts.size >= 2 && pinch) {
+        const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+        view.tx += m[0] - pinch.m[0]; view.ty += m[1] - pinch.m[1]; zoomAt(m[0], m[1], d / (pinch.d || d)); pinch = { d, m }; moved += 10; return;
+      }
+      const dx = p[0] - last[0], dy = p[1] - last[1]; moved += Math.abs(dx) + Math.abs(dy); last = p;
+      if (grab) { grab.move(dx / view.k, dy / view.k, moved); return; }
+      view.tx += dx; view.ty += dy; apply();
+    }, on);
+    const up = e => {
+      const wasClick = pts.size === 1 && moved < 5 && pts.has(e.pointerId);
+      pts.delete(e.pointerId); if (pts.size < 2) pinch = null;
+      if (!pts.size) {
+        surface.classList.remove('drag');
+        if (grab) { grab.end(moved >= 5); grab = null; } else if (moved >= 5) changed();
+      }
+      if (wasClick && o.onClick) o.onClick(e);
+      if (pts.size === 1) last = [...pts.values()][0];
+    };
+    surface.addEventListener('pointerup', up, on); surface.addEventListener('pointercancel', up, on);
+    surface.addEventListener('wheel', e => {
+      e.preventDefault();
+      const [x, y] = local(e);
+      if (o.wheel === 'pan' && !e.ctrlKey && !e.metaKey) {
+        const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? surface.clientHeight : 1;
+        let dx = e.deltaX * unit, dy = e.deltaY * unit;
+        if (e.shiftKey && !dx) { dx = dy; dy = 0; }
+        view.tx -= dx; view.ty -= dy; apply();
+      } else zoomAt(x, y, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)));
+      changed();
+    }, { passive: false, signal: o.signal });
+    let g0 = 1;
+    surface.addEventListener('gesturestart', e => { e.preventDefault(); g0 = 1; }, on);
+    surface.addEventListener('gesturechange', e => { e.preventDefault(); const [x, y] = local(e); zoomAt(x, y, e.scale / g0); g0 = e.scale; }, on);
+    surface.addEventListener('gestureend', () => changed(), on);
+    return {
+      view, apply, zoomAt,
+      zoomBy: f => { zoomAt(surface.clientWidth / 2, surface.clientHeight / 2, f); changed(); },
+      set: (k, tx, ty) => { view.k = Math.min(max, Math.max(min, k)); view.tx = tx; view.ty = ty; apply(); changed(); }
+    };
+  }
+
+  // The ring canvas: pan and zoom (panZoom), Fit, Reset, and a click under 5px of movement picks a leaf.
   function mount(root, M, { onPick } = {}) {
     const cv = root.querySelector('.mp-cv'), svg = cv && cv.querySelector('.mp-cv-svg'), w = cv && cv.querySelector('.mp-world');
     if (!svg || !w) return () => {};
     const ac = new AbortController(), on = { signal: ac.signal };
-    const view = { k: 1, tx: 0, ty: 0 };
     const pctEl = cv.querySelector('.mp-pct'), panel = cv.querySelector('.mp-cv-panel');
-    const apply = () => { w.setAttribute('transform', `translate(${num(view.tx, 2)} ${num(view.ty, 2)}) scale(${num(view.k, 4)})`); pctEl.textContent = Math.round(view.k * 100) + '%'; };
-    const zoomAt = (px, py, f) => { const k = Math.min(6, Math.max(0.2, view.k * f)), r = k / view.k; view.tx = px - (px - view.tx) * r; view.ty = py - (py - view.ty) * r; view.k = k; apply(); };
+    const pz = panZoom(svg, {
+      signal: ac.signal,
+      apply: v => { w.setAttribute('transform', `translate(${num(v.tx, 2)} ${num(v.ty, 2)}) scale(${num(v.k, 4)})`); pctEl.textContent = Math.round(v.k * 100) + '%'; },
+      // Pointer capture retargets the event to the svg, so find what is under the pointer.
+      onClick: e => { const hit = document.elementFromPoint(e.clientX, e.clientY), pk = hit && hit.closest('[data-pick]'); if (pk && cv.contains(pk)) pick(pk.dataset.pick); }
+    });
+    const view = pz.view, apply = pz.apply, zoomAt = pz.zoomAt;
     const fit = () => {
       w.setAttribute('transform', '');
       const b = w.getBBox(), W = svg.clientWidth, H = svg.clientHeight, pad = 28;
@@ -133,39 +212,6 @@
     };
     const closePanel = () => { if (panel.hidden) return false; panel.hidden = true; return true; };
     fit();
-    const local = e => { const r = svg.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-    const pts = new Map(); let moved = 0, last = null, pinch = null;
-    svg.addEventListener('pointerdown', e => {
-      if (e.button) return;
-      try { svg.setPointerCapture(e.pointerId); } catch (err) { /* a synthetic pointer */ }
-      pts.set(e.pointerId, local(e)); moved = 0; last = local(e); svg.classList.add('drag');
-      if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), m: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] }; }
-    }, on);
-    svg.addEventListener('pointermove', e => {
-      if (!pts.has(e.pointerId)) return;
-      const p = local(e); pts.set(e.pointerId, p);
-      if (pts.size >= 2 && pinch) {
-        const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-        view.tx += m[0] - pinch.m[0]; view.ty += m[1] - pinch.m[1]; zoomAt(m[0], m[1], d / (pinch.d || d)); pinch = { d, m }; moved += 10; return;
-      }
-      const dx = p[0] - last[0], dy = p[1] - last[1]; moved += Math.abs(dx) + Math.abs(dy); last = p;
-      view.tx += dx; view.ty += dy; apply();
-    }, on);
-    const up = e => {
-      const wasClick = pts.size === 1 && moved < 5 && pts.has(e.pointerId);
-      pts.delete(e.pointerId); if (pts.size < 2) pinch = null; if (!pts.size) svg.classList.remove('drag');
-      if (wasClick) {
-        // Pointer capture retargets the event to the svg, so find what is under the pointer.
-        const hit = document.elementFromPoint(e.clientX, e.clientY), pk = hit && hit.closest('[data-pick]');
-        if (pk && cv.contains(pk)) pick(pk.dataset.pick);
-      }
-      if (pts.size === 1) last = [...pts.values()][0];
-    };
-    svg.addEventListener('pointerup', up, on); svg.addEventListener('pointercancel', up, on);
-    svg.addEventListener('wheel', e => { e.preventDefault(); const [x, y] = local(e); zoomAt(x, y, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015))); }, { passive: false, signal: ac.signal });
-    let g0 = 1;
-    svg.addEventListener('gesturestart', e => { e.preventDefault(); g0 = 1; }, on);
-    svg.addEventListener('gesturechange', e => { e.preventDefault(); const [x, y] = local(e); zoomAt(x, y, e.scale / g0); g0 = e.scale; }, on);
     cv.addEventListener('click', e => {
       const z = e.target.closest('[data-z]');
       if (z) { const r = svg.getBoundingClientRect(), mx = r.width / 2, my = r.height / 2; ({ in: () => zoomAt(mx, my, 1.25), out: () => zoomAt(mx, my, 0.8), fit, reset })[z.dataset.z](); return; }
@@ -188,5 +234,5 @@
     P.navigate(`${t.dataset.mapBase}?view=canvas&sel=${encodeURIComponent(t.dataset.open)}`);
   });
 
-  P.maps = { orderLeaves, halfRing, card, canvas, mount, cut, byScore, spansOf };
+  P.maps = { orderLeaves, halfRing, card, canvas, mount, panZoom, cut, byScore, spansOf };
 })(globalThis);

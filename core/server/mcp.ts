@@ -2,10 +2,18 @@
 // visibility data. Ported in spirit from the Search Dashboard's mcp/server.ts, one client per install.
 //   POST /admin/api/mcp   MCP over Streamable HTTP, as plain JSON: JSON-RPC 2.0 with initialize, notifications/initialized,
 //                         ping, tools/list and tools/call. No session state, no stream, no SDK.
-//   Authorization: Bearer <ANALYTICS_MCP_KEY>   compared in constant time (the two are hashed first, so even the length
-//                         is not leaked). A wrong or missing key is 401, and 429 after 10 from one IP in 15 minutes; a key
-//                         that is not set, or is shorter than 32 characters, is 503, never an open door. A batch carries
-//                         at most 20 messages.
+//   Authorization: Bearer <key>   either key works:
+//                         ANALYTICS_MCP_KEY, the master key from the hosting settings, compared in constant time (the two
+//                         are hashed first, so even the length is not leaked). Optional; shorter than 32 characters is
+//                         treated as not set. Full access.
+//                         An agent key the dashboard issued (agent-keys.ts): "ak_" and 40 base62 characters, found by its
+//                         prefix among the unrevoked rows of a_mcp_keys, then its SHA-256 compared with timingSafeEqual.
+//                         Its scope is full, or read: a read key lists only the read only tools, and calling any other
+//                         tool answers the tool error "This key is read only." Its last_used_at moves at most once a minute.
+//                         A wrong or missing key is 401, and 429 after 10 from one IP in 15 minutes. 503, never an open
+//                         door, only when there is no way in at all: no master key and no unrevoked agent key (before the
+//                         migration that adds a_mcp_keys, or with no database, that is the master key alone). A batch
+//                         carries at most 20 messages.
 //                         No browser session and no Origin check: an agent is not a browser. Only POST is answered (405).
 // Every tool is a thin wrapper over a module that the dashboard pages also use, so an agent does exactly what a person
 // does there, with the same checks, the same caps and the same words when a request is refused.
@@ -13,8 +21,10 @@
 // isError: true, whether it was refused (a bad argument, a missing setting, a spending cap) or an outside call failed.
 // Rows that failed outside keep their own error field and are left out of every share. A JSON-RPC error is only for an
 // unknown method or tool or a broken request.
-// Calls are logged to a_mcp_calls as the tool, the time and whether it worked. The arguments are never stored.
+// Calls are logged to a_mcp_calls as the tool, the time, whether it worked and which agent key made it (key_id, null for
+// the master key). The arguments and the key are never stored.
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { anyKey, findKey, touchKey, type Scope } from './agent-keys.ts';
 import { divergence, latestOk, competitorsIn } from './answers.ts';
 import { auditMarkdown, createAudit, getAudit, listAudits, suggestAuditPrompts } from './audit.ts';
 import { addDays, timezone } from './data.ts';
@@ -25,9 +35,9 @@ import { calendarMonth, createGap, getGap, listGaps, scheduleGap, siteOrigin, up
 import { similar } from './content-index.ts';
 import { configured, moduleStatus, ready } from './keys.ts';
 import { keywordData, listTargets, refreshTargets, rejectTarget, research } from './keywords.ts';
-import type { Source } from './monid.ts';
+import { ENGINES, type Source } from './monid.ts';
 import { inspect, listDatabases, NotionError, push } from './notion.ts';
-import { capMicro, configured as monidConfigured, readSettings } from './prompts.ts';
+import { capMicro, checkPrompt, checkSettings, configured as monidConfigured, createPrompt, deletePrompt, MAX_PROMPTS, PROMPT_ID, readSettings, savePromptSettings, siteName, updatePrompt } from './prompts.ts';
 import { runJobNow } from './jobs.ts';
 import { clientIp, ConfigError, db, hit, keyedHash, nowOf, redactSecrets, empty, json, type Env, type Query, type Row } from './shared.ts';
 import { canSpend, dataforseoCap, spent } from './spend.ts';
@@ -79,7 +89,7 @@ const fromResult = <T extends object>(r: Result<T>, shape: (v: T) => Record<stri
 type Prop = {
   type: 'string' | 'integer' | 'boolean' | 'array' | 'object'; description: string;
   enum?: readonly string[]; minimum?: number; maximum?: number; maxLength?: number; pattern?: string;
-  items?: { type: 'string' }; minItems?: number; maxItems?: number;
+  items?: { type: 'string' } | { type: 'object'; properties: Record<string, Prop>; required?: string[] }; minItems?: number; maxItems?: number;
 };
 interface Schema { type: 'object'; properties: Record<string, Prop>; required?: string[] }
 const str = (description: string, more: Partial<Prop> = {}): Prop => ({ type: 'string', description, ...more });
@@ -119,7 +129,10 @@ function check(s: Schema, raw: unknown): { ok: true; args: Args } | { ok: false;
       if (typeof v !== 'boolean') return bad('must be true or false.');
     } else if (p.type === 'array') {
       if (!Array.isArray(v)) return bad('must be a list.');
-      if (!v.every(x => typeof x === 'string')) return bad('must be a list of text.');
+      if (p.items?.type === 'object') {
+        // Each item is checked by the tool itself, with the page's own rules; here only its shape.
+        if (!v.every(x => x && typeof x === 'object' && !Array.isArray(x))) return bad('must be a list of objects.');
+      } else if (!v.every(x => typeof x === 'string')) return bad('must be a list of text.');
       if (p.minItems !== undefined && v.length < p.minItems) return bad(`needs at least ${p.minItems} ${p.minItems === 1 ? 'item' : 'items'}.`);
       if (p.maxItems !== undefined && v.length > p.maxItems) return bad(`takes at most ${p.maxItems} items.`);
     } else if (p.type === 'object') {
@@ -132,7 +145,10 @@ function check(s: Schema, raw: unknown): { ok: true; args: Args } | { ok: false;
 
 // ---------- The tools ----------
 
-interface Ctx { q: Query; env: Env; request: Request }
+/** keyId is the a_mcp_keys row that let the call in, null for the master key. scope 'read' allows the read only tools.
+ * by is who a write is recorded as, where the page records the admin's email: the agent key's name ("agent key ak_..."
+ * when it has none), or "master key". */
+interface Ctx { q: Query; env: Env; request: Request; keyId: number | null; scope: Scope; by: string }
 interface Tool { name: string; description: string; input: Schema; readOnly: boolean; run(c: Ctx, a: Args): Promise<ToolResult> }
 const TOOLS: Tool[] = [];
 const tool = (name: string, readOnly: boolean, description: string, input: Schema, run: Tool['run']) => { TOOLS.push({ name, readOnly, description, input, run }); };
@@ -166,7 +182,7 @@ async function runJob(c: Ctx, id: string, label: string): Promise<ToolResult> {
 tool('get_client', true, 'This site\'s name, domain, time zone, the optional modules with whether each is on, and the settings that shape the checks (brand names, country, how often prompts run). Setting names only, never their values. Free.', schema(), async c => {
   const [s, modules] = await Promise.all([readSettings(c.q, c.env, c.request), moduleStatus(c.env, c.q)]);
   return done({
-    name: String(c.env.site?.name || '').trim() || null, domain: s.domain, timezone: timezone(c.env),
+    name: siteName(c.env, s), domain: s.domain, timezone: timezone(c.env),
     settings: { brands: s.brands, country: s.country, cadence: s.cadence, domainFrom: s.domainFrom }, modules
   });
 });
@@ -518,6 +534,73 @@ tool('get_prompt_detail', true, 'One target prompt in depth: each check newest f
   });
 });
 
+// Target prompts: written through the page's own code (prompts.ts), so the checks, the limit of 50, the duplicate rule,
+// the engine names, topics and pausing are the page's. Who made a change is recorded as the page records the admin's
+// email: the agent key's name, or "master key".
+
+/** The page's answer for one write, as { status, body }. */
+const answerOf = async (res: Response) => ({ status: res.status, body: await res.json().catch(() => ({})) as Record<string, any> });
+const ENGINE_LIST = ENGINES.map(e => e.id).join(', ');
+HINT[PROMPT_ID.source] = 'a prompt id, such as one from list_ai_citations by-prompt';
+const promptId = str('The prompt\'s id, from list_ai_citations by-prompt.', { pattern: PROMPT_ID.source });
+
+tool('add_target_prompts', false, `Add target prompts: the questions the site wants AI answers to cite it for, as on AI search, Target prompts. Up to ${MAX_PROMPTS} prompts can be tracked in all. Each one is checked like the page's Add a prompt: a question of 3 to 300 characters, a topic up to 60, and engines (default ChatGPT, Gemini and Google AI Mode). A question already tracked (the same words, ignoring case and spacing) is skipped. Adding never runs a check and spends nothing: new prompts are checked by the next scheduled sweep, or by run_ai_platform_prompts. Answers what was added and what was skipped, with why: duplicate, limit or invalid. Free.`, schema({
+  prompts: { type: 'array', description: 'The prompts to add, 1 to 50.', items: { type: 'object', properties: {
+    text: str('The question, as a buyer would ask an AI assistant.', { maxLength: 300 }),
+    topic: str('A topic to group it under, such as a service or a city.', { maxLength: 60 }),
+    engines: list(`The engines to ask: ${ENGINE_LIST}. Default chatgpt, gemini and ai-mode.`)
+  }, required: ['text'] }, minItems: 1, maxItems: MAX_PROMPTS }
+}, ['prompts']), async (c, a) => {
+  const added: unknown[] = [], skipped: Array<Record<string, unknown>> = [];
+  const items = a.prompts as Array<Record<string, unknown>>;
+  for (let i = 0; i < items.length; i++) {
+    const raw = items[i]!, text = typeof raw.text === 'string' ? raw.text : null;
+    const checked = checkPrompt(raw, true);
+    if (!checked.ok) { skipped.push({ index: i, text, reason: 'invalid', message: checked.message, field: checked.field }); continue; }
+    const r = await answerOf(await createPrompt(c.q, checked.value, c.by, nowOf(c.env)));
+    if (r.status === 201) { added.push(r.body.prompt); continue; }
+    const reason = r.status === 409 && r.body.field === 'text' ? 'duplicate' : r.status === 409 ? 'limit' : 'invalid';
+    skipped.push({ index: i, text: checked.value.text, reason, message: String(r.body.message || 'Not added.') });
+  }
+  const tracked = Number((await c.q(`SELECT count(*)::int AS n FROM a_prompts WHERE deleted_at IS NULL`, []))[0]?.n ?? 0);
+  const out = { added, skipped, tracked, most: MAX_PROMPTS, note: 'Nothing was checked. New prompts are checked by the next scheduled sweep, or now with run_ai_platform_prompts.' };
+  return added.length ? done(out) : fail('Nothing was added.', out);
+});
+
+tool('update_target_prompt', false, 'Edit one target prompt, as the page\'s Edit, Pause and Resume do: its question, topic or engines, or pause it (paused prompts are not checked) and resume it. Only the fields sent change. A question already tracked by another prompt is refused. Spends nothing. Free.', schema({
+  promptId,
+  text: str('The new question, 3 to 300 characters.', { maxLength: 300 }),
+  topic: str('The new topic, up to 60 characters. An empty string clears it.', { maxLength: 60 }),
+  engines: list(`The engines to ask: ${ENGINE_LIST}.`, { minItems: 1 }),
+  paused: bool('true pauses it, false resumes it.')
+}, ['promptId']), async (c, a) => {
+  const { promptId: id, paused, ...rest } = a;
+  const body: Record<string, unknown> = { ...rest, ...(paused === undefined ? {} : { active: !paused }) };
+  if (!Object.keys(body).length) return fail('Say what to change: text, topic, engines or paused.');
+  const checked = checkPrompt(body, false);
+  if (!checked.ok) return fail(checked.message, { field: checked.field });
+  const r = await answerOf(await updatePrompt(c.q, id, checked.value));
+  return r.status === 200 ? done({ prompt: r.body.prompt }) : fail(String(r.body.message || 'Not changed.'), r.body.field ? { field: r.body.field } : {});
+});
+
+tool('delete_target_prompt', false, 'Delete one target prompt, as the page\'s Delete prompt does: it stops being checked and leaves the Target prompts page. Its checks still count toward this month\'s spend. It cannot be brought back here; add the question again to track it anew. Free.', schema({ promptId }, ['promptId']), async (c, a) => {
+  const r = await answerOf(await deletePrompt(c.q, a.promptId, nowOf(c.env)));
+  return r.status === 200 ? done({ deleted: a.promptId }) : fail(String(r.body.message || 'Not deleted.'));
+});
+
+tool('set_prompt_settings', false, 'Change what the target prompt checks look for and how often, as the page\'s What the checks look for does: the schedule (weekly, daily or off), Your site\'s domain, the brand names an answer must contain to name the site, and the country the engines ask from. Only the fields sent change. Spends nothing by itself; a daily schedule spends more each month, within the monthly cap. Free.', schema({
+  cadence: oneOf('How often the prompts are checked.', ['weekly', 'daily', 'off']),
+  domain: str('Your site\'s domain, such as example.com. An empty string goes back to the site\'s default.', { maxLength: 253 }),
+  brands: list('Brand names, up to 8, each 2 to 60 characters. This list replaces the current one.', { maxItems: 8 }),
+  country: str('A two letter country code, such as US.', { pattern: '^[A-Za-z]{2}$' })
+}), async (c, a) => {
+  if (!Object.keys(a).length) return fail('Say what to change: cadence, domain, brands or country.');
+  const checked = checkSettings(a);
+  if (!checked.ok) return fail(checked.message, { field: checked.field });
+  const r = await answerOf(await savePromptSettings(c.q, c.env, c.request, checked.value, c.by));
+  return r.status === 200 ? done({ settings: r.body.settings }) : fail(String(r.body.message || 'Not changed.'), r.body.field ? { field: r.body.field } : {});
+});
+
 tool('run_ai_platform_prompts', false, 'Check the target prompts on the AI engines now: one batch of up to 12 prompt and engine pairs that are due under the site\'s schedule, run through Monid. Costs Monid credit on the site\'s own account, priced per check by engine, against the monthly cap (ANALYTICS_MONID_MONTHLY_CAP, $5 by default); refused at the cap. If it says more is left, call it again.', schema(), async c => {
   if (!monidConfigured(c.env)) return fail(NOT_MONID);
   if (!(await canSpend(c.q, c.env, 'monid', 0, 1))) return fail(MONID_CAP);
@@ -612,10 +695,12 @@ const authorityCap = () => `The monthly limit of DataForSEO calls is too close t
 
 const missingTable = (err: unknown) => !!err && typeof err === 'object' && (err as { code?: string }).code === '42P01';
 
+export const READ_ONLY = 'This key is read only.';
 async function runTool(c: Ctx, t: Tool, raw: unknown): Promise<ToolResult> {
   const checked = check(t.input, raw);
   let result: ToolResult;
-  if (!checked.ok) result = fail(checked.message);
+  if (c.scope === 'read' && !t.readOnly) result = fail(READ_ONLY);
+  else if (!checked.ok) result = fail(checked.message);
   else {
     try {
       result = await t.run(c, checked.args);
@@ -629,9 +714,13 @@ async function runTool(c: Ctx, t: Tool, raw: unknown): Promise<ToolResult> {
       }
     }
   }
-  // The tool, the time and whether it worked. Never the arguments, and a log that cannot be written never hides the answer.
+  // The tool, the time, whether it worked and which agent key. Never the arguments or the key, and a log that cannot be
+  // written never hides the answer. The master key's calls leave key_id out, so they are logged before the migration
+  // that adds the column too; an agent key exists only after it.
   try {
-    await c.q(`INSERT INTO a_mcp_calls (tool, called_at, ok) VALUES ($1::text, $2::timestamptz, $3::bool)`, [t.name, nowOf(c.env).toISOString(), !result.isError]);
+    const at = nowOf(c.env).toISOString(), ok = !result.isError;
+    if (c.keyId === null) await c.q(`INSERT INTO a_mcp_calls (tool, called_at, ok) VALUES ($1::text, $2::timestamptz, $3::bool)`, [t.name, at, ok]);
+    else await c.q(`INSERT INTO a_mcp_calls (tool, called_at, ok, key_id) VALUES ($1::text, $2::timestamptz, $3::bool, $4::bigint)`, [t.name, at, ok, c.keyId]);
   } catch (err) { if (!missingTable(err)) console.error('analytics: could not log an agent call'); }
   return result;
 }
@@ -641,9 +730,11 @@ const protocolFor = (asked: unknown) => (PROTOCOLS as readonly string[]).include
 export const OPEN_WORLD = new Set(['sync_gsc', 'push_to_notion', 'inspect_notion_database', 'get_brief', 'research_keywords', 'get_keyword_data',
   'refresh_keyword_targets', 'refresh_war_room', 'get_domain_authority', 'refresh_domain_authority', 'run_site_audit', 'run_ai_platform_prompts',
   'get_client_content', 'index_client_site', 'create_audit', 'suggest_audit_prompts']);
-const listing = () => TOOLS.map(t => ({
+/** Tools that remove something a person made. */
+export const DESTRUCTIVE = new Set(['delete_target_prompt']);
+const listing = (scope: Scope) => TOOLS.filter(t => scope === 'full' || t.readOnly).map(t => ({
   name: t.name, title: t.name.replace(/_/g, ' ').replace(/^./, ch => ch.toUpperCase()), description: t.description, inputSchema: t.input,
-  annotations: { readOnlyHint: t.readOnly, openWorldHint: OPEN_WORLD.has(t.name) }
+  annotations: { readOnlyHint: t.readOnly, openWorldHint: OPEN_WORLD.has(t.name), ...(DESTRUCTIVE.has(t.name) ? { destructiveHint: true } : {}) }
 }));
 
 /** One JSON-RPC message. null for a notification, which has no answer. */
@@ -662,7 +753,7 @@ async function answer(c: Ctx, msg: unknown): Promise<Record<string, unknown> | n
     case 'ping':
       return rpcResult(id, {});
     case 'tools/list':
-      return rpcResult(id, { tools: listing() });
+      return rpcResult(id, { tools: listing(c.scope) });
     case 'tools/call': {
       const t = typeof params.name === 'string' ? TOOLS.find(x => x.name === params.name) : undefined;
       if (!t) return rpcError(id, E.params, typeof params.name === 'string' ? `Unknown tool: ${params.name.slice(0, 80)}` : 'Say which tool, as params.name.');
@@ -674,26 +765,47 @@ async function answer(c: Ctx, msg: unknown): Promise<Record<string, unknown> | n
 }
 
 const sha = (s: string) => createHash('sha256').update(s).digest();
+const bearerOf = (request: Request) => /^Bearer\s+(.+)$/i.exec((request.headers.get('authorization') || '').trim())?.[1]?.trim() ?? '';
 /** Hashing both sides first makes the comparison constant time and the same length, whatever was sent. */
-function keyOk(request: Request, key: string): boolean {
-  const given = /^Bearer\s+(.+)$/i.exec((request.headers.get('authorization') || '').trim())?.[1]?.trim() ?? '';
-  return timingSafeEqual(sha(given), sha(key));
+const masterOk = (given: string, key: string) => timingSafeEqual(sha(given), sha(key));
+/** Errors that mean the agent keys cannot be read here: no a_mcp_keys table yet, or no database or secret set. */
+const noKeys = (err: unknown) => missingTable(err) || err instanceof ConfigError;
+
+const OFF_UNSET = 'Agent access is off. Create an agent key in Settings, Connections, or set ANALYTICS_MCP_KEY in the hosting settings.';
+const OFF_SHORT = `Agent access is off: ANALYTICS_MCP_KEY must be at least ${KEY_MIN} characters. Set a long random value, or create an agent key in Settings, Connections.`;
+
+/** Who this request is: the master key (keyId null, full), an unrevoked agent key, or nobody. */
+async function whoIs(env: Env, given: string, master: string): Promise<{ keyId: number | null; scope: Scope; by: string } | null> {
+  if (master.length >= KEY_MIN && masterOk(given, master)) return { keyId: null, scope: 'full', by: 'master key' };
+  let match = null;
+  try { match = await findKey(db(env), given); } catch (err) { if (!noKeys(err)) throw err; }
+  return match ? { keyId: match.id, scope: match.scope, by: match.label.trim() || `agent key ${match.prefix}` } : null;
 }
 
 export async function mcp(request: Request, env: Env): Promise<Response> {
-  const key = String(env.ANALYTICS_MCP_KEY ?? '').trim();
-  if (!key) return json(rpcError(null, E.auth, 'Agent access is off. Set ANALYTICS_MCP_KEY in the hosting settings to turn it on.'), 503);
-  if (key.length < KEY_MIN) return json(rpcError(null, E.auth, `Agent access is off: ANALYTICS_MCP_KEY must be at least ${KEY_MIN} characters. Set a long random value.`), 503);
-  if (!keyOk(request, key)) {
+  const master = String(env.ANALYTICS_MCP_KEY ?? '').trim();
+  const given = bearerOf(request);
+  let who: Awaited<ReturnType<typeof whoIs>>;
+  try { who = await whoIs(env, given, master); }
+  catch { return json(rpcError(null, E.auth, 'Agent access could not check the key. Try again.'), 503); }
+  if (!who) {
+    // No way in at all is 503: no master key and no unrevoked agent key. A table that is not there yet, or no database,
+    // counts as no agent key, so a site before the migration keeps the old answer.
+    if (master.length < KEY_MIN) {
+      let some = false;
+      try { some = await anyKey(db(env)); } catch (err) { if (!noKeys(err)) return json(rpcError(null, E.auth, 'Agent access could not check the key. Try again.'), 503); }
+      if (!some) return json(rpcError(null, E.auth, master ? OFF_SHORT : OFF_UNSET), 503);
+    }
     // Wrong keys are counted per IP (hashed), and an IP past the limit is answered 429 for the rest of the window.
     try {
       if (await hit(db(env), `mcp-auth:${keyedHash(env, 'ip', clientIp(request))}`, AUTH_WINDOW_MS, nowOf(env)) > AUTH_FAILS) {
         return json(rpcError(null, E.auth, 'Too many wrong keys from this address. Wait 15 minutes.'), 429, { 'retry-after': '900' });
       }
     } catch { /* no database or secret yet: the 401 still stands */ }
-    return json(rpcError(null, E.auth, 'That is not this site\'s ANALYTICS_MCP_KEY.'), 401);
+    return json(rpcError(null, E.auth, 'That is not a key for this site. Use an agent key from Settings, Connections, or ANALYTICS_MCP_KEY.'), 401);
   }
   if (request.method !== 'POST') return json(rpcError(null, E.request, 'Use POST.'), 405, { allow: 'POST' });
+  if (who.keyId !== null) await touchKey(db(env), env, who.keyId);
   const raw = await request.text();
   if (raw.length > BODY_MAX) return json(rpcError(null, E.request, 'That request is too large.'), 413);
   let body: unknown;
@@ -701,7 +813,7 @@ export async function mcp(request: Request, env: Env): Promise<Response> {
   // The database is opened only when a tool needs it, so initialize and tools/list work before the migration too.
   let query: Query | null = null;
   const lazy: Query = (text, params) => { query ||= db(env); return query(text, params); };
-  const ctx: Ctx = { q: lazy, env, request };
+  const ctx: Ctx = { q: lazy, env, request, keyId: who.keyId, scope: who.scope, by: who.by };
   if (Array.isArray(body)) {
     if (!body.length) return json(rpcError(null, E.request, 'A batch has at least one message.'), 400);
     if (body.length > BATCH_MAX) return json(rpcError(null, E.request, `A batch has at most ${BATCH_MAX} messages.`), 400);

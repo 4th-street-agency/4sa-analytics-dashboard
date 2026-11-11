@@ -39,6 +39,10 @@ import './content-index.ts';
 
 // Workstream 6 (Agent access) imports.
 import { mcp } from './mcp.ts';
+import { agentKeys } from './agent-keys.ts';
+
+// Page map imports.
+import { pageMapRoute } from './page-map.ts';
 
 export type Handler = (request: Request, env: Env) => Promise<Response>;
 
@@ -71,7 +75,11 @@ export const ROUTES: Record<string, Handler> = {
   'ai/answers': answers,
 
   // Workstream 6
-  mcp
+  mcp,
+  'agent-keys': agentKeys,
+
+  // Page map
+  'page-map': pageMapRoute
 };
 
 // /api/admin/ is where a plain Vercel function lives when a rewrite sends /admin/api/* to it (INSTALL.md step 4).
