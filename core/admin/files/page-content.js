@@ -152,21 +152,15 @@
 
   function summaryPage({ c, x }) {
     if (!x || typeof x !== 'object') return failed(c);
-    const S = x.score || {}, sg = x.suggestions || {}, M = x.modules || {}, Se = x.search || {}, H = x.health || {};
-    const has = typeof S.today === 'number';
-    const d = scoreDelta(S);
-    const open = sg.open || 0;
-    const line = has
-      ? `Visibility score <strong>${fmt(S.today)}</strong> on ${c.esc(day(S.day))}${d ? `, ${c.esc(d[1].charAt(0).toLowerCase() + d[1].slice(1))}` : ''}. ${open ? `<strong>${plural(open, 'open suggestion')}</strong> to work through.` : 'No open suggestions.'}`
-      : `No visibility score yet. It starts the day after Search Console, target prompts or the site's own tracking has a day of data. ${open ? `<strong>${plural(open, 'open suggestion')}</strong> to work through.` : ''}`;
+    const S = x.score || {}, sg = x.suggestions || {}, M = x.modules || {}, Se = x.search || {}, H = x.health || {}, K = x.keywords || {};
+    const searching = !!(M.google && M.google.connected && Se.to);
     const tiles = [
-      c.tile({ label: 'Visibility score', icon: 'rank', value: has ? S.today : 'None yet', unit: has ? 'of 100' : '', delta: d }),
-      c.tile({ label: 'Open suggestions', icon: 'idea', value: open, go: 'content/suggestions' })
+      c.tile({ label: 'Search clicks, 28 days', icon: 'cursor', value: searching ? Se.clicks : 'None yet', delta: searching ? pctDelta(Se.clicks, Se.prev) : null, go: 'content/search' }),
+      c.tile({ label: 'Keywords to write', icon: 'idea', value: K.write || 0, go: 'content/keywords' }),
+      c.tile({ label: 'Keywords to improve', icon: 'rank', value: K.improve || 0, go: 'content/keywords' }),
+      c.tile({ label: 'Open site issues', icon: 'pulse', value: H.checkedAt ? H.open : 'None yet', go: 'content/health' })
     ];
-    if (M.google && M.google.connected && Se.to) tiles.push(c.tile({ label: 'Search clicks, 28 days', icon: 'cursor', value: Se.clicks, delta: pctDelta(Se.clicks, Se.prev), go: 'content/search' }));
-    if (M.firecrawl && H.checkedAt) tiles.push(c.tile({ label: 'Open site issues', icon: 'pulse', value: H.open, go: 'content/health' }));
     return STYLE + `<div class="pg-cs">${[
-      c.hl(line.trim()),
       c.tiles(tiles),
       c.row('21', scoreCard(c, S), partsCard(c, x.parts)),
       c.row('11', suggestionsCard(c, sg), publishedCard(c, x.published28)),

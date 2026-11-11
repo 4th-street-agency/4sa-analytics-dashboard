@@ -530,16 +530,17 @@ tool('find_platform_divergence', true, 'Prompts where one AI engine cites the si
   return done({ divergence: split.map(x => ({ promptId: x.promptId, text: text.get(x.promptId) || '', cited: x.cited, notCited: x.notCited })) });
 });
 
+const ALERT_KINDS = ['ranking-drop', 'gsc-hilo', 'citation-loss', 'engine-failure', 'site-issue', 'keyword-target'];
 tool('list_alerts', true, 'The changes the detectors have raised (ranking drops, low click rates, lost AI citations, failing engines, serious site issues, keyword targets), newest first, with the suggestion each opened. Free.', schema({
-  kind: oneOf('Only this kind.', ['ranking-drop', 'gsc-hilo', 'citation-loss', 'engine-failure', 'site-issue', 'keyword-target']),
+  kind: oneOf('Only this kind.', ALERT_KINDS),
   openOnly: bool('Only alerts whose suggestion is still open (suggested or in progress).'),
   limit: int('Most to return, default 50.', 1, 200)
 }), async (c, a) => {
   const rows = await c.q(
     `SELECT a.id, a.kind, a.identity, a.detected_at, a.detail, a.gap_id, g.status AS gap_status, g.title AS gap_title
      FROM a_alerts a LEFT JOIN a_gaps g ON g.id = a.gap_id
-     WHERE ($1::text IS NULL OR a.kind = $1::text) AND (NOT $2::bool OR g.status IN ('suggested', 'in_progress'))
-     ORDER BY a.detected_at DESC, a.id DESC LIMIT $3::int`, [a.kind ?? null, !!a.openOnly, a.limit ?? 50]);
+     WHERE ($1::text IS NULL OR a.kind = $1::text) AND ($1::text IS NOT NULL OR a.kind = ANY($4::text[])) AND (NOT $2::bool OR g.status IN ('suggested', 'in_progress'))
+     ORDER BY a.detected_at DESC, a.id DESC LIMIT $3::int`, [a.kind ?? null, !!a.openOnly, a.limit ?? 50, ALERT_KINDS]);
   return done({ alerts: rows.map(r => ({
     id: Number(r.id), kind: String(r.kind), identity: String(r.identity), detectedAt: iso(r.detected_at), detail: parsed<Record<string, unknown>>(r.detail, {}),
     gapId: r.gap_id == null ? null : Number(r.gap_id), gapStatus: r.gap_status ? String(r.gap_status) : null, gapTitle: r.gap_title ? String(r.gap_title) : null

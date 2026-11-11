@@ -273,3 +273,28 @@ test('content/competitors: AI share works without DataForSEO; paid actions need 
   assert.deepEqual((await go(on.env, ck, 'GET', '')).body.competitors, []);
   assert.equal((await on.q(`SELECT count(*)::int AS n FROM a_competitor_snapshots`, []))[0]!.n, 0, 'its numbers go with it');
 });
+
+test('brands the AI answers named are offered as competitors, with the website of the cited source that looks like theirs, and no paid call', async () => {
+  const { q, env, seen } = await setup();
+  await competitor(q, 'tracked.example', 'Tracked Co');
+  const ins = (prompt: string, brands: string[], sources: Array<[string, string]>, ago = 1) => q(
+    `INSERT INTO a_prompt_runs (prompt_id, engine, checked_at, ok, cited, named, sources, brands, excerpt) VALUES ($1::text, 'chatgpt', $2::timestamptz, true, false, false, $3::jsonb, $4::jsonb, 'An answer.')`,
+    [prompt, daysAgo(ago).toISOString(), JSON.stringify(sources.map(([domain, title]) => ({ domain, url: `https://${domain}/`, title }))), JSON.stringify(brands)]);
+  await ins('pa', ['Alpha Display Works', 'Bridgewater-Gamma Technologies', 'Delta Signs', 'Epsilon Etc.', 'Zeta Electronic Displays', 'Sample Co', 'Tracked Co'],
+    [['alphadisplay.com', 'Alpha Display Works | Denver'], ['bridgewatergamma.com', 'Neon signs'], ['deltasigns.com', 'Home'], ['clutch.co', 'Zeta Electronic Displays reviews'], ['sample.test', 'Sample Co']]);
+  await ins('pb', ['Alpha Display Works', 'Delta Signs'], [['alphadisplay.com', 'Alpha']]);
+  await ins('pc', ['Old Brand LLC'], [], AI_WINDOW_DAYS + 5);
+  const before = seen.length;
+  const room = await warRoom(q, env);
+  const by = new Map(room.namedBrands.map(b => [b.name, b]));
+  assert.deepEqual(by.get('Alpha Display Works'), { name: 'Alpha Display Works', domain: 'alphadisplay.com', answers: 2, prompts: 2 }, 'the title names it, so its own site is the cited one');
+  assert.equal(by.get('Bridgewater-Gamma Technologies')!.domain, 'bridgewatergamma.com', 'a domain that holds the name, hyphen and all');
+  assert.equal(by.get('Delta Signs')!.domain, 'deltasigns.com');
+  assert.equal(by.get('Epsilon Etc.')!.domain, null, 'no cited source looks like it: offered by name only');
+  assert.equal(by.get('Zeta Electronic Displays')!.domain, null, 'a directory is never its website');
+  assert.equal(by.has('Sample Co'), false, 'the site\'s own name');
+  assert.equal(by.has('Tracked Co'), false, 'already tracked');
+  assert.equal(by.has('Old Brand LLC'), false, 'older than the window');
+  assert.deepEqual(room.namedBrands.slice(0, 2).map(b => b.name), ['Alpha Display Works', 'Delta Signs'], 'most prompts first, then the name');
+  assert.equal(seen.length, before, 'no DataForSEO call');
+});

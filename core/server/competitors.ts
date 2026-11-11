@@ -154,6 +154,56 @@ export async function suggestCompetitors(q: Query, env: Env, request?: Request):
     .sort((a, b) => b.prompts - a.prompts || b.answers - a.answers || a.domain.localeCompare(b.domain)).slice(0, SUGGESTED_SHOWN);
 }
 
+export interface NamedBrand { name: string; domain: string | null; answers: number; prompts: number }
+const squash = (v: string) => v.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
+const labelOf = (domain: string) => squash(domain.replace(/\.[a-z.]{2,}$/, ''));
+/** Whether a cited page is probably this brand's own site: its title holds the whole name, or its domain holds the name or the name's first distinctive word. */
+function ownsBrand(src: Source, brand: string): boolean {
+  const whole = squash(brand);
+  if (whole.length < 4) return false;
+  if (squash(src.title || '').includes(whole)) return true;
+  const label = labelOf(src.domain);
+  if (label.includes(whole)) return true;
+  const first = brandTokens(brand)[0];
+  return !!first && first.length >= 6 && label.includes(first);
+}
+/**
+ * Brand names the AI answers named (the engine's own list of brands in each answer, stored with the check), which the
+ * team has not added: the businesses an answer recommends next to or instead of the site. Each carries the website of
+ * the cited source that looks like that brand's own, when one is among the answer's sources, so a click can add it; with
+ * none it is offered by name only. Free: read from answers already paid for. The site's own names, a directory and the
+ * competitors already tracked are left out.
+ */
+export async function namedBrands(q: Query, env: Env, request?: Request): Promise<NamedBrand[]> {
+  const since = new Date(nowOf(env).getTime() - AI_WINDOW_DAYS * 86_400_000).toISOString();
+  const [rows, tracked, own, mine] = await Promise.all([
+    q(`SELECT prompt_id, sources, brands FROM a_prompt_runs WHERE ok = true AND checked_at >= $1::timestamptz ORDER BY checked_at DESC LIMIT ${RUNS_MAX}`, [since]),
+    listCompetitors(q), siteDomain(q, env, request), brandTerms(q, env)
+  ]);
+  const have = new Set(tracked.flatMap(c => [c.domain, squash(c.name), ...c.aliases.map(squash)]));
+  const by = new Map<string, { name: string; answers: number; prompts: Set<string>; domains: Map<string, number> }>();
+  for (const r of rows) {
+    const brands = parsed<string[]>(r.brands, []).map(b => String(b).replace(/\s+/g, ' ').trim()).filter(b => b.length >= 3 && b.length <= NAME_MAX && !CONTROL.test(b));
+    if (!brands.length) continue;
+    const sources = parsed<Source[]>(r.sources, []).map(x => ({ ...x, domain: bareHost(String(x.domain || '')) })).filter(x => x.domain);
+    for (const name of new Set(brands)) {
+      const key = squash(name);
+      if (key.length < 3 || have.has(key) || isBrandedTerm(name, [...mine, own])) continue;
+      const e = by.get(key) || { name, answers: 0, prompts: new Set<string>(), domains: new Map<string, number>() };
+      e.answers++; e.prompts.add(String(r.prompt_id));
+      for (const src of sources) if (ownsBrand(src, name)) e.domains.set(src.domain, (e.domains.get(src.domain) || 0) + 1);
+      by.set(key, e);
+    }
+  }
+  const out: NamedBrand[] = [];
+  for (const e of by.values()) {
+    const domain = [...e.domains.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([d]) => d)
+      .find(d => d !== own && !d.endsWith('.' + own) && !have.has(d) && !isDirectory(d)) ?? null;
+    out.push({ name: e.name, domain, answers: e.answers, prompts: e.prompts.size });
+  }
+  return out.sort((a, b) => b.prompts - a.prompts || b.answers - a.answers || a.name.localeCompare(b.name)).slice(0, SUGGESTED_SHOWN);
+}
+
 // ---------- Keyword gaps ----------
 
 const WEAK = new Set(['the', 'and', 'inc', 'llc', 'ltd', 'group', 'agency', 'studio', 'media', 'digital', 'marketing', 'design', 'web', 'solutions', 'services', 'company', 'creative', 'consulting', 'partners', 'labs', 'works', 'online']);
@@ -262,8 +312,8 @@ const authorityMicro = (n: number) => ['/backlinks/bulk_ranks/live', '/backlinks
 // ---------- The war room ----------
 
 export async function warRoom(q: Query, env: Env, request?: Request) {
-  const [own, comps, list, gscKeys, use, error, brandsOfSite, auth, suggested] = await Promise.all([
-    siteDomain(q, env, request), listCompetitors(q), answers(q, env), siteKeywords(q, env), usage(q, env), lastFailure(q), brandTerms(q, env), storedAuthority(q), suggestCompetitors(q, env, request)
+  const [own, comps, list, gscKeys, use, error, brandsOfSite, auth, suggested, named] = await Promise.all([
+    siteDomain(q, env, request), listCompetitors(q), answers(q, env), siteKeywords(q, env), usage(q, env), lastFailure(q), brandTerms(q, env), storedAuthority(q), suggestCompetitors(q, env, request), namedBrands(q, env, request)
   ]);
   const snaps = await q(
     `SELECT c.domain, s.taken_at, s.organic_keywords, s.organic_traffic, s.top_keywords
@@ -289,7 +339,7 @@ export async function warRoom(q: Query, env: Env, request?: Request) {
         snapshotAt: iso(s?.taken_at), authority: authority(c.domain), gaps: gapsOf(top, gscKeys, brands)
       };
     }),
-    suggested, refreshCalls: comps.length * REFRESH_CALLS, authorityCalls: AUTHORITY_CALLS,
+    suggested, namedBrands: named, refreshCalls: comps.length * REFRESH_CALLS, authorityCalls: AUTHORITY_CALLS,
     refreshCost: use.via === 'monid' ? pullMicro() / 1e6 : null,
     authorityCost: use.via === 'monid' ? authorityMicro(new Set([own, ...comps.map(c => c.domain)].filter(Boolean)).size) / 1e6 : null
   };

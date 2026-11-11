@@ -90,7 +90,7 @@ test('noindex on a page with impressions is high, on one without is low', async 
   assert.equal((await issue(q, 'duplicate-title', '/')).severity, 'medium');
   assert.deepEqual((await issue(q, 'duplicate-title', '/about')).detail.sharedWith, [PAGE('/')]);
   assert.equal((await issue(q, 'missing-meta-description', '/about')).severity, 'low');
-  assert.deepEqual((await issue(q, 'missing-alt-text', '/about')).detail, { images: 2, missingAlt: 2 });
+  assert.deepEqual((await issue(q, 'missing-alt-text', '/about')).detail, { images: 2, missingAlt: 1 }, 'alt="" is a decorative image and is right: only the image with no alt attribute counts');
   assert.equal((await issue(q, 'long-title', '/long')).severity, 'low');
   assert.equal((await issue(q, 'missing-title', '/untitled')).severity, 'medium', 'impressions inside the window raise it');
   const kinds = (await issues(q)).map(i => `${i.kind} ${String(i.url).replace('https://sample.test', '')}`);
@@ -241,4 +241,73 @@ test('without the key the page is locked, and before the migration it says to ru
   const before = await get();
   assert.equal(before.status, 503);
   assert.match(before.body.message, /database migration/);
+});
+
+// ---------- Round 1 fixes ----------
+
+test('noindex is a directive in a robots meta tag, never a substring: max-image-preview, data attributes and other tags do not count', async () => {
+  const { noindexOf } = await import('../server/health.ts');
+  assert.equal(noindexOf('<meta name="robots" content="max-image-preview:large">', 'max-image-preview:large'), null);
+  assert.equal(noindexOf('<meta name="robots" content="max-image-preview:large" data-x="noindex">', ''), null, 'only the content of a robots tag');
+  assert.equal(noindexOf('<meta name="description" content="Why we never noindex pages">', ''), null);
+  assert.equal(noindexOf('<meta content="index, follow" name="robots">', ''), null);
+  assert.equal(noindexOf('<meta name="robots" content="max-image-preview:large, noindex">', ''), 'max-image-preview:large, noindex');
+  assert.equal(noindexOf('<meta content="NOINDEX,nofollow" name=robots>', ''), 'noindex, nofollow', 'any order, any case, bare values');
+  assert.equal(noindexOf('<meta name="googlebot" content="noindex">', ''), 'noindex');
+  assert.equal(noindexOf('', 'noindex, nofollow'), 'noindex, nofollow', 'the robots value the crawler read');
+  const f = findIssues([{ url: PAGE('/contact'), status: 200, html: '<meta name="robots" content="max-image-preview:large"><title>x</title>', markdown: '', title: 'Contact', meta: { description: 'd', robots: 'max-image-preview:large' }, links: [] }], new Map());
+  assert.ok(!f.some(x => x.kind === 'noindex-with-traffic'));
+});
+
+test('a query string or fragment is the same page, and a canonical to another page is a copy: no duplicate-title between them', () => {
+  const pg = (url: string, over: Partial<{ html: string; title: string; status: number }> = {}) => ({ url, status: over.status ?? 200, html: over.html ?? '<html></html>', markdown: '', title: over.title ?? 'Contact', meta: { description: 'd', robots: '' }, links: [] });
+  const f = findIssues([pg(PAGE('/contact')), pg(PAGE('/contact?size=176%20inch%20sign&utm=x')), pg(PAGE('/contact#form')), pg(PAGE('/about'), { title: 'About' })], new Map());
+  assert.deepEqual(f.filter(x => x.kind === 'duplicate-title'), [], 'one /contact page, not three');
+  const onlyQuery = findIssues([pg(PAGE('/quote?size=big'), { title: '' })], new Map());
+  assert.deepEqual(onlyQuery.map(x => [x.kind, x.url]), [['missing-title', PAGE('/quote')]], 'a lone query address is reported as the page, without its query');
+  const canon = findIssues([pg(PAGE('/pricing')), pg(PAGE('/pricing/print'), { html: '<link rel="canonical" href="https://sample.test/pricing/">' })], new Map());
+  assert.deepEqual(canon.filter(x => x.kind === 'duplicate-title'), [], 'a page that names another as canonical is a copy');
+  const broken = findIssues([pg(PAGE('/old?x=1'), { status: 404 })], new Map());
+  assert.deepEqual(broken.map(x => [x.kind, x.url]), [['broken-page', PAGE('/old')]]);
+});
+
+test('missing alt text counts only images with no alt attribute at all: alt="", picture, data-alt and bare attributes', async () => {
+  const { imagesWithoutAlt } = await import('../server/health.ts');
+  assert.deepEqual(imagesWithoutAlt('<img src="a.png" alt=""><img src="b.png" alt="B"><img src="c.png">'), { images: 3, missingAlt: 1 });
+  assert.deepEqual(imagesWithoutAlt('<picture><source srcset="a.webp"><img src="a.png" alt=""></picture><picture><img src="b.png"></picture>'), { images: 2, missingAlt: 1 });
+  assert.deepEqual(imagesWithoutAlt('<img src="a.png" data-alt="x" class="alt=hero"><img src=b.png alt>'), { images: 2, missingAlt: 1 }, 'data-alt is not alt; a bare alt attribute is');
+  assert.deepEqual(imagesWithoutAlt('<div style="background-image:url(a.png)"></div>'), { images: 0, missingAlt: 0 }, 'CSS backgrounds are not images');
+});
+
+test('Mark as intended: stored on the finding, left out of the counts, kept across the next crawl, and restorable', async () => {
+  const { q, env, clock } = await setup();
+  await seedGsc(q, [['/services', 120, '2026-10-15']]);
+  await runJobNow(q, env, req(), 'health');
+  const cookie = await signIn(env);
+  const post = (action: string, body: unknown) => health(req(`/admin/api/content/health?action=${action}`, { method: 'POST', headers: { cookie, origin: SITE, 'content-type': 'application/json' }, body: JSON.stringify(body) }), env);
+  const get = async () => (await (await health(req('/admin/api/content/health', { headers: { cookie } }), env)).json()) as any;
+  const before = await get();
+  const open = before.counts.open;
+  assert.ok(before.issues.some((i: any) => i.kind === 'noindex-with-traffic' && i.url === PAGE('/services')));
+  assert.equal((await post('ignore', { kind: 'nonsense', url: PAGE('/services') })).status, 400);
+  assert.equal((await post('ignore', { kind: 'noindex-with-traffic', url: PAGE('/nowhere') })).status, 404);
+  const r = await post('ignore', { kind: 'noindex-with-traffic', url: PAGE('/services') });
+  assert.equal(r.status, 200);
+  const after = await get();
+  assert.equal(after.counts.open, open - 1, 'it leaves the counts');
+  assert.ok(!after.issues.some((i: any) => i.kind === 'noindex-with-traffic' && i.url === PAGE('/services')));
+  assert.deepEqual(after.ignored.map((i: any) => [i.kind, i.url, i.ignored.by]), [['noindex-with-traffic', PAGE('/services'), 'person@sample.test']]);
+  // The next crawl sees it again and keeps the mark.
+  clock.now = new Date(clock.now.getTime() + 8 * 86_400_000);
+  await q(`UPDATE a_jobs SET last_run_at = NULL, last_ok_at = NULL, lease_until = NULL WHERE id = 'health'`, []);
+  await runJobNow(q, env, req(), 'health');
+  const again = await get();
+  assert.equal(again.counts.open, open - 1, 'still intended after a new crawl');
+  assert.equal(again.ignored.length, 1);
+  const back = await post('restore', { kind: 'noindex-with-traffic', url: PAGE('/services') });
+  assert.equal(back.status, 200);
+  const restored = await get();
+  assert.equal(restored.counts.open, open);
+  assert.equal(restored.ignored.length, 0);
+  assert.equal((await health(req('/admin/api/content/health?action=ignore', { method: 'POST', headers: { cookie, origin: 'https://evil.example', 'content-type': 'application/json' }, body: '{}' }), env)).status, 403, 'same origin only');
 });

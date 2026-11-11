@@ -14,7 +14,8 @@ import type { Env } from '../server/shared.ts';
 import { history, insertAll, makeEnv, newDb, signIn, SITE } from './helpers.ts';
 
 const ADMIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'admin');
-const SUBS: Record<string, string[]> = { summary: [], leads: ['all', 'forms', 'calls', 'emails'], traffic: ['sources', 'pages', 'funnels', 'audience'], ai: ['referrals'], settings: ['people', 'connections'] };
+const SUBS: Record<string, string[]> = { summary: [], leads: ['all', 'forms', 'calls', 'emails'], traffic: ['sources', 'pages', 'funnels', 'audience'], ai: ['referrals', 'map'],
+  content: ['map'], settings: ['company', 'search-console', 'platforms', 'connections', 'people'] };
 const ROUTES: Record<string, (r: Request, e: Env) => Promise<Response>> = { data, status, me, login, logout, verify, funnels };
 
 // Values from the VM have its own prototypes; compare plain copies.
@@ -31,7 +32,8 @@ function loadAdmin(env: Env, cookie: string) {
     return route(new Request(u, { ...init, headers }), env);
   };
   const html = fs.readFileSync(path.join(ADMIN, 'index.html'), 'utf8');
-  const scripts = [...html.matchAll(/<script src="([^"]+)"/g)].map(m => m[1]!.replace(/^\/admin\//, '')).filter(s => /^(config\.js|files\/(admin-data|proto-components|page-[a-z]+)\.js)$/.test(s));
+  // Every page file index.html lists and this tree has (a page a lane has not built yet is left out, as a 404 is).
+  const scripts = [...html.matchAll(/<script src="([^"]+)"/g)].map(m => m[1]!.replace(/^\/admin\//, '')).filter(s => /^(config\.js|files\/(admin-data|proto-components|proto-map|page-[a-z-]+)\.js)$/.test(s) && fs.existsSync(path.join(ADMIN, s)));
   for (const s of scripts) vm.runInContext(fs.readFileSync(path.join(ADMIN, s), 'utf8'), ctx, { filename: s });
   return ctx;
 }

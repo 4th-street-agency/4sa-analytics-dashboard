@@ -1,4 +1,6 @@
-/* Settings, MVP: People (who can sign in) and Connections, the one place to connect everything, in the order it depends on.
+/* Settings (round 2): Company (the Your site fields as one inline form), Search Console (status, property, sync, disconnect),
+   AI platforms (one switch per answer engine, with its health and price), Connections and People.
+   Connections is the one place to connect everything, in the order it depends on.
      Your site     first: the domain, brand names and country that Search Console, crawls, audits and AI answer checks
                    look for (status.site; saved with Proto.saveSite, the same write as Target prompts' settings). It
                    needs attention while it is still the address the dashboard was opened on, or a preview.
@@ -50,6 +52,34 @@
 .pg-settings .pgs-site .muted { font-size: 12.5px; }
 .pg-settings .pgs-site-fix { margin: 12px 0 0; font-size: 13px; line-height: 1.5; color: var(--ink-2); max-width: 64ch; }
 .pg-settings .pgs-site-acts { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.pg-settings .pgs-form { display: grid; max-width: 640px; }
+.pg-settings .pgs-field { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 6px 16px; align-items: start; padding: 14px 0; border-top: 1px solid var(--line); }
+.pg-settings .pgs-field:first-child { border-top: 0; padding-top: 4px; }
+.pg-settings .pgs-field > label, .pg-settings .pgs-field > .fl2 { font-size: 13px; font-weight: 600; color: var(--ink); padding-top: 8px; }
+.pg-settings .pgs-field input[type="text"], .pg-settings .pgs-field select { width: 100%; max-width: 100%; }
+.pg-settings .pgs-help { font-size: 12.5px; color: var(--ink-3); margin: 6px 0 0; line-height: 1.4; }
+.pg-settings .pgs-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 38px; padding: 4px 6px; border: 1px solid var(--line-2, var(--line)); border-radius: 10px; background: var(--card); }
+.pg-settings .pgs-chips .chip { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; padding: 4px 6px 4px 9px; border-radius: 7px; background: var(--raised); }
+.pg-settings .pgs-chips .chip button { border: 0; background: transparent; color: var(--ink-3); cursor: pointer; min-width: 24px; min-height: 24px; border-radius: 5px; display: grid; place-items: center; font-size: 14px; line-height: 1; padding: 0; }
+.pg-settings .pgs-chips .chip button:hover { background: var(--line); color: var(--ink); }
+.pg-settings .pgs-chips input::placeholder { color: var(--ink-2); opacity: 1; }
+.pg-settings .pgs-chips input { border: 0 !important; height: 28px !important; padding: 0 4px !important; flex: 1; min-width: 90px; width: auto !important; outline: none; background: transparent; color: var(--ink); font: inherit; }
+.pg-settings .pgs-chips:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pg-settings .pgs-plats { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.pg-settings .pgs-plat { border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; background: var(--card); }
+.pg-settings .pgs-plat.off { background: var(--raised); }
+.pg-settings .pgs-ph { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; }
+.pg-settings .tog { position: relative; width: 40px; height: 24px; min-width: 40px; border-radius: 12px; border: 0; background: var(--line-2, var(--line)); cursor: pointer; padding: 0; transition: background-color .2s; }
+.pg-settings .tog::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform .2s; }
+.pg-settings .tog[aria-checked="true"] { background: var(--accent); }
+.pg-settings .tog[aria-checked="true"]::after { transform: translateX(16px); }
+.pg-settings .tog[aria-disabled="true"] { opacity: .6; }
+.pg-settings .pgs-hs { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-2); }
+.pg-settings .pgs-hs i { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
+.pg-settings .pgs-hs.ok i { background: var(--good-ink, #1a7f4b); }
+.pg-settings .pgs-hs.failing i { background: var(--bad-ink, #b42318); }
+.pg-settings .pgs-pm { font-size: 12.5px; color: var(--ink-3); overflow-wrap: anywhere; }
+@container (max-width: 640px) { .pg-settings .pgs-field { grid-template-columns: 1fr; } .pg-settings .pgs-field > label, .pg-settings .pgs-field > .fl2 { padding-top: 0; } }
 @container (max-width: 340px) {
   .pg-settings .pgs-item { grid-template-columns: 1fr; }
   .pg-settings .pgs-item .pgs-side { justify-self: start; }
@@ -87,49 +117,68 @@
     }).join('')}</div><div class="pgs-foot">${note}</div>` });
   }
 
-  // ---------- Your site ----------
-  // A message to show once in the Your site card after a save.
+  // ---------- Company (Your site) ----------
+  // A message to show once under the form after a save.
   let siteMsg = '';
-  function siteCard(ctx) {
+  const propLabel = (c, id) => (c.propLabel ? c.propLabel(id) : String(id || '').startsWith('sc-domain:') ? String(id).slice(10) : String(id || '').replace(/^https?:\/\//, '').replace(/\/$/, ''));
+  const COUNTRIES = [['US', 'United States'], ['CA', 'Canada'], ['GB', 'United Kingdom'], ['AU', 'Australia']];
+  const chip = (c, b) => `<span class="chip">${c.esc(b)}<button type="button" data-brand-x aria-label="Remove ${c.esc(b)}">&times;</button></span>`;
+  function companyCard(ctx) {
     const { c, status } = ctx, S = status && status.site;
-    if (!S) return '';
+    if (!S) return c.card({ title: 'Company', icon: 'globe', cls: 'err', body: `<div class="errmsg"><span>Could not load this.</span><button type="button" class="btn" data-retry>Retry</button></div>` });
     const said = siteMsg; siteMsg = '';
     const here = S.domainFrom === 'host';
     const pill = S.ok ? pillOf(c, 'on', 'Set') : pillOf(c, 'attention', 'Needs attention');
     const fix = S.ok ? '' : `<p class="pgs-site-fix">${here ? 'This is the address the dashboard was opened on.' : 'This is a preview address.'} No AI answer cites it and Search Console has no property for it, so set the domain you track.</p>`;
-    const act = S.ok ? c.btn('Edit', { attrs: 'type="button" data-site-edit' }) : c.btn('Set your site', { kind: 'primary', attrs: 'type="button" data-site-edit' });
-    return `<div class="pgs-site-card" id="conn-site" tabindex="-1">${c.card({ title: 'Your site', icon: 'globe', right: pill, body:
-      `<dl class="pgs-site">
-        <dt>Domain</dt><dd>${c.esc(S.domain || 'Not set')}${here ? ' <span class="muted">(this address)</span>' : ''}</dd>
-        <dt>Brand names</dt><dd>${S.brands.length ? c.esc(S.brands.join(', ')) : '<span class="muted">None yet</span>'}</dd>
-        <dt>Country</dt><dd>${c.esc(S.country || 'US')}</dd>
-      </dl>${fix}<div class="pgs-site-acts">${act}<p class="pgs-msg" role="status" aria-live="polite">${c.esc(said)}</p></div>` })}</div>`;
-  }
-  function openSite(opener) {
-    const c = Proto.c, st = Proto.statusNow(), S = (st && st.site) || { domain: '', domainFrom: 'host', brands: [], country: 'US' };
-    let busy = false;
-    const was = [S.domainFrom === 'settings' ? S.domain : '', S.brands.join(', '), S.country || 'US'];
-    const dirty = () => ['#site-domain', '#site-brands', '#site-country'].some((id, i) => { const f = s.body.querySelector(id); return !!f && f.value.trim() !== was[i]; });
-    const s = Proto.sheet({ opener, title: 'Your site', saveLabel: 'Save', rerender: false, dirty, onSave: ({ err }) => {
-      if (busy) return false;
-      const f = id => s.body.querySelector(id);
-      busy = true;
-      Proto.saveSite({ domain: f('#site-domain').value, brands: f('#site-brands').value, country: f('#site-country').value }).then(r => {
-        busy = false;
-        if (!r.ok) { err(r.message || 'Could not save. Try again.', f({ domain: '#site-domain', brands: '#site-brands', country: '#site-country' }[r.field] || '#site-domain')); return; }
-        const d = r.body && r.body.settings && r.body.settings.domain;
-        siteMsg = d ? `Saved. Every connection now looks for ${d}.` : 'Saved.';
-        s.close(); redrawStatus('.pg-settings [data-site-edit]');
-      });
-      return false;
-    } });
     const fallback = S.domainFrom === 'site' ? S.domain : '';
-    s.body.innerHTML = `<div><label class="fl" for="site-domain">Domain</label><input id="site-domain" type="text" inputmode="url" autocapitalize="none" spellcheck="false" value="${c.esc(S.domainFrom === 'settings' ? S.domain : '')}" placeholder="${c.esc(fallback || 'example.com')}">
-        <p class="pgs-help">The domain you track, such as example.com. Search Console, site health, the AI audit and AI answer checks all look for it.${fallback ? ` Leave it empty to use ${c.esc(fallback)}.` : ''}</p></div>
-      <div><label class="fl" for="site-brands">Brand names</label><input id="site-brands" type="text" value="${c.esc(S.brands.join(', '))}" placeholder="Your name, and any short form people use">
-        <p class="pgs-help">Separate names with commas. An AI answer names you when one of them appears in its text.</p></div>
-      <div><label class="fl" for="site-country">Country</label><input id="site-country" type="text" maxlength="2" value="${c.esc(S.country || 'US')}" autocapitalize="characters">
-        <p class="pgs-help">Where AI answer checks ask from, as a two letter code such as US or CA.</p></div>`;
+    const code = String(S.country || 'US').toUpperCase();
+    const countries = COUNTRIES.some(x => x[0] === code) ? COUNTRIES : COUNTRIES.concat([[code, code]]);
+    return `<div class="pgs-site-card" id="conn-site" tabindex="-1">${c.card({ title: 'Your site', icon: 'globe', right: pill, body: `${fix}<div class="pgs-form">
+      <div class="pgs-field"><label for="site-domain">Your site</label><div><input id="site-domain" type="text" inputmode="url" autocapitalize="none" spellcheck="false" value="${c.esc(S.domainFrom === 'settings' ? S.domain : '')}" placeholder="${c.esc(fallback || S.domain || 'example.com')}"><p class="pgs-help">The domain you track. Leave it empty to use ${c.esc(fallback || 'the address this dashboard is opened on')}.</p></div></div>
+      <div class="pgs-field"><span class="fl2" id="site-brands-l">Brand names</span><div><div class="pgs-chips" aria-labelledby="site-brands-l">${(S.brands || []).map(b => chip(c, b)).join('')}<input id="site-brands" type="text" data-brand-add placeholder="Add a name" aria-label="Add a brand name"></div><p class="pgs-help">An AI answer names you when one of these appears in its text.</p></div></div>
+      <div class="pgs-field"><label for="site-country">Asks from</label><div><select id="site-country">${countries.map(([v, l]) => `<option value="${c.esc(v)}"${v === code ? ' selected' : ''}>${c.esc(l)}</option>`).join('')}</select></div></div>
+      <div class="pgs-site-acts">${c.btn('Save', { kind: 'primary', attrs: 'type="button" data-site-save' })}<p class="pgs-msg" role="status" aria-live="polite">${c.esc(said)}</p></div></div>` })}</div>`;
+  }
+  // Brand chips: Enter, a comma or leaving the field adds the name; the x removes it.
+  function addBrand(input) {
+    const v = input.value.replace(/,/g, ' ').trim();
+    if (!v) { input.value = ''; return; }
+    const box = input.parentElement;
+    if (![...box.querySelectorAll('.chip')].some(ch => ch.firstChild.textContent.toLowerCase() === v.toLowerCase())) {
+      const ch = document.createElement('span'); ch.className = 'chip'; ch.appendChild(document.createTextNode(v));
+      const x = document.createElement('button'); x.type = 'button'; x.setAttribute('data-brand-x', ''); x.setAttribute('aria-label', 'Remove ' + v); x.innerHTML = '&times;'; ch.appendChild(x);
+      box.insertBefore(ch, input);
+    }
+    input.value = '';
+  }
+  if (globalThis.document) {
+    document.addEventListener('keydown', e => {
+      const i = e.target && e.target.matches && e.target.matches('.pg-settings [data-brand-add]') ? e.target : null;
+      if (i && (e.key === 'Enter' || e.key === ',')) { e.preventDefault(); addBrand(i); }
+    });
+    document.addEventListener('focusout', e => { const i = e.target && e.target.matches && e.target.matches('.pg-settings [data-brand-add]') ? e.target : null; if (i) addBrand(i); });
+    document.addEventListener('click', e => {
+      const x = e.target.closest && e.target.closest('.pg-settings [data-brand-x]');
+      if (x) { const box = x.closest('.pgs-chips'), input = box && box.querySelector('[data-brand-add]'); x.closest('.chip').remove(); if (input) input.focus(); return; }
+      const save = e.target.closest && e.target.closest('.pg-settings [data-site-save]');
+      if (save) saveCompany(save);
+    });
+  }
+  let savingSite = false;
+  function saveCompany(btn) {
+    if (savingSite) return;
+    const root = btn.closest('.pgs-site-card'), f = id => root.querySelector(id);
+    addBrand(f('#site-brands'));
+    const brands = [...root.querySelectorAll('.chip')].map(ch => ch.firstChild.textContent).join(', ');
+    const msg = root.querySelector('.pgs-msg');
+    savingSite = true; btn.setAttribute('aria-disabled', 'true');
+    Proto.saveSite({ domain: f('#site-domain').value, brands, country: f('#site-country').value }).then(r => {
+      savingSite = false; btn.removeAttribute('aria-disabled');
+      if (!r.ok) { msg.textContent = r.message || 'Could not save. Try again.'; const bad = f({ domain: '#site-domain', brands: '#site-brands', country: '#site-country' }[r.field] || '#site-domain'); if (bad) bad.focus(); return; }
+      const d = r.body && r.body.settings && r.body.settings.domain;
+      siteMsg = d ? `Saved. Every connection now looks for ${d}.` : 'Saved.';
+      redrawStatus('.pg-settings [data-site-save]');
+    });
   }
 
   // Internal traffic: the team's and the client's own visits. They are tagged, never dropped, and left out of
@@ -212,8 +261,6 @@
     if (focusSel) requestAnimationFrame(refocus);
   };
   if (globalThis.document) document.addEventListener('click', async e => {
-    const site = e.target.closest && e.target.closest('.pg-settings [data-site-edit]');
-    if (site) { openSite(site); return; }
     const b = e.target.closest && e.target.closest('.pg-settings [data-gsc-sync], .pg-settings [data-gsc-off], .pg-settings [data-gsc-use], .pg-settings [data-gsc-pick]');
     if (!b || b.getAttribute('aria-disabled') === 'true') return;
     if (b.matches('[data-gsc-use], [data-gsc-pick]')) { Proto.onPropertyClick(b, said => { gscMsg = said; redrawStatus('.pg-settings [data-gsc-sync]'); }); return; }
@@ -304,33 +351,104 @@
     return row(c, r, { name: meta.name, kind: r.ok ? 'on' : 'attention', word, sub: `<span>${c.esc(detail)}</span>${envNote}`, extra: r.key === 'internal' ? internalControls(c) : '' });
   }
 
-  // Platforms in the order they depend on each other: Search Console, then Monid and what it runs, then the rest.
-  const PLATFORMS = ['google', 'monid', 'dataforseo', 'firecrawl', 'embeddings', 'pagespeed', 'notion', 'mcp', 'cron'];
+  // Platforms in the order they depend on each other: Monid and what it runs, then the rest. Search Console and Your site
+  // are one line each here, with their own pages.
+  const PLATFORMS = ['monid', 'dataforseo', 'firecrawl', 'embeddings', 'pagespeed', 'notion', 'mcp', 'cron'];
+  const pageLink = (c, go, text) => `<div class="pgs-int"><a class="btn" href="#/${go}">${c.esc(text)}</a></div>`;
   function connectionsCard(ctx) {
     const { c, status } = ctx;
-    const back = REASONS[(ctx.query || {}).google];
     if (!status) return c.card({ title: 'Connections', icon: 'pulse', cls: 'err', body: `<div class="errmsg"><span>Could not load this.</span><button type="button" class="btn" data-retry>Retry</button></div>` });
     const all = status.connections, by = k => all.find(r => r.key === k);
-    const platforms = PLATFORMS.map(by).filter(Boolean).concat(all.filter(r => r.module && !PLATFORMS.includes(r.key)));
-    const basics = all.filter(r => !platforms.includes(r));
+    const platforms = PLATFORMS.map(by).filter(Boolean).concat(all.filter(r => r.module && r.key !== 'google' && !PLATFORMS.includes(r.key)));
+    const basics = all.filter(r => !platforms.includes(r) && r.key !== 'google');
     const draw = r => r.key === 'monid' ? monidRow(c, r) : r.key === 'cron' ? cronRow(c, r) : r.module ? moduleRow(c, r) : baseRow(c, r);
+    const S = status.site, g = by('google');
+    const siteLine = S ? row(c, { key: 'site' }, { name: 'Your site', kind: S.ok ? 'on' : 'attention', word: S.ok ? 'Set' : 'Needs attention', sub: `<span>${c.esc(S.domain || 'Not set')}</span>`, extra: pageLink(c, 'settings/company', 'Open Company') }) : '';
+    const gKind = !g ? 'off' : !g.configured ? 'off' : g.ok ? 'on' : 'attention';
+    const gLine = g ? row(c, { key: 'google-line' }, { name: 'Search Console', kind: gKind, word: gKind === 'off' ? 'Off' : gKind === 'attention' ? 'Needs attention' : 'Connected', sub: `<span>${c.esc(g.property ? propLabel(c, g.property) : (g.uses || 'Reads your search clicks and positions.'))}</span>`, extra: pageLink(c, 'settings/search-console', 'Open Search Console') }) : '';
     const group = (title, list) => list.length ? `<h2 class="pgs-group">${title}</h2>${list.map(draw).join('')}` : '';
-    return c.card({ title: 'Connections', icon: 'pulse', body: `${back ? `<div role="status">${c.note(c.esc(back))}</div>` : ''}<div class="pgs-list">${group('Platforms', platforms)}${group('Dashboard', basics)}</div>${c.muted('Keys are kept in your hosting settings. This page shows only the name of each setting, never its value.')}` });
+    return c.card({ title: 'Connections', icon: 'pulse', body: `<div class="pgs-list"><h2 class="pgs-group">Your accounts</h2>${siteLine}${gLine}${group('Platforms', platforms)}${group('Dashboard', basics)}</div>${c.muted('Keys are kept in your hosting settings. This page shows only the name of each setting, never its value.')}` });
   }
 
-  // ?setup=<key> from a locked card: open the Your site sheet, or bring that row into view and focus it. Once: the key
-  // is taken off the address, so a redraw does not do it again.
+  // ---------- Search Console ----------
+  function searchConsoleCard(ctx) {
+    const { c, status, query } = ctx;
+    const back = REASONS[(query || {}).google];
+    if (!status) return c.card({ title: 'Search Console', icon: 'search', cls: 'err', body: `<div class="errmsg"><span>Could not load this.</span><button type="button" class="btn" data-retry>Retry</button></div>` });
+    const g = (status.connections || []).find(r => r.key === 'google');
+    if (!g) return c.card({ title: 'Search Console', icon: 'search', body: c.empty('Search Console is not part of this dashboard.') });
+    const kind = !g.configured ? 'off' : g.ok ? 'on' : 'attention';
+    const word = kind === 'off' ? 'Off' : kind === 'attention' ? 'Needs attention' : g.connected ? 'Connected' : 'Not connected';
+    const list = [g.property].concat(Array.isArray(g.properties) ? g.properties : []).filter((x, i, a) => x && a.indexOf(x) === i);
+    const prop = !list.length ? '<span class="muted">None picked yet</span>'
+      : list.length > 1 ? `<select id="gsc-prop" aria-label="Search Console property">${list.map(x => `<option value="${c.esc(x)}"${x === g.property ? ' selected' : ''}>${c.esc(propLabel(c, x))}${/^sc-domain:/.test(x) ? '' : ' (URL prefix)'}</option>`).join('')}</select>`
+        : c.esc(propLabel(c, list[0]));
+    const head = `<div class="pgs-form"><div class="pgs-field"><span class="fl2">Status</span><div>${pillOf(c, kind, word)}</div></div>
+      <div class="pgs-field"><span class="fl2">Property</span><div>${prop}</div></div></div>`;
+    return c.card({ title: 'Search Console', icon: 'search', body: `${back ? `<div role="status">${c.note(c.esc(back))}</div>` : ''}${head}<div class="pgs-list">${moduleRow(c, g)}</div>` });
+  }
+  if (globalThis.document) document.addEventListener('change', async e => {
+    const sel = e.target.closest && e.target.closest('.pg-settings #gsc-prop');
+    if (!sel) return;
+    const r = await Proto.useSearchProperty(sel.value, false);
+    gscMsg = r.ok ? `Using ${propLabel(Proto.c, sel.value)}. Select Sync now to pull its data.` : (r.message || 'Could not keep that property. Try again.');
+    redrawStatus('.pg-settings [data-gsc-sync]');
+  });
+
+  // ---------- AI platforms ----------
+  const HEALTH = { ok: 'Last run ok', failing: 'Failing', new: 'Not checked yet' };
+  const money = n => '$' + (Number(n) || 0).toFixed(Number(n) < 0.01 ? 4 : 3).replace(/0+$/, '').replace(/\.$/, '.00');
+  let platMsg = {};
+  function platformsCard(ctx) {
+    const { c, x } = ctx;
+    if (!x || !Array.isArray(x.engines)) {
+      const e = Proto.promptsError && Proto.promptsError();
+      return c.card({ title: 'AI platforms', icon: 'pulse', body: e === 503 ? c.locked({ title: 'AI platforms need a database update', body: 'Run the database migration (INSTALL.md step 3), then reload this page.', level: 2 }) : `<div class="errmsg"><span>Could not load this.</span><button type="button" class="btn" data-retry>Retry</button></div>` });
+    }
+    const on = x.engines.filter(e => e.on).length, per = x.engines.filter(e => e.on).reduce((a, e) => a + (Number(e.price) || 0), 0);
+    const said = platMsg; platMsg = {};
+    const cards = x.engines.map(e => {
+      const h = e.health || { state: 'new', answered: 0, of: 0 };
+      const meta = h.state === 'new' ? `${money(e.price)} a prompt` : `${h.answered} of ${h.of} answered${h.state === 'failing' && h.lastError ? `, ${h.lastError}` : `, ${money(e.price)} a prompt`}`;
+      return `<div class="pgs-plat${e.on ? '' : ' off'}"><div class="pgs-ph"><span class="name">${c.esc(e.label)}</span><button type="button" class="tog" role="switch" aria-checked="${!!e.on}" aria-label="Check ${c.esc(e.label)}" data-eng="${c.esc(e.id)}"></button></div>
+        <div class="pgs-hs ${c.esc(h.state)}"><i aria-hidden="true"></i>${c.esc(HEALTH[h.state] || '')}</div><div class="pgs-pm">${c.esc(meta)}</div><p class="pgs-msg" role="status" aria-live="polite">${c.esc(said[e.id] || '')}</p></div>`;
+    }).join('');
+    return c.card({ title: `${on} of ${x.engines.length} on`, icon: 'pulse', right: `${money(per)} a prompt`, body: `<div class="pgs-plats">${cards}</div>` });
+  }
+  if (globalThis.document) document.addEventListener('click', async e => {
+    const b = e.target.closest && e.target.closest('.pg-settings [data-eng]');
+    if (!b || b.getAttribute('aria-disabled') === 'true') return;
+    b.setAttribute('aria-disabled', 'true');
+    const id = b.dataset.eng, turnOn = b.getAttribute('aria-checked') !== 'true';
+    const r = await Proto.write('PUT', 'prompts?action=engines', { engine: id, on: turnOn });
+    if (!r.ok) platMsg = { [id]: r.message || 'Could not change this. Try again.' };
+    try { await Proto.prompts({ force: true }); } catch (err) { /* the page shows its own error */ }
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    let tries = 0;
+    const refocus = () => { const el = document.querySelector(`.pg-settings [data-eng="${CSS.escape(id)}"]`); if (el && el.isConnected && !el.getAttribute('aria-disabled') && el.getClientRects().length) { el.focus(); return; } if (++tries < 60) requestAnimationFrame(refocus); };
+    requestAnimationFrame(refocus);
+  });
+
+  // ?setup=<key> from a locked card. Your site and Search Console moved to their own pages, so Connections forwards those
+  // two there; every other key brings that Connections row into view and focuses it. Once: the key is taken off the address.
+  const dropSetup = () => {
+    const h = location.hash, qi = h.indexOf('?');
+    if (qi >= 0) {
+      const sp = new URLSearchParams(h.slice(qi + 1)); sp.delete('setup');
+      history.replaceState(null, '', h.slice(0, qi) + (sp.toString() ? '?' + sp : ''));
+      if (Proto.query) delete Proto.query.setup;
+    }
+  };
   function takeSetup(root, ctx) {
     const key = String((ctx.query || {}).setup || '');
     if (!key || !/^[a-z]{2,20}$/.test(key)) return;
+    if (ctx.page === 'connections' && (key === 'site' || key === 'google')) {
+      setTimeout(() => Proto.navigate('settings/' + (key === 'site' ? 'company?setup=site' : 'search-console?setup=google')), 500);
+      return;
+    }
     requestAnimationFrame(() => requestAnimationFrame(() => {
-      const h = location.hash, qi = h.indexOf('?');
-      if (qi >= 0) {
-        const sp = new URLSearchParams(h.slice(qi + 1)); sp.delete('setup');
-        history.replaceState(null, '', h.slice(0, qi) + (sp.toString() ? '?' + sp : ''));
-        if (Proto.query) delete Proto.query.setup;
-      }
-      if (key === 'site') { const b = root.querySelector('[data-site-edit]'); if (b) { b.scrollIntoView({ block: 'center' }); openSite(b); } return; }
+      dropSetup();
+      if (key === 'site') { const f = root.querySelector('#site-domain'); if (f) { f.scrollIntoView({ block: 'center' }); f.focus(); } return; }
       const el = root.querySelector(`#conn-${key}`);
       if (!el) return;
       el.scrollIntoView({ block: 'center' });
@@ -339,12 +457,16 @@
     }));
   }
 
-  Proto.register('settings', {
-    summary: ctx => wrap([peopleCard(ctx), siteCard(ctx), connectionsCard(ctx)]),
+  Proto.addPages('settings', {
+    summary: ctx => wrap([companyCard(ctx)]),
     pages: {
-      people: ctx => wrap([peopleCard(ctx)]),
-      connections: ctx => wrap([siteCard(ctx), connectionsCard(ctx)])
+      company: ctx => wrap([companyCard(ctx)]),
+      'search-console': ctx => wrap([searchConsoleCard(ctx)]),
+      platforms: ctx => wrap([platformsCard(ctx)]),
+      connections: ctx => wrap([connectionsCard(ctx)]),
+      people: ctx => wrap([peopleCard(ctx)])
     },
-    hydrate(root, ctx) { if (ctx && ctx.page !== 'people') takeSetup(root, ctx); }
+    hydrate(root, ctx) { if (ctx && ctx.page !== 'people') takeSetup(root, ctx); },
+    load: page => (page === 'platforms' ? Proto.prompts({ force: true }) : null)
   });
 })();

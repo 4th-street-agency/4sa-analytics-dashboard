@@ -102,6 +102,53 @@ function asQuestion(s: string): string {
   return t.charAt(0).toUpperCase() + t.slice(1) + '?';
 }
 
+// A keyword is a noun phrase, not a question. These turn it into one a buyer would type into an AI assistant, with no AI
+// call and no knowledge of the business: a place is split off and put last ("denver neon sign" becomes "neon sign
+// companies in Denver"), and a phrase that names a kind of business is asked as "who are the best ...".
+const PLACES = new Set(['alabama', 'alaska', 'arizona', 'arkansas', 'california', 'colorado', 'connecticut', 'delaware', 'florida', 'georgia', 'hawaii', 'idaho', 'illinois', 'indiana', 'iowa', 'kansas', 'kentucky', 'louisiana', 'maine', 'maryland', 'massachusetts', 'michigan', 'minnesota', 'mississippi', 'missouri', 'montana', 'nebraska', 'nevada', 'ohio', 'oklahoma', 'oregon', 'pennsylvania', 'tennessee', 'texas', 'utah', 'vermont', 'virginia', 'washington', 'wisconsin', 'wyoming',
+  'atlanta', 'austin', 'baltimore', 'boston', 'charlotte', 'chicago', 'cincinnati', 'cleveland', 'columbus', 'dallas', 'denver', 'detroit', 'houston', 'indianapolis', 'jacksonville', 'kansas city', 'las vegas', 'los angeles', 'memphis', 'miami', 'milwaukee', 'minneapolis', 'nashville', 'new orleans', 'new york', 'oklahoma city', 'orlando', 'philadelphia', 'phoenix', 'pittsburgh', 'portland', 'raleigh', 'sacramento', 'salt lake city', 'san antonio', 'san diego', 'san francisco', 'san jose', 'seattle', 'st louis', 'tampa', 'toledo', 'akron', 'dayton']);
+const PROVIDER = /\b(installers?|companies|company|contractors?|providers?|suppliers?|vendors?|dealers?|manufacturers?|agencies|agency|specialists?|experts?|consultants?|designers?|builders?|shops?|stores?|firms?)$/;
+const title = (s: string) => s.replace(/\b[a-z]/g, m => m.toUpperCase());
+/** The first place from PLACES found in the text as whole words (multi word places tried first), title cased, or null. */
+export function placeIn(text: string): string | null {
+  const words = normal(text).split(' ');
+  for (let i = 0; i < words.length; i++) {
+    for (const n of [3, 2, 1]) {
+      const w = words.slice(i, i + n).join(' ');
+      if (words.length - i >= n && PLACES.has(w)) return title(w);
+    }
+  }
+  return null;
+}
+const stripPlace = (k: string): { head: string; place: string | null } => {
+  const m = /^(.*?)\s+(?:in|near|around)\s+(.+)$/.exec(k);
+  if (m && PLACES.has(m[2]!)) return { head: m[1]!, place: m[2]! };
+  const words = k.split(' ');
+  for (const n of [3, 2, 1]) {
+    if (words.length <= n) continue;
+    if (PLACES.has(words.slice(0, n).join(' '))) return { head: words.slice(n).join(' '), place: words.slice(0, n).join(' ') };
+    if (PLACES.has(words.slice(-n).join(' '))) return { head: words.slice(0, -n).join(' '), place: words.slice(-n).join(' ') };
+  }
+  return { head: k, place: null };
+};
+/** One key for "neon sign", "neon signs" and "neonsigns": words without a final s, run together. Near-duplicate ideas share it. */
+export const ideaKey = (s: string) => normal(s).split(' ').map(w => w.replace(/s$/, '')).join('');
+const SERVICE = /(installation|repair|rentals?|services?)$/;
+export function naturalQuestion(keyword: string): string {
+  const k = normal(keyword);
+  if (!k) return '';
+  const cost = /^(.*?)\s+(?:cost|prices?|pricing|quotes?)$/.exec(k);
+  if (cost && cost[1]) return asQuestion(`How much does ${cost[1]} cost`);
+  const near = /\s+near me$/.test(k);
+  const { head: h, place } = stripPlace(near ? k.replace(/\s+near me$/, '') : k);
+  const head = h.replace(/^(?:best|top)\s+/, '');
+  if (!head) return asQuestion(`Who are the best companies${place ? ` in ${title(place)}` : ' near me'}`);
+  const where = place ? ` in ${title(place)}` : near ? ' near me' : '';
+  if (SERVICE.test(head)) return asQuestion(`Who offers the best ${head}${where}`);
+  if (PROVIDER.test(head)) return asQuestion(`Who ${/s$/.test(head) ? 'are' : 'is'} the best ${head}${where}`);
+  return asQuestion(`Who are the best ${head} companies${where}`);
+}
+
 /**
  * Questions worth tracking, with no AI call: the Search Console queries people typed as questions, most impressions
  * first, then the open keyword targets. Anything already tracked, naming the brand, or too long is left out.
@@ -116,13 +163,13 @@ export async function promptIdeas(q: Query, env: Env): Promise<string[]> {
     orEmpty(() => q(`SELECT brand_names FROM a_prompt_settings WHERE id = 1`, []), [] as Row[])
   ]);
   const brands = [...(Array.isArray(settings[0]?.brand_names) ? settings[0]!.brand_names as string[] : []), String(env.site?.name || '')].filter(Boolean);
-  const known = new Set(tracked.map(r => normal(String(r.text))));
+  const known = new Set(tracked.flatMap(r => [normal(String(r.text)), ideaKey(String(r.text))]));
   const out: string[] = [];
   const add = (raw: string) => {
-    const t = asQuestion(raw), k = normal(t);
-    if (out.length >= IDEAS_MAX || t.length < 4 || t.length > 300 || known.has(k)) return;
+    const t = asQuestion(raw), k = normal(t), key = ideaKey(t);
+    if (out.length >= IDEAS_MAX || t.length < 4 || t.length > 300 || known.has(k) || known.has(key)) return;
     if (/[\u0000-\u001f\u007f]/.test(t) || namedIn(t, brands) === true) return;
-    known.add(k); out.push(t);
+    known.add(k); known.add(key); out.push(t);
   };
   for (const r of queries) {
     const s = String(r.query).trim();
@@ -130,7 +177,7 @@ export async function promptIdeas(q: Query, env: Env): Promise<string[]> {
   }
   for (const r of targets) {
     const k = String(r.keyword).trim();
-    if (QUESTION.test(k) || k.endsWith('?')) add(k); else if (k) add(`Who offers the best ${k}`);
+    if (QUESTION.test(k) || k.endsWith('?')) add(k); else if (k) add(naturalQuestion(k));
   }
   return out;
 }
@@ -178,10 +225,10 @@ export async function tone(env: Env, text: string, brand = ''): Promise<Tone | n
   const k = toneKey(brand, body), known = tones.get(k);
   if (known) return known;
   if (how === 'monid') {
-    // UNVERIFIED until a real paid run: litescrape says it returns text, with no published shape, so the reply is read
-    // as a string or from the usual names for one (textOf), then parsed as tolerantly as the direct replies.
+    // Gemini on litescrape is a GET endpoint (query parameters go under queryParams) and answers { text }; the reply is read
+    // from the usual names for it (textOf), then parsed as tolerantly as the direct replies.
     const r = await paidRun(env, { provider: 'litescrape', endpoint: '/google/gemini', label: 'Gemini', holdMicro: MONID_TONE_MICRO, priceMicro: MONID_TONE_MICRO,
-      input: { prompt: `${instruction(brand)}\n\nAnswer:\n${body}`, timeout: MONID_TONE_TIMEOUT_S }, timeoutMs: (MONID_TONE_TIMEOUT_S + 8) * 1000 });
+      input: { queryParams: { prompt: `${instruction(brand)}\n\nAnswer:\n${body}`, timeout: MONID_TONE_TIMEOUT_S } }, timeoutMs: (MONID_TONE_TIMEOUT_S + 8) * 1000 });
     const t = r.ok ? readTone(textOf(r.output)) : null;
     if (t) remember(k, t);
     return t;

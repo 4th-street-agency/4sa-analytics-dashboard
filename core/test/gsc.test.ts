@@ -474,7 +474,8 @@ test('the page shape on seeded rows matches hand-computed totals, weighted posit
   assert.equal(body.byDay.reduce((a: number, b: number) => a + b, 0), 21);
   // Queries by impressions, without the anonymized one. positionChange is before minus now: up is positive.
   assert.deepEqual(body.queries, [['beta', 2, 200, 0.01, 10, -6], ['alpha', 15, 150, 0.1, 3, 3], ['delta', 1, 40, 0.025, 3, 6]]);
-  assert.deepEqual(body.pages, [['https://sample.test/b', 2, 200, 0.01, 10], ['https://sample.test/a', 18, 180, 0.1, 2.7], ['https://sample.test/d', 1, 40, 0.025, 3]]);
+  // The sixth element is the position change: before minus now, up is positive.
+  assert.deepEqual(body.pages, [['https://sample.test/b', 2, 200, 0.01, 10, -6], ['https://sample.test/a', 18, 180, 0.1, 2.7, 3.3], ['https://sample.test/d', 1, 40, 0.025, 3, 6]]);
   assert.deepEqual(body.devices, [['mobile', 16, 370], ['desktop', 5, 50]]);
   // Movers need 50 impressions in both windows: delta (40 now) and gamma (none now) are left out.
   assert.deepEqual(body.movers, { up: [['alpha', 6, 3, 150]], down: [['beta', 4, 10, 200]] });

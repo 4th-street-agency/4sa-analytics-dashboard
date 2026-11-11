@@ -73,6 +73,73 @@ export async function trafficByPage(q: Query, env: Env): Promise<Map<string, num
   return out;
 }
 
+// ---------- Reading a page's own words about itself ----------
+
+/** The attributes of one tag, lowercase names. A value may be quoted either way or bare. */
+function attrsOf(tag: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const m of tag.matchAll(/([^\s"'<>\/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g)) {
+    const name = m[1]!.toLowerCase();
+    if (name === 'meta' || name === 'img' || name === 'link' || name in out) continue;
+    out[name] = m[2] ?? m[3] ?? m[4] ?? '';
+  }
+  return out;
+}
+/** The directives in robots content, as whole words: "max-image-preview:large" holds none, and "none" means noindex. */
+const directives = (content: string) => content.toLowerCase().split(/[\s,]+/).filter(Boolean);
+/**
+ * Whether a page asks to be left out of search, from its robots (or googlebot) meta tags and the robots value the crawler
+ * read. Only the directive noindex (or none) counts, as a whole word, in a meta tag whose name is robots or googlebot.
+ * An X-Robots-Tag header is not in a Firecrawl result, so only the meta tag is read here. Returns the directives, or null.
+ */
+export function noindexOf(html: string, crawlerRobots: string): string | null {
+  const found: string[] = [];
+  for (const m of html.matchAll(/<meta\b[^>]*>/gi)) {
+    const a = attrsOf(m[0]), name = (a.name || '').toLowerCase();
+    if (name === 'robots' || name === 'googlebot') found.push(a.content || '');
+  }
+  if (crawlerRobots) found.push(crawlerRobots);
+  const all = found.flatMap(directives);
+  return all.includes('noindex') || all.includes('none') ? [...new Set(all)].join(', ') : null;
+}
+/** Images with no alt attribute at all. alt="" is how a decorative image says so, and is correct. */
+export function imagesWithoutAlt(html: string): { images: number; missingAlt: number } {
+  const imgs = [...html.matchAll(/<img\b[^>]*>/gi)].map(m => attrsOf(m[0]));
+  return { images: imgs.length, missingAlt: imgs.filter(a => !('alt' in a)).length };
+}
+/** A page's address without its query string or fragment, as the page itself. */
+const bareUrl = (url: string): string => { try { const u = new URL(url); u.search = ''; u.hash = ''; return u.toString(); } catch { return String(url).replace(/[?#].*$/, ''); } };
+/** The rel=canonical address on this site, without query or fragment, or null. */
+function canonicalOf(p: FcPage): string | null {
+  for (const m of (p.html || '').matchAll(/<link\b[^>]*>/gi)) {
+    const a = attrsOf(m[0]);
+    if (!/(^|\s)canonical(\s|$)/i.test(a.rel || '') || !a.href) continue;
+    try {
+      const u = new URL(a.href, p.url), me = new URL(p.url);
+      return u.hostname.replace(/^www\./, '') === me.hostname.replace(/^www\./, '') ? bareUrl(u.toString()) : null;
+    } catch { return null; }
+  }
+  return null;
+}
+/**
+ * One entry per page, as the site means it: a query string or a fragment is not a different page (/contact?size=176 is
+ * /contact), and a page whose rel=canonical names another address on this site is a copy of that one and is left out.
+ * An address that came back an error is kept, so a broken page is still found.
+ */
+export function pagesOf(pages: FcPage[]): FcPage[] {
+  const groups = new Map<string, FcPage[]>();
+  for (const p of pages) {
+    const url = bareUrl(p.url), key = pageKey(url);
+    if (p.status === null || p.status < 400) {
+      const canon = canonicalOf(p);
+      if (canon && pageKey(canon) !== key) continue;
+    }
+    (groups.get(key) || groups.set(key, []).get(key)!).push(p);
+  }
+  // The address with no query string is the page itself; a copy with one only stands in when it is the only one.
+  return [...groups.values()].map(g => { const p = g.find(x => bareUrl(x.url) === x.url) || g[0]!; return { ...p, url: bareUrl(p.url) }; });
+}
+
 /** The checks for one page. titlesSeen collects titles so duplicates can be found once every page is in. */
 export function analysePage(page: FcPage, impressions: number, titlesSeen: Map<string, string[]>): Finding[] {
   const out: Finding[] = [], url = cut(page.url, URL_MAX), traffic = impressions > 0;
@@ -80,10 +147,10 @@ export function analysePage(page: FcPage, impressions: number, titlesSeen: Map<s
     out.push({ kind: 'broken-page', severity: traffic ? 'high' : 'medium', url, detail: { statusCode: page.status, impressions } });
     return out;
   }
-  const html = page.html || '', robots = (page.meta.robots || '').toLowerCase();
-  if (robots.includes('noindex') || /<meta[^>]+name=["']robots["'][^>]+noindex/i.test(html)) {
-    // Almost always an accident, and it takes the page out of search without a sound.
-    out.push({ kind: 'noindex-with-traffic', severity: traffic ? 'high' : 'low', url, detail: { impressions, robots: cut(page.meta.robots || 'meta tag', 100) } });
+  const html = page.html || '', noindex = noindexOf(html, page.meta.robots || '');
+  if (noindex) {
+    // Almost always an accident, and it takes the page out of search without a sound. A page that means it is marked intended.
+    out.push({ kind: 'noindex-with-traffic', severity: traffic ? 'high' : 'low', url, detail: { impressions, robots: cut(noindex, 100) } });
   }
   const title = (page.title || '').trim();
   if (!title) out.push({ kind: 'missing-title', severity: traffic ? 'medium' : 'low', url, detail: { impressions } });
@@ -93,15 +160,16 @@ export function analysePage(page: FcPage, impressions: number, titlesSeen: Map<s
     if (title.length > 65) out.push({ kind: 'long-title', severity: 'low', url, detail: { title: cut(title, TITLE_MAX), length: title.length } });
   }
   if (!(page.meta.description || '').trim()) out.push({ kind: 'missing-meta-description', severity: traffic ? 'medium' : 'low', url, detail: { impressions } });
-  const images = html.match(/<img\b[^>]*>/gi) || [];
-  const missingAlt = images.filter(img => !/\balt\s*=\s*["'][^"']+["']/i.test(img)).length;
-  if (missingAlt > 0) out.push({ kind: 'missing-alt-text', severity: 'low', url, detail: { images: images.length, missingAlt } });
+  // Only an image with no alt attribute at all: alt="" marks a decorative image and is right.
+  const { images, missingAlt } = imagesWithoutAlt(html);
+  if (missingAlt > 0) out.push({ kind: 'missing-alt-text', severity: 'low', url, detail: { images, missingAlt } });
   return out;
 }
 
 /** Every finding for a crawl, duplicates included, one per kind and URL. A page Firecrawl could not read is skipped. */
 export function findIssues(pages: FcPage[], traffic: Map<string, number>): Finding[] {
   const titles = new Map<string, string[]>(), out: Finding[] = [];
+  pages = pagesOf(pages);
   for (const p of pages) {
     if (p.status === null && !p.html) continue;
     out.push(...analysePage(p, traffic.get(pageKey(p.url)) || 0, titles));
@@ -126,7 +194,9 @@ export async function reconcile(q: Query, env: Env, findings: Finding[]): Promis
     await q(
       `INSERT INTO a_site_issues (kind, url, severity, detail, first_seen, last_seen, resolved_at)
        SELECT x.k, x.u, x.s, x.d::jsonb, $5::timestamptz, $5::timestamptz, NULL FROM unnest($1::text[], $2::text[], $3::text[], $4::text[]) AS x(k, u, s, d)
-       ON CONFLICT (kind, url) DO UPDATE SET severity = EXCLUDED.severity, detail = EXCLUDED.detail, last_seen = EXCLUDED.last_seen, resolved_at = NULL`,
+       ON CONFLICT (kind, url) DO UPDATE SET severity = EXCLUDED.severity, last_seen = EXCLUDED.last_seen, resolved_at = NULL,
+         detail = CASE WHEN a_site_issues.detail -> 'ignored' IS NULL THEN EXCLUDED.detail
+                       ELSE EXCLUDED.detail || jsonb_build_object('ignored', a_site_issues.detail -> 'ignored') END`,
       [findings.map(f => f.kind), findings.map(f => f.url), findings.map(f => f.severity), findings.map(f => JSON.stringify(f.detail)), at]
     );
   }
@@ -206,13 +276,15 @@ registerJob(healthJob);
 const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
 const SEV_ORDER = `CASE severity WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END`;
 
-export interface Issue { kind: string; label: string; url: string; severity: Severity; impressions: number | null; detail: Record<string, unknown>; firstSeen: string | null; lastSeen: string | null; resolvedAt: string | null }
+export interface Issue { kind: string; label: string; url: string; severity: Severity; impressions: number | null; detail: Record<string, unknown>; firstSeen: string | null; lastSeen: string | null; resolvedAt: string | null;
+  /** Marked as intended by someone on the team: kept, but left out of the counts. */
+  ignored?: { by: string; at: string } | null }
 export interface SpeedRow { performance: number | null; lcpMs: number | null; cls: number | null; tbtMs: number | null; takenAt: string | null; error: string | null }
 export interface HealthView {
   ok: true; configured: boolean; running: boolean; crawling: boolean; more: boolean;
   lastCrawlAt: string | null; lastRunAt: string | null; pagesCrawled: number | null; note: string | null; error: string | null;
   counts: { open: number; high: number; medium: number; low: number };
-  issues: Issue[]; resolved: number; fixed: Issue[];
+  issues: Issue[]; ignored: Issue[]; resolved: number; fixed: Issue[];
   pagespeed: Array<{ url: string; mobile: SpeedRow | null; desktop: SpeedRow | null }>;
   mobilePerformance: number | null;
 }
@@ -220,8 +292,10 @@ export interface HealthView {
 const issueOut = (r: Row): Issue => {
   const detail = (typeof r.detail === 'string' ? JSON.parse(r.detail) : r.detail || {}) as Record<string, unknown>;
   const imp = Number(detail.impressions);
+  const ig = detail.ignored as { by?: unknown; at?: unknown } | undefined;
   return { kind: String(r.kind), label: KIND_LABEL[r.kind as Kind] || String(r.kind), url: String(r.url), severity: (['high', 'medium', 'low'].includes(String(r.severity)) ? r.severity : 'low') as Severity,
-    impressions: Number.isFinite(imp) ? imp : null, detail, firstSeen: iso(r.first_seen), lastSeen: iso(r.last_seen), resolvedAt: iso(r.resolved_at) };
+    impressions: Number.isFinite(imp) ? imp : null, detail, firstSeen: iso(r.first_seen), lastSeen: iso(r.last_seen), resolvedAt: iso(r.resolved_at),
+    ignored: ig && typeof ig === 'object' ? { by: String(ig.by ?? ''), at: String(ig.at ?? '') } : null };
 };
 const speedOut = (r: Row | undefined): SpeedRow | null => !r ? null : {
   performance: r.performance == null ? null : Number(r.performance), lcpMs: r.lcp_ms == null ? null : Number(r.lcp_ms),
@@ -231,15 +305,16 @@ const speedOut = (r: Row | undefined): SpeedRow | null => !r ? null : {
 /** What the Site health page shows. Also for agents (get_site_health). */
 export async function siteHealth(q: Query, env: Env): Promise<HealthView> {
   const now = nowOf(env);
-  const [job, open, counts, resolved, fixed, speed] = await Promise.all([
+  const [job, open, counts, resolved, fixed, speed, ignored] = await Promise.all([
     q(`SELECT lease_until, last_run_at, last_ok_at, more, note, error FROM a_jobs WHERE id = 'health'`, []).then(r => r[0]),
-    q(`SELECT kind, url, severity, detail, first_seen, last_seen, resolved_at FROM a_site_issues WHERE resolved_at IS NULL
+    q(`SELECT kind, url, severity, detail, first_seen, last_seen, resolved_at FROM a_site_issues WHERE resolved_at IS NULL AND detail -> 'ignored' IS NULL
        ORDER BY ${SEV_ORDER}, (detail->>'impressions')::numeric DESC NULLS LAST, url, kind LIMIT 500`, []),
-    q(`SELECT severity, count(*)::int AS n FROM a_site_issues WHERE resolved_at IS NULL GROUP BY severity`, []),
+    q(`SELECT severity, count(*)::int AS n FROM a_site_issues WHERE resolved_at IS NULL AND detail -> 'ignored' IS NULL GROUP BY severity`, []),
     q(`SELECT count(*)::int AS n FROM a_site_issues WHERE resolved_at >= $1::timestamptz`, [new Date(now.getTime() - TRAFFIC_DAYS * DAY).toISOString()]),
     q(`SELECT kind, url, severity, detail, first_seen, last_seen, resolved_at FROM a_site_issues WHERE resolved_at IS NOT NULL ORDER BY resolved_at DESC, url LIMIT 10`, []),
     q(`SELECT DISTINCT ON (url, strategy) url, strategy, taken_at, performance, lcp_ms, cls, inp_ms, error FROM a_pagespeed
-       WHERE taken_at >= $1::timestamptz ORDER BY url, strategy, taken_at DESC`, [new Date(now.getTime() - 30 * DAY).toISOString()])
+       WHERE taken_at >= $1::timestamptz ORDER BY url, strategy, taken_at DESC`, [new Date(now.getTime() - 30 * DAY).toISOString()]),
+    q(`SELECT kind, url, severity, detail, first_seen, last_seen, resolved_at FROM a_site_issues WHERE resolved_at IS NULL AND detail -> 'ignored' IS NOT NULL ORDER BY url, kind LIMIT 200`, [])
   ]);
   const by = (sev: string) => Number(counts.find(r => r.severity === sev)?.n ?? 0);
   const note = job?.note ? String(job.note) : null;
@@ -259,7 +334,7 @@ export async function siteHealth(q: Query, env: Env): Promise<HealthView> {
     pagesCrawled: checkedNote ? Number(/^Checked ([\d,]+) pages/.exec(checkedNote)?.[1]?.replace(/,/g, '') ?? NaN) || 0 : null,
     note, error: job?.error ? String(job.error) : null,
     counts: { open: by('high') + by('medium') + by('low'), high: by('high'), medium: by('medium'), low: by('low') },
-    issues: open.map(issueOut), resolved: Number(resolved[0]?.n ?? 0), fixed: fixed.map(issueOut),
+    issues: open.map(issueOut), ignored: ignored.map(issueOut), resolved: Number(resolved[0]?.n ?? 0), fixed: fixed.map(issueOut),
     pagespeed, mobilePerformance: mobile.length ? Math.round(mobile.reduce((a, b) => a + b, 0) / mobile.length) : null
   };
 }
@@ -283,6 +358,25 @@ export async function health(request: Request, env: Env): Promise<Response> {
   });
 }
 
+/**
+ * Mark a finding as intended (a page that is noindex on purpose, say) or bring it back. Stored on the finding's own
+ * detail (detail.ignored: who and when), so it needs no new column, survives the next crawl (reconcile keeps it) and
+ * leaves the open counts. The finding is kept, so it can be restored.
+ */
+async function markIssue(request: Request, env: Env, q: Query, email: string, ignore: boolean): Promise<Response> {
+  if (!(request.headers.get('content-type') || '').toLowerCase().startsWith('application/json')) return refuse(415, 'Send application/json.');
+  let body: Record<string, unknown> = {};
+  try { const raw = JSON.parse(await request.text()); if (raw && typeof raw === 'object' && !Array.isArray(raw)) body = raw as Record<string, unknown>; } catch { return refuse(400, 'Send the request as a JSON object.'); }
+  const kind = String(body.kind ?? ''), url = String(body.url ?? '');
+  if (!(kind in KIND_LABEL)) return refuse(400, 'Say which kind of finding, as kind.');
+  if (!url || url.length > URL_MAX) return refuse(400, 'Say which page, as url.');
+  const at = nowOf(env).toISOString();
+  const rows = ignore
+    ? await q(`UPDATE a_site_issues SET detail = detail || jsonb_build_object('ignored', jsonb_build_object('by', $3::text, 'at', $4::text)) WHERE kind = $1::text AND url = $2::text AND resolved_at IS NULL RETURNING id`, [kind, url, email, at])
+    : await q(`UPDATE a_site_issues SET detail = detail - 'ignored' WHERE kind = $1::text AND url = $2::text RETURNING id`, [kind, url]);
+  return rows.length ? json({ ok: true, kind, url, ignored: ignore }) : refuse(404, 'That finding is no longer open. Reload the page.');
+}
+
 async function route(request: Request, env: Env): Promise<Response> {
   const method = request.method, action = new URL(request.url).searchParams.get('action') || '';
   if (method !== 'GET' && method !== 'POST') return text('Use GET or POST.', 405, { allow: 'GET, POST' });
@@ -291,6 +385,7 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (!email) return signedOut();
   const q = db(env);
   if (method === 'GET') return json(await siteHealth(q, env));
+  if (action === 'ignore' || action === 'restore') return markIssue(request, env, q, email, action === 'ignore');
   if (action !== 'run') return refuse(400, 'That is not a site health request.');
   if (!configured(env, 'firecrawl')) return refuse(409, 'Add MONID_API_KEY in the hosting settings first, or FIRECRAWL_API_KEY to crawl on your own Firecrawl account.');
   if (await hit(q, 'health-run', 3_600_000, nowOf(env)) > 12) return refuse(429, 'Run now was used 12 times in the last hour. Try again later.');

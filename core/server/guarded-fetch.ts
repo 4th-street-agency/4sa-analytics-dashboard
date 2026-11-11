@@ -61,13 +61,18 @@ export async function allowedUrl(env: Env, raw: string): Promise<string | null> 
  * at most MAX_HOPS of them. null when a hop is refused or the redirects run out; a fetch error is thrown as fetch's is.
  */
 export async function guardedFetch(env: Env, url: string, init: { headers?: Record<string, string>; signal?: AbortSignal } = {}): Promise<Response | null> {
+  return (await guardedFollow(env, url, init))?.res ?? null;
+}
+
+/** guardedFetch, and the URL the redirects ended at (the page that answered). */
+export async function guardedFollow(env: Env, url: string, init: { headers?: Record<string, string>; signal?: AbortSignal } = {}): Promise<{ res: Response; url: string } | null> {
   const f = env.fetch || fetch;
   let target = url;
   for (let hop = 0; hop <= MAX_HOPS; hop++) {
     if (await allowedUrl(env, target)) return null;
     const r = await f(target, { method: 'GET', headers: init.headers, signal: init.signal, redirect: 'manual' });
     const loc = r.status >= 300 && r.status < 400 ? r.headers.get('location') : null;
-    if (!loc) return r;
+    if (!loc) return { res: r, url: target };
     try { await r.body?.cancel(); } catch { /* nothing to free */ }
     try { target = new URL(loc, target).toString(); } catch { return null; }
   }

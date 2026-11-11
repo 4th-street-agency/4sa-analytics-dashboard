@@ -18,6 +18,7 @@
 // A refresh that DataForSEO refuses (a wrong login, the monthly limit) still keeps the Search Console targets, says why,
 // and never shows the missing volumes as zero.
 
+import { guardedFollow } from './guarded-fetch.ts';
 import { cachedKeywords, cleanKeyword, keywordData, keywordSuggestions, lastFailure, listedMicro, remaining, spentBetween, usage, type KeywordRow } from './dataforseo.ts';
 import { configured } from './keys.ts';
 import { canEditKeywords } from './permissions.ts';
@@ -124,7 +125,7 @@ export function pickSeeds(candidates: Gsc[], brands: string[], count = SEED_COUN
 
 const candidatesOf = (all: Gsc[]) => all.filter(g => g.impressions >= MIN_IMPRESSIONS && g.position >= WINNING_AT).slice(0, MAX_IMPROVE);
 
-const SUGGESTIONS = '/dataforseo_labs/google/keyword_suggestions/live', VOLUME = '/keywords_data/google_ads/search_volume/live';
+const SUGGESTIONS = '/dataforseo_labs/google/keyword_suggestions/live', VOLUME = '/dataforseo_labs/google/keyword_overview/live';
 /** Ideas asked for per seed, here and in research(). */
 const IDEAS = 50;
 
@@ -134,8 +135,8 @@ export async function refreshPlan(q: Query, env: Env): Promise<{ seeds: string[]
   const candidates = candidatesOf(all);
   const seeds = pickSeeds(candidates, brands);
   const cached = await cachedKeywords(q, env, candidates.map(c => c.keyword));
-  const lookups = candidates.some(c => !cached.has(c.keyword)) ? 1 : 0;
-  return { seeds, lookups, calls: seeds.length + lookups, micro: seeds.length * listedMicro(SUGGESTIONS, IDEAS) + lookups * listedMicro(VOLUME, 0) };
+  const unknown = candidates.filter(c => !cached.has(c.keyword)).length, lookups = unknown ? 1 : 0;
+  return { seeds, lookups, calls: seeds.length + lookups, micro: seeds.length * listedMicro(SUGGESTIONS, IDEAS) + lookups * listedMicro(VOLUME, unknown) };
 }
 
 // ---------- Writing targets ----------
@@ -185,6 +186,34 @@ export async function rejectTarget(q: Query, keyword: string, status: 'rejected'
 
 // ---------- Refresh and research (paid) ----------
 
+/**
+ * Search Console remembers the address a page had when people found it, so an "improve" target can name a URL the site
+ * now redirects away from. Each improve page is read once and, when it ends on a different page that answers 200, the
+ * target names that page instead. A page that cannot be read (an error, a refusal, a 404) is left as it was, so a failed
+ * check never changes the advice. At most PAGE_CHECKS pages, four at a time, each within PAGE_CHECK_MS.
+ */
+const PAGE_CHECKS = 40, PAGE_CHECK_MS = 6000;
+export async function servedPages(env: Env, picks: Pick[]): Promise<void> {
+  const pages = [...new Set(picks.filter(p => p.action === 'improve' && p.page && /^https?:\/\//i.test(p.page)).map(p => p.page as string))].slice(0, PAGE_CHECKS);
+  const now = new Map<string, string>();
+  let next = 0;
+  const worker = async () => {
+    while (next < pages.length) {
+      const page = pages[next++]!, ac = new AbortController(), timer = setTimeout(() => ac.abort(), PAGE_CHECK_MS);
+      try {
+        const r = await guardedFollow(env, page, { signal: ac.signal, headers: { accept: 'text/html' } });
+        if (r) {
+          try { await r.res.body?.cancel(); } catch { /* nothing to free */ }
+          const same = (u: string) => { try { const a = new URL(u), b = new URL(page); return a.pathname.replace(/\/$/, '') === b.pathname.replace(/\/$/, '') && a.hostname.replace(/^www\./, '') === b.hostname.replace(/^www\./, ''); } catch { return true; } };
+          if (r.res.status >= 200 && r.res.status < 300 && !same(r.url)) now.set(page, r.url.split('#')[0]!.slice(0, 500));
+        }
+      } catch { /* an unreadable page keeps its address */ } finally { clearTimeout(timer); }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, pages.length) }, worker));
+  for (const p of picks) if (p.page && now.has(p.page)) p.page = now.get(p.page)!;
+}
+
 export interface Refreshed { added: number; updated: number; calls: number; error: string | null; capped: boolean; message: string | null }
 
 /**
@@ -213,6 +242,7 @@ export async function refreshTargets(q: Query, env: Env): Promise<Refreshed> {
 
   const picks: Pick[] = [];
   for (const g of candidates) { const p = classify(g.keyword, gsc); if (p) picks.push(p); }
+  if (!error) await servedPages(env, picks);
   const writes = [...ideas.entries()].filter(([k]) => !gsc.has(k) && !isBrand(k, brands)).sort((a, b) => b[1] - a[1]).slice(0, MAX_WRITE);
   for (const [k] of writes) picks.push({ keyword: k, action: 'write', page: null, position: null, impressions: null });
   const res = await upsert(q, env, picks);

@@ -29,8 +29,6 @@
     .pg-gsc-sync-msg { flex: 1 0 100%; font-size: 13px; color: var(--ink-2); margin: 0; overflow-wrap: anywhere; }
     .pg-gsc-sync-msg:empty { display: none; }
     .pg-gsc-alert p { font-size: 13.5px; line-height: 1.5; color: var(--ink-2); margin: 0 0 10px; overflow-wrap: anywhere; }
-    .pg-gsc-foot { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; }
-    .pg-gsc-foot span { flex: 1 1 260px; }
     .pg-gsc code { font-size: 12px; overflow-wrap: anywhere; }
     .pg-gsc a.btn { text-decoration: none; }
     .pg-gsc-acts { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -175,11 +173,6 @@
     return `<div class="pg-gsc-sync"><p class="pg-gsc-fresh">${c.esc(freshLine(x))}</p>${c.btn('Sync now', { icon: 'pulse', attrs: 'type="button" data-gsc-sync' })}<p class="pg-gsc-sync-msg" role="status" aria-live="polite">${c.esc(said)}</p></div>`;
   }
 
-  function footer(c, x) {
-    const who = x.property ? `Reads <strong class="pg-gsc-wrap">${c.esc(x.property)}</strong>. ` : '';
-    return c.note(`<div class="pg-gsc-foot"><span>${who}Position is weighted by impressions. A query Google keeps private counts in the totals but is not listed. Disconnect removes the stored Google access; the data already synced stays.</span>${c.btn('Disconnect', { kind: 'quiet', attrs: 'type="button" data-gsc-disconnect' })}</div>`);
-  }
-
   // Bars for the chart: days up to 60, weeks beyond (the last week ends on the last day).
   function bars(c, x) {
     const by = Array.isArray(x.byDay) ? x.byDay : [];
@@ -189,16 +182,20 @@
     return { unit: 'week', body: c.bars({ series: weeks, unit: 'week', noun: 'click', end: x.to }) };
   }
 
+  // The position change: positive means the position number got smaller (moved up). No earlier data reads as New.
+  function changeCell(c, ch) {
+    return ch == null ? { html: '<span class="muted">New</span>', sort: -1e6 }
+      : { html: c.delta(ch > 0 ? ['up', `Up ${one(ch)}`] : ch < 0 ? ['down', `Down ${one(-ch)}`] : ['flat', 'Same']), sort: ch };
+  }
   function queriesTable(c, list) {
     if (!list.length) return c.empty('No queries in this range yet.');
     return c.table({ sort: 2, cols: [{ label: 'Query', strong: true }, { label: 'Clicks', num: true }, { label: 'Impressions', num: true, bar: true }, { label: 'CTR', num: true }, { label: 'Position', num: true }, { label: 'Change', num: true }],
-      rows: list.map(([q, cl, im, ctr, pos, ch]) => [q, cl, im, { html: pct(ctr), sort: ctr }, { html: one(pos), sort: pos },
-        ch == null ? { html: '<span class="muted">New</span>', sort: -1e6 } : { html: c.delta(ch > 0 ? ['up', `Up ${one(ch)}`] : ch < 0 ? ['down', `Down ${one(-ch)}`] : ['flat', 'Same']), sort: ch }]) });
+      rows: list.map(([q, cl, im, ctr, pos, ch]) => [q, cl, im, { html: pct(ctr), sort: ctr }, { html: one(pos), sort: pos }, changeCell(c, ch)]) });
   }
   function pagesTable(c, list) {
     if (!list.length) return c.empty('No pages in this range yet.');
-    return c.table({ sort: 2, cols: [{ label: 'Page', strong: true }, { label: 'Clicks', num: true }, { label: 'Impressions', num: true, bar: true }, { label: 'CTR', num: true }, { label: 'Position', num: true }],
-      rows: list.map(([p, cl, im, ctr, pos]) => [{ html: c.esc(path(p)), sort: path(p) }, cl, im, { html: pct(ctr), sort: ctr }, { html: pos == null ? '' : one(pos), sort: pos == null ? 0 : pos }]) });
+    return c.table({ sort: 2, cols: [{ label: 'Page', strong: true }, { label: 'Clicks', num: true }, { label: 'Impressions', num: true, bar: true }, { label: 'CTR', num: true }, { label: 'Position', num: true }, { label: 'Change', num: true }],
+      rows: list.map(([p, cl, im, ctr, pos, ch]) => [{ html: c.esc(path(p)), sort: path(p) }, cl, im, { html: pct(ctr), sort: ctr }, { html: pos == null ? '' : one(pos), sort: pos == null ? 0 : pos }, changeCell(c, ch)]) });
   }
   function moversTable(c, list, up) {
     if (!list.length) return c.empty(up ? 'No query moved up by enough to show.' : 'No query moved down by enough to show.');
@@ -228,7 +225,6 @@
       parts.push(c.hl(line, 'Highlights', seg));
       parts.push(syncRow(c, x));
       parts.push(c.card({ body: c.empty(x.error ? 'Nothing to show until a sync finishes.' : 'No clicks or impressions yet. A new site can take a few weeks to show up in Google search.') }));
-      parts.push(footer(c, x));
       return STYLE + `<div class="pg-gsc">${parts.join('')}</div>`;
     }
     const d = pctDelta(T.clicks, P.clicks);
@@ -254,7 +250,6 @@
       c.card({ title: 'Moved up', icon: 'rank', right: 'Average position', body: moversTable(c, Array.isArray(M.up) ? M.up : [], true) }),
       c.card({ title: 'Moved down', icon: 'rank', right: 'Average position', body: moversTable(c, Array.isArray(M.down) ? M.down : [], false) })));
     parts.push(c.muted(`Movers compare the last ${fmt(days)} days with the ${fmt(days)} before, for queries with at least 50 impressions in both.`));
-    parts.push(footer(c, x));
     return STYLE + `<div class="pg-gsc">${parts.join('')}</div>`;
   }
 

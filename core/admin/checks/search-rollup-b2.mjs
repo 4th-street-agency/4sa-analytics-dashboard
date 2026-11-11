@@ -68,9 +68,11 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
   {
     const s = { signedIn: true, b2: {}, prompts: promptsWith() };
     const { ctx, page } = await open(1440, 900, s, { url: PR });
-    await page.waitForSelector('.pg-pr [data-pr-suggest]');
-    ok('b2 A: Suggest prompts sits next to Add a prompt', await page.evaluate(() => { const a = document.querySelector('[data-pr-add]'), b = document.querySelector('[data-pr-suggest]'); return !!a && !!b && a.parentElement === b.parentElement; }));
-    await page.locator('[data-pr-suggest]').focus(); await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-pop="add"]');
+    await page.locator('[data-pop="add"]').click();
+    ok('b2 A: Suggest from your site sits beside Write a prompt in the Add popover', await page.locator('.pop [data-pr-add]').count() === 1 && await page.locator('.pop [data-pr-suggest]').count() === 1);
+    await page.keyboard.press('Escape');
+    await page.locator('[data-pop="add"]').click(); await page.locator('.pop [data-pr-suggest]').click();
     const dlg = page.getByRole('dialog', { name: 'Suggest prompts' }); await dlg.waitFor(); await page.waitForTimeout(450);
     const t1 = await page.locator('.fx-host:last-child .fx').innerText();
     ok('b2 A: the confirm step names the estimated cost and what the Monid limit has left, and nothing has run',
@@ -81,7 +83,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     await page.keyboard.press('Escape'); await page.waitForTimeout(350);
     ok('b2 A: Escape closes it and nothing is sent', await dlg.count() === 0 && !s.suggests);
 
-    await page.locator('[data-pr-suggest]').click(); await dlg.waitFor(); await page.waitForTimeout(450);
+    await page.locator('[data-pop="add"]').click(); await page.locator('.pop [data-pr-suggest]').click(); await dlg.waitFor(); await page.waitForTimeout(450);
     await dlg.getByRole('button', { name: 'Suggest prompts' }).click();
     await page.waitForSelector('.fx input[name="pr-sg"]');
     const boxes = page.locator('.fx input[name="pr-sg"]');
@@ -101,26 +103,26 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     await page.waitForFunction(() => /Added 2 prompts/.test((document.querySelector('[data-pr-msg]') || {}).textContent || ''));
     const adds = (s.promptWrites || []).filter(w => w.method === 'POST' && !w.action).map(w => w.body.text);
     ok('b2 A: only the two ticked questions are added, with the default engines', adds.length === 2 && adds[0] === SUGGESTIONS[0] && adds[1] === SUGGESTIONS[1]
-      && (s.promptWrites || []).filter(w => w.method === 'POST' && !w.action).every(w => w.body.engines.join() === 'chatgpt,perplexity,ai-mode'), JSON.stringify(adds));
+      && (s.promptWrites || []).filter(w => w.method === 'POST' && !w.action).every(w => w.body.engines.join() === 'chatgpt,gemini,ai-mode'), JSON.stringify(adds));
     await ctx.close();
 
     // Dark, then the reasons it cannot run.
     const dk = await open(1440, 900, { signedIn: true, b2: {}, prompts: promptsWith() }, { scheme: 'dark', url: PR });
-    await dk.page.waitForSelector('[data-pr-suggest]'); await dk.page.locator('[data-pr-suggest]').click();
+    await dk.page.waitForSelector('[data-pop="add"]'); await dk.page.locator('[data-pop="add"]').click(); await dk.page.locator('.pop [data-pr-suggest]').click();
     await dk.page.getByRole('dialog', { name: 'Suggest prompts' }).waitFor();
     v = await axeOn(dk.page, '.fx');
     ok('b2 A: axe on the confirm step, dark: 0 violations', v.length === 0, v.join('; '));
     await dk.ctx.close();
 
     const nokey = await open(1440, 900, { signedIn: true, b2: {}, prompts: promptsWith({ suggest: { ...QUOTE, error: 'Add MONID_API_KEY in the hosting settings first. Suggestions are written by an AI engine on the site\'s own Monid account.' } }) }, { url: PR });
-    await nokey.page.waitForSelector('[data-pr-suggest]'); await nokey.page.locator('[data-pr-suggest]').click();
+    await nokey.page.waitForSelector('[data-pop="add"]'); await nokey.page.locator('[data-pop="add"]').click(); await nokey.page.locator('.pop [data-pr-suggest]').click();
     await nokey.page.waitForSelector('.fx .pg-pr-alert');
     ok('b2 A: without a Monid key the sheet says so plainly, with no button to run it', /Add MONID_API_KEY/.test(await nokey.page.locator('.fx .pg-pr-alert').innerText())
       && await nokey.page.locator('.fx [data-save]').isHidden() && (await nokey.page.locator('.fx-foot .quiet').innerText()) === 'Close');
     await nokey.ctx.close();
 
     const fail = await open(390, 800, { signedIn: true, b2: { suggestFail: 'The home page could not be read, so there is nothing to base suggestions on.' }, prompts: promptsWith() }, { url: PR });
-    await fail.page.waitForSelector('[data-pr-suggest]'); await fail.page.locator('[data-pr-suggest]').click();
+    await fail.page.waitForSelector('[data-pop="add"]'); await fail.page.locator('[data-pop="add"]').click(); await fail.page.locator('.pop [data-pr-suggest]').click();
     await fail.page.getByRole('dialog', { name: 'Suggest prompts' }).waitFor(); await fail.page.waitForTimeout(450);
     const f0 = await fits(fail.page);
     ok('b2 A: at 390px the confirm step fits the width', f0.doc <= f0.vw, JSON.stringify(f0));
@@ -130,7 +132,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     await fail.ctx.close();
 
     const phone = await open(390, 800, { signedIn: true, b2: {}, prompts: promptsWith() }, { url: PR });
-    await phone.page.waitForSelector('[data-pr-suggest]'); await phone.page.locator('[data-pr-suggest]').click();
+    await phone.page.waitForSelector('[data-pop="add"]'); await phone.page.locator('[data-pop="add"]').click(); await phone.page.locator('.pop [data-pr-suggest]').click();
     await phone.page.getByRole('dialog', { name: 'Suggest prompts' }).waitFor(); await phone.page.waitForTimeout(450);
     await phone.page.locator('.fx [data-save]').click(); await phone.page.waitForSelector('.fx input[name="pr-sg"]'); await phone.page.waitForTimeout(300);
     const m = await phone.page.evaluate(() => { const b = document.querySelector('.fx-body'); return { sideways: b.scrollWidth > b.clientWidth + 1, doc: document.documentElement.scrollWidth, vw: innerWidth,
@@ -143,39 +145,10 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
   // ---------- B: the empty state names a neutral example and Suggest prompts ----------
   {
     const e = await open(1440, 900, { signedIn: true, b2: {}, prompts: promptsWith({ prompts: [], summary: { checks: 0 } }) }, { url: PR });
-    await e.page.waitForSelector('.pg-pr .empty, .pg-pr [data-pr-suggest]');
+    await e.page.waitForSelector('.pg-pr .empty, [data-pop="add"]');
     const t = await e.page.locator('.pg-pr').innerText();
-    ok('b2 B: the empty state gives a neutral example and points to Suggest prompts', /which company near me is best for this kind of work/.test(t) && /Suggest prompts reads your own site/.test(t) && !/corporate videos/.test(t), t.slice(0, 400));
+    ok('b2 B: the empty state gives a neutral example and points to Suggest prompts', /which company near me is best for this kind of work/.test(t) && /Suggest from your site reads your own pages/.test(t) && !/corporate videos/.test(t), t.slice(0, 400));
     await e.ctx.close();
-  }
-
-  // ---------- C: the Preview hint ----------
-  {
-    const preview = promptsWith({ settings: { domain: 'my-branch-abc123.vercel.app', domainFrom: 'host', brands: ['Sample Co'], country: 'US', cadence: 'weekly' } });
-    const s = { signedIn: true, b2: {}, env: 'preview', prompts: preview, site: { ok: false, domain: 'my-branch-abc123.vercel.app', domainFrom: 'host', brands: ['Sample Co'], country: 'US' } };
-    const { ctx, page } = await open(1440, 900, s, { url: PR });
-    await page.waitForSelector('[data-pr-preview]');
-    const t = await page.locator('[data-pr-preview]').innerText();
-    ok('b2 C: on a Preview, the checks card says they look for this address and to set the real domain', /looks like a preview address/.test(t) && /my-branch-abc123\.vercel\.app/.test(t) && /Set your real domain/.test(t), t);
-    await page.locator('[data-pr-preview]').scrollIntoViewIfNeeded();
-    await page.screenshot({ path: path.join(OUT, 'b2-C-preview-hint-1440.png'), fullPage: true });
-    const v = await axeOn(page, '.pg-pr');
-    ok('b2 C: axe on Target prompts with the hint: 0 violations', v.length === 0, v.join('; '));
-    // Your site is set in one place, Settings, Connections: the hint's link goes there and opens it, focus on the domain.
-    await page.locator('[data-pr-preview] a[data-setup="site"]').focus(); await page.keyboard.press('Enter');
-    await page.getByRole('dialog', { name: 'Your site' }).waitFor(); await page.waitForTimeout(450);
-    ok('b2 C: Set your site goes to Settings, Connections and opens Your site with focus on the domain',
-      /#\/settings\/connections/.test(page.url()) && !/setup=/.test(page.url()) && await page.evaluate(() => document.activeElement && document.activeElement.id === 'site-domain'), page.url());
-    await ctx.close();
-    const prod = await open(1440, 900, { signedIn: true, b2: {}, prompts: promptsWith() }, { url: PR });
-    await prod.page.waitForSelector('.pg-pr-kv');
-    ok('b2 C: on production with the site domain set there is no hint', await prod.page.locator('[data-pr-preview]').count() === 0);
-    await prod.ctx.close();
-    const phone = await open(390, 800, { ...s, b2: {} }, { url: PR });
-    await phone.page.waitForSelector('[data-pr-preview]');
-    const f = await fits(phone.page);
-    ok('b2 C: at 390px the hint fits the width', f.doc <= f.vw, JSON.stringify(f));
-    await phone.ctx.close();
   }
 
   // ---------- D: Search Console with the API turned off ----------
@@ -246,7 +219,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
 
   // ---------- E: Search Console in Settings ----------
   {
-    const CONN = BASE + '#/settings/connections';
+    const CONN = BASE + '#/settings/search-console';
     const s = { signedIn: true, b2: { search: searchAnswer({}) }, modules: modules(GOOGLE_OFF) };
     const { ctx, page } = await open(1440, 900, s, { url: CONN });
     await page.waitForSelector('[data-module="google"] [data-gsc-sync]');

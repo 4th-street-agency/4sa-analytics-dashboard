@@ -4,8 +4,12 @@
 // audit-checks.ts, AI visibility in audit-ai.ts. Results stay behind sign-in: there is no public link.
 //
 // One route, /admin/api/ai/audit (signed in):
-//   GET                  the audits, newest first, with what the form needs. 200 { ok, configured, site, competitors, prompts, audits }
-//   GET ?id=ID           one audit with its report and pages. 200 { ok, audit }; 404 when there is none
+//   GET                  the audits, newest first, with what the form needs. 200 { ok, configured, site, competitors, prompts, audits, estimate }
+//                        estimate.most is the most one audit of Your site can cost on Monid, in dollars
+//   GET ?id=ID           one audit with its report and pages. 200 { ok, audit }; 404 when there is none. Each report.headline finding has
+//                        intended: { by, at } or null, from POST ?action=intended below
+//   POST ?action=intended { domain, kind, intended }   marks a finding kind as intended for that domain, or clears it, so it holds for
+//                        every audit of the domain. 200 { ok, kind, intended }; 400 an empty kind. Stored as an a_alerts row (kind audit-intended).
 //   GET ?id=ID&md=1      the report as Markdown. 200 { ok, markdown, filename }
 //   POST { domain, prompts? }   queues an audit. 201 { ok, audit }; 400 a domain that is not a public host name;
 //                        409 neither MONID_API_KEY nor FIRECRAWL_API_KEY set, or that domain or three audits already waiting
@@ -26,9 +30,9 @@
 import { aiBatch, aiStart, parsePrompts, suggestFromHome, summarizeAi, SUGGEST_ENGINE, type AiState, type AiVisibility } from './audit-ai.ts';
 import { gradePage, gradeSiteSignals, hostOf, letter, normalDomain, origin, PAGE_PILLAR_LABEL, PAGE_PILLARS, rawFetch,
   type Finding, type PagePillar, type Severity, type SiteSignals } from './audit-checks.ts';
-import { map, scrape, type FcPage } from './firecrawl.ts';
+import { map, MONID_MAP_MICRO, MONID_PAGE_MICRO, scrape, type FcPage } from './firecrawl.ts';
 import { registerJob, runJobNow, type Job, type JobContext } from './jobs.ts';
-import { configured } from './keys.ts';
+import { configured, route as routeOf } from './keys.ts';
 import { DEFAULT_ENGINES, engineOf } from './monid.ts';
 import { PAGESPEED_TIMEOUT_MS, run as pagespeed } from './pagespeed.ts';
 import { capMicro, PREVIEW_HOST, readSettings, siteNotSet } from './prompts.ts';
@@ -361,6 +365,16 @@ function summaryOf(row: Row): AuditSummary {
     finishedAt: iso(row.finished_at), error: row.error ? String(row.error) : null, cost: Number(row.cost_micro || 0) / 1e6 };
 }
 
+/**
+ * The most one audit of Your site can cost on Monid, in dollars: the page list, up to PAGE_LIMIT page reads (when pages are
+ * read through Monid), and every target prompt (up to 25) on each default engine at its price times its tries.
+ */
+export function auditMost(env: Env, prompts: number): number {
+  const reads = routeOf(env, 'firecrawl') === 'monid' ? MONID_MAP_MICRO + PAGE_LIMIT * MONID_PAGE_MICRO : 0;
+  const visibility = prompts * DEFAULT_ENGINES.reduce((a, e) => { const x = engineOf(e); return a + (x ? x.priceMicro * x.tries : 0); }, 0);
+  return Math.round((reads + visibility) / 100) / 1e4;
+}
+
 /** The audits, newest first, and what the form needs. Also for agents (list_audits). */
 export async function listAudits(q: Query, env: Env, request: Request) {
   const [s, rows, comps, prompts, monid] = await Promise.all([
@@ -378,6 +392,7 @@ export async function listAudits(q: Query, env: Env, request: Request) {
     prompts: Math.min(Number(prompts[0]?.n ?? 0), 25),
     engines: DEFAULT_ENGINES.map(e => engineOf(e)?.label || e),
     spend: { month: monid.micro / 1e6, cap: capMicro(env) / 1e6 },
+    estimate: { most: auditMost(env, Math.min(Number(prompts[0]?.n ?? 0), 25)) },
     audits: rows.map(summaryOf)
   };
 }
@@ -522,6 +537,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     if (!/^\d{1,15}$/.test(raw)) return refuse(400, 'Say which audit, as ?id=.');
     const a = await getAudit(q, Number(raw));
     if (!a) return refuse(404, 'That audit no longer exists.');
+    await markIntended(q, a);
     if (url.searchParams.get('md') === '1') return json({ ok: true, markdown: auditMarkdown(a), filename: `ai-audit-${a.domain}-${(a.finishedAt || a.createdAt || '').slice(0, 10)}.md` });
     return json({ ok: true, audit: a });
   }
@@ -532,6 +548,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     if (r.error) return json({ ok: false, message: `The audit run failed: ${r.error}` }, 502);
     return json({ ok: true, more: r.more, note: r.note });
   }
+  if (action === 'intended') return intended(request, q, email, nowOf(env));
   if (action) return refuse(400, 'That is not an audit request.');
   if (!(request.headers.get('content-type') || '').toLowerCase().startsWith('application/json')) return refuse(415, 'Send application/json.');
   const raw = await request.text();
@@ -541,6 +558,39 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return refuse(400, 'Send the audit as a JSON object.', 'domain');
   const c = await createAudit(q, env, request, { domain: body.domain, prompts: body.prompts, by: email });
   return c.ok ? json({ ok: true, audit: c.value }, 201) : refuse(c.status, c.message, c.field);
+}
+
+const intendedId = (domain: string, kind: string) => `audit-intended:${domain}:${kind}`;
+const domainKey = (s: string) => s.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/[/?#].*$/, '');
+
+/** Adds intended: { by, at } or null to each finding of an audit's report, from the rows marked for its domain. */
+async function markIntended(q: Query, a: AuditDetail): Promise<void> {
+  if (!a.report) return;
+  const domain = domainKey(a.domain);
+  const rows = await q(`SELECT identity, detail FROM a_alerts WHERE kind = 'audit-intended' AND starts_with(identity, $1::text)`, [intendedId(domain, '')]).catch(err => { if (NOT_MIGRATED(err)) return [] as Row[]; throw err; });
+  const by = new Map(rows.map(r => [String(r.identity), (typeof r.detail === 'string' ? JSON.parse(r.detail) : r.detail) as { by?: string; at?: string }]));
+  for (const f of a.report.headline) {
+    const d = by.get(intendedId(domain, f.kind));
+    (f as HeadlineFinding & { intended?: unknown }).intended = d ? { by: String(d.by || ''), at: String(d.at || '') } : null;
+  }
+}
+
+async function intended(request: Request, q: Query, email: string, now: Date): Promise<Response> {
+  if (!(request.headers.get('content-type') || '').toLowerCase().startsWith('application/json')) return refuse(415, 'Send application/json.');
+  const raw = await request.text();
+  if (raw.length > 4096) return refuse(413, 'That request is too large.');
+  let b: Record<string, unknown>;
+  try { b = JSON.parse(raw) as Record<string, unknown>; } catch { return refuse(400, 'The request is not valid JSON.', 'kind'); }
+  const kind = b && typeof b.kind === 'string' ? b.kind.trim().slice(0, 80) : '', domain = b && typeof b.domain === 'string' ? domainKey(b.domain).slice(0, 253) : '';
+  if (!kind || /[:\s]/.test(kind)) return refuse(400, 'Say which finding, as kind.', 'kind');
+  if (!domain) return refuse(400, 'Say which domain.', 'domain');
+  if (typeof b.intended !== 'boolean') return refuse(400, 'intended must be true or false.', 'intended');
+  if (b.intended) {
+    const at = now.toISOString();
+    await q(`INSERT INTO a_alerts (kind, identity, detected_at, detail) VALUES ('audit-intended', $1::text, $2::timestamptz, $3::jsonb)
+             ON CONFLICT (identity) DO UPDATE SET detected_at = EXCLUDED.detected_at, detail = EXCLUDED.detail`, [intendedId(domain, kind), at, JSON.stringify({ by: email, at })]);
+  } else await q(`DELETE FROM a_alerts WHERE identity = $1::text AND kind = 'audit-intended'`, [intendedId(domain, kind)]);
+  return json({ ok: true, kind, intended: b.intended });
 }
 
 export default audit;

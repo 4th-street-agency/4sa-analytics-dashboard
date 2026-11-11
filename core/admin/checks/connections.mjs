@@ -82,6 +82,8 @@ export function mock(ep, req, url, s, answer) {
 
 export async function run({ open, ok, BASE, OUT, AXE }) {
   const CONN = BASE + '#/settings/connections';
+  const COMPANY = BASE + '#/settings/company';
+  const SC = BASE + '#/settings/search-console';
   const axeOn = async (page, sel) => {
     await page.waitForTimeout(450);
     if (!(await page.evaluate(() => typeof axe !== 'undefined'))) await page.addScriptTag({ content: AXE });
@@ -92,54 +94,54 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
   const rowOf = (page, key) => page.evaluate(k => { const r = document.querySelector(`.pgs-item[data-conn="${k}"]`); return r ? { pill: r.querySelector('.pill').textContent.trim(), text: r.innerText.replace(/\s+/g, ' '),
     first: (r.querySelector('.pgs-acts .btn') || {}).outerHTML || '' } : null; }, key);
 
-  // ---------- A: Your site ----------
+  // ---------- A: Company (Your site) ----------
   {
     const s = { signedIn: true, conn: {} };
-    const { ctx, page } = await open(1440, 1000, s, { url: CONN });
+    const { ctx, page } = await open(1440, 1000, s, { url: COMPANY });
     await page.waitForSelector('.pgs-site-card');
-    const order = await page.evaluate(() => [...document.querySelectorAll('#content .card .lab > span:first-child')].map(x => x.textContent.trim()));
-    ok('connections A: Your site is the first card, before Connections', order[0] === 'Your site' && order[1] === 'Connections', JSON.stringify(order));
     const t = await page.locator('.pgs-site-card').innerText();
-    ok('connections A: a set site shows Set with the domain, brand names and country, and Edit', /Set/.test(t) && /sample\.test/.test(t) && /Sample Co/.test(t) && /US/.test(t) && await page.locator('.pgs-site-card [data-site-edit]').innerText() === 'Edit', t);
-    await page.locator('[data-site-edit]').click();
-    const dlg = page.getByRole('dialog', { name: 'Your site' }); await dlg.waitFor(); await page.waitForTimeout(450);
-    ok('connections A: Edit opens Your site with focus on the domain', await page.evaluate(() => document.activeElement && document.activeElement.id === 'site-domain'));
-    let v = await axeOn(page, '.fx');
-    ok('connections A: axe on the Your site sheet: 0 violations', v.length === 0, v.join('; '));
-    // Typed changes are not thrown away by Escape: it asks, Cancel goes back with the text kept.
+    ok('connections A: Company shows Your site as a form: Set, the domain, brand name chips, asks from, and Save',
+      /Set/.test(t) && await page.locator('#site-domain').getAttribute('placeholder') === 'sample.test' && await page.locator('.pgs-chips .chip').count() === 1 && /Sample Co/.test(t)
+        && await page.locator('#site-country').inputValue() === 'US' && await page.locator('[data-site-save]').innerText() === 'Save', t);
+    let v = await axeOn(page, '.pg-settings');
+    ok('connections A: axe on Company: 0 violations', v.length === 0, v.join('; '));
     await page.locator('#site-domain').fill('not a domain');
-    await page.keyboard.press('Escape');
-    const ask = page.getByRole('dialog', { name: 'Discard your changes?' }); await ask.waitFor(); await page.waitForTimeout(450);
-    ok('connections A: Escape with typed changes asks before discarding them', await ask.count() === 1 && await dlg.count() === 1);
-    await page.keyboard.press('Escape'); await page.waitForTimeout(400);
-    ok('connections A: Cancel on that question goes back to the sheet with the text kept', await ask.count() === 0 && await page.locator('#site-domain').inputValue() === 'not a domain');
-    await dlg.getByRole('button', { name: 'Save' }).click();
-    await page.waitForFunction(() => /Enter the domain only/.test(document.querySelector('.fx .err').textContent));
-    ok('connections A: a bad domain says so on the field', await page.locator('#site-domain[aria-invalid="true"]').count() === 1);
+    await page.locator('[data-site-save]').click();
+    await page.waitForFunction(() => /Enter the domain only/.test(document.querySelector('.pgs-site-card .pgs-msg').textContent));
+    ok('connections A: a bad domain says so beside Save and focuses the field', await page.evaluate(() => document.activeElement && document.activeElement.id === 'site-domain'));
     await page.locator('#site-domain').fill('example-site.test');
-    await page.locator('#site-brands').fill('Sample Co, SampleCo');
-    await page.locator('#site-country').fill('ca');
-    await dlg.getByRole('button', { name: 'Save' }).click();
+    await page.locator('#site-brands').fill('SampleCo'); await page.keyboard.press('Enter');
+    ok('connections A: Enter adds a brand name chip', await page.locator('.pgs-chips .chip').count() === 2);
+    await page.locator('.pgs-chips .chip').first().locator('[data-brand-x]').click();
+    ok('connections A: the x removes a chip', await page.locator('.pgs-chips .chip').count() === 1);
+    await page.locator('#site-brands').fill('Sample Co'); await page.keyboard.press('Enter');
+    await page.locator('#site-country').selectOption('CA');
+    await page.locator('[data-site-save]').click();
     await page.waitForFunction(() => /Every connection now looks for/.test(document.querySelector('.pgs-site-card').textContent));
     const w = (s.siteWrites || []).slice(-1)[0] || {};
-    ok('connections A: Save sends the domain, brand names and country only, and the card shows them',
-      JSON.stringify(Object.keys(w).sort()) === '["brands","country","domain"]' && w.domain === 'example-site.test' && /SampleCo/.test(await page.locator('.pgs-site-card').innerText()) && /CA/.test(await page.locator('.pgs-site-card').innerText()), JSON.stringify(w));
+    ok('connections A: Save sends the domain, brand names and country only, and the form shows them',
+      JSON.stringify(Object.keys(w).sort()) === '["brands","country","domain"]' && w.domain === 'example-site.test' && w.country === 'CA'
+        && await page.locator('#site-country').inputValue() === 'CA', JSON.stringify(w));
     await ctx.close();
 
     const pv = { signedIn: true, env: 'preview', conn: { site: PREVIEW } };
     for (const [wd, scheme] of [[1440, 'light'], [1440, 'dark'], [390, 'light'], [320, 'light']]) {
-      const o = await open(wd, 900, pv, { url: CONN, scheme });
+      const o = await open(wd, 900, pv, { url: COMPANY, scheme });
       await o.page.waitForSelector('.pgs-site-card');
       const pt = await o.page.locator('.pgs-site-card').innerText();
       if (wd === 1440 && scheme === 'light') {
-        ok('connections A: on a preview, Your site needs attention, says why, and its button is Set your site', /Needs attention/.test(pt) && /\(this address\)/.test(pt) && /No AI answer cites it/.test(pt)
-          && (await o.page.locator('.pgs-site-card [data-site-edit]').innerText()) === 'Set your site' && /primary/.test(await o.page.locator('.pgs-site-card [data-site-edit]').getAttribute('class')), pt);
+        ok('connections A: on a preview, Your site needs attention and says why', /Needs attention/.test(pt) && /No AI answer cites it/.test(pt), pt);
         await o.page.screenshot({ path: path.join(OUT, 'conn-A-site-preview-1440.png') });
       }
-      if (scheme === 'dark') { const dv = await axeOn(o.page, '.pg-settings'); ok('connections A: axe on Connections with a preview site, dark: 0 violations', dv.length === 0, dv.join('; ')); }
-      if (wd < 1440) { const f = await fits(o.page); ok(`connections A: at ${wd}px Connections does not scroll sideways`, f.doc <= 0 && f.main <= 0, JSON.stringify(f)); }
+      if (scheme === 'dark') { const dv = await axeOn(o.page, '.pg-settings'); ok('connections A: axe on Company with a preview site, dark: 0 violations', dv.length === 0, dv.join('; ')); }
+      if (wd < 1440) { const f = await fits(o.page); ok(`connections A: at ${wd}px Company does not scroll sideways`, f.doc <= 0 && f.main <= 0, JSON.stringify(f)); }
       await o.ctx.close();
     }
+    // ?setup=site on Connections (an old link) goes to Company with the domain focused.
+    const fw = await open(1440, 900, { signedIn: true, conn: {} }, { url: CONN + '?setup=site' });
+    await fw.page.waitForFunction(() => /#\/settings\/company/.test(location.hash) && document.activeElement && document.activeElement.id === 'site-domain');
+    ok('connections A: the old Your site link on Connections forwards to Company and the setup key leaves the address', !/setup=/.test(fw.page.url()), fw.page.url());
+    await fw.ctx.close();
   }
 
   // ---------- B: platform rows ----------
@@ -148,9 +150,9 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     const { ctx, page } = await open(1440, 1400, s, { url: CONN });
     await page.waitForSelector('.pgs-item[data-conn="cron"]');
     const keys = await page.evaluate(() => [...document.querySelectorAll('.pgs-item[data-conn]')].map(x => x.dataset.conn));
-    ok('connections B: platforms come in dependency order, then the dashboard rows', keys.join() === 'google,monid,dataforseo,notion,mcp,cron,tracking,database,email,timezone,internal', keys.join());
+    ok('connections B: your accounts first, then platforms in dependency order, then the dashboard rows', keys.join() === 'site,google-line,monid,dataforseo,notion,mcp,cron,tracking,database,email,timezone,internal', keys.join());
     const groups = await page.evaluate(() => [...document.querySelectorAll('.pgs-group')].map(x => x.textContent));
-    ok('connections B: two groups, Platforms and Dashboard, as headings', groups.join() === 'Platforms,Dashboard', groups.join());
+    ok('connections B: three groups, Your accounts, Platforms and Dashboard, as headings', groups.join() === 'Your accounts,Platforms,Dashboard', groups.join());
     const words = await page.evaluate(() => [...new Set([...document.querySelectorAll('.pgs-item[data-conn] .pgs-side .pill')].map(x => x.textContent.trim()))]);
     ok('connections B: no row says Check this or Not connected', !words.some(w => /Check this|Not connected/.test(w)), words.join());
     const monid = await rowOf(page, 'monid');
@@ -170,10 +172,13 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
 
     const lo = await open(1440, 1000, { signedIn: true, conn: { monid: MONID.low } }, { url: CONN });
     await lo.page.waitForSelector('[data-conn="monid"]');
+    const scl = await lo.page.evaluate(() => document.querySelector('[data-conn="google-line"]').innerText.replace(/\s+/g, ' '));
+    ok('connections B: Search Console is one line on Connections, naming the property as a plain domain, with a link to its page', /Connected/.test(scl) && /sample\.test/.test(scl) && !/sc-domain/.test(scl) && await lo.page.locator('[data-conn="google-line"] a[href="#/settings/search-console"]').count() === 1, scl);
     const l = await rowOf(lo.page, 'monid');
     ok('connections B: a low Monid wallet offers Add funds first, opening a new tab', /data-monid-funds/.test(l.first) && /target="_blank"/.test(l.first), l.first);
     const cr = await rowOf(lo.page, 'cron');
     ok('connections B: with CRON_SECRET set, scheduled jobs are On with the last run', cr.pill === 'On' && /Last ran 5 hours ago/.test(cr.text) && /Uses CRON_SECRET/.test(cr.text), cr.text);
+    await lo.page.goto(SC); await lo.page.waitForSelector('[data-conn="google"]');
     const on = await rowOf(lo.page, 'google');
     ok('connections B: a connected Search Console says what it reads, who connected it and the last sync, with Sync now and Disconnect', on.pill === 'Connected' && /Reads sc-domain:sample\.test/.test(on.text) && /Last synced 3 hours ago/.test(on.text)
       && await lo.page.locator('[data-conn="google"] [data-gsc-sync]').count() === 1 && await lo.page.locator('[data-conn="google"] [data-gsc-off].quiet').count() === 1, on.text);
@@ -189,7 +194,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
   // ---------- C: Search Console errors, fix first ----------
   {
     const firstIs = async (state, sel) => {
-      const o = await open(1440, 1000, { signedIn: true, conn: { modules: modules(state) } }, { url: CONN });
+      const o = await open(1440, 1000, { signedIn: true, conn: { modules: modules(state) } }, { url: SC });
       await o.page.waitForSelector('[data-conn="google"] .pgs-acts .btn');
       const r = await rowOf(o.page, 'google');
       const first = await o.page.evaluate(s => document.querySelector('[data-conn="google"] .pgs-acts .btn').matches(s) && document.querySelector('[data-conn="google"] .pgs-acts .btn').classList.contains('primary'), sel);
@@ -211,7 +216,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     x = await firstIs(GOOGLE.outage, '[data-gsc-sync]');
     ok('connections C: a Google outage: the first action is Sync now, to try again', x.first, x.r.text);
     await x.o.ctx.close();
-    const old = await open(1440, 1000, { signedIn: true, conn: { modules: modules(GOOGLE.old) } }, { url: CONN });
+    const old = await open(1440, 1000, { signedIn: true, conn: { modules: modules(GOOGLE.old) } }, { url: SC });
     await old.page.waitForSelector('[data-conn="google"]');
     const g = await rowOf(old.page, 'google');
     ok('connections C: a server with no connected field: a Connected row offers Sync now, never Connect Search Console', g.pill === 'Connected'
@@ -264,7 +269,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     }
     ok('connections E: Highlights at 720 to 1024px keep the text at least 200px wide, with no sideways scroll', bad.length === 0, JSON.stringify(bad));
     // The AI audit form uses the field styles.
-    const au = await open(1440, 900, { signedIn: true, conn: {} }, { url: BASE + '#/ai/audit' });
+    const au = await open(1440, 900, { signedIn: true, conn: {} }, { url: BASE + '#/ai/audit?view=history' });
     await au.page.waitForSelector('#au-domain');
     const st = await au.page.evaluate(() => { const i = getComputedStyle(document.querySelector('#au-domain')), ch = document.querySelector('.pg-au-form .chip'); return { radius: i.borderRadius, height: i.height, chip: ch ? getComputedStyle(ch).borderRadius : '' }; });
     ok('connections E: the AI audit form has the shared field and chip styles', st.radius === '10px' && st.height === '38px' && /999px/.test(st.chip), JSON.stringify(st));
@@ -273,7 +278,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     // Escape on Add a prompt with typed text asks first; Discard closes it and sends nothing.
     const s = { signedIn: true, conn: { prompts: liveAnswer() } };
     const pr = await open(1440, 900, s, { url: BASE + '#/ai/prompts' });
-    await pr.page.waitForSelector('[data-pr-add]'); await pr.page.locator('[data-pr-add]').click();
+    await pr.page.waitForSelector('[data-pop="add"]'); await pr.page.locator('[data-pop="add"]').click(); await pr.page.locator('.pop [data-pr-add]').click();
     const add = pr.page.getByRole('dialog', { name: 'Add a prompt' }); await add.waitFor(); await pr.page.waitForTimeout(450);
     await pr.page.locator('#pr-text').fill('A question I typed');
     await pr.page.keyboard.press('Escape');
@@ -281,9 +286,9 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     ok('connections E: Escape on Add a prompt with typed text asks before discarding it', await add.count() === 1);
     await ask.getByRole('button', { name: 'Discard' }).click();
     await pr.page.waitForFunction(() => !document.querySelector('.fx-host:not(.fx-closing)'));
-    ok('connections E: Discard closes both, sends nothing, and focus returns to Add a prompt', !(s.promptPosts || []).length && await pr.page.evaluate(() => document.activeElement && document.activeElement.hasAttribute('data-pr-add')));
+    ok('connections E: Discard closes both, sends nothing, and focus returns to Add a prompt', !(s.promptPosts || []).length && await pr.page.evaluate(() => document.activeElement && document.activeElement.hasAttribute('data-pop')));
     await pr.page.waitForFunction(() => !document.querySelector('.fx-host'));
-    await pr.page.locator('[data-pr-add]').click(); await add.waitFor(); await pr.page.waitForTimeout(450);
+    await pr.page.locator('[data-pop="add"]').click(); await pr.page.locator('.pop [data-pr-add]').click(); await add.waitFor(); await pr.page.waitForTimeout(450);
     await pr.page.keyboard.press('Escape'); await pr.page.waitForTimeout(400);
     ok('connections E: Escape on an untouched Add a prompt closes it at once', await add.count() === 0 && await ask.count() === 0);
     await pr.ctx.close();

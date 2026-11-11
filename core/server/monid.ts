@@ -19,18 +19,25 @@ export interface Engine {
   priceMicro: number;
   input: (prompt: string, country: string) => Record<string, unknown>;
 }
+// cloro's endpoints are POST: the body is { prompt, country } (country in capitals, as in 'US').
 const ask = (prompt: string, country: string) => ({ prompt, country });
-// The Google surfaces come from litescrape, whose AI Mode input is not published; it takes the question as query.
-const search = (query: string, country: string) => ({ query, country });
+// The Google surfaces come from litescrape and are GET endpoints: Monid takes their query parameters under queryParams
+// (as `monid inspect` lists them: q, gl, ...). A flat { query, country } is not a valid input and the run is not made.
+const search = (q: string, country: string) => ({ queryParams: { q, gl: String(country || 'US').toLowerCase() } });
 export const ENGINES: Engine[] = [
   { id: 'chatgpt', label: 'ChatGPT', provider: 'cloro', endpoint: '/chatgpt/ask', tries: 2, priceMicro: 5600, input: ask },
-  { id: 'perplexity', label: 'Perplexity', provider: 'cloro', endpoint: '/perplexity/ask', tries: 2, priceMicro: 4800, input: ask },
+  // cloro's Perplexity endpoint answers 400 MODEL_UNAVAILABLE for every call (Perplexity blocks logged-out sessions), so
+  // Gemini, which cloro says to use instead and which answers in the same shape, takes its place.
+  { id: 'gemini', label: 'Gemini', provider: 'cloro', endpoint: '/gemini/ask', tries: 2, priceMicro: 4800, input: ask },
   { id: 'ai-mode', label: 'Google AI Mode', provider: 'litescrape', endpoint: '/google/ai-mode', tries: 3, priceMicro: 150, input: search },
   { id: 'ai-overview', label: 'Google AI Overviews', provider: 'litescrape', endpoint: '/google/ai-overview', tries: 3, priceMicro: 150, input: search },
   { id: 'copilot', label: 'Copilot', provider: 'cloro', endpoint: '/copilot/ask', tries: 2, priceMicro: 8000, input: ask }
 ];
-export const DEFAULT_ENGINES = ['chatgpt', 'perplexity', 'ai-mode'];
+export const DEFAULT_ENGINES = ['chatgpt', 'gemini', 'ai-mode'];
 export const engineOf = (id: string) => ENGINES.find(e => e.id === id) || null;
+/** Engines that are no longer run, kept so the answers already stored under them still read by name. */
+const RETIRED_LABELS: Record<string, string> = { perplexity: 'Perplexity' };
+export const engineLabel = (id: string) => engineOf(id)?.label || RETIRED_LABELS[id] || id;
 
 export interface Source { domain: string; url: string; title: string }
 export interface Answer { text: string; sources: Source[]; brands: string[] }
@@ -59,6 +66,22 @@ const TITLE_KEYS = ['label', 'title', 'name', 'source_name'];
 const BRAND_TYPES = new Set(['brand', 'organization', 'company', 'business']);
 
 /**
+ * The text of litescrape's text_blocks: [{ type: 'heading' | 'paragraph' | 'list', snippet, list: [{ title, snippet }] }]
+ * (captured from a real Google AI Mode run). Its answers carry no single text field.
+ */
+function textBlocks(v: unknown): string {
+  if (!Array.isArray(v)) return '';
+  const out: string[] = [];
+  for (const b of v) {
+    const x = obj(b);
+    if (!x) continue;
+    if (str(x.snippet)) out.push(str(x.snippet));
+    if (Array.isArray(x.list)) for (const i of x.list) { const y = obj(i); if (y) out.push([str(y.title), str(y.snippet)].filter(Boolean).join(': ')); }
+  }
+  return out.join('\n').trim();
+}
+
+/**
  * Reads an engine's answer out of a run's output. cloro answers { success, result: { text, sources: [{ position, url,
  * label, footnote }], entities: [{ type, name }] } }; a source with footnote true was read but not cited, so it is left out.
  * The litescrape answer shape is not published, so the common names for the text and the reference list are tried in turn.
@@ -71,21 +94,23 @@ export function readAnswer(output: unknown): Answer | null {
     o = inner;
   }
   if (!o) return null;
-  const text = TEXT_KEYS.map(k => str(o![k])).find(Boolean) || '';
+  const text = TEXT_KEYS.map(k => str(o![k])).find(Boolean) || textBlocks(o.text_blocks);
   const list = SOURCE_KEYS.map(k => o![k]).find(Array.isArray) as unknown[] | undefined;
   const raw = (list || []).map(obj).filter((x): x is Record<string, unknown> => !!x);
   const cited = raw.some(x => x.footnote !== true) ? raw.filter(x => x.footnote !== true) : raw;
-  const seen = new Set<string>(), sources: Source[] = [];
+  const seen = new Set<string>(), sources: Source[] = [], places: string[] = [];
   for (const x of cited.slice().sort((a, b) => (Number(a.position) || 0) - (Number(b.position) || 0))) {
     const url = URL_KEYS.map(k => str(x[k])).find(u => /^https?:\/\//i.test(u)) || '';
     const domain = hostOf(url);
+    // A Google AI Mode local card links to a Google viewer page, not to the business: the business is a named brand, not a source.
+    if (domain === 'google.com' && /\/searchviewer\//.test(url)) { const t = TITLE_KEYS.map(k => str(x[k])).find(Boolean); if (t) places.push(t.trim()); continue; }
     if (!domain || seen.has(url)) continue;
     seen.add(url);
     sources.push({ domain, url: url.slice(0, 500), title: (TITLE_KEYS.map(k => str(x[k])).find(Boolean) || '').slice(0, 200) });
     if (sources.length >= 20) break;
   }
   const ents = Array.isArray(o.entities) ? o.entities.map(obj).filter(Boolean) as Record<string, unknown>[] : [];
-  const brands = [...new Set(ents.filter(e => BRAND_TYPES.has(str(e.type).toLowerCase())).map(e => str(e.name).trim()).filter(Boolean))].slice(0, 12);
+  const brands = [...new Set([...ents.filter(e => BRAND_TYPES.has(str(e.type).toLowerCase())).map(e => str(e.name).trim()).filter(Boolean), ...places])].slice(0, 12);
   if (!text.trim() && !sources.length) return null;
   return { text, sources, brands };
 }
@@ -183,6 +208,27 @@ function settle(env: Env, status: number, b: RunBody, runId: string | null, labe
   return { ok: true, output: b.output, reportedMicro, runId };
 }
 
+/**
+ * A large answer comes as a file, not inline: output is { data: { download_link, content_type, link_expires_at } } (seen on
+ * DataForSEO's /onpage/lighthouse, about 550 KB). The link is a public, short lived URL on sfs.monid.ai, so it is fetched
+ * with no key, and the run's output becomes the file's JSON. A file that cannot be read leaves the output as it was.
+ */
+const FILE_HOST = /^https:\/\/sfs\.monid\.ai\//;
+const FILE_MAX = 12_000_000;
+async function withFile(env: Env, r: RunResult): Promise<RunResult> {
+  if (!r.ok) return r;
+  const link = obj(obj(r.output)?.data)?.download_link;
+  if (typeof link !== 'string' || !FILE_HOST.test(link)) return r;
+  const f = env.fetch || fetch, ac = new AbortController(), t = setTimeout(() => ac.abort(), 20_000);
+  try {
+    const res = await f(link, { signal: ac.signal, headers: { accept: 'application/json' } });
+    if (!res.ok) return r;
+    const text = await res.text();
+    if (text.length > FILE_MAX) return r;
+    return { ...r, output: JSON.parse(text) };
+  } catch { return r; } finally { clearTimeout(t); }
+}
+
 /** A look at a started run that did not say where it is: a 5xx, a 429, a 404 or an answer that is not JSON. The run may still be going and billing. */
 const unclear = (status: number, body: RunBody | null) => status >= 500 || status === 429 || status === 404 || body === null;
 
@@ -215,7 +261,7 @@ export async function run(env: Env, key: string, req: RunRequest, deadline: numb
     if (unclear(res.status, res.body)) return { ok: false, kind: 'lost', error: NOT_IN_TIME, reportedMicro: null, runId };
     b = res.body || {};
   }
-  return settle(env, res.status, b, runId, label);
+  return withFile(env, settle(env, res.status, b, runId, label));
 }
 
 /** One look at a run started earlier (GET /v1/runs/:id), without waiting: pending while it is still going. */
@@ -230,7 +276,7 @@ export async function runStatus(env: Env, key: string, runId: string, timeoutMs:
   // again later and never started over while it may still be billing.
   if (unclear(res.status, res.body)) return { ok: false, kind: 'lost', error: NOT_IN_TIME, reportedMicro: null, runId };
   if (res.status === 202 || (res.status < 300 && (!b.status || !FINAL.has(b.status)))) return { ok: false, kind: 'pending', error: TOO_LONG, reportedMicro: null, runId };
-  return settle(env, res.status, b, runId, label);
+  return withFile(env, settle(env, res.status, b, runId, label));
 }
 
 /** One call: start the run, wait for an async run until the deadline, and say whether an answer came back. */

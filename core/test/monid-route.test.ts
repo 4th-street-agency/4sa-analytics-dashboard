@@ -86,43 +86,46 @@ test('route: a direct key wins, Monid is the route with only MONID_API_KEY, and 
 });
 
 test('DataForSEO: the direct login wins over Monid, Monid runs one task per run with the raw field names, and neither is off', async () => {
-  const volume = [{ keyword: 'garage door repair', search_volume: 880, cpc: 12.5 }];
+  // Labs keyword_overview, as captured from a real Monid run: [{ items_count, items: [{ keyword, keyword_info, keyword_properties }] }].
+  const volume = [{ items_count: 1, items: [{ keyword: 'garage door repair', keyword_info: { search_volume: 880, cpc: 12.5 }, keyword_properties: { keyword_difficulty: 33 } }] }];
   const direct = await world({ monid: () => { throw new Error('Monid must not be called'); },
     other: () => ({ body: { status_code: 20000, tasks: [{ status_code: 20000, result: volume }] } }) }, { ...MONID_ONLY, DATAFORSEO_LOGIN: 'login@sample.test', DATAFORSEO_PASSWORD: 'pw' });
   const d = await keywordData(direct.q, direct.env, ['garage door repair']);
   assert.equal(d.rows.get('garage door repair')?.volume, 880);
+  assert.equal(d.rows.get('garage door repair')?.difficulty, 33);
   assert.ok(direct.seen.every(s => s.url.startsWith('https://api.dataforseo.com/v3/')));
   assert.equal((await spent(direct.q, direct.env, 'dataforseo')).units, 1, 'a direct call counts against the call cap');
   assert.deepEqual(await spent(direct.q, direct.env, 'monid'), { units: 0, micro: 0 });
 
-  const m = await world({ monid: () => done({ tasks: [{ status_code: 20000, result: volume }] }, 90_000) }, MONID_ONLY);
+  const m = await world({ monid: () => done(volume, 12_240) }, MONID_ONLY);
   const r = await keywordData(m.q, m.env, ['garage door repair']);
   assert.equal(r.error, null);
   assert.equal(r.rows.get('garage door repair')?.volume, 880);
   const [run] = m.runs();
-  assert.deepEqual([run!.provider, run!.endpoint], ['dataforseo', '/keywords/google-ads-search-volume']);
+  assert.deepEqual([run!.provider, run!.endpoint], ['dataforseo', '/labs/keyword-overview']);
   assert.ok(!Array.isArray(run!.input), 'one task object, not the DataForSEO task array');
   assert.deepEqual(run!.input.keywords, ['garage door repair']);
-  assert.equal(run!.input.location_name, 'United States');
+  assert.equal(run!.input.location_code, 2840);
   assert.equal(m.seen.find(s => s.url === `${MONID}/run`)!.auth, 'Bearer monid_test_key');
-  assert.deepEqual(await spent(m.q, m.env, 'monid'), { units: 1, micro: 90_000 }, 'recorded under Monid at the reported cost');
+  assert.deepEqual(await spent(m.q, m.env, 'monid'), { units: 1, micro: 12_240 }, 'recorded under Monid at the reported cost');
   assert.equal((await spent(m.q, m.env, 'dataforseo')).units, 0, 'the DataForSEO call count is for the direct route only');
 
   const none = await world({}, {});
-  const n = await call(none.q, none.env, '/keywords_data/google_ads/search_volume/live', [{ keywords: ['x'] }]);
+  const n = await call(none.q, none.env, '/dataforseo_labs/google/keyword_overview/live', [{ keywords: ['x'] }]);
   assert.equal(n.ok, false);
   assert.match((n as any).error, /MONID_API_KEY.*DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD/);
   assert.equal(none.seen.length, 0, 'nothing is called');
-  assert.equal(Object.keys(MONID_DATAFORSEO).length, 7, 'every DataForSEO path the features use has a Monid endpoint');
+  assert.equal(Object.keys(MONID_DATAFORSEO).length, 8, 'every DataForSEO path the features use has a Monid endpoint');
 });
 
 test('DataForSEO through Monid reads the raw answer and the unwrapped result, for volume rows, Labs items and Backlinks', async () => {
-  const row = { keyword: 'opener repair', search_volume: 90, cpc: 3 };
-  for (const output of [{ tasks: [{ status_code: 20000, result: [row] }] }, [row], { result: [row] }, row]) {
+  const row = { keyword: 'opener repair', keyword_info: { search_volume: 90, cpc: 3 }, keyword_properties: { keyword_difficulty: 12 } };
+  for (const output of [{ tasks: [{ status_code: 20000, result: [{ items: [row] }] }] }, [{ items: [row] }], { result: [{ items: [row] }] }, { items: [row] }, [row]]) {
     const m = await world({ monid: () => done(output) }, MONID_ONLY);
     const r = await keywordData(m.q, m.env, ['opener repair']);
     assert.equal(r.rows.get('opener repair')?.volume, 90, JSON.stringify(output));
-    assert.deepEqual(await spent(m.q, m.env, 'monid'), { units: 1, micro: 90_000 }, 'no reported cost: the listed $0.09');
+    assert.equal(r.rows.get('opener repair')?.difficulty, 12);
+    assert.deepEqual(await spent(m.q, m.env, 'monid'), { units: 1, micro: 12_120 }, 'no reported cost: the listed $0.012 plus $0.00012 a keyword');
   }
   const idea = { keyword: 'spring repair cost', keyword_info: { search_volume: 320, cpc: 4 }, keyword_properties: { keyword_difficulty: 18 } };
   for (const output of [{ tasks: [{ status_code: 20000, result: [{ items: [idea, { ...idea, keyword: 'spring repair near me' }] }] }] },
@@ -168,10 +171,10 @@ test('a COMPLETED run with the provider\'s own 5xx is a failure, never an empty 
 
 test('the shared Monid cap blocks a routed call before it starts, and leaves the last failure alone', async () => {
   const m = await world({ monid: () => done({ tasks: [{ status_code: 20000, result: [] }] }) }, MONID_ONLY);
-  await record(m.q, m.env, 'monid', 1, 4_950_000);
+  await record(m.q, m.env, 'monid', 1, 4_995_000);
   const r = await keywordData(m.q, m.env, ['garage door repair']);
   assert.match(String(r.error), /monthly limit of \$5\.00 on Monid spending is reached/, 'the keyword pages read "monthly limit" as capped');
-  const c = await call(m.q, m.env, '/keywords_data/google_ads/search_volume/live', [{ keywords: ['x'] }]);
+  const c = await call(m.q, m.env, '/dataforseo_labs/google/keyword_overview/live', [{ keywords: ['x'] }]);
   assert.equal((c as any).capped, true);
   assert.equal(m.runs().length, 0, 'nothing reached Monid');
   assert.equal(await lastFailure(m.q), null, 'the cap is not a failure of the key');
@@ -284,10 +287,11 @@ test('tone: the direct key wins, Monid asks Gemini on litescrape with the same i
     const m = await world({ monid: () => done(replies[i], 150) }, MONID_ONLY);
     assert.equal(await tone(m.env, `Answer number ${i} that names Sample Co.`, 'Sample Co'), want[i], JSON.stringify(replies[i]));
     const [run] = m.runs();
-    assert.deepEqual([run!.provider, run!.endpoint, Object.keys(run!.input).sort()], ['litescrape', '/google/gemini', ['prompt', 'timeout']]);
-    assert.match(run!.input.prompt, /Reply with JSON only/);
-    assert.match(run!.input.prompt, new RegExp(`Answer number ${i}`));
-    assert.ok(run!.input.timeout <= 50, 'within litescrape\'s own limit');
+    // A GET endpoint: its parameters go under queryParams (a flat { prompt, timeout } made the run fail: tone stayed Not checked).
+    assert.deepEqual([run!.provider, run!.endpoint, Object.keys(run!.input), Object.keys(run!.input.queryParams).sort()], ['litescrape', '/google/gemini', ['queryParams'], ['prompt', 'timeout']]);
+    assert.match(run!.input.queryParams.prompt, /Reply with JSON only/);
+    assert.match(run!.input.queryParams.prompt, new RegExp(`Answer number ${i}`));
+    assert.ok(run!.input.queryParams.timeout <= 50, 'within litescrape\'s own limit');
     assert.deepEqual(await spent(m.q, m.env, 'monid'), { units: 1, micro: 150 });
   }
   const unread = await world({ monid: () => done({ text: 'I cannot say.' }) }, MONID_ONLY);
@@ -327,6 +331,24 @@ test('PageSpeed stays free first and falls back to Monid Lighthouse only on a 42
   const f = await pagespeed(failed.env, 'https://sample.test/', 'mobile');
   assert.equal(f.ok, false);
   assert.match((f as any).error, /\(429\).*Monid could not measure it either: Lighthouse answered with an error \(504\)/);
+});
+
+test('PageSpeed through Monid reads the report from the file link Monid sends for a large answer (real shape: output.data.download_link)', async () => {
+  // Captured from a real /onpage/lighthouse run: the output is a link to a public JSON file holding [ { categories, audits, ... } ].
+  const lighthouse = { lighthouseVersion: '13.4.0', categories: { performance: { score: 0.61 } }, audits: { 'largest-contentful-paint': { numericValue: 3200.4 }, 'cumulative-layout-shift': { numericValue: 0.08 },
+    'total-blocking-time': { numericValue: 410 }, 'server-response-time': { numericValue: 380 } } };
+  const link = 'https://sfs.monid.ai/abc123';
+  const other = (url: string) => (url === link ? { body: [lighthouse] } : { status: 429, body: { error: { message: 'Quota exceeded' } } });
+  const file = { data: { download_link: link, content_type: 'application/json', link_expires_at: '2026-11-11T16:05:04.000Z' } };
+  const m = await world({ monid: () => done(file, 5000), other }, MONID_ONLY);
+  const r = await pagespeed(m.env, 'https://sample.test/', 'mobile');
+  assert.deepEqual(r, { ok: true, vitals: { url: 'https://sample.test/', strategy: 'mobile', performance: 61, lcpMs: 3200, cls: 0.08, tbtMs: 410, ttfbMs: 380 } });
+  assert.ok(m.seen.some(s => s.url === link), 'the file was fetched');
+  assert.equal(m.seen.find(s => s.url === link)!.auth, null, 'with no Monid key: the link is public');
+  const off = await world({ monid: () => done({ data: { download_link: 'https://evil.example/x.json' } }, 5000), other }, MONID_ONLY);
+  const n = await pagespeed(off.env, 'https://sample.test/', 'mobile');
+  assert.equal(n.ok, false, 'a link on any other host is not fetched');
+  assert.ok(!off.seen.some(s => s.url.startsWith('https://evil.example')));
 });
 
 test('Connections: a module Monid runs says "Uses Monid." and names its own keys as the optional override', async () => {

@@ -1,5 +1,7 @@
-/* AI search, AI audit: how ready a site is for AI answers, for the site's own domain or a competitor's. Reads
-   /admin/api/ai/audit (the list) and ?id= (one audit) into ctx.x = { list, audit, id }. Run audit POSTs the domain;
+/* AI search, AI audit: how ready a site is for AI answers, for the site's own domain or a competitor's. #/ai/audit is the
+   newest report of Your site (Refresh, in the header, runs a new one after showing what it can cost); ?view=history is the
+   list of every audit with the form for another site, and ?id= opens one. Reads /admin/api/ai/audit (the list) and ?id=
+   (one audit) into ctx.x = { list, audit, id }. Findings open Proto.findingSheet, which the AI search summary uses too. Run audit POSTs the domain;
    while an audit runs, this page asks the server to work on it (POST ?action=run, under the cron's lease) and shows
    its progress. Copy report and Download read ?id=&md=1. There is no public link. Crawled and answer text is escaped
    everywhere. Loads after page-ai.js, whose AI search group it adds a page to. */
@@ -38,9 +40,68 @@
     .pg-au-tr blockquote { margin: 8px 0 0; padding: 10px 12px; background: var(--raised); border-radius: 10px; font-size: 13px; line-height: 1.5; color: var(--ink-2); overflow-wrap: anywhere; white-space: pre-wrap; }
     .pg-au-tr p { margin: 6px 0 0; font-size: 12.5px; color: var(--ink-2); overflow-wrap: anywhere; }
     .pg-au-notes { margin: 0; padding-left: 18px; font-size: 13px; color: var(--ink-2); line-height: 1.5; overflow-wrap: anywhere; }
+    .pg-au-fr { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: 72px minmax(0, 1fr) 16px; gap: 10px; align-items: center; width: 100%; padding: 10px 6px; margin: 0 -6px; border-top: 1px solid var(--line); border-radius: 10px; font-size: 13px; line-height: 1.4; color: var(--ink); text-align: left; }
+    .pg-au-fr:first-child { border-top: 0; } .pg-au-fr:hover { background: var(--raised); } .pg-au-fr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .pg-au-fr small { display: block; color: var(--ink-3); font-size: 12px; margin-top: 2px; }
+    .pg-au-fr .chv { width: 14px; height: 14px; stroke: var(--ink-3); fill: none; stroke-width: 2.2; }
+    .pg-au-frs { display: flex; flex-direction: column; }
+    .pg-au-sub { margin: 4px 0 0; font-size: 12.5px; color: var(--ink-3); overflow-wrap: anywhere; }
+    .fx .au-fs { display: flex; flex-direction: column; gap: 10px; font-size: 13.5px; line-height: 1.5; color: var(--ink-2); }
+    .fx .au-fs h3 { font-size: 17px; font-weight: 700; line-height: 1.3; margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+    .fx .au-fs h4 { font-size: 12px; font-weight: 600; color: var(--ink-3); margin: 8px 0 0; }
+    .fx .au-fs p { margin: 0; overflow-wrap: anywhere; }
+    .fx .au-fs ul { list-style: none; margin: 0; padding: 0; } .fx .au-fs li { border-top: 1px solid var(--line); } .fx .au-fs li:first-child { border-top: 0; }
+    .fx .au-fs li a { display: block; padding: 7px 0; font-size: 13px; color: var(--ink); text-decoration: none; overflow-wrap: anywhere; } .fx .au-fs li a:hover { color: var(--acc-ink); text-decoration: underline; }
+    .fx .au-fs .au-act { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--line); }
   </style>`;
 
-  const SEV = { high: ['bad', 'High'], medium: ['warn', 'Medium'], low: ['neutral', 'Low'] };
+  const SEV = { high: ['bad', 'High'], fail: ['bad', 'High'], medium: ['warn', 'Medium'], warn: ['warn', 'Medium'], low: ['neutral', 'Low'], info: ['neutral', 'Low'] };
+  // Why a finding matters and the fix, by kind. A kind this map does not know uses the finding's own message as the why.
+  const FINDING_TEXT = {
+    'ai-crawlers-blocked': ['AI crawlers that are blocked cannot read the site, so the assistants behind them cannot quote it.', 'Allow the AI crawlers in robots.txt, or leave them out of any blanket disallow.'],
+    'no-llms-txt': ['llms.txt is an emerging convention that tells AI engines which pages matter most. Few sites have one yet.', 'Add an llms.txt at the root that lists the pages that best answer buyer questions.'],
+    'no-robots-txt': ['Without a robots.txt there is no sitemap directive pointing crawlers at the full site.', 'Add a robots.txt that allows crawlers and names the sitemap.'],
+    'no-sitemap': ['Without a sitemap, crawlers find pages only by following links, so some are missed.', 'Publish a sitemap and name it in robots.txt.'],
+    'no-pagespeed': ['No page returned a PageSpeed score, so speed is left out of the score.', 'Check the PageSpeed key or quota, then run the audit again.'],
+    'never-mentioned': ['AI engines answered the target prompts without naming the brand once.', 'Add pages that answer those prompts directly, with the brand named in the text.'],
+    'mentioned-never-cited': ['AI engines name the brand but never link to the site as a source.', 'Give each target prompt a page that answers it and can be cited.'],
+    'thin-pages': ['A page with too little text gives an AI engine nothing to quote.', 'Add clear, specific answers to the pages listed.']
+  };
+  const siteName = () => String((globalThis.AdminConfig || {}).domain || 'the site');
+  const copyBtn = (c, text) => (c.copyBtn ? c.copyBtn(text) : `<button type="button" class="btn" data-copy="${c.esc(text)}">Copy prompt for Claude</button>`);
+  const findingBrief = (A, f) => {
+    const sev = (SEV[f.severity] || SEV.low)[1], pages = Array.isArray(f.pages) ? f.pages : [], t = FINDING_TEXT[f.kind], fix = t ? t[1] : 'Fix the pages listed, then run the audit again.';
+    return `On ${A.domain || siteName()}, the AI audit found "${f.message}" (${sev})${pages.length ? ` on ${n(f.pageCount || pages.length)} ${(f.pageCount || pages.length) === 1 ? 'page' : 'pages'}:\n${pages.map(p => p.url).join('\n')}` : '.'}\n\nFix: ${fix}\n\nMake the change in the site code, then list the files you changed.`;
+  };
+  // A sheet that walks the findings one at a time: severity, title, the pages, why it matters, the fix, Copy prompt for
+  // Claude and Mark as intended. Used by the audit report and the AI search summary.
+  Proto.findingSheet = ({ opener, audit, findings, index = 0 }) => {
+    const c = Proto.c, A = audit || {};
+    return Proto.detailSheet({ opener, title: 'Finding', items: findings, index,
+      render: f => {
+        const sev = SEV[f.severity] || SEV.low, pages = Array.isArray(f.pages) ? f.pages : [], t = FINDING_TEXT[f.kind];
+        const why = t ? t[0] : f.message, fix = t ? t[1] : 'Fix the pages listed, then run the audit again.';
+        const total = f.pageCount || pages.length;
+        const list = pages.length ? `<h4>Pages <span>${n(total)}</span></h4><ul>${pages.slice(0, 25).map(p => `<li><a href="${/^https?:\/\//.test(p.url) ? c.esc(p.url) : '#'}" target="_blank" rel="noopener noreferrer">${c.esc(pathOf(p.url))}</a></li>`).join('')}${total > pages.slice(0, 25).length ? `<li><span class="muted">and ${n(total - Math.min(25, pages.length))} more</span></li>` : ''}</ul>` : '';
+        return `<div class="au-fs">${c.pill(sev[0], sev[1])}<h3>${c.esc(f.message)}</h3>${list}<h4>Why it matters</h4><p>${c.esc(why)}</p><h4>Fix</h4><p>${c.esc(fix)}</p>
+          <div class="au-act">${copyBtn(c, findingBrief(A, f))}<button type="button" class="btn" data-au-intended="${c.esc(f.kind)}" aria-pressed="${!!f.intended}">${c.icon('check', '')}<span>${f.intended ? 'Marked as intended' : 'Mark as intended'}</span></button></div><p class="pg-au-msg" role="status" aria-live="polite" data-au-fmsg></p></div>`;
+      },
+      onShow: (body, f) => {
+        const b = body.querySelector('[data-au-intended]'); if (!b) return;
+        b.addEventListener('click', async () => {
+          if (b.getAttribute('aria-disabled') === 'true') return;
+          b.setAttribute('aria-disabled', 'true');
+          const want = !f.intended;
+          const r = await Proto.write('POST', 'ai/audit?action=intended', { domain: A.domain || siteName(), kind: f.kind, intended: want });
+          b.removeAttribute('aria-disabled');
+          const msg = body.querySelector('[data-au-fmsg]');
+          if (!r.ok) { if (msg) msg.textContent = r.message || 'Could not save that. Try again.'; return; }
+          f.intended = want ? { by: '', at: new Date().toISOString() } : null;
+          b.setAttribute('aria-pressed', String(want)); b.querySelector('span').textContent = want ? 'Marked as intended' : 'Mark as intended';
+          document.querySelectorAll(`[data-au-find-kind="${CSS.escape(f.kind)}"] .pg-au-int`).forEach(el => { el.hidden = !want; });
+        });
+      } });
+  };
   const n = v => Number(v || 0).toLocaleString('en-US');
   const pct = v => (v == null ? 'Not measured' : `${Math.round(v * 100)}%`);
   const usd = v => '$' + (Number(v) || 0).toFixed(2);
@@ -60,13 +121,20 @@
       catch (e) { throw err; }
     }
   }
+  // #/ai/audit: the newest audit of Your site, else none. ?view=history: the list. ?id=: that audit.
   async function load() {
-    const id = String((Proto.query || {}).id || '');
+    const q = Proto.query || {}, id = String(q.id || ''), history = q.view === 'history';
     const list = await getOwn('ai/audit');
     if (list && list.notReady) return list;
+    let want = id;
+    if (!want && !history && (list.configured || {}).firecrawl) {
+      const site = ((list || {}).site || {}).domain, all = Array.isArray((list || {}).audits) ? list.audits : [];
+      const own = all.find(a => a.kind === 'site') || all.find(a => a.domain === site);
+      if (own) want = String(own.id);
+    }
     let audit = null;
-    if (/^\d{1,15}$/.test(id)) audit = await Proto.get(`ai/audit?id=${id}`).then(b => b.audit, err => { if (err && err.status === 401) throw err; return { missing: (err && err.status) || 0 }; });
-    return { list, audit, id: id || null };
+    if (/^\d{1,15}$/.test(want)) audit = await Proto.get(`ai/audit?id=${want}`).then(b => b.audit, err => { if (err && err.status === 401) throw err; return { missing: (err && err.status) || 0 }; });
+    return { list, audit, id: /^\d{1,15}$/.test(want) ? want : null, explicit: !!id, history };
   }
 
   // ---------- The list and the form ----------
@@ -96,15 +164,16 @@
       ]) });
   }
 
+  const lockedAudit = c => c.card({ body: c.locked({ title: 'Turn on the AI audit', level: 2, action: c.setup('monid', 'Set up Monid'), body:
+        'The audit reads up to 150 pages through Firecrawl, checks whether AI crawlers can reach them, read them without JavaScript and quote them, and asks ChatGPT, Gemini and Google AI Mode your target prompts. Add <code>MONID_API_KEY</code> in your hosting settings, then redeploy. <code>FIRECRAWL_API_KEY</code> is optional, to read pages on your own Firecrawl account instead.' }) });
+
   function listView(c, L) {
     const audits = Array.isArray(L.audits) ? L.audits : [], parts = [];
-    parts.push(c.hl('See how ready a site is for AI answers: whether AI crawlers may reach it, can read it without JavaScript and can quote it, and whether AI engines name or cite it.'));
+    parts.push(`<div class="pg-au-top">${c.btn('Latest report', { kind: 'quiet', attrs: 'type="button" data-go="ai/audit"' })}</div>`);
     if (!(L.configured || {}).firecrawl) {
-      parts.push(c.card({ body: c.locked({ title: 'Turn on the AI audit', level: 2, action: c.setup('monid', 'Set up Monid'), body:
-        'The audit reads up to 150 pages through Firecrawl, checks whether AI crawlers can reach them, read them without JavaScript and quote them, and asks ChatGPT, Perplexity and Google AI Mode your target prompts. Add <code>MONID_API_KEY</code> in your hosting settings, then redeploy. <code>FIRECRAWL_API_KEY</code> is optional, to read pages on your own Firecrawl account instead.' }) }));
+      parts.push(lockedAudit(c));
     } else parts.push(formCard(c, L));
     parts.push(c.card({ title: 'Audits', icon: 'page', right: audits.length ? n(audits.length) : '', body: audits.length ? auditsTable(c, audits) : c.empty('No audits yet.') }));
-    parts.push(c.note('Audits stay behind sign in. There is no public link: to share one, open it and use Copy report or Download.'));
     return parts.join('');
   }
 
@@ -119,12 +188,10 @@
 
   function findingsList(c, list) {
     if (!list.length) return c.empty('Nothing to fix was found.');
-    return `<ul class="pg-au-find">${list.map(f => {
-      const sev = SEV[f.severity] || SEV.low, pages = Array.isArray(f.pages) ? f.pages : [];
-      const more = f.truncated ? `<li>and ${n(f.pageCount - pages.length)} more</li>` : '';
-      const det = pages.length ? `<details><summary>${pages.length === 1 ? 'Show the page' : `Show the ${n(f.pageCount)} pages`}</summary><ul>${pages.map(p => `<li>${c.esc(pathOf(p.url))}</li>`).join('')}${more}</ul></details>` : '';
-      return `<li>${c.pill(sev[0], sev[1])}<div><p>${c.esc(f.message)}</p>${det}</div></li>`;
-    }).join('')}</ul>`;
+    return `<div class="pg-au-frs">${list.map((f, i) => {
+      const sev = SEV[f.severity] || SEV.low, total = f.pageCount || (Array.isArray(f.pages) ? f.pages.length : 0);
+      return `<button type="button" class="pg-au-fr" data-au-find="${i}" data-au-find-kind="${c.esc(f.kind)}" aria-haspopup="dialog">${c.pill(sev[0], sev[1])}<span>${c.esc(f.message)}<small>${total ? `${n(total)} ${total === 1 ? 'page' : 'pages'}` : 'Site wide'}<span class="pg-au-int"${f.intended ? '' : ' hidden'}>, marked as intended</span></small></span><svg class="chv" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>`;
+    }).join('')}</div>`;
   }
 
   function aiCard(c, ai) {
@@ -158,24 +225,29 @@
         [p.speed == null ? { html: '<span class="muted">None</span>', sort: -1 } : p.speed])) }) });
   }
 
-  function reportView(c, L, A) {
-    const back = `<div class="pg-au-top">${c.btn('All audits', { kind: 'quiet', attrs: 'type="button" data-go="ai/audit"' })}</div>`;
+  function reportView(c, L, A, explicit) {
+    const back = `<div class="pg-au-top">${c.btn('History', { kind: 'quiet', attrs: 'type="button" data-go="ai/audit?view=history"' })}</div>`;
     if (!A || A.missing) return back + c.card({ body: c.empty(A && A.missing === 404 ? 'That audit no longer exists.' : 'Could not load this audit.') });
-    const head = `<div class="pg-au-head">${A.report ? c.ring(A.report.score) : ''}<div><h2>${c.esc(A.domain)}</h2><p>${c.esc(A.label)}. Started ${c.esc(day(A.createdAt))} by ${c.esc(A.createdBy)}.${A.report ? ` Grade ${c.esc(A.report.grade)}.` : ''}</p></div></div>`;
+    const note = A.report && (A.report.notes || []).length ? `<p class="pg-au-sub">Could not be measured: ${c.esc(A.report.notes.join(' '))}</p>` : '';
+    const head = `<div class="pg-au-head">${A.report ? c.ring(A.report.score) : ''}<div><h2>${c.esc(A.domain)}</h2><p>${c.esc(A.label)}. Started ${c.esc(day(A.createdAt))} by ${c.esc(A.createdBy)}.${A.report ? ` Grade ${c.esc(A.report.grade)}.` : ''}</p>${note}</div></div>`;
     if (A.status === 'queued' || A.status === 'running') return back + c.card({ body: head }) + progressCard(c, A);
     if (!A.report) return back + c.card({ body: head }) + c.card({ title: 'The audit stopped', icon: 'bolt', body: c.muted(c.esc(A.error || 'It did not finish.')) });
     const R = A.report;
     const actions = `<div class="pg-au-actions">${c.btn('Copy report', { icon: 'copy', attrs: `type="button" data-au-copy="${idOf(A)}"` })}${c.btn('Download .md', { attrs: `type="button" data-au-dl="${idOf(A)}"` })}<span class="pg-au-msg" role="status" aria-live="polite"></span></div>`;
     const parts = [back, c.card({ body: `<div class="pg-au-top">${head}${actions}</div>` })];
-    if ((R.notes || []).length) parts.push(c.card({ title: 'What could not be measured', icon: 'bolt', body: `<ul class="pg-au-notes">${R.notes.map(x => `<li>${c.esc(x)}</li>`).join('')}</ul>` }));
     parts.push(c.row('11',
       c.card({ title: 'Pillars', icon: 'rank', body: c.table({ cols: [{ label: 'Pillar' }, { label: 'Score', num: true, bar: true }, { label: 'Weight', num: true }],
         rows: (R.pillars || []).map(p => [p.label, p.score == null ? { html: '<span class="muted">Not measured</span>', sort: -1 } : p.score, p.weight]) }) }),
       c.card({ title: 'Top findings', icon: 'flame', body: findingsList(c, R.headline || []) })));
     parts.push(aiCard(c, R.ai));
     parts.push(pagesCard(c, A));
-    parts.push(c.note(`${n(R.pagesGraded)} ${R.pagesGraded === 1 ? 'page' : 'pages'} graded. The score is a weighted average of the pillars that could be measured; a pillar that could not is left out, never counted as zero. Formula version ${n(R.formulaVersion)}. AI calls cost ${usd((R.costMicro || 0) / 1e6)}.`));
     return parts.join('');
+  }
+
+  // No audit of Your site yet: the form (or the locked card) in place of a report.
+  function noReport(c, L) {
+    if (!(L.configured || {}).firecrawl) return lockedAudit(c);
+    return c.card({ title: 'AI audit', icon: 'search', body: c.empty('No audit of your site yet. Select Refresh to run the first one.') }) + formCard(c, L);
   }
 
   function auditPage({ c, x }) {
@@ -185,7 +257,9 @@
     }
     if (x.notReady) return STYLE + `<div class="pg-stub" data-stub="ai/audit">${c.card({ body: c.locked({ title: 'The AI audit is not available yet', body: c.esc(x.message || 'Run the database migration (INSTALL.md step 3), then reload this page.'), level: 2 }) })}</div>`;
     const L = x.list || {};
-    return STYLE + `<div class="pg-au">${x.id ? reportView(c, L, x.audit) : listView(c, L)}</div>`;
+    if (!x.history && !x.explicit && !(L.configured || {}).firecrawl) return STYLE + `<div class="pg-au">${lockedAudit(c)}</div>`;
+    const body = x.history ? listView(c, L) : x.id ? reportView(c, L, x.audit, x.explicit) : noReport(c, L);
+    return STYLE + `<div class="pg-au">${body}</div>`;
   }
 
   // ---------- Behavior ----------
@@ -235,10 +309,42 @@
     return ok;
   }
 
+  // Refresh, in the header: what it can cost first, then Run. The module's own actions stay for the other AI search pages.
+  function auditActions(ctx) {
+    const c = ctx.c, L = (ctx.x && ctx.x.list) || {};
+    if (ctx.page !== 'audit' || !(L.configured || {}).firecrawl) return '';
+    return `<button type="button" class="btn primary" data-au-refresh-pop aria-expanded="false" aria-haspopup="dialog">${c.icon('refresh', '')}Refresh</button>`;
+  }
+  function hydrateAuditActs(el, ctx) {
+    const c = Proto.c, L = (ctx.x && ctx.x.list) || {}, site = (L.site || {}).domain || '';
+    const b = el.querySelector('[data-au-refresh-pop]'); if (!b) return;
+    b.addEventListener('click', () => {
+      const most = L.estimate && typeof L.estimate.most === 'number' ? L.estimate.most : null, sp = L.spend || {};
+      const pop = Proto.popover({ opener: b, label: 'Refresh the audit', html: `<dl class="pop-kv"><dt>Site</dt><dd>${c.esc(site || 'Not set')}</dd><dt>Reads</dt><dd>Up to 150 pages</dd><dt>This month</dt><dd>${c.esc(usd(sp.month))} of ${c.esc(usd(sp.cap))}</dd><dt>Cost</dt><dd class="big">${most == null ? 'Not known' : 'Up to ' + c.esc('$' + most.toFixed(2))}</dd></dl>
+        <button type="button" class="btn primary" data-au-refresh${site ? '' : ' aria-disabled="true"'}>Run audit</button><p class="pop-msg" role="status" aria-live="polite" data-pop-msg></p>` });
+      if (!pop) return;
+      pop.el.addEventListener('click', async e => {
+        const g = e.target.closest('[data-au-refresh]'); if (!g || g.getAttribute('aria-disabled') === 'true') return;
+        g.setAttribute('aria-disabled', 'true');
+        const r = await Proto.write('POST', 'ai/audit', { domain: site });
+        const msg = pop.el.querySelector('[data-pop-msg]');
+        if (!r.ok) { g.removeAttribute('aria-disabled'); if (msg) msg.textContent = r.message || 'Could not start it. Try again.'; return; }
+        pop.close(false);
+        Proto.navigate(`ai/audit?id=${r.body.audit.id}`);
+      });
+    });
+  }
+  (function wrapActions() {
+    const mod = Proto.pages.ai, prev = mod.actions, prevH = mod.hydrateActs;
+    mod.actions = ctx => (ctx && ctx.page === 'audit' ? auditActions(ctx) : prev ? prev(ctx) : '');
+    mod.hydrateActs = (el, ctx) => { if (ctx && ctx.page === 'audit') hydrateAuditActs(el, ctx); else if (prevH) prevH(el, ctx); };
+  })();
+
   Proto.addPages('ai', {
     pages: { audit: auditPage },
     load: page => (page === 'audit' ? load() : null),
-    hydrate(root) {
+    hydrate(root, ctx) {
+      Proto.pages.ai.__auditX = ctx && ctx.page === 'audit' ? ctx.x : null;
       const pg = root.querySelector('.pg-au');
       if (!pg || pg.dataset.auReady) return;
       pg.dataset.auReady = '1';
@@ -257,6 +363,8 @@
         Proto.navigate(`ai/audit?id=${r.body.audit.id}`);
       });
       pg.addEventListener('click', async e => {
+        const fr = e.target.closest('[data-au-find]');
+        if (fr) { e.stopPropagation(); const X = Proto.pages.ai.__auditX; if (X && X.audit && X.audit.report) Proto.findingSheet({ opener: fr, audit: X.audit, findings: X.audit.report.headline || [], index: Number(fr.dataset.auFind) }); return; }
         const pick = e.target.closest('[data-au-pick]');
         if (pick) { const input = pg.querySelector('#au-domain'); input.value = pick.dataset.auPick; input.removeAttribute('aria-invalid'); input.focus(); return; }
         const copy = e.target.closest('[data-au-copy]'), dl = e.target.closest('[data-au-dl]');

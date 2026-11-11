@@ -60,9 +60,10 @@ export async function run({ open, ok, BASE, OUT }) {
     const groups = await page.evaluate(() => [...document.querySelectorAll('#tree > .grp')].map(g => g.querySelector('.lbl').textContent.trim()));
     const kids = id => page.evaluate(g => [...document.querySelectorAll(`#kids-${g} .lbl`)].map(x => x.textContent.trim()), id);
     ok('plumbing: the menu runs Summary, Leads, Traffic, AI search, Content, Settings', groups.filter(g => CORE.includes(g)).join() === CORE.join(), groups.join(', '));
-    ok('plumbing: Content lists Search Console, Keywords, Competitors, Site health, Suggestions, Calendar; AI search ends with AI audit',
-      (await kids('content')).join() === 'Search Console,Keywords,Competitors,Site health,Suggestions,Calendar' && (await kids('ai')).join() === 'AI referrals,Target prompts,AI audit',
+    ok('plumbing: Content lists Search Console, Keywords, Keyword map, Competitors, Site health, Suggestions, Calendar; AI search lists AI referrals, Target prompts, Topic map, AI audit',
+      (await kids('content')).join() === 'Search Console,Keywords,Keyword map,Competitors,Site health,Suggestions,Calendar' && (await kids('ai')).join() === 'AI referrals,Target prompts,Topic map,AI audit',
       `${(await kids('content')).join()} | ${(await kids('ai')).join()}`);
+    ok('plumbing: Settings lists Company, Search Console, AI platforms, Connections, People', (await kids('settings')).join() === 'Company,Search Console,AI platforms,Connections,People', (await kids('settings')).join());
     const bad = [];
     for (const [hash, title] of PAGES) {
       await go(page, `#/${hash}`);

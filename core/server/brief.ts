@@ -13,7 +13,7 @@
 import { similar } from './content-index.ts';
 import { localDate, timezone } from './data.ts';
 import { guardedFetch } from './guarded-fetch.ts';
-import { engineOf } from './monid.ts';
+import { engineLabel } from './monid.ts';
 import { nowOf, type Env, type Query, type Row } from './shared.ts';
 
 export class GapNotFound extends Error { constructor() { super('That suggestion no longer exists. Reload the page.'); } }
@@ -151,7 +151,7 @@ async function latestAnswers(q: Query, promptId: string): Promise<Row[]> {
     [promptId]
   );
 }
-const engineName = (id: unknown) => engineOf(String(id))?.label || String(id);
+const engineName = (id: unknown) => engineLabel(String(id));
 const jsonList = (v: unknown): unknown[] => { if (Array.isArray(v)) return v; if (typeof v === 'string') { try { const p = JSON.parse(v); return Array.isArray(p) ? p : []; } catch { return []; } } return []; };
 
 const bullets = (lines: string[]) => lines.map(l => `- ${l}`).join('\n');

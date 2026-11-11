@@ -74,7 +74,7 @@ test('prompts: add, edit, pause, delete, and every refusal', async () => {
   const add = await call('POST', '', { text: '  best   sample service near me ', topic: 'Local' });
   assert.equal(add.status, 201);
   assert.deepEqual({ ...add.body.prompt, id: undefined, createdAt: undefined },
-    { id: undefined, text: 'best sample service near me', topic: 'Local', engines: ['chatgpt', 'perplexity', 'ai-mode'], active: true, createdBy: 'person@sample.test', createdAt: undefined });
+    { id: undefined, text: 'best sample service near me', topic: 'Local', engines: ['chatgpt', 'gemini', 'ai-mode'], active: true, createdBy: 'person@sample.test', createdAt: undefined });
   const id = add.body.prompt.id;
   assert.equal((await call('POST', '', { text: 'BEST SAMPLE SERVICE NEAR ME' })).status, 409, 'the same question twice');
   assert.deepEqual((await call('POST', '', { text: 'ok?', engines: ['bard'] })).body.field, 'engines');
@@ -95,11 +95,26 @@ test('prompts: add, edit, pause, delete, and every refusal', async () => {
   assert.equal((await call('POST', '', { text: 'best sample service near me' })).status, 201, 'a deleted question can be added again');
 });
 
+test('reading Google AI Mode: text from text_blocks, local cards are brands not sources (real litescrape shape)', () => {
+  const a = readAnswer({
+    references: [
+      { index: 0, link: 'https://www.google.com/searchviewer/10?svid=abc', snippet: '8600 Sweet Valley Dr', source: 'Google', title: 'Gamma Visual Solutions' },
+      { index: 1, link: 'https://www.frase.io/blog/how-to-get-cited', snippet: 'GEO', source: 'Frase.io', title: 'Mastering AI Citations' }
+    ],
+    text_blocks: [{ snippet: 'Shared', type: 'heading' }, { snippet: 'Several companies serve Denver:', type: 'paragraph' },
+      { type: 'list', list: [{ title: 'Best for', snippet: 'Commercial AV integration.' }] }],
+    search_metadata: {}, billed: true })!;
+  assert.match(a.text, /Several companies serve Denver:/);
+  assert.match(a.text, /Best for: Commercial AV integration\./);
+  assert.deepEqual(a.sources.map(s => s.domain), ['frase.io'], 'a Google viewer link is not a cited source');
+  assert.deepEqual(a.brands, ['Gamma Visual Solutions']);
+});
+
 test('Run now: cited, named and not found per engine; a 503 inside COMPLETED is no answer and is left out of the shares', async () => {
   const script = {
     '/chatgpt/ask': [done(cloro('Sample Co is a fine pick.', ['https://rival.example/', 'https://sample.test/services']))],
-    // Perplexity times out once (504, not billed), then answers on the retry.
-    '/perplexity/ask': [done(null, 0, 504), done(cloro('Rival Co leads here.', ['https://rival.example/', 'https://other.example/']), 4800)],
+    // Gemini times out once (504, not billed), then answers on the retry.
+    '/gemini/ask': [done(null, 0, 504), done(cloro('Rival Co leads here.', ['https://rival.example/', 'https://other.example/']), 4800)],
     '/google/ai-mode': [completed503]
   };
   const { q, call, calls } = await setup(script);
@@ -108,11 +123,13 @@ test('Run now: cited, named and not found per engine; a 503 inside COMPLETED is 
   const run = await call('POST', `?id=${id}&action=run`);
   assert.equal(run.status, 200);
   const states = Object.fromEntries(run.body.results.map((r: any) => [r.engine, r.state]));
-  assert.deepEqual(states, { chatgpt: 'cited', perplexity: 'absent', 'ai-mode': 'none' });
+  assert.deepEqual(states, { chatgpt: 'cited', gemini: 'absent', 'ai-mode': 'none' });
   assert.equal(calls.filter(c => c.endpoint === '/google/ai-mode').length, 3, 'Google AI Mode gets 3 tries');
-  assert.equal(calls.filter(c => c.endpoint === '/perplexity/ask').length, 2, 'the others get 1 retry');
-  const asked = calls.filter(c => c.endpoint !== '/google/gemini');
-  assert.ok(asked.every(c => (c.input as any).country === 'CA'), 'every engine call asks from the set country');
+  assert.equal(calls.filter(c => c.endpoint === '/gemini/ask').length, 2, 'the others get 1 retry');
+  assert.ok(calls.filter(c => c.provider === 'cloro').every(c => (c.input as any).country === 'CA'), 'every cloro call (POST) asks from the set country, flat');
+  const mode = calls.find(c => c.endpoint === '/google/ai-mode')!.input as any;
+  assert.deepEqual(Object.keys(mode), ['queryParams'], 'litescrape is a GET endpoint: its parameters go under queryParams');
+  assert.deepEqual([mode.queryParams.q, mode.queryParams.gl], ['who does sample service', 'ca'], 'Google AI Mode takes q and a lowercase gl');
   // Right after the run, the tone of the two answers is read (through Monid, the default route) and nothing else.
   assert.equal(calls.filter(c => c.endpoint === '/google/gemini').length, 2, 'one tone read per ok answer, after the check');
   assert.equal((await call('POST', `?id=${id}&action=run`)).status, 429, 'Run now twice in a row');
@@ -134,7 +151,7 @@ test('Run now: cited, named and not found per engine; a 503 inside COMPLETED is 
   const g = D.runs.find((r: any) => r.engine === 'chatgpt');
   assert.deepEqual([g.cited, g.named, g.brands, g.sources.length, g.excerpt], [true, true, ['Rival Co'], 2, 'Sample Co is a fine pick.']);
   const rows = await q(`SELECT engine, ok, cited, named, attempts FROM a_prompt_runs ORDER BY engine`);
-  assert.deepEqual(rows.map(r => [r.engine, r.ok, r.cited, r.named, r.attempts]), [['ai-mode', false, null, null, 3], ['chatgpt', true, true, true, 1], ['perplexity', true, false, false, 2]]);
+  assert.deepEqual(rows.map(r => [r.engine, r.ok, r.cited, r.named, r.attempts]), [['ai-mode', false, null, null, 3], ['chatgpt', true, true, true, 1], ['gemini', true, false, false, 2]]);
 });
 
 test('an async run is polled until it completes', async () => {
@@ -199,7 +216,7 @@ test('settings: domain, names, country and cadence are checked; before the migra
 });
 
 // ---------- Suggest prompts ----------
-// The home page and the key pages it links to come through Monid's Firecrawl, the suggestions from Perplexity. All fake.
+// The home page and the key pages it links to come through Monid's Firecrawl, the suggestions from Gemini. All fake.
 const homePage = (url: string) => ({ success: true, data: {
   markdown: '# Sample Co\n\nWe repair sample widgets for homes and offices.',
   rawHtml: '<html><head><title>Sample Co</title></head><body><h1>Sample Co</h1></body></html>',
@@ -212,11 +229,11 @@ const SUGGESTED = ['BUSINESS: Sample widget repair for homes and offices.',
 test('Suggest prompts: the quote first, then one AI answer from the site\'s own pages, tracked ones left out, nothing added', async () => {
   const script: Record<string, Reply[]> = {
     '/scrape': [done(homePage('https://sample.test/'), 1000)],
-    '/perplexity/ask': [done(cloro(SUGGESTED, []), 4800)]
+    '/gemini/ask': [done(cloro(SUGGESTED, []), 4800)]
   };
   const { q, call, calls } = await setup(script);
   await call('POST', '', { text: 'Who does sample service' });
-  // The quote, from Monid's listed prices: three page reads and one Perplexity answer, retried once at most.
+  // The quote, from Monid's listed prices: three page reads and one Gemini answer, retried once at most.
   const L = (await call('GET')).body;
   assert.deepEqual(L.suggest, { cost: 0.0078, most: 0.0126, left: 5, cap: 5, error: null });
   const r = await call('POST', '?action=suggest');
@@ -227,7 +244,7 @@ test('Suggest prompts: the quote first, then one AI answer from the site\'s own 
   assert.deepEqual([r.body.understanding, r.body.pages, r.body.cost, r.body.room], ['Sample widget repair for homes and offices.', 3, 0.0078, 49]);
   // Read: the home page, then the two key pages it links to on its own site. Not the blog post, the PDF or another site.
   assert.deepEqual(calls.filter(c => c.endpoint === '/scrape').map(c => (c.input as any).url), ['https://sample.test/', 'https://sample.test/about', 'https://sample.test/services']);
-  const asked = calls.find(c => c.endpoint === '/perplexity/ask')!;
+  const asked = calls.find(c => c.endpoint === '/gemini/ask')!;
   assert.match(String((asked.input as any).prompt), /write 15 questions/);
   assert.equal((String((asked.input as any).prompt).match(/^URL: /gm) || []).length, 3, 'the key pages are in the context');
   assert.match(String((asked.input as any).prompt), /and some of the pages it links to/);
@@ -263,7 +280,7 @@ test('Suggest prompts says plainly why it cannot run: no key, the cap, an unread
   const r4 = await down.call('POST', '?action=suggest');
   assert.equal(r4.status, 502);
   assert.match(r4.body.message, /The home page could not be read/);
-  assert.equal(down.calls.filter(c => c.endpoint === '/perplexity/ask').length, 0);
+  assert.equal(down.calls.filter(c => c.endpoint === '/gemini/ask').length, 0);
 });
 
 test('a paid crawl or audit of Your site waits until it is set: never the preview address the dashboard was opened on', async () => {

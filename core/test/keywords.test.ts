@@ -35,6 +35,10 @@ async function setup(script: Record<string, Reply | ((body: any) => Reply)> = {}
 }
 
 const PATH = '/keywords_data/google_ads/search_volume/live';
+// keywordData asks Labs keyword_overview (volume, difficulty and intent in one call), not Google Ads volume.
+const OVERVIEW = '/dataforseo_labs/google/keyword_overview/live';
+const overviewRow = (keyword: string, volume: number | null, difficulty: number | null = 40) => ({ keyword, keyword_info: { search_volume: volume, cpc: 1.5 }, keyword_properties: { keyword_difficulty: difficulty }, search_intent_info: { main_intent: 'commercial' } });
+const overviewOk = (rows: unknown[]): Reply => ok([{ items_count: rows.length, items: rows }]);
 
 test('DataForSEO: Basic auth from the two settings, to the v3 base, and nothing is sent without them', async () => {
   const { q, env, seen } = await setup({ [PATH]: ok([volumeRow('a b', 10)]) });
@@ -70,7 +74,7 @@ test('the limit follows ANALYTICS_DATAFORSEO_MONTHLY_CALLS, and starts over on t
 });
 
 test('a cached keyword under 30 days is not fetched again, an older one is', async () => {
-  const { q, env, seen, clock } = await setup({ [PATH]: body => ok(body[0].keywords.map((k: string) => volumeRow(k, 900))) });
+  const { q, env, seen, clock } = await setup({ [OVERVIEW]: body => overviewOk(body[0].keywords.map((k: string) => overviewRow(k, 900, 22))) });
   await q(`INSERT INTO a_keywords (keyword, volume, difficulty, cpc, fetched_at) VALUES ('fresh one', 120, 30, 2.5, $1::timestamptz), ('old one', 50, 10, 1, $2::timestamptz)`,
     [new Date(NOW.getTime() - 29 * 86_400_000).toISOString(), new Date(NOW.getTime() - (KEYWORD_TTL_DAYS + 1) * 86_400_000).toISOString()]);
   const first = await keywordData(q, env, ['Fresh One', 'old one', 'new one']);
@@ -79,6 +83,8 @@ test('a cached keyword under 30 days is not fetched again, an older one is', asy
   assert.equal(first.rows.get('fresh one')!.volume, 120, 'the cached number is used as it was');
   assert.equal(first.rows.get('fresh one')!.difficulty, 30);
   assert.equal(first.rows.get('old one')!.volume, 900, 'the expired number is replaced');
+  assert.equal(first.rows.get('new one')!.difficulty, 22, 'difficulty comes with the volume, from keyword_properties');
+  assert.equal(first.rows.get('new one')!.intent, 'commercial');
   assert.equal(first.calls, 1);
   const again = await keywordData(q, env, ['fresh one', 'old one', 'new one']);
   assert.equal(seen.length, 1, 'now all three are cached');
@@ -88,13 +94,48 @@ test('a cached keyword under 30 days is not fetched again, an older one is', asy
   assert.equal(seen.length, 2, 'after 30 days it is fetched again');
 });
 
-test('a keyword Google Ads has no number for is cached as having none, not shown as zero', async () => {
-  const { q, env, seen } = await setup({ [PATH]: ok([volumeRow('known', 300)]) });
+test('a keyword DataForSEO has no number for is cached as having none, not shown as zero', async () => {
+  const { q, env, seen } = await setup({ [OVERVIEW]: overviewOk([overviewRow('known', 300, 35)]) });
   const r = await keywordData(q, env, ['known', 'unknown']);
   assert.equal(r.rows.get('known')!.volume, 300);
   assert.equal(r.rows.get('unknown')!.volume, null);
   await keywordData(q, env, ['unknown']);
   assert.equal(seen.length, 1);
+});
+
+test('a keyword row stored from Google Ads, with no difficulty, is read again once from Labs; one Labs had no number for is not', async () => {
+  const { q, env, seen, clock } = await setup({ [OVERVIEW]: body => overviewOk(body[0].keywords.filter((k: string) => k !== 'niche').map((k: string) => overviewRow(k, 500, 31))) });
+  clock.now = new Date('2026-11-20T12:00:00Z');
+  await q(`INSERT INTO a_keywords (keyword, volume, difficulty, fetched_at) VALUES ('neon sign', 5400, NULL, '2026-11-05T12:00:00Z'), ('niche', NULL, NULL, '2026-11-05T12:00:00Z')`, []);
+  const r = await keywordData(q, env, ['neon sign', 'niche']);
+  assert.deepEqual(seen[0]!.body[0].keywords.sort(), ['neon sign', 'niche'], 'both old rows have no difficulty, so both are asked for');
+  assert.equal(r.rows.get('neon sign')!.difficulty, 31);
+  assert.equal(r.rows.get('niche')!.volume, null);
+  await keywordData(q, env, ['neon sign', 'niche']);
+  assert.equal(seen.length, 1, 'the row Labs had no number for is cached now, and not asked for again');
+  assert.equal(seen[0]!.path, OVERVIEW);
+  assert.deepEqual(Object.keys(seen[0]!.body[0]).sort(), ['keywords', 'language_code', 'location_code']);
+});
+
+test('an improve target names the page the site serves now: a redirect is followed, a page that cannot be read keeps its address', async () => {
+  const seen: Seen[] = [], pages: string[] = [];
+  const dfs = fakeDfs(SCRIPT, seen);
+  const fetchBoth = (async (url: string | URL | Request, init?: RequestInit) => {
+    const u = String(url);
+    if (u.startsWith('https://api.dataforseo.com/')) return dfs(url, init);
+    pages.push(u);
+    if (u === 'https://sample.test/repair') return new Response('', { status: 301, headers: { location: '/garage-door-repair/' } });
+    if (u === 'https://sample.test/garage-door-repair/') return new Response('<html></html>', { status: 200 });
+    if (u === 'https://sample.test/openers') return new Response('', { status: 404 });
+    throw new Error('unreachable');
+  }) as typeof fetch;
+  const { q, env } = await setup(SCRIPT, { fetch: fetchBoth });
+  await gsc(q, GSC_ROWS);
+  await refreshTargets(q, env);
+  const by = new Map((await listTargets(q, env)).map(t => [t.keyword, t]));
+  assert.equal(by.get('garage door repair')!.page, 'https://sample.test/garage-door-repair/', 'the redirect target, not the old address');
+  assert.equal(by.get('opener not working')!.page, 'https://sample.test/openers', 'a 404 keeps what Search Console said');
+  assert.ok(pages.length >= 2 && pages.length <= 5, 'one read per page, not per keyword');
 });
 
 test('a 401 from DataForSEO is reported as the login being wrong, kept for the Connections row, and cleared by the next good call', async () => {
@@ -118,8 +159,8 @@ test('a 401 from DataForSEO is reported as the login being wrong, kept for the C
 });
 
 test('a keyword lookup that fails gives the reason and the cached rows, never an empty answer', async () => {
-  const { q, env } = await setup({ [PATH]: { status: 401, body: {} } });
-  await q(`INSERT INTO a_keywords (keyword, volume, fetched_at) VALUES ('cached', 70, $1::timestamptz)`, [NOW.toISOString()]);
+  const { q, env } = await setup({ [OVERVIEW]: { status: 401, body: {} } });
+  await q(`INSERT INTO a_keywords (keyword, volume, difficulty, fetched_at) VALUES ('cached', 70, 12, $1::timestamptz)`, [NOW.toISOString()]);
   const r = await keywordData(q, env, ['cached', 'other']);
   assert.equal(r.error, LOGIN_WRONG);
   assert.equal(r.rows.get('cached')!.volume, 70);
@@ -165,7 +206,7 @@ const GSC_ROWS: Array<[number, string, string, number, number]> = [
 ];
 const SCRIPT = {
   [SUGGEST]: labs([idea('garage door repair', 1900), idea('garage door spring replacement', 880), idea('garage door spring cost', 320), idea('sample co hours', 40)]),
-  [PATH]: (body: any) => ok(body[0].keywords.map((k: string) => volumeRow(k, 70)))
+  [OVERVIEW]: (body: any) => overviewOk(body[0].keywords.map((k: string) => overviewRow(k, 70)))
 };
 
 test('a query the site ranks for at position 8 becomes improve with its page; one it never ranks for becomes write', async () => {
@@ -265,7 +306,7 @@ test('refresh names its calls first, spends no more than that, and the plan does
 });
 
 test('a wrong login still gives the Search Console targets, with the reason, and no volumes', async () => {
-  const { q, env } = await setup({ [SUGGEST]: { status: 401, body: {} }, [PATH]: { status: 401, body: {} } });
+  const { q, env } = await setup({ [SUGGEST]: { status: 401, body: {} }, [OVERVIEW]: { status: 401, body: {} } });
   await gsc(q, GSC_ROWS);
   const r = await refreshTargets(q, env);
   assert.equal(r.error, LOGIN_WRONG);

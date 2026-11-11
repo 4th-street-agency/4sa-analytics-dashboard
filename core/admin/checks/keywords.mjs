@@ -82,7 +82,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     const rows = await page.locator('table.tbl tbody tr').count();
     ok('keywords: the table lists every target with Write or Improve, the page for an improve, and No data for a missing volume',
       rows === 5 && /Improve/.test(t) && /Write/.test(t) && /\/pricing/.test(t) && /No data/.test(t), `${rows} rows`);
-    ok('keywords: the topic map groups three keywords under one head term', /Topic map/.test(t) && /sample service\s*3 keywords, 3,370 searches a month/.test(t), t.slice(t.indexOf('Topic map'), t.indexOf('Topic map') + 140));
+    ok('keywords: the topic card is replaced by a link to the Keyword map', !/Topic map/.test(t) && await page.locator('a[data-go="content/map"]').count() >= 1, t.slice(0, 140));
     ok('keywords: a rejected keyword is listed under Rejected with Put back', /Rejected/.test(t) && await page.getByRole('button', { name: 'Put back sample service reviews' }).count() === 1);
     await page.waitForTimeout(600);
     await page.screenshot({ path: path.join(OUT, 'keywords-1440.png'), fullPage: true });

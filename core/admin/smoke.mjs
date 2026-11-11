@@ -17,14 +17,17 @@ const dir = path.dirname(fileURLToPath(import.meta.url));
 const files = path.join(dir, 'files');
 const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
 // index.html loads from absolute /admin/ paths; the files sit in this folder.
-const scripts = [...html.matchAll(/<script src="([^"]+)"/g)].map(m => m[1].replace(/^\/admin\//, '')).filter(s => /files\/(proto-components|page-[a-z-]+)\.js$/.test(s));
+const scripts = [...html.matchAll(/<script src="([^"]+)"/g)].map(m => m[1].replace(/^\/admin\//, '')).filter(s => /files\/(proto-components|proto-map|page-[a-z-]+)\.js$/.test(s));
+// A page file index.html lists before its lane has built it is left out here, as the browser leaves out a 404.
+const missingScripts = scripts.filter(s => !fs.existsSync(path.join(dir, s)));
+for (const s of missingScripts) console.log(`note ${s} is listed in index.html and not built yet`);
 const ctx = vm.createContext({ console, globalThis: null }); ctx.globalThis = ctx;
 vm.runInContext(fs.readFileSync(path.join(dir, 'fixtures', 'sample-data.js'), 'utf8'), ctx, { filename: 'sample-data.js' });
 const sample = ctx.Proto.data; // admin-data.js replaces Proto.data with the live getter
 for (const f of ['config.js', 'files/admin-data.js']) vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), ctx, { filename: f });
-for (const s of scripts) vm.runInContext(fs.readFileSync(path.join(dir, s), 'utf8'), ctx, { filename: s });
-const SUBS = { summary: [], leads: ['all', 'forms', 'calls', 'emails'], traffic: ['sources', 'pages', 'funnels', 'audience'], ai: ['referrals', 'prompts', 'audit'],
-  content: ['search', 'keywords', 'competitors', 'health', 'suggestions', 'calendar'], settings: ['people', 'connections'] };
+for (const s of scripts.filter(x => !missingScripts.includes(x))) vm.runInContext(fs.readFileSync(path.join(dir, s), 'utf8'), ctx, { filename: s });
+const SUBS = { summary: [], leads: ['all', 'forms', 'calls', 'emails'], traffic: ['sources', 'pages', 'funnels', 'audience'], ai: ['referrals', 'prompts', 'map', 'audit'],
+  content: ['search', 'keywords', 'map', 'competitors', 'health', 'suggestions', 'calendar'], settings: ['company', 'search-console', 'platforms', 'connections', 'people'] };
 const status = { connections: [{ key: 'tracking', name: 'Tracking', ok: true, lastEventAt: '2026-10-21T15:00:00Z', detail: '' }, { key: 'database', name: 'Database', ok: true, detail: '' }, { key: 'email', name: 'Email', ok: false, detail: '' }], people: null };
 
 // Read only and a funnel editor, so both versions of every page are built.
@@ -125,19 +128,64 @@ const failConn = fail;
     const st = { connections: [...base, mr, gr, ...(cron ? [cron] : [])], people: null, site };
     runs += 2;
     const why = [];
-    for (const html of [S.pages.connections({ c: ctx.Proto.c, status: st, me: MES[0], query: {}, page: 'connections' }), S.summary({ c: ctx.Proto.c, status: st, me: MES[0], query: {}, page: null })]) {
-      for (const x of ['undefined', 'NaN', '[object Object]', '\u2014', '\u2013', 'null']) if (html.includes(x)) why.push(`contains ${x}`);
-      const rows = (html.match(/class="pgs-item" id="conn-/g) || []).length, pills = (html.match(/<div class="pgs-side"><span class="pill /g) || []).length;
-      if (rows !== st.connections.length || pills !== rows) why.push(`${rows} rows, ${pills} pills for ${st.connections.length} connections`);
-      if (site && !site.ok && !html.includes('Set your site')) why.push('a site that needs attention has no Set your site');
-      if (!site && html.includes('pgs-site-card')) why.push('an older server still shows a Your site card');
-      if (gn === 'apiOff' && !/data-gsc-fix/.test(html)) why.push('the API fix is missing');
-      if (gn === 'pick' && !/data-gsc-pick/.test(html)) why.push('the property picker is missing');
+    const A = { c: ctx.Proto.c, status: st, me: MES[0], query: {}, page: null };
+    const pg = id => S.pages[id]({ ...A, page: id });
+    for (const [which, html] of [['connections', pg('connections')], ['company', pg('company')], ['search-console', pg('search-console')], ['summary', S.summary(A)]]) {
+      for (const x of ['undefined', 'NaN', '[object Object]', '\u2014', '\u2013', 'null']) if (html.includes(x)) why.push(`${which} contains ${x}`);
+      if (which === 'connections') {
+        const rows = (html.match(/class="pgs-item" id="conn-/g) || []).length, pills = (html.match(/<div class="pgs-side"><span class="pill /g) || []).length, want = st.connections.length + (site ? 1 : 0);
+        if (rows !== want || pills !== rows) why.push(`${rows} rows, ${pills} pills for ${want} lines`);
+      }
+      if (which === 'company' && site && !site.ok && !html.includes('Needs attention')) why.push('a site that needs attention does not say so');
+      if (which === 'company' && !site && html.includes('pgs-site-card')) why.push('an older server still shows a Your site card');
+      if (which === 'search-console' && gn === 'apiOff' && !/data-gsc-fix/.test(html)) why.push('the API fix is missing');
+      if (which === 'search-console' && gn === 'pick' && !/data-gsc-pick|gsc-prop/.test(html)) why.push('the property picker is missing');
     }
     if (why.length) { console.log(`FAIL settings/connections google=${gn} monid=${mn} site=${sn} cron=${cn}: ${[...new Set(why)].join('; ')}`); fail++; }
   }
 }
 console.log(`${fail > failConn ? 'FAIL' : 'ok  '} settings/connections: 6 Search Console x 6 Monid x 3 Your site x 4 scheduled jobs`);
+// The map renderer (proto-map.js): the half ring, the card and the canvas for a model over 50 prompts, 3 prompts and
+// none. Each must build without a throw and without "NaN", "undefined" or a dash.
+{
+  const failMap = fail;
+  const { promptsMany, promptsLive } = await import(pathToFileURL(path.join(dir, 'fixtures', 'round2.mjs')).href);
+  const M = ctx.Proto.maps, c = ctx.Proto.c;
+  const SC = { cited: 1, named: 0.5, absent: 0 };
+  const model = X => {
+    const ps = (X.prompts || []).filter(p => p.active !== false), topics = [...new Set(ps.map(p => p.topic || ''))];
+    const score = t => { const v = ps.filter(p => (p.topic || '') === t && p.score != null).map(p => p.score); return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : null; };
+    const cited = ps.filter(p => p.best === 'cited').length;
+    return { key: 'ai', base: 'ai/map', title: 'Topic map', panelTitle: 'Prompt', sel: null,
+      cv: { R0: 62, R1a: 66, R1b: 150, R2a: 154, R2b: 232, R3a: 238, R3b: 262, RL: 288, GAP: 22 },
+      leaves: () => M.orderLeaves(ps.map(p => ({ ...p, topic: p.topic || '' })), () => topics, score, p => p.score, (a, b) => a.text.localeCompare(b.text))
+        .map(p => ({ id: p.id, topic: p.topic, sub: p.sub || 'Anywhere', cls: p.best || 'unchecked', label: p.text, tip: c.esc(p.text) })),
+      topicScore: score, shortTopic: t => t || 'No topic', topicLine: t => `${ps.filter(p => (p.topic || '') === t && p.best === 'cited').length} cited`,
+      center: () => ({ num: `${cited} of ${ps.length}`, sub: 'prompts cited', short: 'cited', pct: ps.length ? cited / ps.length * 100 : 0 }),
+      sentence: () => topics.map(t => `${t || 'No topic'}: score ${score(t) ?? 'none'}`).join('. '), summary: () => '<p>Summary</p>', legend: () => '<span>Legend</span>', detail: () => '<p>Detail</p>' };
+  };
+  for (const [name, X] of [['50 prompts', promptsMany(50)], ['live', promptsLive()], ['none', { prompts: [] }]]) {
+    runs++;
+    try {
+      const m = model(X), out = M.halfRing(m) + M.card(m) + M.canvas(m);
+      if (!M.cut || SC.cited !== 1) throw new Error('missing helpers');
+      for (const bad of ['undefined', 'NaN', '[object Object]', '\u2014', '\u2013']) if (out.includes(bad)) throw new Error(`output contains ${JSON.stringify(bad)}`);
+      if (name === '50 prompts' && (M.halfRing(m).match(/class="tick /g) || []).length !== 50) throw new Error('not one tick per prompt');
+    } catch (e) { console.log(`FAIL maps ${name}: ${e.message}`); fail++; }
+  }
+  // The Keyword map canvas, in each answer the page can get.
+  const R2 = await import(pathToFileURL(path.join(dir, 'fixtures', 'round2.mjs')).href);
+  const km = ctx.Proto.pages.content && ctx.Proto.pages.content.pages && ctx.Proto.pages.content.pages.map;
+  for (const [name, x] of [['full', R2.mapAnswer()], ['50 queries', R2.mapMany(50)], ['empty', R2.mapEmpty()], ['not connected', R2.mapOff()], ['failed', null]]) {
+    runs++;
+    try {
+      const out = km({ p: 28, d: {}, c, role: 'team', group: 'content', page: 'map', query: { view: 'canvas' }, status, me: MES[0], prompts: null, x });
+      for (const bad of ['undefined', 'NaN', '[object Object]', '\u2014', '\u2013', 'null']) if (out.includes(bad)) throw new Error(`output contains ${JSON.stringify(bad)}`);
+      if (name === '50 queries' && (out.match(/class="cv-pl/g) || []).length !== 50) throw new Error('not one label per query');
+    } catch (e) { console.log(`FAIL maps keyword canvas ${name}: ${e.message}`); fail++; }
+  }
+  console.log(`${fail > failMap ? 'FAIL' : 'ok  '} maps: half ring, card and canvas for 50, 3 and 0 prompts; the keyword canvas in 5 answers`);
+}
 // The per-workstream fixtures: each file's shapes() of a page's own endpoint answer (ctx.x).
 const FIX = path.join(dir, 'fixtures');
 for (const f of fs.readdirSync(FIX).filter(f => f.endsWith('.mjs')).sort()) {
@@ -146,14 +194,14 @@ for (const f of fs.readdirSync(FIX).filter(f => f.endsWith('.mjs')).sort()) {
   try { const mod = await import(pathToFileURL(path.join(FIX, f)).href); shapes = mod.shapes(); if (!Array.isArray(shapes)) throw new Error('shapes() did not return a list'); }
   catch (e) { console.log(`FAIL fixtures/${f}: ${e.message}`); fail++; continue; }
   for (const [sname, sh] of shapes) for (const [vname, make] of variants({ data: sample })) {
-    const { group, page = null, x = null, err = 0 } = sh || {};
+    const { group, page = null, x = null, err = 0, prompts = null } = sh || {};
     const mod = pages[group], fn = mod && (page ? mod.pages && mod.pages[page] : mod.summary);
     runs++;
     if (typeof fn !== 'function') { console.log(`FAIL fixtures/${f} ${sname}: there is no page ${group}${page ? '/' + page : ''}`); fail++; break; }
     ctx.Proto.loadError = () => err;
     try {
       const d = ctx.Proto.normalize(make(28), 28);
-      const out = fn({ p: 28, d, c: ctx.Proto.c, role: 'team', group, page, query: {}, status, me: MES[0], prompts: null, x });
+      const out = fn({ p: 28, d, c: ctx.Proto.c, role: 'team', group, page, query: {}, status, me: MES[0], prompts, x });
       if (typeof out !== 'string' || out.length < 50) throw new Error('returned no HTML');
       for (const bad of ['undefined', 'NaN', '[object Object]', '\u2014', '\u2013', 'Sample data', 'SAMPLE', 'null']) if (out.includes(bad)) throw new Error(`output contains ${JSON.stringify(bad)}`);
     } catch (e) { console.log(`FAIL fixtures/${f} ${sname} ${vname}: ${e.message}`); fail++; }

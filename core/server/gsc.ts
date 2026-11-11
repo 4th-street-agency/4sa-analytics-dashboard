@@ -25,6 +25,7 @@ import { addDays, localDate } from './data.ts';
 import { accessToken, apiOff, disconnect, domainOfProperty, findProperty, fixOf, googleMessage, GSC_API, listProperties, needsConnect, propertyDomain, REVOKED, setError,
   storeProperty, visibleOf } from './google.ts';
 import { readSettings } from './prompts.ts';
+import { keywordMap } from './keyword-map.ts';
 import { registerJob, runJobNow, type Job, type JobContext } from './jobs.ts';
 import { configured } from './keys.ts';
 import { db, guard, json, nowOf, sameOrigin, sessionEmail, signedOut, type Env, type Query, type Row } from './shared.ts';
@@ -232,7 +233,7 @@ registerJob(syncJob);
 //           totals: { clicks, impressions, ctr, position, prev: { clicks, impressions, ctr, position } },
 //           byDay: [clicks, ...] one per day from..to,
 //           queries: [[query, clicks, impressions, ctr, position, positionChange]],   top 100 by impressions
-//           pages: [[page, clicks, impressions, ctr, position]],                       top 100 by impressions
+//           pages: [[page, clicks, impressions, ctr, position, positionChange]],       top 100 by impressions
 //           devices: [[device, clicks, impressions]],
 //           movers: { up: [[query, prevPosition, position, impressions]], down: [...] } }
 //     ctr is a fraction (0.0526), position one decimal and null with no impressions. positionChange is the position
@@ -245,6 +246,7 @@ registerJob(syncJob);
 //     reconnect is true only when a new Connect is the fix (google.ts needsConnect): a token or permission problem.
 //     properties lists what the grant can see when none of them is Your site (google.ts visibleOf), to pick from, and
 //     siteFromHost says Your site is still only this address (no domain set), so a page can offer the one property.
+//   GET    ?view=map  the Keyword map: the same window, by query with topic, top page, 12 week line and source mix (keyword-map.ts)
 //   DELETE ?grant=1   signed in, same origin: Disconnect. Forgets the grant and asks Google to revoke it. 200 { ok: true }
 //   POST ?action=property  { property, site? }   signed in, same origin: keeps a property this grant can see (listed
 //                     again to check), with no new Connect; site: true also sets Your site (Settings, Connections) to its domain.
@@ -348,6 +350,7 @@ async function read(request: Request, env: Env): Promise<Response> {
     lastSyncAt: (job as Row).last_ok_at ? new Date((job as Row).last_ok_at as string).toISOString() : null, syncing: !!(job as Row).more,
     days, from, to, prevFrom, prevTo
   };
+  if (new URL(request.url).searchParams.get('view') === 'map') return json(await keywordMap(q, env, request, base));
   const range = [from, to, prevFrom];
   const [tot, byDay, queries, pages, devices, movers] = await Promise.all([
     q(`SELECT coalesce(sum(clicks) FILTER (WHERE day >= $1::date), 0)::int AS c, coalesce(sum(impressions) FILTER (WHERE day >= $1::date), 0)::int AS i,
@@ -362,9 +365,11 @@ async function read(request: Request, env: Env): Promise<Response> {
        FROM a_gsc_rows WHERE day BETWEEN $3::date AND $2::date AND query <> ''
        GROUP BY query HAVING coalesce(sum(impressions) FILTER (WHERE day >= $1::date), 0) > 0
        ORDER BY i DESC, c DESC, query LIMIT ${TOP}`, range),
-    q(`SELECT page, sum(clicks)::int AS c, sum(impressions)::int AS i, sum(position::float8 * impressions) AS w
-       FROM a_gsc_rows WHERE day BETWEEN $1::date AND $2::date GROUP BY page HAVING sum(impressions) > 0
-       ORDER BY i DESC, c DESC, page LIMIT ${TOP}`, [from, to]),
+    q(`SELECT page, coalesce(sum(clicks) FILTER (WHERE day >= $1::date), 0)::int AS c, coalesce(sum(impressions) FILTER (WHERE day >= $1::date), 0)::int AS i,
+         sum(position::float8 * impressions) FILTER (WHERE day >= $1::date) AS w,
+         coalesce(sum(impressions) FILTER (WHERE day < $1::date), 0)::int AS pi, sum(position::float8 * impressions) FILTER (WHERE day < $1::date) AS pw
+       FROM a_gsc_rows WHERE day BETWEEN $3::date AND $2::date GROUP BY page HAVING coalesce(sum(impressions) FILTER (WHERE day >= $1::date), 0) > 0
+       ORDER BY i DESC, c DESC, page LIMIT ${TOP}`, range),
     q(`SELECT device, sum(clicks)::int AS c, sum(impressions)::int AS i FROM a_gsc_rows WHERE day BETWEEN $1::date AND $2::date
        GROUP BY device HAVING sum(impressions) > 0 ORDER BY c DESC, i DESC, device`, [from, to]),
     q(`SELECT query, sum(impressions) FILTER (WHERE day >= $1::date)::int AS i, sum(position::float8 * impressions) FILTER (WHERE day >= $1::date) AS w,
@@ -391,7 +396,10 @@ async function read(request: Request, env: Env): Promise<Response> {
       const i = num(r.i), pi = num(r.pi), pos = posOf(r.w, i)!;
       return [String(r.query), num(r.c), i, ctrOf(num(r.c), i), pos, pi ? r1(posOf(r.pw, pi)! - pos) : null];
     }),
-    pages: pages.map(r => [String(r.page), num(r.c), num(r.i), ctrOf(num(r.c), num(r.i)), posOf(r.w, num(r.i))]),
+    pages: pages.map(r => {
+      const i = num(r.i), pi = num(r.pi), pos = posOf(r.w, i)!;
+      return [String(r.page), num(r.c), i, ctrOf(num(r.c), i), pos, pi ? r1(posOf(r.pw, pi)! - pos) : null];
+    }),
     devices: devices.map(r => [String(r.device), num(r.c), num(r.i)]),
     movers: { up: top(moved, 1), down: top(moved, -1) }
   });

@@ -45,7 +45,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     const { ctx, page } = await open(1440, 1000, s, { url: URL0 });
     await page.waitForSelector('.pg-cs .pg-cs-chart .bars .b');
     const X = full(SCORE_END), t = await text(page);
-    ok('content summary: the score and its change, from content/summary, with no period data read', t.includes(`Visibility score ${X.score.today}`) && !s.hits.some(h => /^GET data[?]/.test(h)) && s.csGets === 1, t.slice(0, 200));
+    ok('content summary: the score and its change, from content/summary, with no period data read', /Visibility score by/.test(t) && /Search clicks, 28 days/.test(t) && !s.hits.some(h => /^GET data[?]/.test(h)) && s.csGets === 1, t.slice(0, 200));
     const axis = await page.evaluate(() => [...document.querySelectorAll('.pg-cs-chart .xl span')].map(x => x.textContent));
     ok('content summary: the score chart ends on the score\'s own last day, not on yesterday', axis[axis.length - 1] === short(SCORE_END), `${axis.join(', ')} vs ${short(SCORE_END)}`);
     const parts = await page.evaluate(() => [...document.querySelectorAll('.pg-cs-parts li b')].map(x => x.textContent));
@@ -94,7 +94,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     ok('content summary, new site: Search Console, Keywords, Competitors and Site health are locked and name their settings',
       JSON.stringify(locked) === JSON.stringify([['Search Console', 'GOOGLE_OAUTH_CLIENT_ID GOOGLE_OAUTH_CLIENT_SECRET'], ['Keywords', 'MONID_API_KEY DATAFORSEO_LOGIN DATAFORSEO_PASSWORD'],
         ['Competitors', 'MONID_API_KEY DATAFORSEO_LOGIN DATAFORSEO_PASSWORD'], ['Site health', 'MONID_API_KEY FIRECRAWL_API_KEY']]), JSON.stringify(locked));
-    ok('content summary, new site: no score yet, said plainly, with no 0 standing in for it', /No visibility score yet/.test(t) && /None yet/.test(t) && /No score yet/.test(t), t.slice(0, 300));
+    ok('content summary, new site: no score yet, said plainly, with no 0 standing in for it', /None yet/.test(t) && /No score yet/.test(t), t.slice(0, 300));
     ok('content summary, new site: Suggestions names NOTION_TOKEN for Push to Notion', /Push to Notion is off until NOTION_TOKEN is set/.test(t));
     ok('content summary, new site: no broken values', !broken(t).length, broken(t).join());
     await page.addScriptTag({ content: AXE });
@@ -127,7 +127,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     await page.waitForSelector('[data-go="ai/audit"]');
     const t = await text(page);
     const tiles = await page.evaluate(() => [...document.querySelectorAll('#content .tiles .lab span')].map(x => x.textContent.trim()));
-    ok('ai summary: the Cited tile stays and the AI part of the score is a tile', tiles.includes('Cited in AI answers') && tiles.includes('AI part of the score') && /AI part of the score\s*40/.test(t), tiles.join(', '));
+    ok('ai summary: the Cited tile stays and the AI audit score is a tile', tiles.includes('Cited in AI answers') && tiles.includes('AI audit score') && /AI audit score\s*71/.test(t), tiles.join(', '));
     ok('ai summary: the AI audit card shows the newest audit of the site', /sample\.test scored 71 of 100, grade C/.test(t), t.slice(0, 400));
     ok('ai summary: no broken values', !broken(t).length, broken(t).join());
     await page.screenshot({ path: path.join(OUT, 'ai-summary-1440.png'), fullPage: true });

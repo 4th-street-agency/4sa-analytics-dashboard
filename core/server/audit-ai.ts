@@ -225,7 +225,7 @@ const localCount = (count: number) => Math.ceil(count * 0.75);
 const MORE_CHARS = 1500;
 
 /** The engine that writes suggestions. Its listed price (one answer, retried once) is what a suggestion costs. */
-export const SUGGEST_ENGINE = 'perplexity';
+export const SUGGEST_ENGINE = 'gemini';
 
 /**
  * Proposes prompts from the site's own home page (and any other pages given, a short part of each), asked of one AI engine

@@ -96,19 +96,8 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     for (let i = 0; i < 50 && !gets(s).includes('GET content/search?days=365'); i++) await page.waitForTimeout(100);
     await page.waitForSelector('.lseg[data-seg="gsc-days"] button[data-val="365"][aria-pressed="true"]');
     ok('search: the range is keyboard reachable: Right arrow then Enter picks 365 days', moved === '365' && gets(s).includes('GET content/search?days=365'), `${moved} | ${gets(s).join(' | ')}`);
-    // Disconnect: a confirm sheet that Escape closes; confirming sends DELETE grant=1 and the page shows Connect again.
-    const opener = page.locator('[data-gsc-disconnect]');
-    await opener.click();
-    const dlg = page.getByRole('dialog', { name: 'Disconnect Search Console?' });
-    await dlg.waitFor();
-    await page.keyboard.press('Escape');
-    await dlg.waitFor({ state: 'detached' });
-    ok('search: Escape closes the Disconnect sheet and sends nothing', !(s.searchDeletes || []).length && await page.evaluate(() => document.activeElement && document.activeElement.hasAttribute('data-gsc-disconnect')));
-    await opener.click();
-    await dlg.waitFor();
-    await dlg.getByRole('button', { name: 'Disconnect' }).click();
-    await page.waitForSelector('.pg-gsc a[href$="/google/connect"]');
-    ok('search: Disconnect sends DELETE content/search?grant=1 and the page reads again', (s.searchDeletes || []).join() === '?grant=1' && s.hits.includes('DELETE content/search?grant=1'), s.hits.slice(-4).join(' | '));
+    // Disconnect moved to Settings, Search Console (round 2): this page has no footer and no Disconnect.
+    ok('search: Disconnect and the property line are in Settings, not on this page', await page.locator('[data-gsc-disconnect]').count() === 0);
     await ctx.close();
     const dk = await open(1440, 900, { signedIn: true, search: 'data' }, { scheme: 'dark', url: URL0 });
     await dk.page.waitForSelector('.pg-gsc .tiles');

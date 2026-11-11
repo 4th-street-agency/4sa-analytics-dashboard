@@ -19,7 +19,7 @@
 //   keyword target    the 5 open "write" keyword targets with the most searches.
 // An identity is raised once. It is raised again only after its suggestion was closed (published or dismissed) at
 // least REALERT_AFTER_DAYS ago and the finding still holds.
-import { engineOf } from './monid.ts';
+import { engineLabel } from './monid.ts';
 import { registerJob, type Job } from './jobs.ts';
 import { nowOf, type Env, type Query, type Row } from './shared.ts';
 
@@ -141,7 +141,7 @@ export async function detectCitationLoss(q: Query): Promise<Detected[]> {
     []
   );
   return rows.map(r => {
-    const engine = String(r.engine), label = engineOf(engine)?.label || engine, text = String(r.text);
+    const engine = String(r.engine), label = engineLabel(engine), text = String(r.text);
     return {
       kind: 'citation-loss' as const,
       identity: `citation-loss:${String(r.prompt_id)}:${engine}`,
@@ -162,7 +162,7 @@ export async function detectEngineFailures(q: Query): Promise<Detected[]> {
     []
   );
   return rows.map(r => {
-    const engine = String(r.engine), label = engineOf(engine)?.label || engine, sample = short(String(r.sample || 'No reason was given.'), 200);
+    const engine = String(r.engine), label = engineLabel(engine), sample = short(String(r.sample || 'No reason was given.'), 200);
     return {
       kind: 'engine-failure' as const,
       identity: `engine-failure:${engine}`,

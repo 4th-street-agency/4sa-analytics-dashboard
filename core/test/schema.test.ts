@@ -43,3 +43,11 @@ test('the integration columns: a_prompt_runs.tone and a_google.synced_from and s
     ['a_google', 'synced_from', 'date', 'YES'], ['a_google', 'synced_to', 'date', 'YES'], ['a_prompt_runs', 'tone', 'text', 'YES']
   ]);
 });
+
+test('cadence accepts off after the migration, and hourly still fails', async () => {
+  const { q } = await newDb();
+  await migrate(q);
+  await q(`UPDATE a_prompt_settings SET cadence = 'off' WHERE id = 1`);
+  assert.equal(String((await q(`SELECT cadence FROM a_prompt_settings WHERE id = 1`))[0]!.cadence), 'off');
+  await assert.rejects(q(`UPDATE a_prompt_settings SET cadence = 'hourly' WHERE id = 1`));
+});

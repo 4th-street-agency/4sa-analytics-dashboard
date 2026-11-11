@@ -8,19 +8,22 @@
 //   empty    the key is set and there are no prompts
 // Each prompt also carries competitors ([{ domain, named, cited }], from answers.ts) and each latest check a tone
 // (null is Not checked). trackedCompetitors is how many competitors the team tracks; 0 reads "None added".
+const HEALTH_OK = { state: 'ok', answered: 11, of: 11, lastError: null, lastAt: '2026-10-21T13:04:00.000Z' };
+const HEALTH_NEW = { state: 'new', answered: 0, of: 0, lastError: null, lastAt: null };
 const ENGINES = [
-  { id: 'chatgpt', label: 'ChatGPT', price: 0.0056, default: true },
-  { id: 'perplexity', label: 'Perplexity', price: 0.0048, default: true },
-  { id: 'ai-mode', label: 'Google AI Mode', price: 0.00015, default: true },
-  { id: 'ai-overview', label: 'Google AI Overviews', price: 0.00015, default: false },
-  { id: 'copilot', label: 'Copilot', price: 0.008, default: false }
+  { id: 'chatgpt', label: 'ChatGPT', price: 0.0056, default: true, on: true, health: HEALTH_OK },
+  { id: 'gemini', label: 'Gemini', price: 0.0048, default: true, on: true, health: HEALTH_OK },
+  { id: 'ai-mode', label: 'Google AI Mode', price: 0.00015, default: true, on: true, health: { state: 'failing', answered: 2, of: 11, lastError: 'Google AI Mode answered with an error (503).', lastAt: '2026-10-21T13:04:00.000Z' } },
+  { id: 'ai-overview', label: 'Google AI Overviews', price: 0.00015, default: false, on: false, health: HEALTH_NEW },
+  { id: 'copilot', label: 'Copilot', price: 0.008, default: false, on: false, health: HEALTH_NEW }
 ];
+const SCHEDULE = { cadence: 'weekly', nextDue: '2026-10-28', perPrompt: 0.01055, monthly: { weekly: 0.5029, daily: 3.5297 }, runAll: { prompts: 11, engines: 3, cost: 0.1161 } };
 const settings = (over = {}) => ({ domain: 'sample.test', domainFrom: 'site', brands: ['Sample Co'], country: 'US', cadence: 'weekly', ...over });
 const at = days => new Date(Date.UTC(2026, 9, 21, 15) - days * 86400000).toISOString();
-const prompt = (id, text, over = {}) => ({ id, text, topic: '', engines: ['chatgpt', 'perplexity', 'ai-mode'], active: true, createdBy: 'owner@sample.test', createdAt: at(30),
-  latest: {}, lastCheckedAt: null, trend: [], instead: [], competitors: [], ...over });
+const prompt = (id, text, over = {}) => ({ id, text, topic: '', engines: ['chatgpt', 'gemini', 'ai-mode'], active: true, createdBy: 'owner@sample.test', createdAt: at(30),
+  latest: {}, lastCheckedAt: null, trend: [], instead: [], competitors: [], sub: 'Anywhere', best: 'unchecked', score: null, bestPosition: null, ...over });
 const summaryOf = (o = {}) => ({ checks: 0, cited: 0, citedShare: null, namedChecks: 0, named: 0, namedShare: null, prevChecks: 0, prevCitedShare: null, lastCheckedAt: null, ...o });
-const base = (over = {}) => ({ ok: true, configured: true, settings: settings(), engines: ENGINES, spend: { month: 0, cap: 5, capped: false }, summary: summaryOf(), prompts: [], trackedCompetitors: 2, competitors: [], maxPrompts: 50, ...over });
+const base = (over = {}) => ({ ok: true, configured: true, settings: settings(), engines: ENGINES, spend: { month: 0, cap: 5, capped: false }, summary: summaryOf(), prompts: [], trackedCompetitors: 2, competitors: [], maxPrompts: 50, schedule: SCHEDULE, center: { cited: 0, of: 0 }, topics: [], weeks: [], losing: [], wins: {}, ...over });
 
 export function liveAnswer() {
   return base({
@@ -28,19 +31,30 @@ export function liveAnswer() {
     summary: summaryOf({ checks: 8, cited: 3, citedShare: 37.5, namedChecks: 8, named: 5, namedShare: 62.5, prevChecks: 8, prevCitedShare: 25, lastCheckedAt: at(1) }),
     prompts: [
       prompt('pk1a2b3c4d', 'Who makes the best corporate videos near me', { topic: 'Video', lastCheckedAt: at(1),
-        latest: { chatgpt: { state: 'cited', checkedAt: at(1), position: 2, error: null, tone: 'positive' }, perplexity: { state: 'named', checkedAt: at(1), position: null, error: null, tone: null },
+        sub: 'Anywhere', best: 'cited', score: 75, bestPosition: 2, engines: ['chatgpt', 'gemini', 'ai-mode'],
+        latest: { chatgpt: { state: 'cited', checkedAt: at(1), position: 2, error: null, tone: 'positive', citedUrl: '/services' }, gemini: { state: 'named', checkedAt: at(1), position: null, error: null, tone: null },
           'ai-mode': { state: 'none', checkedAt: at(1), position: null, error: 'Google AI Mode answered with an error (503).', tone: null } },
         competitors: [{ domain: 'rival.example', named: true, cited: true }, { domain: 'a-very-long-competitor-domain-name-for-wrapping.example', named: false, cited: true }],
         trend: [{ day: '2026-10-06', cited: 0, named: 1, of: 2 }, { day: '2026-10-13', cited: 1, named: 1, of: 2 }, { day: '2026-10-20', cited: 1, named: 2, of: 2 }],
         instead: ['rival.example', 'directory.example', 'a-very-long-competitor-domain-name-for-wrapping.example'] }),
       prompt('pk5e6f7g8h', 'Which agency should a small business hire for a launch video with a tight budget and a short timeline', { lastCheckedAt: at(1),
-        engines: ['chatgpt', 'perplexity', 'ai-mode', 'copilot'],
-        latest: { chatgpt: { state: 'absent', checkedAt: at(1), position: null, error: null }, perplexity: { state: 'cited', checkedAt: at(1), position: 1, error: null },
-          'ai-mode': { state: 'cited', checkedAt: at(1), position: 7, error: null }, copilot: { state: 'absent', checkedAt: at(1), position: null, error: null } },
+        engines: ['chatgpt', 'gemini', 'ai-mode', 'copilot'], sub: 'Anywhere', best: 'cited', score: 50, bestPosition: 1,
+        latest: { chatgpt: { state: 'absent', checkedAt: at(1), position: null, error: null, citedUrl: null }, gemini: { state: 'cited', checkedAt: at(1), position: 1, error: null, citedUrl: '/faq' },
+          'ai-mode': { state: 'cited', checkedAt: at(1), position: 7, error: null, citedUrl: '/faq' }, copilot: { state: 'absent', checkedAt: at(1), position: null, error: null, citedUrl: null } },
         trend: [{ day: '2026-10-20', cited: 2, named: 3, of: 4 }], instead: ['rival.example'],
         competitors: [{ domain: 'rival.example', named: true, cited: false }] }),
-      prompt('pk9i0j1k2l', 'Video production cost per minute', { active: false, engines: ['chatgpt'] })
+      prompt('pk9i0j1k2l', 'Video production cost per minute', { active: false, engines: ['chatgpt'] }),
+      prompt('pm1n2o3p4q', 'Best video production company in Columbus', { topic: 'Video', lastCheckedAt: at(1), sub: 'Columbus', best: 'absent', score: 0, bestPosition: null,
+        latest: { chatgpt: { state: 'absent', checkedAt: at(1), position: null, error: null, tone: null, citedUrl: null }, gemini: { state: 'absent', checkedAt: at(1), position: null, error: null, tone: null, citedUrl: null },
+          'ai-mode': { state: 'absent', checkedAt: at(1), position: null, error: null, tone: null, citedUrl: null } },
+        instead: ['rival.test'], competitors: [{ domain: 'rival.test', named: true, cited: true }] })
     ],
+    center: { cited: 2, of: 3 },
+    topics: [{ topic: 'Video', score: 38, prompts: 2, cited: 1, named: 0, absent: 1, none: 0 }, { topic: '', score: 50, prompts: 1, cited: 1, named: 0, absent: 0, none: 0 }],
+    weeks: [{ week: '2026-10-12', engine: 'all', of: 6, cited: 2, named: 3 }, { week: '2026-10-12', engine: 'chatgpt', of: 2, cited: 1, named: 1 },
+      { week: '2026-10-19', engine: 'all', of: 8, cited: 3, named: 5 }, { week: '2026-10-19', engine: 'chatgpt', of: 3, cited: 1, named: 2 }],
+    losing: [{ promptId: 'pm1n2o3p4q', winners: [{ domain: 'rival.test', url: 'https://rival.test/page', engines: ['chatgpt', 'gemini'] }], volume: 5400, dismissed: false }],
+    wins: { pm1n2o3p4q: { winnerUrl: 'https://rival.test/page', gaps: ['FAQ answers the question', 'Comparison table'], action: 'Answer the question in the FAQ', target: '/faq', at: at(1), cost: 0.00215 } },
     competitors: [['rival.example', 5, 2], ['directory.example', 2, 1], ['a-very-long-competitor-domain-name-for-wrapping.example', 1, 1]]
   });
 }
@@ -52,7 +66,7 @@ export function detailOf(id) {
     sources: [src('rival.example', 'Ten studios compared'), src('sample.test', 'Our corporate video work')], brands: ['Rival Co'], excerpt: 'Here are some studios worth a look. Sample Co is known for clear corporate films.', cost: 0.0056, attempts: 1, state: 'absent', tone: null, competitors: [], ...o });
   return { ok: true, prompt: { ...p, latest: undefined, trend: undefined, instead: undefined }, runs: [
     run('chatgpt', 1, { cited: true, named: true, position: 2, state: 'cited', tone: 'positive', competitors: [{ domain: 'rival.example', named: true, cited: true }] }),
-    run('perplexity', 1, { named: true, state: 'named', sources: [src('rival.example', 'Ten studios compared')], cost: 0.0048, tone: 'neutral', competitors: [{ domain: 'rival.example', named: false, cited: true }] }),
+    run('gemini', 1, { named: true, state: 'named', sources: [src('rival.example', 'Ten studios compared')], cost: 0.0048, tone: 'neutral', competitors: [{ domain: 'rival.example', named: false, cited: true }] }),
     { ...run('ai-mode', 1, {}), ok: false, error: 'Google AI Mode answered with an error (503).', state: 'none', sources: [], brands: [], excerpt: '', cited: null, named: null, cost: 0, attempts: 3 },
     run('chatgpt', 8, { state: 'absent' })
   ] };

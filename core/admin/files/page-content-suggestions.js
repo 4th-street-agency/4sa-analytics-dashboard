@@ -165,7 +165,6 @@
       ${notionBar(c, X.notion)}
       <div class="pg-sg-board">${cols}</div>
       ${disBtn ? `<div class="pg-sg-more">${disBtn}</div>` : ''}${disList}
-      ${c.note('Publishing a suggestion starts its measurement: 31 days later the dashboard compares its page in Search Console, the 28 days before publishing against the 28 days from the day it was published, and records whether it improved. A result of no change is a real result.')}
     </div>`;
   }
 

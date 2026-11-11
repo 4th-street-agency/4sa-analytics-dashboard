@@ -37,6 +37,8 @@ export type Fail = { ok: false; error: string; status?: number };
 const keyOf = (env: Env) => String(env.FIRECRAWL_API_KEY || '').trim();
 const sleepOf = (env: Env) => (env.sleep as ((ms: number) => Promise<void>) | undefined) || ((ms: number) => new Promise<void>(r => setTimeout(r, ms)));
 const str = (v: unknown): string => (typeof v === 'string' ? v : Array.isArray(v) && typeof v[0] === 'string' ? v[0] : '');
+/** Every string in a value that may be one string or a list of them (a page with two robots meta tags), joined by commas. */
+const all = (v: unknown): string => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').join(', ') : str(v));
 
 function why(status: number, body: unknown): string {
   if (status === 401 || status === 403) return `Firecrawl refused the key (${status}). Check FIRECRAWL_API_KEY.`;
@@ -81,7 +83,7 @@ export function pageOf(d: unknown, fallbackUrl = ''): FcPage | null {
     html: (str(o.rawHtml) || str(o.html)).slice(0, HTML_MAX),
     markdown: str(o.markdown).slice(0, TEXT_MAX),
     title: str(m.title).replace(/\s+/g, ' ').trim(),
-    meta: { description: str(m.description).replace(/\s+/g, ' ').trim(), robots: str(m.robots) },
+    meta: { description: str(m.description).replace(/\s+/g, ' ').trim(), robots: all(m.robots) },
     links: Array.isArray(o.links) ? (o.links as unknown[]).filter((x): x is string => typeof x === 'string').slice(0, 500) : []
   };
 }

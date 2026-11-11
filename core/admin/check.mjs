@@ -123,6 +123,7 @@ function mockApi(page, s) {
         if (b.brands !== undefined) st.brands = String(b.brands).split(',').map(x => x.trim()).filter(Boolean);
         if (b.country !== undefined) st.country = String(b.country).toUpperCase();
         if (b.cadence !== undefined) st.cadence = b.cadence;
+        if (b.cadence !== undefined && s.pr.schedule) s.pr.schedule.cadence = b.cadence;
         if (b.domain !== undefined) { st.domain = b.domain || st.domain; st.domainFrom = b.domain ? 'settings' : st.domainFrom; }
         return json(route, 200, { ok: true, settings: st });
       }
@@ -234,8 +235,10 @@ try {
     await page.screenshot({ path: path.join(OUT, 'summary-live-1440.png') });
     ok('hidden cards: no search, crawler or ideas cards on Summary', !/Google clicks|Page speed|What to change next|crawler/i.test(t));
     // Settings
-    await page.goto(BASE + '#/settings'); await page.waitForSelector('.pg-settings');
-    const st = await text(page);
+    await page.goto(BASE + '#/settings/people'); await page.waitForSelector('.pg-settings');
+    const peopleText = await text(page);
+    await page.goto(BASE + '#/settings/connections'); await page.waitForSelector('.pgs-list');
+    const st = peopleText + ' ' + await text(page);
     // The prototype's Agent access, Digest and Data sections are not built. The optional module rows (one of them is
     // the Agent access key) are Connections rows, so they are left out of this test.
     const sections = await page.evaluate(() => { const el = document.querySelector('.pg-settings').cloneNode(true); el.querySelectorAll('[data-module]').forEach(x => x.remove()); return el.innerText; });
@@ -301,8 +304,7 @@ try {
     const mods = await page.evaluate(() => [...document.querySelectorAll('.pgs-item[data-module]')].map(x => [x.dataset.module, x.querySelector('.pill').textContent.trim(), x.querySelector('.sub').textContent.replace(/\s+/g, ' ').trim()]));
     const byKey = Object.fromEntries(mods.map(m => [m[0], m]));
     ok('Connections has one row per optional module, Monid once, a Monid route as On with its own keys optional, Off as neutral and a provider error as Needs attention',
-      mods.map(m => m[0]).join() === 'google,dataforseo,firecrawl,embeddings,pagespeed,notion,mcp' && (conn.match(/^Monid$/gm) || []).length === 1
-        && byKey.google[1] === 'Connected' && /Uses GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET/.test(byKey.google[2])
+      mods.map(m => m[0]).join() === 'dataforseo,firecrawl,embeddings,pagespeed,notion,mcp' && (conn.match(/^Monid$/gm) || []).length === 1
         && byKey.dataforseo[1] === 'On' && /Uses Monid\.\s*Optional DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD/.test(byKey.dataforseo[2]) && byKey.notion[1] === 'Off'
         && byKey.firecrawl[1] === 'Needs attention' && /refused the key/.test(byKey.firecrawl[2]) && byKey.pagespeed[1] === 'On'
         && await page.locator('.pgs-item[data-module="notion"] .pill.neutral').count() === 1, JSON.stringify(mods));
@@ -615,23 +617,24 @@ try {
       const m = await b.page.evaluate(() => ({
         tiles: [...document.querySelectorAll('.tiles .v')].map(v => ({ t: v.textContent, h: v.getBoundingClientRect().height, fs: parseFloat(getComputedStyle(v).fontSize), over: v.scrollWidth > v.clientWidth + 1 })),
         axis: [...document.querySelectorAll('.chart .gl span')].map(s => Math.round(s.getBoundingClientRect().height)),
-        steps: [...document.querySelectorAll('.tg-step b')].map(x => Math.round(x.getBoundingClientRect().height))
+        steps: [...document.querySelectorAll('.hf-row.n b')].map(x => Math.round(x.getBoundingClientRect().height))
       }));
       ok(`at ${w}px, 7 and 8 digit KPI values stay on one line and inside the tile`, m.tiles.length > 0 && m.tiles.every(x => x.h <= x.fs * 1.3 && !x.over), JSON.stringify(m.tiles));
       ok(`at ${w}px, chart axis labels up to 40,000 stay on one line`, m.axis.length > 0 && Math.max(...m.axis) <= 16, m.axis.join(','));
-      ok(`at ${w}px, 6 digit counts in the Target ladder stay on one line`, m.steps.length > 0 && Math.max(...m.steps) <= 26, m.steps.join(','));
+      ok(`at ${w}px, 6 digit counts in the Target half funnel stay on one line`, m.steps.length > 0 && Math.max(...m.steps) <= 26, m.steps.join(','));
       await b.ctx.close();
     }
 
     // The pinned funnel on Traffic: nothing spills or is cut to a few letters, from tablet to desktop widths.
     for (const w of [981, 1024, 1180, 1280, 1440]) {
       const f = await open(w, 900, { signedIn: true, mutate: big }, { url: BASE + '#/traffic?p=28' });
-      await f.page.waitForSelector('.fvert');
-      const m = await f.page.evaluate(() => ({
-        spill: [...document.querySelectorAll('.fv-text, .fv-rate')].filter(x => x.scrollHeight > x.clientHeight + 1).length,
-        name: Math.min(...[...document.querySelectorAll('.fv-text span')].map(x => x.getBoundingClientRect().width)),
-        card: Math.round(document.querySelector('.fvbox').getBoundingClientRect().width)
-      }));
+      await f.page.waitForSelector('.hf');
+      // The half funnel: every count and step name stays inside the card, and the names keep room to read.
+      const m = await f.page.evaluate(() => { const card = document.querySelector('.hf').closest('.card').getBoundingClientRect(); return {
+        spill: [...document.querySelectorAll('.hf-row span')].filter(x => { const r = x.getBoundingClientRect(); return r.left < card.left - 1 || r.right > card.right + 1; }).length,
+        name: Math.min(...[...document.querySelectorAll('.hf-row.l span')].map(x => x.getBoundingClientRect().width)),
+        card: Math.round(document.querySelector('.hf').getBoundingClientRect().width)
+      }; });
       ok(`at ${w}px, the pinned funnel's rows do not spill and its step names keep room (card ${m.card}px)`, m.spill === 0 && m.name >= 60, JSON.stringify(m));
       if (w === 1024) await f.page.screenshot({ path: path.join(OUT, 'stress-funnel-1024.png') });
       await f.ctx.close();
@@ -915,17 +918,18 @@ try {
     const s = { signedIn: true };
     const { ctx, page } = await open(1440, 900, s, { url: PR });
     await page.waitForSelector('.pg-pr .tiles');
-    const m0 = await page.evaluate(() => ({ tiles: [...document.querySelectorAll('.pg-pr .tiles .lab > span:first-child')].map(x => x.textContent.trim()), cited: !!document.querySelector('.pg-pr .pill.good') && /Cited, #2/.test(document.querySelector('.pg-pr .tbl').innerText),
+    const m0 = await page.evaluate(() => ({ tiles: [...document.querySelectorAll('.pg-pr .tiles .lab > span:first-child')].map(x => x.textContent.trim()), cited: !!document.querySelector('.pg-pr .pill.cited') && /Cited, #2/.test(document.querySelector('.pg-pr table.gt').innerText),
       period: !document.querySelector('#period').hidden, fresh: !document.querySelector('#fresh').hidden, data: performance.getEntriesByType('resource').some(r => /\/admin\/api\/data/.test(r.name)) }));
-    ok('Target prompts shows Cited, Named, Prompts checked and Spent this month, a cited answer with its place, and no period or freshness line',
-      JSON.stringify(m0.tiles) === JSON.stringify(['Cited in AI answers', 'Named in AI answers', 'Prompts checked', 'Spent this month']) && m0.cited && !m0.period && !m0.fresh, JSON.stringify(m0));
+    ok('Target prompts shows Cited, Named and Spent this month, a cited answer with its place, the last and next check, and no period control',
+      JSON.stringify(m0.tiles) === JSON.stringify(['Cited in AI answers', 'Named in AI answers', 'Spent this month']) && m0.cited && !m0.period && m0.fresh, JSON.stringify(m0));
     ok('Target prompts does not load the period data', !s.hits.some(h => / data\?/.test(h)), s.hits.join(', '));
     await page.screenshot({ path: path.join(OUT, 'prompts-1440.png'), fullPage: true });
     let v = await axeAll(page);
     ok('axe on Target prompts, light: 0 violations', v.length === 0, v.join('; '));
 
     // Add a prompt, by keyboard.
-    await page.locator('[data-pr-add]').focus(); await page.keyboard.press('Enter');
+    await page.locator('[data-pop="add"]').focus(); await page.keyboard.press('Enter');
+    await page.locator('.pop [data-pr-add]').click();
     let dlg = page.getByRole('dialog', { name: 'Add a prompt' }); await dlg.waitFor(); await page.waitForTimeout(450);
     ok('Add a prompt opens a sheet with the question field focused and the three default engines on',
       await page.evaluate(() => document.activeElement.id) === 'pr-text' && await dlg.locator('[data-eng][aria-pressed="true"]').count() === 3);
@@ -937,12 +941,12 @@ try {
     await dlg.locator('[data-eng="copilot"]').focus(); await page.keyboard.press('Space');
     const cost = await dlg.locator('#pr-cost').innerText();
     await dlg.getByRole('button', { name: 'Add prompt' }).focus(); await page.keyboard.press('Enter');
-    await page.waitForSelector('[data-pr-open="pnew3abcd"]');
+    await page.waitForSelector('[data-pr-open="pnew4abcd"]');
     await page.waitForTimeout(100);
     const w0 = s.promptWrites[0];
     ok('Add sends POST { text, topic, engines }, the prompt is listed, and focus moves to it',
-      w0.method === 'POST' && w0.body.text === 'Best video studio for a product launch' && w0.body.topic === 'Launch' && JSON.stringify(w0.body.engines) === JSON.stringify(['chatgpt', 'perplexity', 'ai-mode', 'copilot'])
-      && await page.evaluate(() => document.activeElement.dataset.prOpen) === 'pnew3abcd' && /a month/.test(cost), JSON.stringify({ w0, cost }));
+      w0.method === 'POST' && w0.body.text === 'Best video studio for a product launch' && w0.body.topic === 'Launch' && JSON.stringify(w0.body.engines) === JSON.stringify(['chatgpt', 'gemini', 'ai-mode', 'copilot'])
+      && await page.evaluate(() => document.activeElement.dataset.prOpen) === 'pnew4abcd' && /a month/.test(cost), JSON.stringify({ w0, cost }));
 
     // The prompt sheet.
     await page.locator('[data-pr-open="pk1a2b3c4d"]').click();
@@ -975,22 +979,15 @@ try {
     await page.waitForFunction(() => !document.querySelector('[data-pr-open="pk1a2b3c4d"]') && !document.querySelector('.fx-host:not(.fx-closing)'));
     ok('Delete asks first, sends DELETE, closes both sheets and removes the row', s.promptWrites.some(w => w.method === 'DELETE' && w.id === 'pk1a2b3c4d'));
 
-    // What the checks look for: How often is changed here; Your site, brand names and country are set on Settings,
-    // Connections (checks/connections.mjs), and Edit your site links there.
-    ok('What the checks look for links to Your site on Settings, Connections, and has no site fields of its own',
-      (await page.locator('[data-pr-site]').getAttribute('href')) === '#/settings/connections?setup=site');
-    await page.locator('[data-pr-settings]').click();
-    const st = page.getByRole('dialog', { name: 'How often checks run' }); await st.waitFor(); await page.waitForTimeout(450);
-    ok('the How often sheet has no domain, names or country fields', await st.locator('#pr-domain, #pr-brands, #pr-country').count() === 0);
-    await st.locator('[data-cad="daily"]').click();
-    // The chips fade their colors over 0.15s; axe reads contrast mid-fade if it runs at once.
-    await page.waitForTimeout(400);
-    v = await axeAll(page, '.fx');
-    await st.getByRole('button', { name: 'Save' }).click();
-    await page.waitForFunction(() => /Every day/.test(document.querySelector('.pg-pr-kv').textContent));
+    // Schedule: a popover of three radios with the monthly cost of each, saved on pick; Your site is set on Settings, Company.
+    await page.locator('[data-pop="sched"]').click();
+    const pop = page.getByRole('dialog', { name: 'Schedule' }); await pop.waitFor(); await page.waitForTimeout(450);
+    ok('Schedule opens a popover of Weekly, Daily and Off with a monthly cost on each, and the next check', await pop.locator('input[name="pr-cad"]').count() === 3 && /a month/.test(await pop.innerText()) && /Next check/.test(await pop.innerText()));
+    v = await axeAll(page, '.pop');
+    await pop.locator('input[value="daily"]').click();
+    await page.waitForFunction(() => /Daily/.test(document.querySelector('[data-pop="sched"]').textContent));
     const sw = s.promptWrites.find(w => w.action === 'settings');
-    ok('the How often sheet sends PUT ?action=settings with the cadence only, and the card shows it; axe 0 violations',
-      sw && JSON.stringify(sw.body) === '{"cadence":"daily"}' && /Every day/.test(await page.locator('.pg-pr-kv').innerText()) && v.length === 0, JSON.stringify({ sw, v }));
+    ok('picking Daily sends PUT ?action=settings with the cadence only, and the button shows it; axe 0 violations', sw && JSON.stringify(sw.body) === '{"cadence":"daily"}' && v.length === 0, JSON.stringify({ sw, v }));
     await ctx.close();
 
     // Dark mode.
@@ -1005,7 +1002,7 @@ try {
     const off = await open(1440, 900, { signedIn: true, prompts: shapes.off, monidOff: true }, { url: PR });
     await off.page.waitForSelector('.pg-pr .locked');
     ok('without MONID_API_KEY the page says how to turn checks on, lists the written prompts and still offers Add a prompt',
-      /MONID_API_KEY/.test(await off.page.locator('.pg-pr .locked').innerText()) && await off.page.locator('[data-pr-open]').count() === 2 && await off.page.locator('[data-pr-add]').count() === 1);
+      /MONID_API_KEY/.test(await off.page.locator('.pg-pr .locked').innerText()) && await off.page.locator('[data-pr-open]').count() === 2 && await off.page.locator('[data-pop="add"]').count() === 1);
     v = await axeAll(off.page);
     ok('axe on Target prompts without a key: 0 violations', v.length === 0, v.join('; '));
     await off.page.goto(BASE + '#/settings/connections'); await off.page.waitForSelector('.pg-settings .pgs-item');
@@ -1018,7 +1015,7 @@ try {
     await mig.ctx.close();
     const sum = await open(1440, 900, { signedIn: true }, { url: BASE + '#/ai?p=28' });
     await sum.page.waitForSelector('.tiles [data-go="ai/prompts"]');
-    ok('the AI search summary has a Cited in AI answers tile that leads to Target prompts', /Cited in AI answers/.test(await sum.page.locator('.tiles [data-go="ai/prompts"]').innerText()));
+    ok('the AI search summary has a Cited in AI answers tile that leads to Target prompts', /Cited in AI answers/.test(await sum.page.locator('.tiles [data-go="ai/prompts"]').first().innerText()));
     await sum.page.goto(BASE + '#/settings/connections'); await sum.page.waitForSelector('.pg-settings .pgs-item');
     const row2 = await sum.page.evaluate(() => [...document.querySelectorAll('.pgs-item')].find(x => /Monid/.test(x.querySelector('.name').textContent)).innerText);
     ok('with a key, Settings > Connections shows Monid as Connected with the spend and the balance', /Connected/.test(row2) && /\$0\.42 of the \$5\.00/.test(row2), row2);

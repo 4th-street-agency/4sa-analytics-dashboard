@@ -155,7 +155,7 @@ const completed503: Reply = { body: { runId: 'r503', status: 'COMPLETED', output
 const cloro = (text: string, urls: string[]) => ({ success: true, result: { text, sources: urls.map((url, i) => ({ position: i + 1, url, label: `Source ${i + 1}`, footnote: false })) } });
 
 test('the prompts sweep now runs as the prompts job', async () => {
-  const script: Record<string, Reply> = { '/chatgpt/ask': done(cloro('a', ['https://sample.test/'])), '/perplexity/ask': done(cloro('b', ['https://b.example/']), 4800), '/google/ai-mode': completed503 };
+  const script: Record<string, Reply> = { '/chatgpt/ask': done(cloro('a', ['https://sample.test/'])), '/gemini/ask': done(cloro('b', ['https://b.example/']), 4800), '/google/ai-mode': completed503 };
   const self: string[] = [];
   const fetchFake = (async (url: string | URL | Request, init?: RequestInit) => {
     const u = String(url);

@@ -26,9 +26,9 @@
 // Rules: a failed call is "no answer", never "not found", and is left out of both shares. Cited and named are two
 // separate shares and are never averaged. Checks stop for the month when ANALYTICS_MONID_MONTHLY_CAP (default $5) is reached.
 import { randomBytes } from 'node:crypto';
-import { localDate, timezone } from './data.ts';
+import { addDays, localDate, timezone } from './data.ts';
 import { check, citedAt, DEFAULT_ENGINES, ENGINES, engineOf, namedIn, type Check, type Engine, type Source } from './monid.ts';
-import { competitorsIn, knownTone, listCompetitors, readRunTone, type CompetitorHit } from './answers.ts';
+import { competitorsIn, knownTone, listCompetitors, placeIn, readRunTone, type CompetitorHit } from './answers.ts';
 import { SUGGEST_ENGINE } from './audit-ai.ts';
 import { suggestFromSite } from './audit.ts';
 import { publicHost } from './audit-checks.ts';
@@ -38,6 +38,7 @@ import { canEditPrompts } from './permissions.ts';
 import { db, guard, hit, json, nowOf, requestHosts, sameOrigin, sessionEmail, signedOut, text, type Env, type Query, type Row } from './shared.ts';
 import { registerJob, type JobContext } from './jobs.ts';
 import { reserve, settle, spent as spentOn, type Hold } from './spend.ts';
+import { compare, dismiss, losingOf, readWins, volumeIn } from './win.ts';
 
 export const MAX_PROMPTS = 50;
 export const TEXT_MIN = 3;
@@ -78,7 +79,7 @@ export function capMicro(env: Env): number {
 }
 export const configured = (env: Env) => !!String(env.MONID_API_KEY || '').trim();
 
-export interface Settings { domain: string; domainFrom: 'settings' | 'site' | 'host'; brands: string[]; country: string; cadence: 'weekly' | 'daily' }
+export interface Settings { domain: string; domainFrom: 'settings' | 'site' | 'host'; brands: string[]; country: string; cadence: 'weekly' | 'daily' | 'off' }
 export async function readSettings(q: Query, env: Env, request: Request): Promise<Settings> {
   const r = (await q(`SELECT domain, brand_names, country, cadence FROM a_prompt_settings WHERE id = 1`, []))[0] || {};
   const host = [...requestHosts(request)][0] || '';
@@ -88,7 +89,7 @@ export async function readSettings(q: Query, env: Env, request: Request): Promis
     domainFrom: own ? 'settings' : site ? 'site' : 'host',
     brands: Array.isArray(r.brand_names) ? (r.brand_names as string[]) : [],
     country: String(r.country || 'US'),
-    cadence: r.cadence === 'daily' ? 'daily' : 'weekly'
+    cadence: r.cadence === 'daily' ? 'daily' : r.cadence === 'off' ? 'off' : 'weekly'
   };
 }
 
@@ -204,10 +205,11 @@ async function fillTones(q: Query, env: Env, s: Settings, deadline: number, ids?
 
 /** The prompt and engine pairs due a check, oldest first. */
 async function due(q: Query, env: Env, cadence: string, limit: number): Promise<Job[]> {
+  if (cadence === 'off') return [];
   const now = nowOf(env).getTime();
   const rows = await q(
     `SELECT p.id, p.text, e.engine FROM a_prompts p
-     CROSS JOIN LATERAL unnest(p.engines) AS e(engine)
+     CROSS JOIN LATERAL unnest(ARRAY(SELECT DISTINCT CASE WHEN x = 'perplexity' THEN 'gemini' ELSE x END FROM unnest(p.engines) x)) AS e(engine)
      LEFT JOIN LATERAL (SELECT max(checked_at) FILTER (WHERE ok) AS last_ok, max(checked_at) AS last_any
                         FROM a_prompt_runs r WHERE r.prompt_id = p.id AND r.engine = e.engine) l ON true
      WHERE p.active AND p.deleted_at IS NULL
@@ -224,6 +226,7 @@ async function due(q: Query, env: Env, cadence: string, limit: number): Promise<
 // The scheduled sweep, run by the cron route under the job's lease (jobs.ts), so two sweeps never overlap.
 async function sweep({ q, env, request, deadline }: JobContext): Promise<{ more: boolean; note: string }> {
   const s = await readSettings(q, env, request);
+  if (s.cadence === 'off') return { more: false, note: 'Checks are off.' };
   const jobs = await due(q, env, s.cadence, SWEEP_CHECKS);
   const batch = jobs.slice(0, SWEEP_CHECKS);
   const { ran, capped } = await runJobs(q, env, batch, s, deadline, SWEEP_PARALLEL);
@@ -240,9 +243,48 @@ const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
 const parsed = <T>(v: unknown, fallback: T): T => (v == null ? fallback : typeof v === 'string' ? JSON.parse(v) as T : v as T);
 const share = (n: number, of: number) => (of ? Math.round(n / of * 1000) / 10 : null);
 
+/** Engines as shown and checked: perplexity is retired and reads as gemini; unknown ids go; menu order; no repeats. */
+export function liveEngines(list: string[]): string[] {
+  const mapped = new Set(list.map(e => (e === 'perplexity' ? 'gemini' : e)));
+  return engineIds.filter(e => mapped.has(e));
+}
+/** What one latest answer is worth in a score: cited 1, named 0.5, not found 0. No answer and not checked are left out. */
+export const SCORE_OF: Record<string, number> = { cited: 1, named: 0.5, absent: 0 };
+/** The mean of the counted states times 100, rounded, or null when none counts. */
+export function scoreOf(states: string[]): number | null {
+  const v = states.filter(x => x in SCORE_OF).map(x => SCORE_OF[x]!);
+  return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length * 100) : null;
+}
+const BEST_ORDER = ['cited', 'named', 'absent', 'none', 'unchecked'];
+
 function promptOut(r: Row) {
-  return { id: String(r.id), text: String(r.text), topic: r.topic ? String(r.topic) : '', engines: (r.engines as string[]).filter(e => engineIds.includes(e)),
+  return { id: String(r.id), text: String(r.text), topic: r.topic ? String(r.topic) : '', engines: liveEngines(r.engines as string[]),
     active: !!r.active, createdBy: String(r.created_by), createdAt: iso(r.created_at) };
+}
+
+const round = (n: number, places: number) => Math.round(n * 10 ** places) / 10 ** places;
+/** What the checks cost and when the next one is due, over the active prompts and the engines each lists. Dates, not times: the cron runs once a day. */
+function scheduleOf(cadence: Settings['cadence'], active: Array<{ id: string; engines: string[] }>, byPair: Map<string, Row[]>, now: Date, tz: string) {
+  let perRun = 0, pairs = 0;
+  const engines = new Set<string>();
+  let next: number | null = null;
+  const window = DUE[cadence === 'daily' ? 'daily' : 'weekly']!;
+  for (const p of active) for (const e of p.engines) {
+    const eng = engineOf(e);
+    if (!eng) continue;
+    perRun += eng.priceMicro; pairs++; engines.add(e);
+    const rs = byPair.get(`${p.id}|${e}`) || [], lastOk = rs.find(r => r.ok), any = rs[0];
+    const at = !lastOk ? now.getTime() : Math.max(new Date(lastOk.checked_at as string).getTime() + window, new Date(any!.checked_at as string).getTime() + RETRY);
+    if (next === null || at < next) next = at;
+  }
+  const today = localDate(now, tz), due = next === null ? null : localDate(new Date(next), tz);
+  return {
+    cadence,
+    nextDue: cadence === 'off' || due === null ? null : due < today ? today : due,
+    perPrompt: active.length ? round(perRun / active.length / 1e6, 5) : round(DEFAULT_ENGINES.reduce((a, e) => a + (engineOf(e)?.priceMicro ?? 0), 0) / 1e6, 5),
+    monthly: { weekly: round(perRun * 52 / 12 / 1e6, 4), daily: round(perRun * 365 / 12 / 1e6, 4) },
+    runAll: { prompts: active.length, engines: engines.size, cost: round(perRun / 1e6, 4) }
+  };
 }
 
 async function list(request: Request, env: Env, q: Query): Promise<Response> {
@@ -268,6 +310,20 @@ async function list(request: Request, env: Env, q: Query): Promise<Response> {
 
   let checks = 0, cited = 0, namedChecks = 0, named = 0, prevChecks = 0, prevCited = 0;
   let lastCheckedAt: string | null = null;
+  const ownPath = (srcs: Source[]): string | null => {
+    const m = srcs.find(x => isOwn(x.domain));
+    if (!m) return null;
+    try { return new URL(m.url).pathname || '/'; } catch { return null; }
+  };
+  const monday = (day: string) => { const dow = (new Date(day + 'T00:00:00Z').getUTCDay() + 6) % 7; return addDays(day, -dow); };
+  const firstWeek = addDays(monday(localDate(now, tz)), -49);
+  const health = new Map<string, { of: number; answered: number; lastError: string | null; errorAt: string; lastAt: string | null }>();
+  const onEngines = new Set<string>();
+  const weekRows = new Map<string, { of: number; cited: number; named: number }>();
+  const topicAcc = new Map<string, { prompts: number; cited: number; named: number; absent: number; none: number; states: string[] }>();
+  const bump = (m: Map<string, { of: number; cited: number; named: number }>, k: string, r: Row) => {
+    const t = m.get(k) || { of: 0, cited: 0, named: 0 }; t.of++; if (r.cited) t.cited++; if (r.named) t.named++; m.set(k, t);
+  };
   const comp = new Map<string, { answers: number; prompts: Set<string> }>();
   const out = prompts.map(p => {
     const po = promptOut(p), latest: Record<string, unknown> = {}, instead = new Map<string, number>();
@@ -276,7 +332,27 @@ async function list(request: Request, env: Env, q: Query): Promise<Response> {
     for (const e of po.engines) {
       const rs = byPair.get(`${po.id}|${e}`) || [];
       const last = rs[0];
-      if (last) latest[e] = { state: stateOf(last), checkedAt: iso(last.checked_at), position: last.position == null ? null : Number(last.position), error: last.ok ? null : String(last.error || 'No answer.'), tone: null };
+      if (last) latest[e] = { state: stateOf(last), checkedAt: iso(last.checked_at), position: last.position == null ? null : Number(last.position), error: last.ok ? null : String(last.error || 'No answer.'), tone: null,
+        citedUrl: last.ok && last.cited ? ownPath(parsed<Source[]>(last.sources, [])) : null };
+      if (po.active) {
+        onEngines.add(e);
+        if (last) {
+          const h = health.get(e) || { of: 0, answered: 0, lastError: null, errorAt: '', lastAt: null };
+          const at = iso(last.checked_at)!;
+          h.of++; if (last.ok) h.answered++;
+          if (!last.ok && at >= h.errorAt) { h.errorAt = at; h.lastError = String(last.error || 'No answer.'); }
+          if (!h.lastAt || at > h.lastAt) h.lastAt = at;
+          health.set(e, h);
+        }
+        const seenWeek = new Set<string>();
+        for (const r of rs) {
+          if (!r.ok) continue;
+          const wk = monday(localDate(new Date(r.checked_at as string), tz));
+          if (wk < firstWeek || seenWeek.has(wk)) continue;
+          seenWeek.add(wk);
+          bump(weekRows, `${wk}|${e}`, r); bump(weekRows, `${wk}|all`, r);
+        }
+      }
       const oks = rs.filter(r => r.ok);
       const [a, b] = oks;
       if (a && po.active) {
@@ -311,19 +387,48 @@ async function list(request: Request, env: Env, q: Query): Promise<Response> {
       if (at && (!lastCheckedAt || at > lastCheckedAt)) lastCheckedAt = at;
     }
     const checkedAt = po.engines.map(e => (latest[e] as { checkedAt?: string } | undefined)?.checkedAt || '').sort().pop() || null;
+    const got = po.engines.map(e => latest[e] as { state: string; position: number | null } | undefined).filter((x): x is { state: string; position: number | null } => !!x);
+    const states = got.map(x => x.state);
+    const best = BEST_ORDER.find(b => states.includes(b)) || 'unchecked';
+    const positions = got.filter(x => x.state === 'cited' && x.position != null).map(x => x.position as number);
+    if (po.active) {
+      const t = topicAcc.get(po.topic) || { prompts: 0, cited: 0, named: 0, absent: 0, none: 0, states: [] };
+      t.prompts++; t.states.push(...states);
+      if (best === 'cited') t.cited++; else if (best === 'named') t.named++; else if (best === 'absent') t.absent++; else t.none++;
+      topicAcc.set(po.topic, t);
+    }
     return {
       ...po, latest, lastCheckedAt: checkedAt,
+      sub: placeIn(po.text) || 'Anywhere', best, score: scoreOf(states), bestPosition: positions.length ? Math.min(...positions) : null,
       competitors: [...rivals.values()].sort((x, y) => x.domain.localeCompare(y.domain)),
       trend: [...days.entries()].sort((x, y) => x[0].localeCompare(y[0])).slice(-8).map(([day, t]) => ({ day, cited: t.cited, named: t.named, of: t.ok })),
       instead: [...instead.entries()].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0])).slice(0, 3).map(x => x[0])
     };
   });
   const cap = capMicro(env);
+  const topics = [...topicAcc.entries()].map(([topic, t]) => ({ topic, score: scoreOf(t.states), prompts: t.prompts, cited: t.cited, named: t.named, absent: t.absent, none: t.none }))
+    .sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || a.topic.localeCompare(b.topic));
+  const weeks = [...weekRows.entries()].map(([k, v]) => { const [week, engine] = k.split('|') as [string, string]; return { week, engine, of: v.of, cited: v.cited, named: v.named }; })
+    .sort((a, b) => a.week.localeCompare(b.week) || (a.engine === 'all' ? -1 : b.engine === 'all' ? 1 : a.engine.localeCompare(b.engine)));
+  const activeOut = out.filter(p => p.active);
+  const keywords = await q(`SELECT keyword, volume FROM a_keywords WHERE volume IS NOT NULL`, []).catch(err => { if (NOT_MIGRATED(err)) return [] as Row[]; throw err; });
+  const kwList = keywords.map(k => ({ keyword: String(k.keyword), volume: k.volume == null ? null : Number(k.volume) }));
+  const stored = await readWins(q);
+  const losing = losingOf(out, byPair, own, { volume: t => volumeIn(t, kwList), topicScore: t => topics.find(x => x.topic === t)?.score ?? null })
+    .map(l => ({ ...l, dismissed: !!stored.get(l.promptId)?.dismissed }));
+  const wins = Object.fromEntries([...stored.entries()].filter(([, w]) => w.gaps.length && !w.dismissed).map(([id, w]) => [id, { winnerUrl: w.winnerUrl, gaps: w.gaps, action: w.action, target: w.target, at: w.at, cost: w.cost }]));
   return json({
     ok: true,
     configured: configured(env),
     settings: s,
-    engines: ENGINES.map(e => ({ id: e.id, label: e.label, price: e.priceMicro / 1e6, default: DEFAULT_ENGINES.includes(e.id) })),
+    engines: ENGINES.map(e => {
+      const h = health.get(e.id);
+      return { id: e.id, label: e.label, price: e.priceMicro / 1e6, default: DEFAULT_ENGINES.includes(e.id), on: onEngines.has(e.id),
+        health: { state: !h || !h.of ? 'new' : h.answered * 2 < h.of ? 'failing' : 'ok', answered: h?.answered ?? 0, of: h?.of ?? 0, lastError: h?.lastError ?? null, lastAt: h?.lastAt ?? null } };
+    }),
+    schedule: scheduleOf(s.cadence, activeOut, byPair, now, tz),
+    center: { cited: activeOut.filter(p => p.best === 'cited').length, of: activeOut.length },
+    topics, weeks, losing, wins,
     spend: { month: spent / 1e6, cap: cap / 1e6, capped: spent >= cap },
     summary: { checks, cited, citedShare: share(cited, checks), namedChecks, named, namedShare: share(named, namedChecks),
       prevChecks, prevCitedShare: share(prevCited, prevChecks), lastCheckedAt },
@@ -398,7 +503,7 @@ export function checkPrompt(raw: unknown, creating: boolean): Checked<PromptInpu
   return { ok: true, value: v };
 }
 
-export interface SettingsInput { domain?: string | null; brands?: string[]; country?: string; cadence?: 'weekly' | 'daily' }
+export interface SettingsInput { domain?: string | null; brands?: string[]; country?: string; cadence?: 'weekly' | 'daily' | 'off' }
 export function checkSettings(raw: unknown): Checked<SettingsInput> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return bad('Send the settings as a JSON object.', 'domain');
   const o = raw as Record<string, unknown>, v: SettingsInput = {};
@@ -422,7 +527,7 @@ export function checkSettings(raw: unknown): Checked<SettingsInput> {
     v.country = o.country.trim().toUpperCase();
   }
   if (o.cadence !== undefined) {
-    if (o.cadence !== 'weekly' && o.cadence !== 'daily') return bad('Check weekly or daily.', 'cadence');
+    if (o.cadence !== 'weekly' && o.cadence !== 'daily' && o.cadence !== 'off') return bad('Check weekly or daily, or turn checks off.', 'cadence');
     v.cadence = o.cadence;
   }
   return { ok: true, value: v };
@@ -468,12 +573,18 @@ async function update(q: Query, id: string, v: PromptInput): Promise<Response> {
 }
 
 async function saveSettings(q: Query, env: Env, request: Request, v: SettingsInput, email: string): Promise<Response> {
-  await q(
-    `UPDATE a_prompt_settings SET domain = CASE WHEN $1::bool THEN $2::text ELSE domain END, brand_names = coalesce($3::text[], brand_names),
-       country = coalesce($4::text, country), cadence = coalesce($5::text, cadence), updated_by = $6::text, updated_at = $7::timestamptz
-     WHERE id = 1`,
-    [v.domain !== undefined, v.domain ?? null, v.brands ?? null, v.country ?? null, v.cadence ?? null, email, nowOf(env).toISOString()]
-  );
+  try {
+    await q(
+      `UPDATE a_prompt_settings SET domain = CASE WHEN $1::bool THEN $2::text ELSE domain END, brand_names = coalesce($3::text[], brand_names),
+         country = coalesce($4::text, country), cadence = coalesce($5::text, cadence), updated_by = $6::text, updated_at = $7::timestamptz
+       WHERE id = 1`,
+      [v.domain !== undefined, v.domain ?? null, v.brands ?? null, v.country ?? null, v.cadence ?? null, email, nowOf(env).toISOString()]
+    );
+  } catch (err) {
+    // Before the round 2 migration the cadence check allows only weekly and daily.
+    if (v.cadence === 'off' && (err as { code?: string }).code === '23514') return refuse(400, 'Run the database migration to turn checks off.', 'cadence');
+    throw err;
+  }
   return json({ ok: true, settings: await readSettings(q, env, request) });
 }
 
@@ -492,6 +603,70 @@ async function runNow(request: Request, env: Env, q: Query, id: string): Promise
   if (ran.some(r => r.state !== 'none')) await fillTones(q, env, s, deadline, [id]);
   if (!ran.length && capped) return refuse(409, 'This month\'s spending cap is reached, so nothing was checked. It resets on the 1st, or raise ANALYTICS_MONID_MONTHLY_CAP.');
   return json({ ok: true, results: ran.map(r => ({ engine: r.engine, state: r.state, error: r.error })), capped });
+}
+
+/**
+ * Run all now: one batch of the pairs (active prompt and live engine) with no check since `since`, oldest first. The page
+ * calls again with the same `since` until `left` is 0; a closed tab leaves the rest to the schedule.
+ */
+async function runAll(request: Request, env: Env, q: Query, body: unknown): Promise<Response> {
+  const now = nowOf(env), raw = body && typeof body === 'object' ? (body as Record<string, unknown>).since : undefined;
+  const since = typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(raw) ? new Date(raw) : null;
+  if (!since || Number.isNaN(since.getTime())) return refuse(400, 'Send since as an ISO time.', 'since');
+  if (since.getTime() > now.getTime() + 60_000) return refuse(400, 'since is in the future.', 'since');
+  if (now.getTime() - since.getTime() > 2 * HOUR) return refuse(400, 'since is more than 2 hours ago. Start Run all now again.', 'since');
+  if (!configured(env)) return refuse(409, 'Add MONID_API_KEY in the hosting settings first. Checks run on the site\'s own Monid account.');
+  if (await hit(q, 'prompt-run-all', HOUR, now) > 30) return refuse(429, 'Run all now was used 30 times in the last hour. Try again later.');
+  const s = await readSettings(q, env, request);
+  const rows = await q(
+    `SELECT p.id, p.text, p.engines, (SELECT max(r.checked_at) FROM a_prompt_runs r WHERE r.prompt_id = p.id AND r.engine = e.engine) AS last_any, e.engine
+     FROM a_prompts p
+     CROSS JOIN LATERAL unnest(ARRAY(SELECT DISTINCT CASE WHEN x = 'perplexity' THEN 'gemini' ELSE x END FROM unnest(p.engines) x)) AS e(engine)
+     WHERE p.active AND p.deleted_at IS NULL
+     ORDER BY p.created_at, p.id, e.engine`, []);
+  const todo = rows.filter(r => !r.last_any || new Date(r.last_any as string).getTime() < since.getTime())
+    .sort((a, b) => (a.last_any ? new Date(a.last_any as string).getTime() : 0) - (b.last_any ? new Date(b.last_any as string).getTime() : 0))
+    .map(r => ({ promptId: String(r.id), text: String(r.text), engine: engineOf(String(r.engine)) })).filter((j): j is Job => !!j.engine);
+  const batch = todo.slice(0, SWEEP_CHECKS), left = todo.length - batch.length;
+  if (!batch.length) return json({ ok: true, ran: [], left: 0, capped: 0 });
+  const deadline = Date.now() + RUN_MS;
+  const { ran, capped } = await runJobs(q, env, batch, s, deadline, SWEEP_PARALLEL);
+  if (ran.some(r => r.state !== 'none')) await fillTones(q, env, s, deadline, [...new Set(ran.map(r => r.promptId))]);
+  if (!ran.length && capped) return refuse(409, 'This month\'s spending cap is reached, so nothing was checked. It resets on the 1st, or raise ANALYTICS_MONID_MONTHLY_CAP.');
+  return json({ ok: true, ran: ran.map(r => ({ promptId: r.promptId, engine: r.engine, state: r.state, error: r.error })), left, capped });
+}
+
+async function winRoute(request: Request, env: Env, q: Query, id: string, action: 'win' | 'dismiss', body: unknown, email: string): Promise<Response> {
+  const p = (await q(`SELECT id, text FROM a_prompts WHERE id = $1::text AND deleted_at IS NULL`, [id]))[0];
+  if (!p) return notFound();
+  const winnerUrl = body && typeof body === 'object' && typeof (body as Record<string, unknown>).winnerUrl === 'string' ? String((body as Record<string, unknown>).winnerUrl).trim().slice(0, 2000) : '';
+  if (!winnerUrl) return refuse(400, 'Send winnerUrl, the page that is cited instead.', 'winnerUrl');
+  if (action === 'dismiss') { await dismiss(q, env, email, id, winnerUrl); return json({ ok: true }); }
+  const r = await compare(q, env, request, { promptId: id, text: String(p.text), winnerUrl });
+  return r.ok ? json({ ok: true, win: r.win }) : json({ ok: false, message: r.message }, r.status);
+}
+
+/** Turns one AI platform on or off for every prompt at once (Settings, AI platforms). Never leaves a prompt with none. */
+async function setEngine(request: Request, env: Env, q: Query, body: unknown): Promise<Response> {
+  const o = body && typeof body === 'object' ? body as Record<string, unknown> : {};
+  if (typeof o.engine !== 'string' || !engineIds.includes(o.engine)) return refuse(400, `Engines are ${engineIds.join(', ')}.`, 'engine');
+  if (typeof o.on !== 'boolean') return refuse(400, 'on must be true or false.', 'on');
+  const mapped = `array_replace(engines, 'perplexity', 'gemini')`;
+  const rows = await q(
+    `UPDATE a_prompts SET engines = ARRAY(SELECT o.id FROM unnest($2::text[]) WITH ORDINALITY AS o(id, n)
+         WHERE (o.id = $1::text AND $3::bool) OR (o.id <> $1::text AND o.id = ANY(${mapped})) ORDER BY o.n)
+     WHERE deleted_at IS NULL
+       AND ($3::bool OR NOT EXISTS (SELECT 1 FROM a_prompts x WHERE x.deleted_at IS NULL
+            AND NOT EXISTS (SELECT 1 FROM unnest(array_replace(x.engines, 'perplexity', 'gemini')) e WHERE e <> $1::text AND e = ANY($2::text[]))))
+     RETURNING id`,
+    [o.engine, engineIds, o.on]
+  );
+  if (!rows.length) {
+    const n = Number((await q(`SELECT count(*)::int AS n FROM a_prompts WHERE deleted_at IS NULL`, []))[0]?.n ?? 0);
+    if (n) return refuse(409, 'Keep at least one platform on for every prompt.');
+  }
+  const L = await (await list(request, env, q)).json() as { engines: unknown };
+  return json({ ok: true, engines: L.engines });
 }
 
 // ---------- Suggest prompts ----------
@@ -577,6 +752,9 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (method === 'POST' && action === 'suggest') return id ? refuse(400, 'Suggest prompts is for the whole site, not one prompt.') : suggest(request, env, q);
   const read = await readBody(request);
   if (!read.ok) return read.res;
+  if (method === 'POST' && action === 'run-all' && !id) return runAll(request, env, q, read.body);
+  if (method === 'POST' && (action === 'win' || action === 'dismiss')) return id ? winRoute(request, env, q, id, action, read.body, email) : refuse(400, 'Say which prompt, as ?id=.');
+  if (method === 'PUT' && action === 'engines' && !id) return setEngine(request, env, q, read.body);
   if (method === 'PUT' && action === 'settings') {
     const c = checkSettings(read.body);
     return c.ok ? saveSettings(q, env, request, c.value, email) : refuse(400, c.message, c.field);

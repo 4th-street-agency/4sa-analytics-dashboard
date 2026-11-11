@@ -8,11 +8,11 @@
     { id: 'summary', icon: 'sum', label: 'Summary' },
     { id: 'leads', icon: 'leads', label: 'Leads', kids: [['all', 'All leads', 'acc'], ['forms', 'Forms'], ['calls', 'Calls'], ['emails', 'Emails']] },
     { id: 'traffic', icon: 'traffic', label: 'Traffic', kids: [['sources', 'Sources'], ['pages', 'Pages'], ['funnels', 'Funnels', 'warn'], ['audience', 'Audience']] },
-    { id: 'ai', icon: 'ai', label: 'AI search', kids: [['referrals', 'AI referrals'], ['prompts', 'Target prompts'], ['audit', 'AI audit']] },
+    { id: 'ai', icon: 'ai', label: 'AI search', kids: [['referrals', 'AI referrals'], ['prompts', 'Target prompts'], ['map', 'Topic map'], ['audit', 'AI audit']] },
     // The Suggestions badge is the count of open suggestions, from the content module's badges(ctx).
-    { id: 'content', icon: 'page', label: 'Content', kids: [['search', 'Search Console'], ['keywords', 'Keywords'], ['competitors', 'Competitors'], ['health', 'Site health'], ['suggestions', 'Suggestions', 'acc'], ['calendar', 'Calendar']] },
+    { id: 'content', icon: 'page', label: 'Content', kids: [['search', 'Search Console'], ['keywords', 'Keywords'], ['map', 'Keyword map'], ['competitors', 'Competitors'], ['health', 'Site health'], ['suggestions', 'Suggestions', 'acc'], ['calendar', 'Calendar']] },
     'sep',
-    { id: 'settings', icon: 'gear', label: 'Settings', kids: [['people', 'People'], ['connections', 'Connections']] }
+    { id: 'settings', icon: 'gear', label: 'Settings', kids: [['company', 'Company'], ['search-console', 'Search Console'], ['platforms', 'AI platforms'], ['connections', 'Connections'], ['people', 'People']] }
   ];
   const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
   // Site pages: top-level items a site declares in config.js (AdminConfig.pages), listed before the separator. Each one
@@ -42,7 +42,7 @@
   // Read only for pages: Proto.state.p is the period in days (custom ranges included), .range is {from, to} or null.
   P.state = state;
   const $ = s => document.querySelector(s);
-  const app = $('#app'), tree = $('#tree'), content = $('#content'), side = $('#side'), main = $('#main'), menuBtn = $('#menu');
+  const app = $('#app'), tree = $('#tree'), content = $('#content'), side = $('#side'), main = $('#main'), menuBtn = $('#menu'), acts = $('#acts');
   const isPhone = () => getComputedStyle(menuBtn).display !== 'none';
   let uid = 0;
 
@@ -183,7 +183,11 @@
   // Pages that read their own endpoint, not the period's data, so they have no period and no freshness line: Target
   // prompts, the AI audit and every Content page. The Content summary reads content/summary, whose score already
   // holds the engaged-visit part, so it needs no period data either.
-  const TIMELESS = new Set(['ai/prompts', 'ai/audit']);
+  const TIMELESS = new Set(['ai/prompts', 'ai/map', 'ai/audit']);
+  // The two maps open full size at ?view=canvas: the page fills .main (app.fullpage), with no crossfade and no period.
+  const CANVAS = new Set(['ai/map', 'content/map']);
+  const isCanvas = () => !state.missing && CANVAS.has(navKeyOf()) && !!P.query && P.query.view === 'canvas';
+  let wasCanvas = false;
   const navKeyOf = () => state.page ? state.group + '/' + state.page : state.group;
   const timelessPage = () => state.group === 'content' || TIMELESS.has(navKeyOf());
   const needsData = () => !state.missing && state.group !== 'settings' && !siteOf(state.group) && !timelessPage();
@@ -254,9 +258,15 @@
     }
   }
 
+  // Proto.onLeave(fn): fn runs once, when the page changes or redraws (the map's listeners, a page's timers).
+  const leaves = [];
+  P.onLeave = fn => { if (typeof fn === 'function') leaves.push(fn); };
+  const runLeaves = () => leaves.splice(0).forEach(fn => { try { fn(); } catch (err) { console.error(err); } });
+
   function route(opts) {
     const force = !!(opts && opts.force);
     const r = parse();
+    runLeaves(); closePopover(false); hideTip();
     closeSheets();
     const per = periodFrom(r.query);
     const pChanged = !!per && (per.p !== state.p || JSON.stringify(per.range) !== JSON.stringify(state.range));
@@ -298,7 +308,7 @@
     if (state.group === 'ai' && !state.missing && (force || !P.promptsFresh())) jobs.push(P.prompts({ force }).catch(err => { if (err.status === 401) throw err; return null; }));
     const loading = startLoad(force);
     if (!jobs.length && !loading) { go(); return; }
-    const fade = !first && !samePage && !(site && site.full);
+    const fade = !first && !samePage && !(site && site.full) && !isCanvas() && !wasCanvas;
     if (loading && !jobs.length) {
       // A page loader alone: an answer Proto.get already holds arrives at once, so the skeleton waits a moment.
       const t = setTimeout(() => { if (my === seq) { renderChrome(); showSkeleton(false, fade); } }, 60);
@@ -365,10 +375,12 @@
     else crumb.outerHTML = `<div class="crumb" id="crumb">${c.esc(CFG.name)}</div>`;
     $('#title').textContent = missing ? 'Not found' : group === 'summary' ? 'Summary' : titleOf(group, page);
     document.title = `${$('#title').textContent}, ${CFG.name} analytics`;
-    const site = !missing && siteOf(group);
-    app.classList.toggle('fullpage', !!(site && site.full));
-    const timeless = group === 'settings' || missing || !!site || timelessPage();
+    const site = !missing && siteOf(group), canvas = isCanvas();
+    app.classList.toggle('fullpage', !!(site && site.full) || canvas);
+    app.classList.toggle('canvas', canvas);
+    const timeless = group === 'settings' || missing || !!site || timelessPage() || canvas;
     $('#period').hidden = timeless || !!page; $('#fresh').hidden = timeless;
+    acts.innerHTML = ''; acts.hidden = true;
     const r = periodRange(), days = `${state.p} ${state.p === 1 ? 'day' : 'days'}`;
     if (d && d.meta) {
       const from = String(d.meta.from || r.from).slice(0, 10), to = String(d.meta.to || r.to).slice(0, 10);
@@ -438,7 +450,10 @@
     const { group, page, missing } = state;
     const site = !missing && siteOf(group);
     // A full-layout site page neither crossfades in nor out: it may hold a large canvas.
-    const still = !!(site && site.full) || !!(mounted && mounted.full);
+    const canvas = isCanvas();
+    const still = !!(site && site.full) || !!(mounted && mounted.full) || canvas || wasCanvas;
+    wasCanvas = canvas;
+    runLeaves(); closePopover(false); hideTip();
     const g = top && dir !== 'first' && !still ? ghost() : null;
     const restore = content.contains(document.activeElement) ? focusKey(document.activeElement) : null;
     unmountSite();
@@ -477,11 +492,18 @@
     content.className = ''; void content.offsetWidth;
     content.innerHTML = html;
     markEnv(false);
-    content.className = dir === 'first' ? '' : 'in-' + dir;
+    content.className = dir === 'first' || still ? '' : 'in-' + dir;
     if (top) main.scrollTop = 0;
     if (g) settle(g);
+    // Header actions: a module's actions(ctx) fills #acts beside the title (Schedule, Run all now), hydrateActs binds them.
+    // They run after the header is drawn, so hydrateActs may also write the freshness line (#fresh) for its page.
+    let actsHtml = '';
+    if (mod && typeof mod.actions === 'function') { try { actsHtml = mod.actions(ctx) || ''; } catch (err) { console.error(err); } }
+    acts.innerHTML = typeof actsHtml === 'string' ? actsHtml : ''; acts.hidden = !acts.innerHTML;
+    if (acts.innerHTML) { hydrate(acts); if (typeof mod.hydrateActs === 'function') { try { mod.hydrateActs(acts, ctx); } catch (err) { console.error(err); } } }
     hydrate(content);
     if (mod && typeof mod.hydrate === 'function') { try { mod.hydrate(content, ctx); } catch (err) { console.error(err); } }
+    stickNow();
     if (restore) { const el = restore(); if (el) el.focus({ preventScroll: true }); }
   }
   P.rerender = () => render('x');
@@ -505,13 +527,14 @@
   P.closeSheets = closeSheets;
   // dirty(), when given, says whether the sheet holds typed changes: then Escape, the scrim, Cancel and Close ask before
   // discarding them.
-  P.sheet = ({ opener, title, saveLabel, onSave, rerender = true, dirty = null }) => {
+  // done: a sheet to read, with one Done button and no Cancel. onClose runs once when the sheet closes, however it closes.
+  P.sheet = ({ opener, title, saveLabel, onSave, rerender = true, dirty = null, done = false, onClose = null }) => {
     const n = ++uid, host = document.createElement('div');
     host.className = 'fx-host';
     host.innerHTML = `<div class="fx-scrim"></div><div class="fx-wrap"><div class="fx" role="dialog" aria-modal="true" aria-labelledby="fx-h-${n}">
       <div class="fx-head"><h2 id="fx-h-${n}">${c.esc(title)}</h2><button type="button" class="mini" data-close aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
       <div class="fx-body"></div>
-      <div class="fx-foot"><span class="err" id="fx-err-${n}" aria-live="polite"></span><button type="button" class="btn quiet" data-close>Cancel</button><button type="button" class="btn primary" data-save>${c.esc(saveLabel)}</button></div></div></div>`;
+      <div class="fx-foot"><span class="err" id="fx-err-${n}" aria-live="polite"></span>${done ? '' : '<button type="button" class="btn quiet" data-close>Cancel</button>'}<button type="button" class="btn primary" data-save>${c.esc(saveLabel || 'Done')}</button></div></div></div>`;
     app.appendChild(host);
     const wrap = host.querySelector('.fx-wrap'), dlg = host.querySelector('.fx'), body = host.querySelector('.fx-body'), errEl = host.querySelector('.err'), save = host.querySelector('[data-save]');
     const back = focusKey(opener), parentHost = opener && opener.closest ? opener.closest('.fx-host') : null;
@@ -572,6 +595,7 @@
       document.removeEventListener('keydown', onKey, true);
       window.removeEventListener('scroll', fit, true); window.removeEventListener('resize', fit);
       setTimeout(() => host.remove(), 260);
+      if (onClose) { try { onClose(); } catch (err) { console.error(err); } }
       if (focusBack) restoreFocus();
     }
     host.__close = close;
@@ -592,7 +616,7 @@
       busy = true; save.setAttribute('aria-disabled', 'true');
       errEl.textContent = ''; invalid.forEach(clearInvalid); invalid = [];
       let ok = false;
-      try { ok = onSave({ err }); }
+      try { ok = onSave ? onSave({ err }) : true; }
       finally { busy = false; save.removeAttribute('aria-disabled'); }
       if (ok && !closing) { close(false); if (rerender) render('x'); restoreFocus(); }
     });
@@ -611,6 +635,123 @@
     return s;
   };
 
+  // A detail sheet: one item of a list at a time, read only, with "n of m" and Previous and Next in its head. Left and
+  // Right move too, unless focus is in a field. render(item, i) gives the body; onShow(body, item, i) binds it. Escape,
+  // the scrim and Done close it, and focus goes back to the opener. title is a string or title(item, i).
+  const CHEV_L = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 6l-6 6 6 6"/></svg>', CHEV_R = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 6l6 6-6 6"/></svg>';
+  P.detailSheet = ({ opener, title, items, index = 0, render: draw, onShow }) => {
+    const list = Array.isArray(items) ? items : [], titleOf = k => String(typeof title === 'function' ? title(list[k], k) : title || '');
+    let i = Math.min(Math.max(0, +index || 0), Math.max(0, list.length - 1));
+    const onKey = e => {
+      if (sheets[sheets.length - 1] !== s.host || e.altKey || e.metaKey || e.ctrlKey) return;
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      if (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+      e.preventDefault(); go(i + (e.key === 'ArrowRight' ? 1 : -1));
+    };
+    const s = P.sheet({ opener, title: titleOf(i), saveLabel: 'Done', done: true, rerender: false, onClose: () => document.removeEventListener('keydown', onKey, true) });
+    s.host.querySelector('.fx').classList.add('fx-detail');
+    const head = s.host.querySelector('.fx-head'), h2 = head.querySelector('h2');
+    head.querySelector('[data-close]').insertAdjacentHTML('beforebegin', `<span class="dsh-n" aria-live="polite"></span><button type="button" class="mini" data-prev aria-label="Previous">${CHEV_L}</button><button type="button" class="mini" data-next aria-label="Next">${CHEV_R}</button>`);
+    const n = head.querySelector('.dsh-n'), prev = head.querySelector('[data-prev]'), next = head.querySelector('[data-next]');
+    function go(k) {
+      if (k < 0 || k >= list.length) return;
+      const had = document.activeElement;
+      i = k; h2.textContent = titleOf(i);
+      n.textContent = list.length > 1 ? `${i + 1} of ${list.length}` : '';
+      prev.disabled = i === 0; next.disabled = i === list.length - 1;
+      prev.hidden = next.hidden = list.length < 2;
+      let html = '';
+      try { html = draw ? draw(list[i], i) : ''; } catch (err) { console.error(err); html = c.empty('Could not show this.'); }
+      P.redraw(s.body, html); s.body.scrollTop = 0;
+      if (onShow) { try { onShow(s.body, list[i], i); } catch (err) { console.error(err); } }
+      if ((had === prev || had === next) && had.disabled) (had === prev ? next : prev).focus();
+    }
+    prev.addEventListener('click', () => go(i - 1)); next.addEventListener('click', () => go(i + 1));
+    document.addEventListener('keydown', onKey, true);
+    go(i);
+    return { host: s.host, body: s.body, close: s.close, go, index: () => i };
+  };
+
+  // A popover under its opener (Schedule, Run all now, Add): inside the frame at any width, Escape and a click outside
+  // close it, focus moves to its first control and back to the opener. Opening it again from the same opener closes it
+  // and returns null. It sits right after the opener in the page, so Tab reaches it next.
+  let pop = null;
+  function closePopover(focusBack) { if (pop) pop.close(focusBack); }
+  P.closePopover = () => closePopover(true);
+  P.popover = ({ opener, label, html, onOpen }) => {
+    if (pop) { const same = pop.opener === opener; closePopover(false); if (same) return null; }
+    const el = document.createElement('div');
+    el.className = 'pop'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', label || 'Options'); el.innerHTML = html || '';
+    opener.insertAdjacentElement('afterend', el);
+    const place = () => {
+      const host = el.offsetParent || main, hr = host.getBoundingClientRect(), o = opener.getBoundingClientRect(), fr = app.getBoundingClientRect();
+      const w = Math.min(300, fr.width - 16); el.style.width = w + 'px';
+      const left = Math.max(fr.left + 8, Math.min(o.right - w, fr.right - w - 8));
+      el.style.left = (left - hr.left + host.scrollLeft - host.clientLeft) + 'px';
+      el.style.top = (o.bottom + 8 - hr.top + host.scrollTop - host.clientTop) + 'px';
+    };
+    place();
+    const onKey = e => { if (e.key === 'Escape' && !sheets.length) { e.preventDefault(); e.stopPropagation(); me.close(true); } };
+    const onDown = e => { if (!el.contains(e.target) && !opener.contains(e.target)) me.close(false); };
+    const me = { el, opener, close(focusBack = true) {
+      if (pop !== me) return; pop = null;
+      document.removeEventListener('keydown', onKey, true); document.removeEventListener('pointerdown', onDown, true); window.removeEventListener('resize', place);
+      el.remove(); opener.setAttribute('aria-expanded', 'false');
+      if (focusBack && opener.isConnected) opener.focus({ preventScroll: true });
+    } };
+    pop = me;
+    opener.setAttribute('aria-expanded', 'true');
+    document.addEventListener('keydown', onKey, true); document.addEventListener('pointerdown', onDown, true); window.addEventListener('resize', place);
+    hydrate(el);
+    if (onOpen) { try { onOpen(el); } catch (err) { console.error(err); } }
+    const f = el.querySelector('input:checked') || el.querySelector(FOCUSABLE);
+    if (f) f.focus({ preventScroll: true });
+    return me;
+  };
+
+  // Sticky tables: --thh is the header's height (the bands stick under it); --stk lifts them over .main's top padding,
+  // which a sticky box otherwise keeps clear, so they stick at the very top of the scroller. The header casts a shadow
+  // once it has left its place. Runs after each render and on every scroll of .main.
+  function stickNow() {
+    const top = main.getBoundingClientRect().top, stk = -(parseFloat(getComputedStyle(main).paddingTop) || 0);
+    content.querySelectorAll('.tblwrap.stick').forEach(w => {
+      const h = w.querySelector('thead'); if (!h) return;
+      w.style.setProperty('--thh', h.offsetHeight + 'px'); w.style.setProperty('--stk', stk + 'px');
+      h.classList.toggle('stuck', w.getBoundingClientRect().top < top - 1);
+    });
+  }
+  P.stickNow = stickNow;
+  main.addEventListener('scroll', () => { stickNow(); hideTip(); }, { passive: true });
+  window.addEventListener('resize', stickNow);
+
+  // Tooltips: any element in the page, the header actions, a sheet or a popover with data-tip (escaped HTML) shows it on
+  // pointer and on focus. A shape in a chart or a map follows the pointer. Escape hides it.
+  const tipEl = document.createElement('div');
+  tipEl.className = 'ptip'; tipEl.setAttribute('role', 'tooltip'); tipEl.setAttribute('aria-hidden', 'true');
+  app.appendChild(tipEl);
+  const tipScope = '#content, #acts, .fx-host, .pop';
+  const tipTarget = t => { const el = t && t.closest ? t.closest('[data-tip]') : null; return el && el.closest(tipScope) && !el.closest('#tree') ? el : null; };
+  const follows = el => el instanceof SVGElement && el.tagName !== 'svg';
+  function showTip(el, x, y) {
+    tipEl.innerHTML = el.getAttribute('data-tip') || '';
+    if (!tipEl.innerHTML) { hideTip(); return; }
+    const fr = app.getBoundingClientRect(), half = Math.min(150, fr.width / 2 - 8);
+    tipEl.style.left = Math.min(Math.max(x, fr.left + half), fr.right - half) + 'px';
+    tipEl.style.top = Math.max(y, fr.top + 40) + 'px';
+    tipEl.classList.add('show');
+  }
+  function hideTip() { tipEl.classList.remove('show'); }
+  app.addEventListener('pointerover', e => {
+    const el = tipTarget(e.target); if (!el) { hideTip(); return; }
+    const r = el.getBoundingClientRect();
+    showTip(el, follows(el) ? e.clientX : r.left + r.width / 2, follows(el) ? e.clientY : r.top);
+  });
+  app.addEventListener('pointermove', e => { const el = tipTarget(e.target); if (el && follows(el) && tipEl.classList.contains('show')) { tipEl.style.left = e.clientX + 'px'; tipEl.style.top = e.clientY + 'px'; } });
+  app.addEventListener('pointerleave', hideTip);
+  app.addEventListener('focusin', e => { const el = tipTarget(e.target); if (!el) { hideTip(); return; } const r = el.getBoundingClientRect(); showTip(el, r.left + r.width / 2, r.top); });
+  app.addEventListener('focusout', hideTip);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') hideTip(); });
+
   // Hydration helpers used by every page. Each one marks what it bound, so hydrating twice is harmless.
   const once = (el, k) => { if (el.dataset[k]) return false; el.dataset[k] = '1'; return true; };
   const wrapRO = new ResizeObserver(entries => entries.forEach(e => syncWrap(e.target.closest('.tblwrap'))));
@@ -626,7 +767,7 @@
     root.querySelectorAll('[data-chart]').forEach(drawChart);
     root.querySelectorAll('.lseg').forEach(initSeg);
     root.querySelectorAll('table[data-sortable]').forEach(initSort);
-    root.querySelectorAll('.tblwrap').forEach(w => { if (once(w, 'wrapReady')) { wrapRO.observe(w); const t = w.querySelector('table'); if (t) wrapRO.observe(t); } syncWrap(w); });
+    root.querySelectorAll('.tblwrap:not(.stick)').forEach(w => { if (once(w, 'wrapReady')) { wrapRO.observe(w); const t = w.querySelector('table'); if (t) wrapRO.observe(t); } syncWrap(w); });
     root.querySelectorAll('[data-showmore]').forEach(b => b.onclick = () => { b.previousElementSibling.querySelectorAll('tr[data-more]').forEach(tr => tr.hidden = false); b.remove(); });
     root.querySelectorAll('[data-copy]').forEach(b => { if (!once(b, 'copyReady')) return; b.addEventListener('click', async e => {
       e.stopPropagation();
@@ -883,7 +1024,9 @@
   let expiredNote = new URLSearchParams(location.search).get('signin') === 'expired';
   if (expiredNote) { const u = new URL(location.href); u.searchParams.delete('signin'); history.replaceState(null, '', u.pathname + u.search + u.hash); }
   function showSignIn() {
+    runLeaves(); closePopover(false); hideTip();
     closeSheets(); closeDrawer(false); unmountSite();
+    acts.innerHTML = ''; acts.hidden = true;
     app.classList.add('signedout'); app.classList.remove('fullpage');
     $('#title').textContent = 'Sign in'; document.title = `Sign in, ${CFG.name} analytics`;
     content.className = ''; content.removeAttribute('aria-busy');

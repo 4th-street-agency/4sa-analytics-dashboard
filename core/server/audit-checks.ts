@@ -191,7 +191,7 @@ function technicalChecks(page: FcPage): Check[] {
   out.push(withFinding({ id: 'https', label: 'HTTPS', group: 'technical', score: https ? 100 : 0, value: https ? 'Secure' : 'Not secure' },
     'Served over plain HTTP. Browsers warn visitors and engines discount it.', 'high'));
   const robots = page.meta.robots || meta(html, 'name', 'robots') || '';
-  const noindex = /noindex/i.test(robots);
+  const noindex = /(^|[\s,])(noindex|none)([\s,]|$)/i.test(robots);
   out.push(withFinding({ id: 'robots-meta', label: 'Robots meta', group: 'technical', score: noindex ? 0 : 100, value: robots ? robots.slice(0, 100) : 'None (indexable by default)' },
     'Marked noindex, so it is excluded from search entirely.', 'high'));
   const lang = /<html[^>]*\blang=["']([^"']+)["']/i.exec(html)?.[1];
@@ -200,7 +200,7 @@ function technicalChecks(page: FcPage): Check[] {
   const viewport = meta(html, 'name', 'viewport');
   out.push(withFinding({ id: 'viewport', label: 'Mobile viewport', group: 'technical', score: viewport ? 100 : 20, value: viewport ? 'Present' : 'Missing' },
     'No mobile viewport tag. The page will render at desktop width on a phone.', 'medium'));
-  const images = [...html.matchAll(/<img\b[^>]*>/gi)], withAlt = images.filter(m => /\balt=/i.test(m[0])).length;
+  const images = [...html.matchAll(/<img\b[^>]*>/gi)], withAlt = images.filter(m => /(?<![\w-])alt\s*=/i.test(m[0])).length;
   out.push(withFinding({ id: 'image-alt', label: 'Image alt text', group: 'technical', score: images.length === 0 ? 100 : Math.round((withAlt / images.length) * 100),
     value: images.length === 0 ? 'No images' : `${withAlt}/${images.length} images have alt text` },
   `${images.length - withAlt} images have no alt text, so their content is invisible to a model.`, 'low'));

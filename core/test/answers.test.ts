@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { answers, competitorsIn, divergence, promptIdeas, tone, type Competitor } from '../server/answers.ts';
+import { answers, competitorsIn, divergence, naturalQuestion, promptIdeas, tone, type Competitor } from '../server/answers.ts';
 import { prompts } from '../server/prompts.ts';
 import type { Env, Query } from '../server/shared.ts';
 import { makeEnv, newDb, signIn, SITE } from './helpers.ts';
@@ -8,7 +8,7 @@ import { makeEnv, newDb, signIn, SITE } from './helpers.ts';
 const src = (domain: string) => ({ domain, url: `https://${domain}/page`, title: 'A page' });
 const RIVAL: Competitor = { domain: 'rival.example', name: 'Rival Studio', aliases: ['RivalCo'] };
 
-async function addPrompt(q: Query, id: string, text: string, engines = ['chatgpt', 'perplexity', 'ai-mode'], active = true) {
+async function addPrompt(q: Query, id: string, text: string, engines = ['chatgpt', 'gemini', 'ai-mode'], active = true) {
   await q(`INSERT INTO a_prompts (id, text, engines, active, created_by) VALUES ($1, $2, $3::text[], $4, 'person@sample.test')`, [id, text, engines, active]);
 }
 let at = 0;
@@ -33,31 +33,31 @@ test('a competitor named in the text but not cited counts as named only, and the
   assert.deepEqual(competitorsIn('Rival Studio', [], []), [], 'no competitors, no hits');
 });
 
-test('divergence lists a prompt cited by ChatGPT and not by Perplexity, and ignores a failed answer', async () => {
+test('divergence lists a prompt cited by ChatGPT and not by Gemini, and ignores a failed answer', async () => {
   const { q } = await newDb();
   await addPrompt(q, 'pdiv1aaaaaa', 'Who makes the best sample widgets');
   await addRun(q, 'pdiv1aaaaaa', 'chatgpt', { cited: true });
-  await addRun(q, 'pdiv1aaaaaa', 'perplexity', { cited: false });
+  await addRun(q, 'pdiv1aaaaaa', 'gemini', { cited: false });
   await addRun(q, 'pdiv1aaaaaa', 'ai-mode', { ok: false });            // no answer: neither cited nor not cited
   // Everyone cites: not a disagreement. A failed latest check does not turn an ok answer into a miss.
   await addPrompt(q, 'pdiv2aaaaaa', 'Where to buy sample widgets');
   await addRun(q, 'pdiv2aaaaaa', 'chatgpt', { cited: true, days: 1 });
-  await addRun(q, 'pdiv2aaaaaa', 'perplexity', { cited: true });
-  await addRun(q, 'pdiv2aaaaaa', 'perplexity', { ok: false });
-  // Only the latest ok answer counts: Perplexity cited last week and does not now.
-  await addPrompt(q, 'pdiv3aaaaaa', 'Sample widget repair near me', ['chatgpt', 'perplexity']);
+  await addRun(q, 'pdiv2aaaaaa', 'gemini', { cited: true });
+  await addRun(q, 'pdiv2aaaaaa', 'gemini', { ok: false });
+  // Only the latest ok answer counts: Gemini cited last week and does not now.
+  await addPrompt(q, 'pdiv3aaaaaa', 'Sample widget repair near me', ['chatgpt', 'gemini']);
   await addRun(q, 'pdiv3aaaaaa', 'chatgpt', { cited: true });
-  await addRun(q, 'pdiv3aaaaaa', 'perplexity', { cited: true, days: 7 });
-  await addRun(q, 'pdiv3aaaaaa', 'perplexity', { cited: false });
+  await addRun(q, 'pdiv3aaaaaa', 'gemini', { cited: true, days: 7 });
+  await addRun(q, 'pdiv3aaaaaa', 'gemini', { cited: false });
   // One engine only, and a paused prompt: nothing to compare.
   await addPrompt(q, 'pdiv4aaaaaa', 'Single engine question', ['chatgpt']);
   await addRun(q, 'pdiv4aaaaaa', 'chatgpt', { cited: true });
-  await addPrompt(q, 'pdiv5aaaaaa', 'Paused question', ['chatgpt', 'perplexity'], false);
+  await addPrompt(q, 'pdiv5aaaaaa', 'Paused question', ['chatgpt', 'gemini'], false);
   await addRun(q, 'pdiv5aaaaaa', 'chatgpt', { cited: true });
-  await addRun(q, 'pdiv5aaaaaa', 'perplexity', { cited: false });
+  await addRun(q, 'pdiv5aaaaaa', 'gemini', { cited: false });
   assert.deepEqual(await divergence(q), [
-    { promptId: 'pdiv1aaaaaa', cited: ['chatgpt'], notCited: ['perplexity'] },
-    { promptId: 'pdiv3aaaaaa', cited: ['chatgpt'], notCited: ['perplexity'] }
+    { promptId: 'pdiv1aaaaaa', cited: ['chatgpt'], notCited: ['gemini'] },
+    { promptId: 'pdiv3aaaaaa', cited: ['chatgpt'], notCited: ['gemini'] }
   ]);
 });
 
@@ -84,6 +84,28 @@ test('prompt ideas come from question-shaped queries with impressions, plus open
     'How to oil a widget?'
   ], 'questions by impressions, then open keyword targets; none tracked, rejected, empty or naming the brand');
   assert.equal(calls, 0, 'no AI call');
+});
+
+test('a keyword becomes a natural question, with a place put last and near-duplicates dropped', async () => {
+  const cases: Array<[string, string]> = [
+    ['neon sign', 'Who are the best neon sign companies?'],
+    ['denver neon sign', 'Who are the best neon sign companies in Denver?'],
+    ['neon sign installers in denver', 'Who are the best neon sign installers in Denver?'],
+    ['best neon sign installers', 'Who are the best neon sign installers?'],
+    ['widget installation', 'Who offers the best widget installation?'],
+    ['dentist near me', 'Who are the best dentist companies near me?'],
+    ['wedding photographer', 'Who are the best wedding photographer companies?'],
+    ['led display cost', 'How much does led display cost?'],
+    ['ohio roofing contractor', 'Who is the best roofing contractor in Ohio?']
+  ];
+  for (const [k, want] of cases) assert.equal(naturalQuestion(k), want, k);
+  const { q } = await newDb();
+  const env = makeEnv(q, { fetch: (async () => new Response('{}')) as typeof fetch });
+  await q(`INSERT INTO a_keyword_targets (keyword, action, impressions, status) VALUES ('neon sign', 'write', 90, 'open'), ('neonsigns', 'write', 80, 'open'), ('neon signs', 'write', 70, 'open'), ('denver neon sign', 'write', 60, 'open'), ('best neon signs', 'write', 50, 'open')`, []);
+  assert.deepEqual(await promptIdeas(q, env), [
+    'Who are the best neon sign companies?',
+    'Who are the best neon sign companies in Denver?'
+  ], 'neon sign, neon signs and neonsigns are one idea; a place keeps its own');
 });
 
 test('tone is null without a key, and reads the answer through the site\'s own key with one', async () => {
@@ -118,7 +140,7 @@ test('the prompts list and detail carry the tracked competitors and the stored t
   await q(`INSERT INTO a_competitors (domain, name, aliases, added_by) VALUES ('rival.example', 'Rival Studio', '{RivalCo}', 'person@sample.test'), ('quiet.example', 'Quiet Co', '{}', 'person@sample.test')`, []);
   await addPrompt(q, 'pcomp1aaaaa', 'Who makes the best sample widgets');
   await addRun(q, 'pcomp1aaaaa', 'chatgpt', { cited: true, excerpt: 'Rival Studio and Sample Co both do this.', sources: [src('sample.test')] });
-  await addRun(q, 'pcomp1aaaaa', 'perplexity', { cited: false, excerpt: 'Ten widget makers.', sources: [src('www.rival.example')] });
+  await addRun(q, 'pcomp1aaaaa', 'gemini', { cited: false, excerpt: 'Ten widget makers.', sources: [src('www.rival.example')] });
   await addRun(q, 'pcomp1aaaaa', 'ai-mode', { ok: false });
   let list = await get();
   assert.equal(list.trackedCompetitors, 2);
@@ -129,14 +151,14 @@ test('the prompts list and detail carry the tracked competitors and the stored t
   assert.equal(by.chatgpt.tone, null, 'opening a prompt never waits on an AI call: a tone no check has read yet is Not checked');
   assert.equal(calls, 0, 'no AI call on either read');
   assert.deepEqual(by.chatgpt.competitors, [{ domain: 'rival.example', named: true, cited: false }]);
-  assert.deepEqual(by.perplexity.competitors, [{ domain: 'rival.example', named: false, cited: true }]);
+  assert.deepEqual(by.gemini.competitors, [{ domain: 'rival.example', named: false, cited: true }]);
   assert.deepEqual([by['ai-mode'].competitors, by['ai-mode'].tone], [[], null], 'no answer: no competitors, no tone');
   // A tone a check stored shows in the list and the detail.
   await q(`UPDATE a_prompt_runs SET tone = 'positive' WHERE engine = 'chatgpt'`);
   list = await get();
   assert.equal(list.prompts[0].latest.chatgpt.tone, 'positive', 'a stored tone shows in the list');
   const d2 = await get('?id=pcomp1aaaaa');
-  assert.deepEqual(d2.runs.map((r: any) => [r.engine, r.tone]).sort(), [['ai-mode', null], ['chatgpt', 'positive'], ['perplexity', null]]);
+  assert.deepEqual(d2.runs.map((r: any) => [r.engine, r.tone]).sort(), [['ai-mode', null], ['chatgpt', 'positive'], ['gemini', null]]);
   assert.equal(calls, 0);
 });
 
@@ -177,13 +199,13 @@ test('GET ai/answers: divergence and ideas views, signed in only, nothing else',
   const cookie = await signIn(env);
   await addPrompt(q, 'pans1aaaaaa', 'Who makes the best sample widgets');
   await addRun(q, 'pans1aaaaaa', 'chatgpt', { cited: true });
-  await addRun(q, 'pans1aaaaaa', 'perplexity', { cited: false });
+  await addRun(q, 'pans1aaaaaa', 'gemini', { cited: false });
   const call = async (query: string, init: RequestInit = {}, cookieValue: string | null = cookie) => {
     const res = await answers(new Request(`${SITE}/admin/api/ai/answers${query}`, { ...init, headers: { ...(cookieValue ? { cookie: cookieValue } : {}), ...(init.headers || {}) } }), env);
     return { status: res.status, body: await res.json().catch(() => null) as any };
   };
   assert.equal((await call('?view=divergence', {}, null)).status, 401);
-  assert.deepEqual((await call('?view=divergence')).body, { ok: true, view: 'divergence', divergence: [{ promptId: 'pans1aaaaaa', text: 'Who makes the best sample widgets', cited: ['chatgpt'], notCited: ['perplexity'] }] });
+  assert.deepEqual((await call('?view=divergence')).body, { ok: true, view: 'divergence', divergence: [{ promptId: 'pans1aaaaaa', text: 'Who makes the best sample widgets', cited: ['chatgpt'], notCited: ['gemini'] }] });
   assert.deepEqual((await call('?view=ideas')).body, { ok: true, view: 'ideas', ideas: [] });
   assert.equal((await call('')).status, 400);
   assert.equal((await call('?view=other')).status, 400);

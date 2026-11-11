@@ -35,6 +35,8 @@ const LOCATION_NAME = 'United States';
 const LANGUAGE_CODE = 'en';
 /** DataForSEO takes at most 1000 keywords or targets in one call. */
 export const BULK_MAX = 1000;
+/** Cached keyword rows older than this came from Google Ads, which carries no difficulty (see keywordData). */
+const LABS_METRICS_FROM = '2026-11-11T16:00:00.000Z';
 
 export const LOGIN_WRONG = 'DataForSEO did not accept the login. Check DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in your hosting settings.';
 export const NOT_SET = 'Add MONID_API_KEY in your hosting settings to turn this on, or DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD to use your own DataForSEO account.';
@@ -93,6 +95,7 @@ function readBody(json: Body, viaMonid: boolean): { ok: true; tasks: Task[] } | 
  */
 export const MONID_DATAFORSEO: Record<string, { endpoint: string; flatMicro: number; perMicro: number; shape: 'list' | 'items' }> = {
   '/keywords_data/google_ads/search_volume/live': { endpoint: '/keywords/google-ads-search-volume', flatMicro: 90_000, perMicro: 0, shape: 'list' },
+  '/dataforseo_labs/google/keyword_overview/live': { endpoint: '/labs/keyword-overview', flatMicro: 12_000, perMicro: 120, shape: 'items' },
   '/dataforseo_labs/google/keyword_suggestions/live': { endpoint: '/labs/keyword-suggestions', flatMicro: 12_000, perMicro: 120, shape: 'items' },
   '/dataforseo_labs/google/ranked_keywords/live': { endpoint: '/labs/ranked-keywords', flatMicro: 12_000, perMicro: 120, shape: 'items' },
   '/dataforseo_labs/google/domain_rank_overview/live': { endpoint: '/labs/domain-rank-overview', flatMicro: 12_000, perMicro: 120, shape: 'items' },
@@ -147,7 +150,7 @@ async function viaMonid(q: Query, env: Env, path: string, body: unknown[]): Prom
   const tasks: Task[] = [];
   for (const task of body) {
     const input = isObj(task) ? task : {};
-    const asked = Array.isArray(input.targets) ? input.targets.length : Math.max(1, Number(input.limit) || 1);
+    const asked = Array.isArray(input.targets) ? input.targets.length : Array.isArray(input.keywords) ? input.keywords.length : Math.max(1, Number(input.limit) || 1);
     const r = await paidRun(env, {
       q, provider: 'dataforseo', endpoint: m.endpoint, input, label: 'DataForSEO', timeoutMs: TIMEOUT_MS,
       holdMicro: m.flatMicro + m.perMicro * asked,
@@ -268,19 +271,23 @@ export const rowOf = (r: Record<string, unknown>): KeywordRow => ({
 export async function keywordData(q: Query, env: Env, keywords: string[]): Promise<{ rows: Map<string, KeywordRow>; error: string | null; calls: number }> {
   const wanted = [...new Set(keywords.map(cleanKeyword).filter(Boolean))];
   const rows = await cachedKeywords(q, env, wanted);
-  const missing = wanted.filter(k => !rows.has(k)).slice(0, BULK_MAX);
+  // A row stored before keyword data came from Labs has no difficulty (Google Ads never sent one), so it is read again once.
+  const labs = nowOf(env).toISOString() >= LABS_METRICS_FROM;
+  const stale = (r: KeywordRow | undefined) => !r || (labs && r.difficulty === null && r.fetchedAt < LABS_METRICS_FROM);
+  const missing = wanted.filter(k => stale(rows.get(k))).slice(0, BULK_MAX);
   if (!missing.length) return { rows, error: null, calls: 0 };
-  const r = await call(q, env, '/keywords_data/google_ads/search_volume/live', [{ keywords: missing, location_name: LOCATION_NAME, language_code: LANGUAGE_CODE }]);
+  // Labs keyword_overview, not Google Ads search volume: Google Ads carries no keyword difficulty at all (Difficulty read
+  // "No data" on every row) and sends no number for most niche phrases, where Labs sends both, for a tenth of the price.
+  const r = await call(q, env, '/dataforseo_labs/google/keyword_overview/live', [{ keywords: missing, location_code: LOCATION_CODE, language_code: LANGUAGE_CODE }]);
   if (!r.ok) return { rows, error: r.error, calls: 0 };
-  const result = r.tasks[0]?.result;
-  const items = (Array.isArray(result) ? result : []).filter(isObj);
   const got = new Map<string, Metrics>();
-  for (const it of items) {
+  for (const it of labsItems(r.tasks[0])) {
     const keyword = cleanKeyword(it.keyword);
     if (!keyword) continue;
-    got.set(keyword, { keyword, volume: int(it.search_volume), difficulty: int(it.keyword_difficulty), cpc: num(it.cpc), intent: null });
+    got.set(keyword, { keyword, volume: int(it.keyword_info?.search_volume), difficulty: int(it.keyword_properties?.keyword_difficulty), cpc: num(it.keyword_info?.cpc),
+      intent: it.search_intent_info?.main_intent ? String(it.search_intent_info.main_intent) : null });
   }
-  // A keyword Google Ads has no number for is cached as having none, so it is not paid for again within the month.
+  // A keyword DataForSEO has no number for is cached as having none, so it is not paid for again within the month.
   const store = missing.map(k => got.get(k) || { keyword: k, volume: null, difficulty: null, cpc: null, intent: null });
   await storeKeywords(q, env, store);
   const at = nowOf(env).toISOString();

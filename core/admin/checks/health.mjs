@@ -99,9 +99,9 @@ async function auditChecks({ open, ok, BASE, OUT, AXE }) {
     const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data-au-dl]')]);
     const file = fs.readFileSync(await dl.path(), 'utf8');
     ok('audit: Download saves the report as a .md file', dl.suggestedFilename() === 'ai-audit-sample.test-2026-10-21.md' && file.includes('## Pillars'), dl.suggestedFilename());
-    await page.click('[data-go="ai/audit"]');
+    await page.click('[data-go="ai/audit?view=history"]');
     await page.waitForSelector('.pg-au-form');
-    ok('audit: All audits goes back to the list, where the audit is listed', (await page.locator('.pg-au-open').allInnerTexts()).includes('sample.test'));
+    ok('audit: History opens the list, where the audit is listed', (await page.locator('.pg-au-open').allInnerTexts()).includes('sample.test'));
     await ctx.close();
   }
   // The report in dark, at 390 and 320, and the list on a phone.
@@ -121,7 +121,7 @@ async function auditChecks({ open, ok, BASE, OUT, AXE }) {
       const m = await wide(p.page);
       ok(`audit: the report at ${w}px does not scroll sideways, with every transcript open`, m.doc <= m.vw, JSON.stringify(m));
       if (w === 390) await shot(p.page, path.join(OUT, 'ai-audit-report-390.png'));
-      await p.page.evaluate(() => { location.hash = '#/ai/audit'; });
+      await p.page.evaluate(() => { location.hash = '#/ai/audit?view=history'; });
       await p.page.waitForSelector('.pg-au-form');
       const l = await wide(p.page);
       ok(`audit: the list at ${w}px does not scroll sideways`, l.doc <= l.vw, JSON.stringify(l));

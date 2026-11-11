@@ -135,13 +135,16 @@ CREATE TABLE IF NOT EXISTS a_prompt_settings (
   domain text,
   brand_names text[] NOT NULL DEFAULT '{}',
   country text NOT NULL DEFAULT 'US',
-  cadence text NOT NULL DEFAULT 'weekly' CHECK (cadence IN ('weekly', 'daily')),
+  cadence text NOT NULL DEFAULT 'weekly' CHECK (cadence IN ('weekly', 'daily', 'off')),
   updated_by text,
   updated_at timestamptz,
   sweep_until timestamptz
 );
 
 INSERT INTO a_prompt_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+
+-- Round 2: checks can be turned off. A site created before this has the older check, so it is replaced; running it twice is safe.
+ALTER TABLE a_prompt_settings DROP CONSTRAINT IF EXISTS a_prompt_settings_cadence_check, ADD CONSTRAINT a_prompt_settings_cadence_check CHECK (cadence IN ('weekly', 'daily', 'off'));
 
 -- ---------- Search Dashboard rollup ----------
 -- Every table below is written once here, in Workstream 0 of the rollup plan, so the feature workstreams only fill in

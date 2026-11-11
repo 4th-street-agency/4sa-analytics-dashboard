@@ -77,7 +77,7 @@ let runN = 0;
 const answer = (text: string, urls: string[], cost: number): Reply => ({ body: { runId: 'r' + (++runN), status: 'COMPLETED', providerResponse: { httpStatus: 200 }, billing: { reportedCost: { value: cost, unit: 'MICRO_DOLLAR' } },
   output: { success: true, result: { text, sources: urls.map((url, i) => ({ position: i + 1, url, label: `Source ${i + 1}`, footnote: false })) } } } });
 const provider503: Reply = { body: { runId: 'r503', status: 'COMPLETED', output: null, providerResponse: { httpStatus: 503 }, billing: { reportedCost: { value: 0, unit: 'MICRO_DOLLAR' } } } };
-const PRICE: Record<string, number> = { '/chatgpt/ask': 5600, '/perplexity/ask': 4800, '/google/ai-mode': 150 };
+const PRICE: Record<string, number> = { '/chatgpt/ask': 5600, '/gemini/ask': 4800, '/google/ai-mode': 150 };
 
 interface Pg { html: string; md: string; title?: string; description?: string; status?: number; raw?: string; fail?: boolean }
 interface World {
@@ -98,7 +98,7 @@ function world(): World {
     mapFails: 0, robots: 'User-agent: *\nAllow: /\nSitemap: https://sample.test/sitemap.xml',
     monid: {
       '/chatgpt/ask': () => answer('Sample Co is a good choice. <b>Bold</b> claims too.', ['https://sample.test/services', 'https://rival.example/'], 5600),
-      '/perplexity/ask': () => provider503,
+      '/gemini/ask': () => provider503,
       '/google/ai-mode': () => answer('Try rival studios in town.', ['https://rival.example/a'], 150)
     },
     monidCalls: [], psi: [], scrapes: [], selfCalls: 0, raw: []
@@ -165,7 +165,7 @@ test('POST ai/audit queues an audit labeled as this site, a competitor, or Other
   assert.deepEqual([own.status, own.body.audit.domain, own.body.audit.kind, own.body.audit.label, own.body.audit.status], [201, 'sample.test', 'site', 'This site', 'queued']);
   const r1 = (await row(q, own.body.audit.id)).result;
   assert.deepEqual(r1.ai.prompts, ['who makes the best sample videos'], 'the site\'s target prompts by default');
-  assert.deepEqual(r1.ai.engines, ['chatgpt', 'perplexity', 'ai-mode']);
+  assert.deepEqual(r1.ai.engines, ['chatgpt', 'gemini', 'ai-mode']);
   assert.ok(r1.names.includes('Sample Co') && r1.names.includes('sample.test'));
   const rival = await mk('rival.example', 'which studio is best for sample videos\nwho films sample videos near me');
   assert.deepEqual([rival.status, rival.body.audit.kind, rival.body.audit.label], [201, 'competitor', 'Rival Studio']);
@@ -248,7 +248,7 @@ test('a crawl grades pages in steps, writes progress, and the report rolls up th
   assert.deepEqual([by.renderability, by.technical, by.performance], [avg('renderability'), avg('technical'), 50]);
   assert.equal(rep.score, rollup(by));
   assert.equal(rep.formulaVersion, 2);
-  assert.equal(Number(a2.cost_micro), 5750, 'what the AI calls cost: 5600 + 150, the failed Perplexity calls cost nothing');
+  assert.equal(Number(a2.cost_micro), 5750, 'what the AI calls cost: 5600 + 150, the failed Gemini calls cost nothing');
 });
 
 test('the AI visibility pillar ignores failed answers', async () => {
@@ -256,14 +256,14 @@ test('the AI visibility pillar ignores failed answers', async () => {
   const id = ((await (await post(env, cookie, { domain: 'sample.test', prompts: ['which studio is best for sample videos', 'who films sample videos near me'] })).json()) as any).audit.id;
   await runJobNow(q, env, req(), 'audit');
   const ai = (await row(q, id)).result.report.ai;
-  // 2 prompts x 3 engines. ChatGPT cites and names the site, Google AI Mode does neither, Perplexity failed both times.
+  // 2 prompts x 3 engines. ChatGPT cites and names the site, Google AI Mode does neither, Gemini failed both times.
   assert.deepEqual([ai.ran, ai.answered, ai.failed, ai.mentionRate, ai.citationRate, ai.score], [true, 4, 2, 0.5, 0.5, 50], 'counting failures as absent would give 33');
-  assert.deepEqual(ai.byEngine.map((b: any) => [b.engine, b.answered, b.failed]), [['chatgpt', 2, 0], ['perplexity', 0, 2], ['ai-mode', 2, 0]]);
-  const failed = ai.prompts.find((p: any) => p.engine === 'perplexity');
+  assert.deepEqual(ai.byEngine.map((b: any) => [b.engine, b.answered, b.failed]), [['chatgpt', 2, 0], ['gemini', 0, 2], ['ai-mode', 2, 0]]);
+  const failed = ai.prompts.find((p: any) => p.engine === 'gemini');
   assert.deepEqual([failed.ok, failed.mentioned, /answered with an error \(503\)/.test(failed.error)], [false, null, true]);
   assert.deepEqual(ai.topCompetitors, [{ domain: 'rival.example', times: 4 }]);
   assert.ok(ai.findings.some((f: any) => f.kind === 'partial-ai-check' && /2 of 6 calls failed and were left out/.test(f.message)));
-  assert.equal(w.monidCalls.filter(e => e === '/perplexity/ask').length, 4, 'Perplexity is retried once per prompt, as for target prompts');
+  assert.equal(w.monidCalls.filter(e => e === '/gemini/ask').length, 4, 'Gemini is retried once per prompt, as for target prompts');
   // Every engine fails: the pillar is not measured and is left out of the score.
   const all = await setup();
   all.w.monid['/chatgpt/ask'] = () => provider503; all.w.monid['/google/ai-mode'] = () => provider503;
@@ -279,10 +279,10 @@ test('the Monid cap stops AI calls before the call that would pass it, and the r
   // Target prompts and the tone of answers spent half of this month's $0.03 already.
   await record(q, env, 'monid', 3, 15_000);
   const id = ((await (await post(env, cookie, { domain: 'sample.test', prompts: ['which studio is best for sample videos', 'who films sample videos near me'] })).json()) as any).audit.id;
-  w.monid['/perplexity/ask'] = () => answer('Fine.', [], 4800);
+  w.monid['/gemini/ask'] = () => answer('Fine.', [], 4800);
   await runJobNow(q, env, req(), 'audit');
   const a = await row(q, id), ai = a.result.report.ai;
-  // ChatGPT holds 2 tries x $0.0056 = $0.0112 of the $0.015 left; Perplexity's hold would pass the cap, so it stops there.
+  // ChatGPT holds 2 tries x $0.0056 = $0.0112 of the $0.015 left; Gemini's hold would pass the cap, so it stops there.
   assert.deepEqual(ai.capped, { ran: 1, planned: 6 });
   assert.deepEqual(w.monidCalls, ['/chatgpt/ask'], 'no call after the cap');
   const capped = ai.findings.find((f: any) => f.kind === 'ai-check-capped');
@@ -339,7 +339,7 @@ test('createAudit and suggestAuditPrompts for agents', async () => {
   const { q, w, env } = await setup();
   const c = await createAudit(q, env, req(), { domain: 'sample.test', prompts: ['which studio is best for sample videos'], by: 'agent' });
   assert.ok(c.ok && c.value.status === 'queued' && c.value.createdBy === 'agent');
-  w.monid['/perplexity/ask'] = () => answer('BUSINESS: A video studio.\nPROMPT: Who are the best video studios for small brands?\n2. Which studio films product videos well?\n- short\nPROMPT: Is Sample Co a good studio?', [], 4800);
+  w.monid['/gemini/ask'] = () => answer('BUSINESS: A video studio.\nPROMPT: Who are the best video studios for small brands?\n2. Which studio films product videos well?\n- short\nPROMPT: Is Sample Co a good studio?', [], 4800);
   const s = await suggestAuditPrompts(q, env, req(), 'sample.test');
   assert.deepEqual(s, { prompts: ['Who are the best video studios for small brands?', 'Which studio films product videos well?', 'Is Sample Co a good studio?'], understanding: 'A video studio.', locality: '', error: null });
   assert.equal(Number((await q(`SELECT units FROM a_spend WHERE provider = 'monid'`))[0]!.units), 1, 'one paid call, recorded');

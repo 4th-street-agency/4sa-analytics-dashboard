@@ -79,6 +79,123 @@
     .fx .pg-pr-checks li:first-child { border-top: 0; }
     .fx .pg-pr-checks label { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; align-items: start; min-height: 24px; padding: 9px 2px; font-size: 14px; line-height: 1.4; color: var(--ink); cursor: pointer; overflow-wrap: anywhere; }
     .fx .pg-pr-checks input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--accent); }
+    .pg-pr .pz-q { display: grid; grid-template-columns: 10px 1fr; gap: 8px; align-items: baseline; line-height: 1.35; }
+    .pg-pr .pz-q small { display: block; font-weight: 500; font-size: 11.5px; color: var(--ink-3); margin-top: 2px; }
+    .pg-pr .pz-path { display: block; width: max-content; max-width: 100%; margin-top: 3px; font-size: 12px; color: var(--ink-3); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pg-pr .pz-path:hover { color: var(--acc-ink); text-decoration: underline; }
+    .pg-pr .pz-winlink { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; font-size: 11.5px; font-weight: 650; color: var(--warn-ink); text-decoration: none; }
+    .pg-pr .pz-winlink svg { width: 12px; height: 12px; stroke: currentColor; fill: none; stroke-width: 2; }
+    .pg-pr .pz-winlink:hover { text-decoration: underline; }
+    .pg-pr .ci { color: var(--ink-2); font-size: 12.5px; overflow-wrap: anywhere; } .pg-pr .ci.none { color: var(--ink-3); }
+    .pg-pr th.eng a.hn { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); text-decoration: none; } .pg-pr th.eng a.hn:hover { text-decoration: underline; text-underline-offset: 2px; }
+    .pg-pr .pz-run { all: unset; box-sizing: border-box; cursor: pointer; width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; color: var(--ink-2); }
+    .pg-pr .pz-run:hover { background: var(--raised); color: var(--ink); } .pg-pr .pz-run:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .pg-pr .pz-run svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .pg-pr .pz-run[aria-disabled="true"] { opacity: .5; cursor: default; }
+    .pg-pr tr[aria-busy="true"] .pz-q > span { opacity: .6; }
+    .pg-pr tr[aria-busy="true"] .pz-run svg { animation: pzspin 1s linear infinite; }
+    @keyframes pzspin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .pg-pr tr[aria-busy="true"] .pz-run svg { animation: none; } }
+    .pg-pr tr.flash td, .pg-pr .pz-win.flash { animation: pzflash 1.4s var(--ease); }
+    @keyframes pzflash { 0%, 30% { background: var(--acc-soft); } 100% { background: transparent; } }
+    @container (max-width: 720px) { .pg-pr td:has(.ci.none) { display: none; } .pg-pr td:has(.ci:not(.none))::before { content: "Cited instead "; } }
+    @container (max-width: 720px) { .pg-pr tr.grp td.gcc { white-space: normal; min-width: 0; overflow-wrap: anywhere; font-size: 12px; } .pg-pr tr.grp .gh { white-space: normal; } }
+    .pg-pr .pz-perf { display: flex; flex-direction: column; gap: 10px; }
+    .pg-pr .pz-ph2 { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
+    .pg-pr .pz-ph2 .big2 { font-size: 30px; font-weight: 700; letter-spacing: -0.03em; line-height: 1; font-variant-numeric: tabular-nums; }
+    .pg-pr .pz-ph2 .big2 small { font-size: 15px; color: var(--ink-3); margin-left: 2px; }
+    .pg-pr .pchips { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+    .pg-pr .pchip { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font: inherit; font-size: 12px; font-weight: 600; padding: 4px 9px; border-radius: 8px; cursor: pointer; }
+    .pg-pr .pchip.off { color: var(--ink-2); background: var(--raised); } .pg-pr .pchip.off .sw { opacity: .35; }
+    .pg-pr .sw { display: inline-block; width: 16px; height: 0; border-top: 2.5px solid var(--ink-2); flex: none; }
+    .pg-pr .sw.s-all { border-top: 3px solid var(--accent); } .pg-pr .sw.s-0 { border-top-color: var(--t8); } .pg-pr .sw.s-1 { border-top: 2.5px dashed var(--t7); } .pg-pr .sw.s-2 { border-top: 2.5px dotted var(--t6); }
+    .pg-pr .pz-plot { display: grid; grid-template-columns: minmax(0, 1fr) 118px; gap: 10px; }
+    .pg-pr .pz-pa { position: relative; height: 200px; margin-left: 34px; }
+    .pg-pr .pz-pa svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+    .pg-pr .pz-pa .pg { position: absolute; left: 0; right: 0; height: 1px; background: var(--line); }
+    .pg-pr .pz-pa .py { position: absolute; left: -34px; width: 28px; text-align: right; transform: translateY(-50%); font-size: 11px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+    .pg-pr .pl { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+    .pg-pr .pl.s-all { stroke: var(--accent); stroke-width: 3; } .pg-pr .pl.s-0 { stroke: var(--t8); } .pg-pr .pl.s-1 { stroke: var(--t7); stroke-dasharray: 5 4; } .pg-pr .pl.s-2 { stroke: var(--t6); stroke-dasharray: 1.5 4; }
+    .pg-pr .pdot { position: absolute; width: 9px; height: 9px; border-radius: 50%; transform: translate(-50%, -50%); box-shadow: 0 0 0 2px var(--card); pointer-events: none; background: var(--t8); }
+    .pg-pr .pdot.s-all { background: var(--accent); width: 10px; height: 10px; } .pg-pr .pdot.s-1 { background: var(--t7); } .pg-pr .pdot.s-2 { background: var(--t6); }
+    .pg-pr .pz-pa .pz { position: absolute; top: 0; bottom: 0; cursor: crosshair; }
+    .pg-pr .pz-pa .pz em { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line-2); opacity: 0; }
+    .pg-pr .pz-pa .pz:hover em { opacity: 1; }
+    .pg-pr .pz-gut { position: relative; height: 200px; }
+    .pg-pr .pend { position: absolute; left: 0; transform: translateY(-50%); display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+    .pg-pr .pend b { color: var(--ink); font-variant-numeric: tabular-nums; }
+    .pg-pr .pend-n { display: block; color: var(--ink-3); font-weight: 500; font-size: 10.5px; padding-left: 22px; line-height: 1.2; flex-basis: 100%; }
+    .pg-pr .pend:has(.pend-n) { flex-wrap: wrap; row-gap: 0; width: 120px; }
+    .pg-pr .pz-px { position: relative; height: 16px; margin: 0 128px 0 34px; font-size: 11px; color: var(--ink-3); }
+    .pg-pr .pz-px span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+    .pg-pr .pz-px span:first-child { transform: none; } .pg-pr .pz-px span:last-child { transform: translateX(-100%); }
+    @container (max-width: 720px) {
+      .pg-pr .pchips { margin-left: 0; width: 100%; }
+      .pg-pr .pz-plot { grid-template-columns: minmax(0, 1fr) 92px; gap: 6px; }
+      .pg-pr .pz-px { margin-right: 98px; } .pg-pr .pz-px span.odd { display: none; }
+      .pg-pr .pend { font-size: 11px; gap: 4px; } .pg-pr .pend .sw { width: 10px; }
+      .pg-pr .pend:has(.pend-n) { width: 92px; } .pg-pr .pend-n { padding-left: 14px; }
+    }
+    .pg-pr .pz-wins { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4, 14px); }
+    .pg-pr .pz-win { border: 1px solid var(--line); border-radius: 16px; padding: var(--sp-5, 18px); display: flex; flex-direction: column; gap: 0; scroll-margin: 90px; min-width: 0; cursor: pointer; }
+    .pg-pr .pz-win-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+    .pg-pr .pz-win-n { width: 20px; height: 20px; border-radius: 6px; background: var(--ink); color: var(--card); font-size: 11.5px; font-weight: 700; display: inline-grid; place-items: center; flex: none; }
+    .pg-pr .pz-win-v { font-size: 12px; color: var(--ink-3); font-weight: 500; }
+    .pg-pr .pz-win-h { font-size: 15px; line-height: 1.35; overflow-wrap: anywhere; } .pg-pr .pz-win-h b { display: block; font-weight: 650; }
+    .pg-pr .pz-win-who { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12.5px; color: var(--ink-3); margin-top: 4px; }
+    .pg-pr .pz-win-who b { color: var(--ink); font-weight: 600; }
+    .pg-pr .pz-win-chips, .fx .pz-win-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .pg-pr .pz-win-chips .chip, .fx .pz-win-chips .chip { font-size: 12px; padding: 3px 8px; border-radius: 7px; background: var(--raised); color: var(--ink-2); }
+    .pg-pr .pz-win-do { display: flex; gap: 6px; align-items: flex-start; font-size: 13px; font-weight: 600; line-height: 1.4; margin-top: 14px; }
+    .pg-pr .pz-win-do .ar { width: 14px; height: 14px; stroke: var(--acc-ink); fill: none; stroke-width: 2.4; flex: none; margin-top: 2px; }
+    .pg-pr .pz-win-do code { font-family: inherit; font-weight: 500; color: var(--ink-3); font-size: 12px; overflow-wrap: anywhere; }
+    .pg-pr .pz-win-msg { font-size: 12.5px; color: var(--ink-2); margin: 8px 0 0; } .pg-pr .pz-win-msg:empty { display: none; }
+    .pg-pr .pz-win-act, .fx .pz-win-act { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+    .pg-pr .pz-win-act .btn { font-size: 12.5px; padding: 6px 10px; }
+    .pg-pr .pz-win-cost { font-size: 12px; color: var(--ink-3); }
+    .pg-pr .pz-win-row { margin-left: auto; color: var(--ink); font-weight: 600; text-decoration: none; }
+    .pg-pr .pz-win-row svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    @container (max-width: 860px) { .pg-pr .pz-wins { grid-template-columns: 1fr; } }
+    .pg-pr .pz-diss { display: flex; flex-direction: column; }
+    .pg-pr .pz-dis { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: minmax(0, 1fr) 16px; gap: 8px 12px; padding: 12px 6px; margin: 0 -6px; border-top: 1px solid var(--line); border-radius: 10px; color: inherit; text-align: left; }
+    .pg-pr .pz-dis:first-child { border-top: 0; } .pg-pr .pz-dis:hover { background: var(--raised); } .pg-pr .pz-dis:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .pg-pr .pz-dis > b { grid-column: 1; font-size: 13.5px; font-weight: 650; line-height: 1.4; overflow-wrap: anywhere; }
+    .pg-pr .pz-dis .chv { grid-column: 2; grid-row: 1 / span 3; align-self: center; width: 14px; height: 14px; stroke: var(--ink-3); fill: none; stroke-width: 2.2; }
+    .pg-pr .pz-eps { display: flex; flex-wrap: wrap; gap: 6px 12px; } .pg-pr .pz-ep { display: inline-flex; align-items: center; gap: 6px; } .pg-pr .pz-ep small { color: var(--ink-3); font-size: 11.5px; }
+    .pg-pr .pz-ins { font-size: 12.5px; color: var(--ink-2); line-height: 1.45; overflow-wrap: anywhere; }
+    .pg-pr .pz-cis { display: flex; flex-direction: column; }
+    .pg-pr .pz-ci { padding: 12px 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; } .pg-pr .pz-ci:first-child { border-top: 0; padding-top: 2px; }
+    .pg-pr .pz-ci-h { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 13.5px; overflow-wrap: anywhere; }
+    .pg-pr .pz-ci-h a { font-size: 12px; font-weight: 600; color: var(--acc-ink); text-decoration: none; white-space: nowrap; } .pg-pr .pz-ci-h a:hover { text-decoration: underline; }
+    .pg-pr .pz-ci-p { display: flex; justify-content: space-between; gap: 12px; font-size: 12.5px; color: var(--ink-2); } .pg-pr .pz-ci-p small { color: var(--ink-3); font-size: 12px; text-align: right; }
+    .pg-pr .pg-pr-extras { display: flex; flex-direction: column; gap: 12px; }
+    .fx .pz-disd { display: flex; flex-direction: column; gap: 14px; }
+    .fx .pz-disd-q { font-size: 15px; font-weight: 600; line-height: 1.4; margin: 0; overflow-wrap: anywhere; }
+    .fx .pz-eng { border-top: 1px solid var(--line); padding-top: 12px; display: flex; flex-direction: column; gap: 6px; }
+    .fx .pz-eng-h { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 14px; }
+    .fx .pz-eng-url { font-size: 13px; color: var(--ink); overflow-wrap: anywhere; }
+    .fx .pz-eng-above { margin: 0; font-size: 12.5px; color: var(--warn-ink); } .fx .pz-eng-above b { font-weight: 650; }
+    .fx .pz-eng-src { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; color: var(--ink-2); }
+    .fx .pz-eng-src li { overflow-wrap: anywhere; } .fx .pz-eng-src li span { color: var(--ink-3); margin-right: 6px; font-variant-numeric: tabular-nums; }
+    .fx .pz-eng-src li.us { color: var(--ink); font-weight: 650; }
+    .fx .pz-eng-h2 { font-size: 12px; font-weight: 600; color: var(--ink-3); margin: 0; }
+    .fx .pz-disd-do { margin: 4px 0 0; font-size: 14px; line-height: 1.45; color: var(--ink); overflow-wrap: anywhere; }
+    .pz-seg button.on { background: var(--card); box-shadow: var(--pill-shadow, 0 1px 2px rgba(0,0,0,.12)); }
+    .pg-ai-sum { display: flex; flex-direction: column; gap: 12px; }
+    .pg-ai-auh { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; } .pg-ai-auh b { font-size: 15px; } .pg-ai-auh p { margin: 2px 0 0; font-size: 12.5px; color: var(--ink-3); }
+    .pg-ai-hlink { all: unset; cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--ink); display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px; border-radius: 6px; min-height: 24px; }
+    .pg-ai-hlink.sec { color: var(--ink-3); } .pg-ai-hlink:hover { text-decoration: underline; } .pg-ai-hlink:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .pg-ai-hlink svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; }
+    .pg-ai-sum .pg-au-fr { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: 72px minmax(0, 1fr) 16px; gap: 10px; align-items: center; width: 100%; padding: 10px 6px; margin: 0 -6px; border-top: 1px solid var(--line); border-radius: 10px; font-size: 13px; line-height: 1.4; color: var(--ink); }
+    .pg-ai-sum .pg-au-fr:first-child { border-top: 0; } .pg-ai-sum .pg-au-fr:hover { background: var(--raised); } .pg-ai-sum .pg-au-fr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .pg-ai-sum .pg-au-fr small { display: block; color: var(--ink-3); font-size: 12px; margin-top: 2px; } .pg-ai-sum .pg-au-fr .chv { width: 14px; height: 14px; stroke: var(--ink-3); fill: none; stroke-width: 2.2; }
+    .pg-ai-sum .pg-au-frs { display: flex; flex-direction: column; }
+    .pz-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .pz-acts .btn small { opacity: .8; font-weight: 500; margin-left: 2px; }
+    .pz-acts .caret { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; margin-left: 2px; }
+    .pop .pop-btn { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: 0 1fr; gap: 0; padding: 9px 10px; border-radius: 10px; font-size: 13.5px; width: 100%; }
+    .pop .pop-btn:hover { background: var(--raised); } .pop .pop-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    .pop .pop-msg { font-size: 12.5px; color: var(--ink-2); margin: 6px 10px 2px; } .pop .pop-msg:empty { display: none; }
   </style>`;
 
   const plural = (n, one, many) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many || one + 's'}`;
@@ -98,10 +215,13 @@
   // One check costs a fraction of a cent, so a run's cost keeps four places.
   const runCost = n => !n ? '$0' : n < 0.01 ? '$' + n.toFixed(4) : usd(n);
   // A price of a few cents keeps four places, so an estimate and its most read alike ($0.0078, at most $0.0126).
-  const cents = n => !n ? '$0' : n < 0.1 ? '$' + n.toFixed(4) : usd(n);
+  const cents = n => !n ? '$0' : n < 0.1 ? '$' + (Math.round(n * 1e4 + 1e-6) / 1e4).toFixed(4) : usd(n);
+  const money = n => (Number(n) || 0) < 0.1 ? '$' + (Number(n) || 0).toFixed(5).replace(/0+$/, '').replace(/\.$/, '') : usd(n);
   const fmtDate = iso => { try { return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: (globalThis.AdminConfig || {}).timezone }); } catch (err) { return ''; } };
   const engineList = P => (P && Array.isArray(P.engines) ? P.engines : []);
-  const engineName = (P, id) => (engineList(P).find(e => e.id === id) || { label: id }).label;
+  const onEngs = P => engineList(P).filter(e => e.on !== false);
+  const engineName = (P, id) => (engineList(P).find(e => e.id === id) || { label: String(id).charAt(0).toUpperCase() + String(id).slice(1) }).label;
+  const shortName = (P, id) => String(engineName(P, id)).replace('Google ', '');
   const statePill = (c, l) => { const [kind, word] = STATE[l.state] || STATE.none; return c.pill(kind, l.state === 'cited' && l.position ? `${word}, #${l.position}` : word); };
   // The change in a share, in points. Gray (small) when there is no earlier check to compare with.
   const ptsDelta = (cur, prev) => {
@@ -109,85 +229,225 @@
     const d = Math.round((cur - prev) * 10) / 10;
     return d > 0 ? ['up', `${d} pts`] : d < 0 ? ['down', `${-d} pts`] : ['flat', 'No change'];
   };
-  const of = (n, m) => `<strong>${n.toLocaleString('en-US')} of ${m.toLocaleString('en-US')}</strong>`;
-
-  function trendHtml(c, t) {
-    if (!t || !t.length) return { html: '<span class="muted">None yet</span>', sort: -1 };
-    const label = 'Cited in ' + t.map(x => `${x.cited} of ${x.of}`).join(', then ') + (t.length > 1 ? ` answers over the last ${t.length} checks` : ' answers');
-    const bars = t.map(x => { const r = x.of ? x.cited / x.of : 0; return `<i${r ? '' : ' class="z"'} style="height:${Math.max(2, Math.round(r * 18))}px"></i>`; }).join('');
-    const last = t[t.length - 1];
-    return { html: `<span class="pg-pr-trend" role="img" aria-label="${c.esc(label)}">${bars}</span>`, sort: last.of ? last.cited / last.of : 0 };
-  }
+  const pathOf = u => { const p = String(u || '').replace(/^https?:\/\/[^/]+/i, ''); return p || '/'; };
+  const midCut = (s, n = 26) => (s.length <= n ? s : s.slice(0, Math.ceil((n - 1) / 2)) + '…' + s.slice(s.length - Math.floor((n - 1) / 2)));
+  const cutText = (s, n) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s);
+  const listOf = P => (P && Array.isArray(P.prompts) ? P.prompts : []);
+  const siteOf = P => String(((P && P.settings) || {}).domain || (globalThis.AdminConfig || {}).domain || 'the site');
+  const COPY_END = 'Make the change in the site code, then list the files you changed.';
 
   function promptsError(c) {
     if (Proto.promptsError && Proto.promptsError() === 503) return c.card({ body: c.locked({ title: 'Target prompts need a database update', body: 'Run the database migration (INSTALL.md step 3), then reload this page.', level: 2 }) });
     return `<div class="card err"><div class="errmsg"><span>Could not load target prompts.</span><button type="button" class="btn" data-retry>Retry</button></div></div>`;
   }
 
-  // A Preview (or a host that looks like one) with no domain set: the checks look for this address, which no AI answer
-  // will cite, so say so and offer to set the real one.
-  const PREVIEW_HOST = /(\.vercel\.app|\.netlify\.app|\.pages\.dev|^localhost|^127\.0\.0\.1)$/i;
-  const onPreview = s => s.domainFrom === 'host' && ((Proto.env && Proto.env() !== 'production') || PREVIEW_HOST.test(String(s.domain || '')));
-  function lookFor(c, P) {
-    const s = P.settings || {}, brands = Array.isArray(s.brands) ? s.brands : [];
-    const hint = onPreview(s) ? `<p class="pg-pr-hint" data-pr-preview>This looks like a preview address. Citation checks look for <strong>${c.esc(s.domain)}</strong> among the sources of each AI answer, and no answer cites a preview. Set your real domain so the checks look for that.<br>${c.setup('site', 'Set your site')}</p>` : '';
-    return c.card({ title: 'What the checks look for', icon: 'search', body:
-      `<dl class="pg-pr-kv">
-        <dt>Your site</dt><dd>${c.esc(s.domain || 'Not set')}${s.domainFrom === 'host' ? ' <span class="muted">(this address)</span>' : ''}</dd>
-        <dt>Brand names</dt><dd>${brands.length ? c.esc(brands.join(', ')) : 'None set. Add them to count the answers that name you.'}</dd>
-        <dt>Asks from</dt><dd>${c.esc(s.country || 'US')}</dd>
-        <dt>How often</dt><dd>${s.cadence === 'daily' ? 'Every day' : 'Every week'}</dd>
-      </dl>${hint}<div class="pg-ai-foot pg-pr-actions">${onPreview(s) ? '' : `<a class="btn" href="#/settings/connections?setup=site" data-pr-site>Edit your site</a>`}${c.btn('Change how often', { attrs: 'type="button" data-pr-settings' })}</div>` });
-  }
-
   // The competitors the team tracks (Content, Competitors) that the latest answers name or cite.
   const how = x => (x.named && x.cited ? 'named, cited' : x.named ? 'named' : 'cited');
-  function rivalsCell(c, P, list) {
-    if (Array.isArray(list) && list.length) return { html: list.map(x => `<span class="pg-pr-rv">${c.esc(x.domain)} <small>${how(x)}</small></span>`).join(''), sort: list.length };
-    return { html: `<span class="muted">${P.trackedCompetitors === 0 ? 'None added' : 'None seen'}</span>`, sort: 0 };
-  }
 
-  function promptsTable(c, P) {
-    const list = Array.isArray(P.prompts) ? P.prompts : [];
-    if (!list.length) return c.empty('No prompts yet. Add the questions a buyer would ask an AI assistant, such as "which company near me is best for this kind of work". Suggest prompts reads your own site and proposes some to pick from.');
-    const used = engineList(P).map(e => e.id).filter(id => list.some(p => p.engines.includes(id)));
-    const cols = [{ label: 'Prompt' }].concat(used.map(id => ({ label: engineName(P, id) })), [{ label: 'Trend' }, { label: 'Cited instead' }, { label: 'Competitors' }]);
-    const rows = list.map(p => {
-      const sub = [p.topic, p.active ? '' : 'Paused', p.lastCheckedAt ? `Checked ${fmtDate(p.lastCheckedAt)}` : 'Not checked yet'].filter(Boolean).join('. ');
-      const cells = [{ html: `<button type="button" class="pg-pr-open" data-pr-open="${c.esc(p.id)}">${c.esc(p.text)}</button><span class="pg-pr-sub">${c.esc(sub)}</span>`, sort: p.text.toLowerCase() }];
-      used.forEach(id => {
-        const l = p.latest && p.latest[id];
-        cells.push(!p.engines.includes(id) ? { html: '<span class="muted">Off</span>', sort: -2 } : !l ? { html: '<span class="muted">Not checked yet</span>', sort: -1 } : { html: statePill(c, l), sort: (STATE[l.state] || STATE.none)[2] * 100 - (l.position || 0) });
-      });
-      cells.push(trendHtml(c, p.trend));
-      cells.push(p.instead && p.instead.length ? { html: c.esc(p.instead.join(', ')), sort: p.instead.length } : { html: '<span class="muted">None yet</span>', sort: 0 });
-      cells.push(rivalsCell(c, P, p.competitors));
-      return cells;
+  // The summary the server sent, or when it says there are no checks while the rows carry some (a list and its summary
+  // that disagree), the shares worked out from the rows' own latest checks, so the page never contradicts itself.
+  // Named cannot be told from a row's state, so that share stays as the server sent it.
+  const lastOf = p => {
+    if (p.lastCheckedAt) return p.lastCheckedAt;
+    const at = Object.values(p.latest || {}).map(l => (l && l.checkedAt) || '').sort().pop();
+    return at || null;
+  };
+  function summaryOf(P) {
+    const S = P.summary || {};
+    if (S.checks) return S;
+    let checks = 0, cited = 0;
+    listOf(P).forEach(p => {
+      if (!p.active) return;
+      (p.engines || []).forEach(id => { const l = p.latest && p.latest[id]; if (l && (l.state === 'cited' || l.state === 'named' || l.state === 'absent')) { checks++; if (l.state === 'cited') cited++; } });
     });
-    return c.table({ cols, rows });
+    return checks ? Object.assign({}, S, { checks, cited, citedShare: Math.round(cited / checks * 1000) / 10 }) : S;
   }
 
-  // Engines that disagree and Prompt ideas (/admin/api/ai/answers). They load after the page draws, so the table never
+  // ---- The Cited or Named by week chart ----
+  const perf = { metric: 'cited', off: new Set() };
+  function perfCard(c, P) {
+    const rows = Array.isArray(P.weeks) ? P.weeks : [];
+    const weeks = [...new Set(rows.map(r => r.week))].sort().slice(-8);
+    const title = perf.metric === 'cited' ? 'Cited by week' : 'Named by week';
+    const seg = `<div class="pseg pz-seg" role="group" aria-label="Measure">${[['cited', 'Cited'], ['named', 'Named']].map(([v, l]) => `<button type="button" data-perf-metric="${v}" class="${perf.metric === v ? 'on' : ''}" aria-pressed="${perf.metric === v}">${l}</button>`).join('')}</div>`;
+    if (!weeks.length) return c.card({ title, icon: 'traffic', right: seg, body: c.empty('No checks yet. The chart starts with the first week of answers.') });
+    const n = weeks.length;
+    const series = [{ id: 'all', label: 'All platforms', cls: 's-all' }];
+    onEngs(P).forEach((e, i) => { if (rows.some(r => r.engine === e.id)) series.push({ id: e.id, label: shortName(P, e.id), cls: 's-' + (i % 3) }); });
+    const rowOf = (id, w) => rows.find(x => x.engine === id && x.week === w);
+    const val = (id, w) => { const r = rowOf(id, w); return !r || !r.of ? null : Math.round(r[perf.metric] / r.of * 100); };
+    const data = id => weeks.map(w => val(id, w));
+    const vis = series.filter(s => !perf.off.has(s.id));
+    const max = Math.max(20, ...vis.flatMap(s => data(s.id).filter(v => v != null)));
+    const ymax = Math.ceil((max + 4) / 20) * 20;
+    const X = i => (n === 1 ? 50 : i / (n - 1) * 100), Y = v => (1 - v / ymax) * 100;
+    let lines = '', dots = '';
+    vis.forEach(s => {
+      const d = data(s.id); let seg2 = [];
+      const flush = () => { if (seg2.length > 1) lines += `<polyline class="pl ${s.cls}" points="${seg2.join(' ')}" vector-effect="non-scaling-stroke"/>`; seg2 = []; };
+      d.forEach((v, i) => {
+        if (v == null) { flush(); return; }
+        seg2.push(`${X(i).toFixed(2)},${Y(v).toFixed(2)}`);
+        const alone = (i === 0 || d[i - 1] == null) && (i === n - 1 || d[i + 1] == null);
+        if (i === n - 1 || alone) dots += `<i class="pdot ${s.cls}" style="left:${X(i).toFixed(2)}%;top:${Y(v).toFixed(2)}%"></i>`;
+      });
+      flush();
+    });
+    const H = 200, ends = vis.map(s => ({ s, v: data(s.id)[n - 1] })).filter(x => x.v != null).map(x => ({ ...x, y: Y(x.v) / 100 * H })).sort((a, b) => a.y - b.y);
+    for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 18);
+    const over = ends.length ? ends[ends.length - 1].y - (H - 4) : 0; if (over > 0) ends.forEach(e => { e.y -= over; });
+    const endl = ends.map(e => { const r = rowOf(e.s.id, weeks[n - 1]), few = r && r.of < 5;
+      return `<span class="pend" style="top:${e.y.toFixed(1)}px"><i class="sw ${e.s.cls}"></i>${c.esc(e.s.label.replace('All platforms', 'All'))} <b>${e.v}%</b>${few ? ` <small class="pend-n">${r.of} answers</small>` : ''}</span>`; }).join('');
+    const grid = [0, ymax / 2, ymax].map(v => `<i class="pg" style="top:${Y(v)}%"></i><span class="py" style="top:${Y(v)}%">${v}%</span>`).join('');
+    const label = w => (Proto.fmtDay ? Proto.fmtDay(w) : w);
+    const zones = weeks.map((w, i) => { const tip = `<b>${c.esc(label(w))}</b>${vis.map(s => { const v = data(s.id)[i]; return `<br>${c.esc(s.label)}: ${v == null ? 'no answer' : v + '%'}`; }).join('')}`;
+      return `<span class="pz" style="left:${(X(i) - 50 / Math.max(1, n - 1)).toFixed(2)}%;width:${(100 / Math.max(1, n - 1)).toFixed(2)}%" data-tip="${c.esc(tip)}"><em style="left:50%"></em></span>`; }).join('');
+    const xl = weeks.map((w, i) => `<span style="left:${X(i).toFixed(2)}%"${[0, 3, n - 1].includes(i) ? '' : ' class="odd"'}>${c.esc(label(w))}</span>`).join('');
+    const all = data('all'), cur = all[n - 1], prev = n > 1 ? all[n - 2] : null;
+    const dd = cur != null && prev != null ? cur - prev : null;
+    const dl = dd == null ? '' : c.delta(dd > 0 ? ['up', `Up ${dd} pts`] : dd < 0 ? ['down', `Down ${-dd} pts`] : ['flat', 'No change']);
+    const chips = series.map(s => `<button type="button" class="pchip${perf.off.has(s.id) ? ' off' : ''}" data-perf-series="${c.esc(s.id)}" aria-pressed="${!perf.off.has(s.id)}"><i class="sw ${s.cls}"></i>${c.esc(s.label)}</button>`).join('');
+    const sentence = vis.map(s => `${s.label}: ` + data(s.id).map((v, i) => `${label(weeks[i])} ${v == null ? 'no answer' : v + '%'}`).join(', ')).join('. ');
+    return c.card({ title, icon: 'traffic', right: seg, cls: 'pz-perfc', body: `<div class="pz-perf">
+      <div class="pz-ph2"><div class="big2">${cur == null ? 'None' : cur}${cur == null ? '' : '<small>%</small>'}</div>${dl}<div class="pchips">${chips}</div></div>
+      <div class="pz-plot" role="img" aria-label="${c.esc(sentence)}"><div class="pz-pa">${grid}<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${lines}</svg>${dots}${zones}</div><div class="pz-gut" aria-hidden="true">${endl}</div></div>
+      <div class="pz-px" aria-hidden="true">${xl}</div></div>` });
+  }
+
+  // ---- Results ----
+  const winOpen = (P, id) => (Array.isArray(P.losing) ? P.losing : []).find(l => l.promptId === id && !l.dismissed);
+  const bySortScore = (a, b) => (b.score == null ? -1 : b.score) - (a.score == null ? -1 : a.score) || (a.bestPosition == null ? 99 : a.bestPosition) - (b.bestPosition == null ? 99 : b.bestPosition) || a.text.localeCompare(b.text);
+  function resultsCard(c, P) {
+    const list = listOf(P);
+    if (!list.length) return c.card({ title: 'Results', icon: 'ai', right: `0 of ${P.maxPrompts || 50}`, body: c.empty('No prompts yet. Add the questions a buyer would ask an AI assistant, such as "which company near me is best for this kind of work". Suggest from your site reads your own pages and proposes some to pick from.') });
+    const engs = onEngs(P), per = (P.schedule && P.schedule.perPrompt) || engs.reduce((a, e) => a + (Number(e.price) || 0), 0);
+    const cols = [{ key: 'q', label: 'Prompt' }].concat(engs.map(e => ({ key: e.id, label: e.label, cls: 'eng eng-' + e.id })), [{ key: 'ci', label: 'Cited instead' }, { key: 'run', label: 'Run now', srOnly: true }]);
+    const topics = Array.isArray(P.topics) ? P.topics.slice() : [];
+    list.forEach(p => { if (!topics.some(t => t.topic === (p.topic || ''))) topics.push({ topic: p.topic || '', score: null, prompts: 0, cited: 0 }); });
+    const groups = topics.map(t => {
+      const ps = list.filter(p => (p.topic || '') === t.topic).sort(bySortScore);
+      if (!ps.length) return null;
+      const cited = ps.filter(p => p.best === 'cited').length, cells = {};
+      engs.forEach(e => { cells[e.id] = `${ps.filter(p => p.latest && p.latest[e.id] && p.latest[e.id].state === 'cited').length} cited`; });
+      return { id: t.topic || 'none', ring: t.score == null ? null : t.score, title: t.topic || 'No topic', sub: `${cited} of ${ps.length} cited`, cells,
+        rows: ps.map(p => {
+          const cl = { q: `<span class="pz-q">${c.dot(p.best || 'unchecked')}<span><button type="button" class="pg-pr-open" data-pr-open="${c.esc(p.id)}">${c.esc(p.text)}</button><small>${c.esc([p.sub || 'Anywhere', p.active ? '' : 'Paused', lastOf(p) ? `checked ${fmtDate(lastOf(p))}` : 'not checked yet'].filter(Boolean).join(', '))}</small>${winOpen(P, p.id) ? `<a class="pz-winlink" href="#win-${c.esc(p.id)}" data-win-view="${c.esc(p.id)}" data-win-target="win">${c.icon('flame', '')}How to win</a>` : ''}</span></span>`,
+            ci: p.instead && p.instead.length ? `<span class="ci">${c.esc(p.instead.join(', '))}</span>` : '<span class="ci none">None</span>',
+            run: `<button type="button" class="pz-run" data-pr-row-run="${c.esc(p.id)}" data-tip="${c.esc(`Run now, about <b>${money(per)}</b>`)}" aria-label="${c.esc('Run now: ' + p.text)}">${c.icon('play', '')}</button>` };
+          engs.forEach(e => {
+            const l = p.latest && p.latest[e.id];
+            cl[e.id] = !(p.engines || []).includes(e.id) ? '<span class="muted">Off</span>' : !l ? c.resultPill('unchecked') : `${c.resultPill(l.state, l.position)}${l.citedUrl ? `<a class="pz-path" href="https://${c.esc(siteOf(P))}${c.esc(l.citedUrl)}" target="_blank" rel="noopener noreferrer" title="${c.esc(l.citedUrl)}">${c.esc(midCut(l.citedUrl))}</a>` : ''}`;
+          });
+          return { id: p.id, attrs: `data-row="${c.esc(p.id)}" id="row-${c.esc(p.id)}"`, cells: cl };
+        }) };
+    }).filter(Boolean);
+    let html = c.groupTable({ cls: 'pz-mx', cols, groups });
+    // Engine headers link to AI platforms, with the platform's health dot.
+    engs.forEach(e => {
+      const h = e.health && e.health.state, dot = h === 'failing' ? 'none' : h === 'ok' ? 'cited' : 'unchecked';
+      html = html.replace(`class="eng eng-${e.id}">${c.esc(e.label)}</th>`, `class="eng eng-${e.id}"><a class="hn" href="#/settings/platforms"><span class="sd ${dot}" aria-hidden="true"></span>${c.esc(e.label)}${h === 'failing' ? '<span class="sr-only"> (failing)</span>' : ''}</a></th>`);
+    });
+    return c.card({ title: 'Results', icon: 'ai', right: `${list.length} of ${P.maxPrompts || 50}`, body: html });
+  }
+
+  // ---- How to win ----
+  const WIN_COST = 0.00215;
+  const winBusy = new Set();
+  function winBrief(P, id, l, w) {
+    const p = listOf(P).find(x => x.id === id), site = siteOf(P);
+    const who = l.winners.map(x => `${x.url || 'https://' + x.domain}${x.engines && x.engines.length ? ' (' + x.engines.map(e => engineName(P, e)).join(', ') + ')' : ''}`).join(', ');
+    return w
+      ? `Target prompt: "${p.text}"\nCited instead of ${site}: ${who}\nWhat the cited page has that ours lacks: ${w.gaps.join('; ')}\nChange: ${w.action}${w.target ? `, on https://${site}${w.target}` : ''}\n\nRead the cited page and ours. ${COPY_END}`
+      : `Target prompt: "${p.text}"\nCited instead of ${site}: ${who}\n\nRead the cited page and the closest page on ${site}, work out what the cited page has that ours lacks, and change ours to match. ${COPY_END}`;
+  }
+  function winCard(c, P, l, i) {
+    const p = listOf(P).find(x => x.id === l.promptId); if (!p) return '';
+    const w = (P.wins || {})[l.promptId], busy = winBusy.has(l.promptId);
+    const who = l.winners.map(x => `<span><b>${c.esc(x.domain)}</b> ${c.esc((x.engines || []).map(e => shortName(P, e)).join(', '))}</span>`).join('');
+    const mid = w
+      ? `<div class="pz-win-chips">${(w.gaps || []).map(g => `<span class="chip">${c.esc(g)}</span>`).join('')}</div><div class="pz-win-do">${c.icon('chevR', 'ar')}<span>${c.esc(w.action)}${w.target ? ` <code>${c.esc(w.target)}</code>` : ''}</span></div>`
+      : `<div class="pz-win-do"><span class="muted">${c.esc(busy ? 'Comparing the two pages.' : 'Compare the cited page with yours to see the gap.')}</span></div>`;
+    const act = `${w ? '' : c.btn(busy ? 'Comparing' : 'Find the gap', { attrs: `type="button" data-win-find="${c.esc(l.promptId)}"${busy ? ' aria-disabled="true"' : ''}` }) + `<span class="pz-win-cost">about ${c.esc(cents(WIN_COST))}</span>`}${c.copyBtn(winBrief(P, l.promptId, l, w))}${c.btn('Dismiss', { kind: 'quiet', attrs: `type="button" data-win-dismiss="${c.esc(l.promptId)}"` })}<a class="btn pz-win-row" href="#row-${c.esc(l.promptId)}" data-win-view="${c.esc(l.promptId)}" data-win-target="row"><span>View in results</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg></a>`;
+    return `<div class="pz-win" id="win-${c.esc(l.promptId)}" data-win="${c.esc(l.promptId)}"><div class="pz-win-top"><span class="pz-win-n">${i + 1}</span>${l.volume ? `<span class="pz-win-v">${l.volume.toLocaleString('en-US')} searches a month</span>` : ''}</div>
+      <div class="pz-win-h"><b>${c.esc(cutText(p.text, 80))}</b></div><div class="pz-win-who">${who}</div>${mid}<p class="pz-win-msg" role="status" aria-live="polite" data-win-msg="${c.esc(l.promptId)}"></p><div class="pz-win-act">${act}</div></div>`;
+  }
+  function winPanel(c, P) {
+    const list = (Array.isArray(P.losing) ? P.losing : []).filter(l => !l.dismissed && listOf(P).some(p => p.id === l.promptId));
+    if (!list.length) return '';
+    return c.card({ title: 'How to win', icon: 'flame', right: `${list.length} ${list.length === 1 ? 'prompt' : 'prompts'}`, body: `<div class="pz-wins">${list.map((l, i) => winCard(c, P, l, i)).join('')}</div>` });
+  }
+  async function findGap(b, pg) {
+    const id = b.dataset.winFind, P = Proto.promptsNow() || {}, l = (P.losing || []).find(x => x.promptId === id);
+    if (!l || winBusy.has(id)) return;
+    winBusy.add(id); redrawWins(pg);
+    const r = await Proto.write('POST', `prompts?id=${encodeURIComponent(id)}&action=win`, { winnerUrl: l.winners[0].url });
+    winBusy.delete(id);
+    let msg = '';
+    if (r.ok) { try { await Proto.prompts({ force: true }); } catch (err) { /* the old answer stays */ } }
+    else msg = r.message || (r.body && r.body.message) || 'Could not compare the pages. Nothing was saved or charged.';
+    redrawWins(pg);
+    const m = pg.querySelector(`[data-win-msg="${CSS.escape(id)}"]`); if (m) m.textContent = msg;
+    const again = pg.querySelector(`[data-win="${CSS.escape(id)}"] [data-win-dismiss]`); if (again && r.ok) again.focus();
+  }
+  function redrawWins(pg) { const slot = pg.querySelector('[data-pr-wins]'); const P = Proto.promptsNow(); if (slot && P) Proto.redraw(slot, winPanel(Proto.c, P)); }
+  async function dismissWin(b, pg) {
+    const id = b.dataset.winDismiss, P = Proto.promptsNow() || {}, l = (P.losing || []).find(x => x.promptId === id);
+    if (!l || b.getAttribute('aria-disabled') === 'true') return;
+    b.setAttribute('aria-disabled', 'true');
+    const r = await Proto.write('POST', `prompts?id=${encodeURIComponent(id)}&action=dismiss`, { winnerUrl: l.winners[0].url });
+    if (!r.ok) { b.removeAttribute('aria-disabled'); const m = pg.querySelector(`[data-win-msg="${CSS.escape(id)}"]`); if (m) m.textContent = r.message || 'Could not dismiss it. Try again.'; return; }
+    await refreshPage();
+  }
+  function viewRow(b) {
+    const id = b.dataset.winView, target = b.dataset.winTarget === 'win' ? document.getElementById('win-' + id) : document.getElementById('row-' + id);
+    if (!target) return;
+    target.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    target.classList.remove('flash'); void target.offsetWidth; target.classList.add('flash');
+    setTimeout(() => target.classList.remove('flash'), 1500);
+  }
+
+  // ---- Engines disagree, Cited instead of you, Prompt ideas ----
+  // Engines disagree and Prompt ideas come from /admin/api/ai/answers. They load after the page draws, so the table never
   // waits for them; a view that fails is left out. lastX keeps the last answer so a redraw does not flash.
   let lastX = null;
-  const names = (P, ids) => ids.map(id => engineName(P, id)).join(', ');
+  const names = (P, ids) => ids.map(id => shortName(P, id));
+  const joinNames = a => (a.length < 3 ? a.join(' and ') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]);
+  function disSentence(P, d) {
+    const w = (P.wins || {})[d.promptId];
+    if (w && w.action) return w.action;
+    const p = listOf(P).find(x => x.id === d.promptId), url = p && p.latest && d.cited[0] && p.latest[d.cited[0]] ? p.latest[d.cited[0]].citedUrl : null;
+    const no = d.notCited || [];
+    return `${joinNames(names(P, d.cited))} ${d.cited.length === 1 ? 'cites' : 'cite'} ${url || 'your site'}. ${no.length ? `${joinNames(names(P, no))} ${no.length === 1 ? 'does' : 'do'} not.` : ''}`.trim();
+  }
+  function disCard(c, P, X) {
+    if (!X || !X.div || !summaryOf(P).checks) return '';
+    const rows = X.div.map((d, i) => {
+      const p = listOf(P).find(x => x.id === d.promptId);
+      const pills = onEngs(P).map(e => { const l = p && p.latest && p.latest[e.id]; return `<span class="pz-ep"><small>${c.esc(shortName(P, e.id))}</small>${l ? c.resultPill(l.state, l.position) : c.resultPill('unchecked')}</span>`; }).join('');
+      return `<button type="button" class="pz-dis" data-dis="${i}" aria-haspopup="dialog"><b>${c.esc(d.text)}</b><span class="pz-eps">${pills}</span><span class="pz-ins">${c.esc(disSentence(P, d))}</span><svg class="chv" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>`;
+    }).join('');
+    return c.card({ title: 'Engines disagree', icon: 'ai', right: X.div.length ? `${X.div.length} ${X.div.length === 1 ? 'prompt' : 'prompts'}` : '',
+      body: X.div.length ? `<div class="pz-diss">${rows}</div>` : c.muted('No prompt has engines that disagree in the latest answers.') });
+  }
+  // Each winning domain with the prompts and platforms that cite it.
+  function insteadCard(c, P, go) {
+    const m = new Map();
+    (Array.isArray(P.losing) ? P.losing : []).forEach(l => l.winners.forEach(w => { if (!m.has(w.domain)) m.set(w.domain, { url: w.url, items: [] }); m.get(w.domain).items.push({ id: l.promptId, on: (w.engines || []).map(e => shortName(P, e)).join(', ') }); }));
+    listOf(P).forEach(p => (p.instead || []).forEach(dm => { if (!m.has(dm)) m.set(dm, { url: 'https://' + dm, items: [] }); const e = m.get(dm); if (!e.items.some(x => x.id === p.id)) e.items.push({ id: p.id, on: '' }); }));
+    if (!m.size) return '';
+    const rows = [...m].sort((a, b) => b[1].items.length - a[1].items.length || a[0].localeCompare(b[0])).map(([dm, e]) => `<div class="pz-ci"><div class="pz-ci-h"><b>${c.esc(dm)}</b><a href="${c.esc(/^https?:\/\//.test(e.url) ? e.url : 'https://' + dm)}" target="_blank" rel="noopener noreferrer">See their page</a></div>${e.items.map(x => { const p = listOf(P).find(q => q.id === x.id); return p ? `<div class="pz-ci-p"><span>${c.esc(cutText(p.text, 80))}</span>${x.on ? `<small>${c.esc(x.on)}</small>` : ''}</div>` : ''; }).join('')}</div>`).join('');
+    return c.card(go ? { title: 'Cited instead of you', icon: 'rank', go, link: 'Target prompts', cls: 'pg-pr', body: `<div class="pz-cis">${rows}</div>` } : { title: 'Cited instead of you', icon: 'rank', right: `${m.size} ${m.size === 1 ? 'site' : 'sites'}`, body: `<div class="pz-cis">${rows}</div>` });
+  }
   function extrasHtml(c, P, X) {
-    if (!X) return '';
-    const S = P.summary || {}, list = Array.isArray(P.prompts) ? P.prompts : [], room = list.length < (P.maxPrompts || 50);
-    const cards = [];
-    if (X.div && S.checks) {
-      cards.push(c.card({ title: 'Engines disagree', icon: 'ai', body: X.div.length
-        ? `<ul class="pg-pr-rows">${X.div.map(d => `<li><div class="pg-pr-main"><button type="button" class="pg-pr-open" data-pr-open="${c.esc(d.promptId)}">${c.esc(d.text)}</button><span class="pg-pr-sub">Cited by ${c.esc(names(P, d.cited))}. Not cited by ${c.esc(names(P, d.notCited))}.</span></div></li>`).join('')}</ul>
-           <p class="muted pg-ai-foot">From the latest answer of each engine. A different spread of sources usually explains it.</p>`
-        : c.muted('No prompt has engines that disagree in the latest answers.') }));
-    }
-    if (X.ideas && X.ideas.length) {
-      cards.push(c.card({ title: 'Prompt ideas', icon: 'idea', body:
+    const list = listOf(P), room = list.length < (P.maxPrompts || 50);
+    const cards = [disCard(c, P, X), insteadCard(c, P)].filter(Boolean);
+    let html = cards.length === 2 ? c.row('11', ...cards) : cards.length ? c.row('1', cards[0]) : '';
+    if (X && X.ideas && X.ideas.length) {
+      html += c.card({ title: 'Prompt ideas', icon: 'idea', body:
         `<ul class="pg-pr-rows">${X.ideas.map((t, i) => `<li><span class="pg-pr-main">${c.esc(t)}</span>${room ? c.btn('Add', { attrs: `type="button" data-pr-idea="${i}" aria-label="Add the prompt ${c.esc(t)}"` }) : ''}</li>`).join('')}</ul>
-         <p class="pg-pr-msg" data-pr-idea-msg role="status" aria-live="polite"></p>
-         <p class="muted pg-ai-foot">From questions people typed into Google before finding you, and your open keyword targets. An added prompt is checked on the next sweep.</p>` }));
+         <p class="pg-pr-msg" data-pr-idea-msg role="status" aria-live="polite"></p>` });
     }
-    return cards.length === 2 ? c.row('11', ...cards) : cards.length ? c.row('1', cards[0]) : '';
+    return html;
   }
   function loadExtras(pg) {
     const slot = pg.querySelector('[data-pr-extras]');
@@ -200,6 +460,45 @@
       pg.__ideas = lastX.ideas || [];
       Proto.redraw(slot, extrasHtml(Proto.c, P, lastX));
     });
+  }
+
+  // The sheet over the disagreeing prompts: per platform its result, our URL, who is above us and its sources.
+  const disRuns = new Map();
+  function disSheet(opener, X, index) {
+    const P = Proto.promptsNow() || {}, c = Proto.c, own = siteOf(P);
+    const isOwn = d => !!own && (d === own || String(d).endsWith('.' + own));
+    const draw = (d, D) => {
+      const p = listOf(P).find(x => x.id === d.promptId), w = (P.wins || {})[d.promptId];
+      const per = onEngs(P).map(e => {
+        const l = p && p.latest && p.latest[e.id], run = D && (D.runs || []).find(r => r.engine === e.id && r.ok), src = run ? run.sources || [] : [];
+        const pos = l && l.state === 'cited' ? l.position : null;
+        const above = src.map((x, k) => ({ x, n: k + 1 })).filter(o => !isOwn(o.x.domain) && (!pos || o.n < pos));
+        return `<section class="pz-eng"><div class="pz-eng-h"><b>${c.esc(engineName(P, e.id))}</b>${l ? c.resultPill(l.state, l.position) : c.resultPill('unchecked')}</div>
+          ${l && l.citedUrl ? `<a class="pz-eng-url" href="https://${c.esc(own)}${c.esc(l.citedUrl)}" target="_blank" rel="noopener noreferrer">${c.esc(l.citedUrl)}</a>` : ''}
+          ${above.length ? `<p class="pz-eng-above">Above us: ${above.slice(0, 5).map(o => `<b>${c.esc(o.x.domain)}</b> #${o.n}`).join(', ')}</p>` : ''}
+          ${src.length ? `<ol class="pz-eng-src">${src.map((x, k) => `<li${isOwn(x.domain) ? ' class="us"' : ''}><span>#${k + 1}</span>${c.esc(x.domain)}</li>`).join('')}</ol>` : (D ? '<p class="muted">No sources in the latest answer.</p>' : '<p class="muted">Loading</p>')}</section>`;
+      }).join('');
+      const chips = w && (w.gaps || []).length ? `<div><p class="pz-eng-h2">Seems to weigh</p><div class="pz-win-chips">${w.gaps.map(g => `<span class="chip">${c.esc(g)}</span>`).join('')}</div></div>` : '';
+      const brief = `Target prompt: "${p ? p.text : d.text}"\nThe AI platforms disagree:\n${onEngs(P).map(e => { const l = p && p.latest && p.latest[e.id]; return `- ${engineName(P, e.id)}: ${l ? (STATE[l.state] || STATE.none)[1] : 'Not checked'}${l && l.position ? ' #' + l.position : ''}${l && l.citedUrl ? ' (' + own + l.citedUrl + ')' : ''}`; }).join('\n')}\nChange: ${disSentence(P, d)}\n\n${COPY_END}`;
+      return `<div class="pz-disd"><p class="pz-disd-q">${c.esc(d.text)}</p>${per}${chips}<div><p class="pz-eng-h2">Do this</p><p class="pz-disd-do">${c.esc(disSentence(P, d))}</p></div>
+        <div class="pz-win-act">${c.copyBtn(brief)}${c.btn('Run now', { attrs: `type="button" data-dis-run="${c.esc(d.promptId)}"`, icon: 'play' })}<small class="muted">about ${c.esc(money((P.schedule && P.schedule.perPrompt) || 0))}</small></div><p class="pg-pr-status" role="status" aria-live="polite" data-dis-msg></p></div>`;
+    };
+    const sh = Proto.detailSheet({ opener, title: d => String((listOf(P).find(x => x.id === d.promptId) || {}).topic || 'Engines disagree') || 'Engines disagree', items: X, index,
+      render: d => draw(d, disRuns.get(d.promptId) || null),
+      onShow: (body, d) => {
+        if (disRuns.has(d.promptId)) return;
+        Proto.promptDetail(d.promptId).then(D => { disRuns.set(d.promptId, D); if (body.isConnected && body.querySelector('.pz-disd-q') && body.querySelector('.pz-disd-q').textContent === d.text) Proto.redraw(body, draw(d, D)); }, () => { /* the sheet keeps what it has */ });
+      } });
+    sh.body.addEventListener('click', async e => {
+      const b = e.target.closest('[data-dis-run]'); if (!b || b.getAttribute('aria-disabled') === 'true') return;
+      b.setAttribute('aria-disabled', 'true');
+      const msg = sh.body.querySelector('[data-dis-msg]'); if (msg) msg.textContent = 'Asking each platform. This can take a minute or two.';
+      const r = await Proto.runPrompt(b.dataset.disRun);
+      disRuns.delete(b.dataset.disRun);
+      sh.close(); await refreshPage();
+      if (!r.ok) notice = r.message || 'Could not run it. Try again.';
+    });
+    return sh;
   }
   async function addIdea(b, pg) {
     const P = Proto.promptsNow() || {}, text = (pg.__ideas || [])[Number(b.dataset.prIdea)];
@@ -217,40 +516,124 @@
     await refreshPage(`[data-pr-open="${CSS.escape(r.body.prompt.id)}"]`);
   }
 
+  // ---- The page ----
   function promptsPage({ c, prompts: P }) {
     if (!P) return STYLE + `<div class="pg-pr">${promptsError(c)}</div>`;
-    const S = P.summary || {}, list = Array.isArray(P.prompts) ? P.prompts : [], spend = P.spend || { month: 0, cap: 5 };
-    const said = takeNotice(), room = list.length < (P.maxPrompts || 50);
-    const add = `<div class="pg-pr-actions">${room ? c.btn('Add a prompt', { kind: 'primary', icon: 'plus', attrs: 'type="button" data-pr-add' }) + c.btn('Suggest prompts', { icon: 'idea', attrs: 'type="button" data-pr-suggest' }) : ''}</div>` +
-      `<p class="pg-pr-msg" data-pr-msg role="status" aria-live="polite">${c.esc(said)}</p>`;
-    const parts = [];
+    const S = summaryOf(P), spend = P.spend || { month: 0, cap: 5 };
+    const said = takeNotice();
+    const parts = [`<p class="pg-pr-msg" data-pr-msg role="status" aria-live="polite">${c.esc(said)}</p>`];
     if (!P.configured) {
-      parts.push(c.hl('Track the questions you want AI answers to cite you for. Write your prompts now; checks start when the Monid key is added.', 'Highlights', add));
       parts.push(c.card({ body: c.locked({ title: 'Turn on AI answer checks', level: 2, action: c.setup('monid', 'Set up Monid'), body:
-        'Each prompt is put to ChatGPT, Perplexity and Google AI Mode on a schedule, through your own Monid account, and this page shows whether the answers cite your site or name your brand. Twenty prompts checked weekly cost about $0.90 a month. Add <code>MONID_API_KEY</code> in your hosting settings, then redeploy.' }) }));
+        'Each prompt is put to ChatGPT, Gemini and Google AI Mode on a schedule, through your own Monid account, and this page shows whether the answers cite your site or name your brand. Twenty prompts checked weekly cost about $0.90 a month. Add <code>MONID_API_KEY</code> in your hosting settings, then redeploy.' }) }));
     } else {
-      const capped = spend.capped ? ` Checks are paused for the rest of the month: this month's ${usd(spend.cap)} cap is reached.` : '';
-      const line = !S.checks ? 'No checks yet. Each new prompt is checked on the next scheduled sweep, or now with Run now.'
-        : `Cited in ${of(S.cited, S.checks)} AI answers in the latest checks${S.namedShare != null ? `, and named in ${of(S.named, S.namedChecks)}` : ''}.`;
-      parts.push(c.hl(line + capped, 'Highlights', add));
-      const active = list.filter(p => p.active).length;
+      const capped = spend.capped ? `<p class="pg-pr-msg">Checks are paused for the rest of the month: this month's ${c.esc(usd(spend.cap))} cap is reached.</p>` : '';
+      parts.push(capped + `<div data-pr-perf>${perfCard(c, P)}</div>`);
       parts.push(c.tiles([
         c.tile({ label: 'Cited in AI answers', icon: 'check', value: S.citedShare == null ? 'None yet' : S.citedShare, unit: S.citedShare == null ? '' : '%', delta: ptsDelta(S.citedShare, S.prevCitedShare) }),
         c.tile({ label: 'Named in AI answers', icon: 'ai', value: S.namedShare == null ? (((P.settings || {}).brands || []).length ? 'None yet' : 'Add names') : S.namedShare, unit: S.namedShare == null ? '' : '%' }),
-        c.tile({ label: 'Prompts checked', icon: 'search', value: active, unit: active === list.length ? '' : `of ${list.length}` }),
         c.tile({ label: 'Spent this month', icon: 'pulse', value: usd(spend.month), unit: `of ${usd(spend.cap)}`, go: 'settings/connections?setup=monid' })
       ]));
+      parts.push(`<div data-pr-wins>${winPanel(c, P)}</div>`);
     }
-    parts.push(c.card({ title: 'Target prompts', icon: 'ai', right: `${list.length} of ${P.maxPrompts || 50}`, body: promptsTable(c, P) }));
-    parts.push(`<div data-pr-extras>${extrasHtml(c, P, lastX)}</div>`);
-    const comp = Array.isArray(P.competitors) ? P.competitors : [];
-    const second = [lookFor(c, P)];
-    if (comp.length) second.unshift(c.card({ title: 'Cited instead of you', icon: 'rank', body: c.table({ sort: 1,
-      cols: [{ label: 'Site', strong: true }, { label: 'Answers citing it', num: true, bar: true }, { label: 'Prompts', num: true }],
-      rows: comp.map(([d, n, k]) => [d, n, k]) }) }));
-    parts.push(second.length === 2 ? c.row('11', ...second) : c.row('1', second[0]));
-    parts.push(c.note('Two numbers, never averaged. Cited counts the answers whose sources link to your site; named counts the answers that mention your brand in the text. A check that failed, such as a timeout or a provider error, shows as No answer and is left out of both. Competitors are the ones you track on Content, Competitors. Tone is read after each check, through Monid or your own OpenAI or Gemini key, and shows Not checked until then. AI answers change from one request to the next, so read the trend more than any one check.'));
+    parts.push(resultsCard(c, P));
+    parts.push(`<div class="pg-pr-extras" data-pr-extras>${extrasHtml(c, P, lastX)}</div>`);
     return STYLE + `<div class="pg-pr">${parts.join('')}</div>`;
+  }
+
+  // ---- Header actions: Schedule, Run all now, Add ----
+  const CAD = { weekly: 'Weekly', daily: 'Daily', off: 'Off' };
+  function actions(ctx) {
+    const P = ctx && ctx.prompts, c = ctx && ctx.c;
+    if (!P || !c || (ctx.page !== 'prompts' && ctx.page !== 'map')) return '';
+    const sch = P.schedule || {}, cad = CAD[sch.cadence || (P.settings || {}).cadence] ? (sch.cadence || (P.settings || {}).cadence) : 'weekly', room = listOf(P).length < (P.maxPrompts || 50);
+    const cost = sch.runAll ? sch.runAll.cost : 0;
+    return `<div class="pz-acts">${P.configured ? `<button type="button" class="btn" data-pop="sched" aria-expanded="false" aria-haspopup="dialog">${c.icon('clock', '')}${CAD[cad]}<svg class="caret" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+      <button type="button" class="btn primary" data-pop="runall" aria-expanded="false" aria-haspopup="dialog">${c.icon('refresh', '')}Run all now <small>${c.esc(money(cost))}</small></button>` : ''}
+      ${room ? `<button type="button" class="btn" data-pop="add" aria-expanded="false" aria-haspopup="dialog" aria-label="Add a prompt">${c.icon('plus', '')}Add</button>` : ''}</div>`;
+  }
+  function scheduleHtml(c, P) {
+    const sch = P.schedule || {}, spend = P.spend || { month: 0, cap: 5 }, cur = sch.cadence || 'weekly';
+    const opt = (v, l) => { const m = (sch.monthly || {})[v] || 0, over = v !== 'off' && m + spend.month > spend.cap; return `<label class="pop-opt"><input type="radio" name="pr-cad" value="${v}"${cur === v ? ' checked' : ''}><span>${l}</span><span class="c${over ? ' over' : ''}">${v === 'off' ? '' : `${c.esc(usd(m))} a month${over ? ', over cap' : ''}`}</span></label>`; };
+    const next = sch.nextDue ? `Next check ${c.esc(Proto.fmtDay ? Proto.fmtDay(sch.nextDue) : sch.nextDue)}` : 'No scheduled checks';
+    return `${opt('weekly', 'Weekly')}${opt('daily', 'Daily')}${opt('off', 'Off')}<div class="pop-foot"><span>${next}</span></div><p class="pop-msg" role="status" aria-live="polite" data-pop-msg></p>`;
+  }
+  function runAllHtml(c, P) {
+    const sch = P.schedule || {}, ra = sch.runAll || { prompts: 0, engines: 0, cost: 0 }, spend = P.spend || { month: 0, cap: 5 };
+    return `<dl class="pop-kv"><dt>Prompts</dt><dd>${ra.prompts}</dd><dt>Platforms</dt><dd>${ra.engines}</dd><dt>This month</dt><dd>${c.esc(usd(spend.month))} of ${c.esc(usd(spend.cap))}</dd><dt>Cost</dt><dd class="big">${c.esc(money(ra.cost))}</dd></dl>
+      <button type="button" class="btn primary" data-runall${ra.prompts ? '' : ' aria-disabled="true"'}>Run ${ra.prompts} ${ra.prompts === 1 ? 'prompt' : 'prompts'} now</button><p class="pop-msg" role="status" aria-live="polite" data-pop-msg></p>`;
+  }
+  function addHtml() {
+    return `<button type="button" class="pop-btn" data-pr-add><span></span><span>Write a prompt</span></button><button type="button" class="pop-btn" data-pr-suggest><span></span><span>Suggest from your site</span></button>`;
+  }
+  // Run all now: one batch at a time with the same since, until nothing is left or a batch runs nothing. A 409 (cap, no
+  // key) or a 429 stops it with its words. The rows show busy until their prompt has been checked.
+  let runAllBusy = false;
+  async function runAll(btn, pop) {
+    if (runAllBusy) return;
+    const P = Proto.promptsNow() || {}, since = new Date().toISOString();
+    const msg = pop.el.querySelector('[data-pop-msg]'), ids = new Set(listOf(P).filter(p => p.active).map(p => p.id));
+    runAllBusy = true; btn.setAttribute('aria-disabled', 'true');
+    const markBusy = () => document.querySelectorAll('tr[data-row]').forEach(tr => { if (ids.has(tr.dataset.row)) tr.setAttribute('aria-busy', 'true'); else tr.removeAttribute('aria-busy'); });
+    markBusy();
+    let done = 0, total = 0, stop = '';
+    for (let round = 0; round < 40; round++) {
+      const r = await Proto.write('POST', 'prompts?action=run-all', { since });
+      if (!r.ok) { stop = r.message || (r.body && r.body.message) || 'Could not run them. Try again.'; break; }
+      const b = r.body || {}, ran = Array.isArray(b.ran) ? b.ran : [];
+      done += ran.length; total = done + (b.left || 0);
+      ran.forEach(x => ids.delete(x.promptId));
+      // A prompt with pairs still left stays busy; one with none left is done.
+      markBusy();
+      const st = document.querySelector('[data-pr-msg]'); if (st) st.textContent = `Checked ${done} of ${total}.`;
+      if (msg) msg.textContent = `Checked ${done} of ${total}.`;
+      if (!ran.length || !b.left) break;
+    }
+    runAllBusy = false;
+    notice = stop ? `${done ? `Checked ${done} of ${total}. ` : ''}${stop}` : `Checked ${done} of ${total || done}.`;
+    pop.close(false);
+    try { await Proto.prompts({ force: true }); } catch (err) { /* the page shows its own error */ }
+    if (Proto.dropGets) Proto.dropGets('ai/answers');
+    lastX = null;
+    Proto.rerender();
+  }
+  function hydrateActs(el, ctx) {
+    const P = ctx && ctx.prompts, c = Proto.c; if (!P) return;
+    const fresh = document.getElementById('fresh');
+    if (fresh) {
+      const sch = P.schedule || {}, last = (P.summary || {}).lastCheckedAt;
+      fresh.textContent = P.configured === false ? '' : sch.cadence === 'off' ? 'Checks are off.' : `${last ? `Last checked ${fmtDate(last)}. ` : 'Not checked yet. '}${sch.nextDue ? `Next check ${Proto.fmtDay ? Proto.fmtDay(sch.nextDue) : sch.nextDue}.` : ''}`.trim();
+      fresh.hidden = !fresh.textContent;
+    }
+    el.querySelectorAll('[data-pop]').forEach(b => b.addEventListener('click', () => {
+      const kind = b.dataset.pop, Pn = Proto.promptsNow() || P;
+      const pop = Proto.popover({ opener: b, label: { sched: 'Schedule', runall: 'Run all now', add: 'Add a prompt' }[kind], html: kind === 'sched' ? scheduleHtml(c, Pn) : kind === 'runall' ? runAllHtml(c, Pn) : addHtml(),
+        onOpen: p => {
+          if (kind === 'sched') p.addEventListener('change', async e => {
+            const r = e.target.closest && e.target.closest('input[name="pr-cad"]'); if (!r) return;
+            const out = await Proto.savePromptSettings({ cadence: r.value });
+            if (!out.ok) { const m = p.querySelector('[data-pop-msg]'); if (m) m.textContent = out.message || 'Could not save. Try again.'; return; }
+            Proto.closePopover();
+            try { await Proto.prompts({ force: true }); } catch (err) { /* the page shows its own error */ }
+            Proto.rerender();
+          });
+        } });
+      if (!pop) return;
+      if (kind === 'runall') pop.el.addEventListener('click', e => { const g = e.target.closest('[data-runall]'); if (g && g.getAttribute('aria-disabled') !== 'true') runAll(g, pop); });
+      if (kind === 'add') pop.el.addEventListener('click', e => {
+        const g = e.target.closest('[data-pr-add], [data-pr-suggest]'); if (!g) return;
+        pop.close(false);
+        if (g.matches('[data-pr-add]')) openEdit(b, null); else openSuggest(b);
+      });
+    }));
+  }
+  async function runRow(b) {
+    if (b.getAttribute('aria-disabled') === 'true') return;
+    const tr = b.closest('tr'); b.setAttribute('aria-disabled', 'true'); if (tr) tr.setAttribute('aria-busy', 'true');
+    const r = await Proto.runPrompt(b.dataset.prRowRun);
+    notice = r.ok ? '' : (r.message || 'Could not run it. Try again.');
+    if (Proto.dropGets) Proto.dropGets('ai/answers');
+    lastX = null;
+    await refreshPage(`[data-pr-row-run="${CSS.escape(b.dataset.prRowRun)}"]`);
   }
 
   // ---- Sheets: a prompt's details, add or edit, what to look for ----
@@ -457,29 +840,6 @@
     cost();
   }
 
-  // How often the prompts are checked. Your site, the brand names and the country are set on Settings, Connections.
-  function openSettings(opener) {
-    const c = c0(), P = Proto.promptsNow() || {}, st = P.settings || {};
-    let cadence = st.cadence === 'daily' ? 'daily' : 'weekly', busy = false;
-    const s = Proto.sheet({ opener, title: 'How often checks run', saveLabel: 'Save', rerender: false, onSave: ({ err }) => {
-      if (busy) return false;
-      busy = true;
-      Proto.savePromptSettings({ cadence }).then(r => {
-        busy = false;
-        if (!r.ok) { err(r.message || 'Could not save. Try again.', s.body.querySelector('[data-cad]')); return; }
-        s.close(); refreshPage('[data-pr-settings]');
-      });
-      return false;
-    } });
-    s.body.innerHTML = `<div><span class="fl" id="pr-cad-l">How often</span><div class="chips" role="group" aria-labelledby="pr-cad-l">${[['weekly', 'Every week'], ['daily', 'Every day']].map(([v, l]) => `<button type="button" class="chip" data-cad="${v}" aria-pressed="${cadence === v}">${l}</button>`).join('')}</div>
-        <p class="pg-pr-help">Daily checks cost about 7 times as much.</p></div>`;
-    s.body.addEventListener('click', e => {
-      const b = e.target.closest('[data-cad]'); if (!b) return;
-      cadence = b.dataset.cad;
-      s.body.querySelectorAll('[data-cad]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.cad === cadence)));
-    });
-  }
-
   // The AI search summary's view of target prompts: a tile when there are checks, else a card that leads to the page.
   function promptsTile(c, P) {
     if (!P || !P.configured || !P.summary || P.summary.citedShare == null) return null;
@@ -488,7 +848,7 @@
   function promptsCard(c, P) {
     if (!P) return '';
     const n = Array.isArray(P.prompts) ? P.prompts.length : 0;
-    const body = !P.configured ? 'See whether ChatGPT, Perplexity and Google AI Mode cite your site for the questions buyers ask. It runs on your own Monid account.'
+    const body = !P.configured ? 'See whether ChatGPT, Gemini and Google AI Mode cite your site for the questions buyers ask. It runs on your own Monid account.'
       : !n ? 'Add the questions buyers ask AI assistants, and see whether the answers cite your site.' : 'Checks have not run yet. They start on the next scheduled sweep.';
     return c.card({ title: 'Target prompts', icon: 'ai', go: 'ai/prompts', link: 'Target prompts', body: c.muted(body) });
   }
@@ -514,31 +874,42 @@
     return c.card({ title: 'AI audit', icon: A || M.firecrawl ? 'search' : 'lock', go: 'ai/audit', link: 'AI audit', body });
   }
 
+  // The Target prompts mini table: the five best results, three platforms.
+  const RANK = { cited: 4, named: 3, absent: 2, none: 1, unchecked: 0 };
+  function miniTable(c, P) {
+    const list = listOf(P).filter(p => p.active !== false).slice().sort((a, b) => (RANK[b.best || 'unchecked'] - RANK[a.best || 'unchecked']) || bySortScore(a, b)).slice(0, 5);
+    if (!list.length) return c.muted('No prompts yet.');
+    const engs = onEngs(P).slice(0, 3);
+    return c.table({ cols: [{ label: 'Prompt', strong: true }].concat(engs.map(e => ({ label: shortName(P, e.id) }))),
+      rows: list.map(p => [{ html: `<span title="${c.esc(p.text)}">${c.esc(cutText(p.text, 70))}</span>`, sort: p.text.toLowerCase() }].concat(engs.map(e => {
+        const l = p.latest && p.latest[e.id];
+        return !(p.engines || []).includes(e.id) ? { html: '<span class="muted">Off</span>', sort: -2 } : { html: c.resultPill(l ? l.state : 'unchecked', l && l.position), sort: l ? (RANK[l.state] || 0) : -1 };
+      }))) });
+  }
+  // The newest audit of the site: its grade, its date, the first findings (each opens the finding sheet) and Review all.
+  function auditSummaryCard(c, X) {
+    const F = X && X.auditFull && X.auditFull.report, A = X && X.audit;
+    if (!F || !A || A.status !== 'done') return auditCard(c, X);
+    const list = Array.isArray(F.headline) ? F.headline : [], when = A.finishedAt ? fmtDate(A.finishedAt) : '';
+    const sev = f => ({ high: ['bad', 'High'], fail: ['bad', 'High'], medium: ['warn', 'Medium'], warn: ['warn', 'Medium'] }[f.severity] || ['neutral', 'Low']);
+    const rows = list.slice(0, 3).map((f, i) => { const sv = sev(f), total = f.pageCount || (f.pages || []).length;
+      return `<button type="button" class="pg-au-fr" data-sum-find="${i}" aria-haspopup="dialog">${c.pill(sv[0], sv[1])}<span>${c.esc(f.message)}<small>${total ? `${total} ${total === 1 ? 'page' : 'pages'}` : 'Site wide'}</small></span><svg class="chv" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>`; }).join('');
+    const right = `${list.length ? `<button type="button" class="pg-ai-hlink" data-sum-review>Review all</button>` : ''}<a class="pg-ai-hlink sec" href="#/ai/audit">AI audit${c.icon('chevR', '')}</a>`;
+    return c.card({ title: 'AI audit', icon: 'flame', right, body: `<div class="pg-ai-auh">${c.ring(F.score)}<div><b>${F.grade ? `Grade ${c.esc(F.grade)}` : 'Audit'}</b><p>${c.esc(A.domain)}${when ? `, ${c.esc(when)}` : ''}</p></div></div>${rows ? `<div class="pg-au-frs">${rows}</div>` : c.empty('Nothing to fix was found.')}` });
+  }
+
   function aiSummary({ d, c, prompts: PR, x: X }) {
-      const sTile = aiScoreTile(c, X), audit = auditCard(c, X);
-      const A = d.ai; if (!A) return STYLE + c.card({ body: c.empty('No AI data yet.') }) + promptsCard(c, PR) + (sTile ? c.tiles([sTile]) : '') + audit;
-      const plats = platformsOf(A), top = plats[0], pTile = promptsTile(c, PR);
-      if (!A.visits) { const t = [pTile, sTile].filter(Boolean); return empty(c) + (t.length ? c.tiles(t) : '') + (pTile ? '' : promptsCard(c, PR)) + audit; }
-      const lead = top && top[1] > 0 ? ` ${c.esc(top[0])} leads with <strong>${plural(top[1], 'visit')}</strong>.` : '';
-      const tiles = [c.tile({ label: 'Visits from AI answers', icon: 'ai', value: A.visits, delta: A.dVisits, spark: A.byDay, go: 'ai/referrals' })];
-      if (A.leads != null) tiles.push(c.tile({ label: 'Leads from AI', icon: 'leads', value: A.leads, delta: A.dLeads }));
-      if (pTile) tiles.push(pTile);
-      if (sTile) tiles.push(sTile);
-      return STYLE + [
-        c.hl(`<strong>${plural(A.visits, 'visit')}</strong> came from AI answers in the last ${d.label}${vs(A.dVisits, d.label)}.${lead}`),
-        c.tiles(tiles),
-        c.row('21',
-          c.card({ title: 'Visits from AI answers', right: d.label, body: Array.isArray(A.byDay) ? c.bars({ series: A.byDay, unit: d.unit, noun: 'visit' }) : c.empty('No daily figures yet.') }),
-          Array.isArray(A.platforms) ? c.card({ title: 'By platform', go: 'ai/referrals', link: 'AI referrals', body: c.list(plats.map(([name, v, eng, l]) => [name, v, v ? `${eng}% engaged, ${plural(l || 0, 'lead')}` : 'No visits yet'])) }) : ''
-        ),
-        pTile ? '' : promptsCard(c, PR),
-        audit,
-        c.card({ title: 'What this means', icon: 'idea', body: `<div class="pg-ai-defs">
-          <div class="pg-ai-def"><span class="ico">${c.icon('ai', '')}</span><div><h2>Visits from AI answers</h2><p>People who clicked through to your site from ChatGPT, Perplexity, Gemini, Claude or Copilot.</p></div></div>
-          ${pTile ? `<div class="pg-ai-def"><span class="ico">${c.icon('check', '')}</span><div><h2>Cited in AI answers</h2><p>Of the latest answers to your target prompts, the share whose sources link to your site.</p></div></div>` : ''}
-          ${sTile ? `<div class="pg-ai-def"><span class="ico">${c.icon('rank', '')}</span><div><h2>AI part of the score</h2><p>The cited share on the day of the latest visibility score, which counts for 35% of that score on the Content summary.</p></div></div>` : ''}
-        </div>` })
-      ].join('');
+    const A = d.ai || {}, S = PR && PR.configured ? summaryOf(PR) : {};
+    const tiles = [
+      c.tile({ label: 'Visits from AI', icon: 'ai', value: A.visits || 0, delta: A.dVisits || null, spark: Array.isArray(A.byDay) && A.visits ? A.byDay : null, go: 'ai/referrals' }),
+      c.tile({ label: 'Cited in AI answers', icon: 'check', value: S.citedShare == null ? 'None yet' : S.citedShare, unit: S.citedShare == null ? '' : '%', delta: ptsDelta(S.citedShare, S.prevCitedShare), go: 'ai/prompts' }),
+      c.tile({ label: 'Named in AI answers', icon: 'ai', value: S.namedShare == null ? 'None yet' : S.namedShare, unit: S.namedShare == null ? '' : '%', go: 'ai/prompts' }),
+      c.tile({ label: 'AI audit score', icon: 'search', value: X && X.audit && X.audit.status === 'done' && typeof X.audit.score === 'number' ? X.audit.score : 'None yet', unit: X && X.audit && X.audit.status === 'done' && typeof X.audit.score === 'number' ? 'of 100' : '', go: 'ai/audit' })
+    ];
+    const prompts = PR && PR.configured && listOf(PR).length ? c.card({ title: 'Target prompts', icon: 'ai', go: 'ai/prompts', link: 'Target prompts', body: miniTable(c, PR) }) : promptsCard(c, PR) || c.card({ title: 'Target prompts', icon: 'ai', go: 'ai/prompts', link: 'Target prompts', body: c.muted('Add the questions buyers ask AI assistants.') });
+    const inst = PR ? insteadCard(c, PR, 'ai/prompts') : '';
+    const referrals = c.card({ title: 'AI referrals', icon: 'cursor', go: 'ai/referrals', link: 'AI referrals', body: A.visits ? `<p class="pg-ai-p"><strong>${plural(A.visits, 'visit')}</strong> came from AI answers in the last ${c.esc(d.label)}${vs(A.dVisits, d.label)}.${platformsOf(A)[0] && platformsOf(A)[0][1] > 0 ? ` ${c.esc(platformsOf(A)[0][0])} leads.` : ''}</p>` : c.empty('No visits from AI answers yet.') });
+    return STYLE + `<div class="pg-ai-sum">${[c.tiles(tiles), c.row('11', prompts, auditSummaryCard(c, X)), c.row('11', inst || c.card({ title: 'Cited instead of you', icon: 'rank', go: 'ai/prompts', link: 'Target prompts', body: c.empty('No site is cited instead of yours.') }), referrals)].join('')}</div>`;
   }
 
   Proto.register('ai', {
@@ -565,15 +936,11 @@
         if (Array.isArray(A.platforms)) parts.push(c.card({ title: 'By platform', icon: 'ai', right: d.label, body:
           c.table({ sort: 1, cols: [{ label: 'Platform' }, { label: 'Visits', num: true, bar: true, strong: true }, { label: 'Engaged', num: true }, { label: 'Leads', num: true }],
             rows: plats.map(([name, v, e, l]) => [cell(c, name, SPOT[name] ? 'From ' + SPOT[name] : ''), v, v ? { html: e + '%', sort: e } : { html: '<span class="muted">No visits yet</span>', sort: -1 }, l || 0]) }) +
-          `<div class="pg-ai-foot">${c.note('AI phone apps often hide where a visit came from, so some of those visits show up as Direct in Traffic. The real number from AI is likely a little higher than shown here.')}</div>` }));
+          '' }));
         const second = [];
         if (landings.length) second.push(c.card({ title: 'Landing pages from AI', icon: 'cursor', right: d.label, body:
           c.table({ sort: 1, cols: [{ label: 'Page', strong: true }, { label: 'Visits', num: true, bar: true }, { label: 'Share', num: true }],
             rows: landings.map(([page, v]) => [page, v, { html: Math.round(v / landTotal * 100) + '%', sort: v }]) }) }));
-        if (plats.length) second.push(c.card({ title: 'How we spot an AI visit', icon: 'search', body:
-          c.muted('A visit counts as coming from an AI answer when the browser says it came from one of these sites.') +
-          c.list(plats.map(([name, v]) => [name, v, SPOT[name] || ''])) +
-          (none.length ? `<p class="muted pg-ai-foot">${c.esc(none.join(' and '))} sent no visits in the last ${d.label}.</p>` : '') }));
         if (second.length === 2) parts.push(c.row('11', ...second)); else if (second.length) parts.push(c.row('1', second[0]));
         return STYLE + parts.join('');
       },
@@ -581,29 +948,68 @@
       prompts: promptsPage
     },
 
-    hydrate(root) {
+    actions,
+    hydrateActs,
+
+    hydrate(root, ctx) {
+      const sum = root.querySelector('.pg-ai-sum');
+      if (sum && !sum.dataset.sumReady) {
+        sum.dataset.sumReady = '1';
+        sum.addEventListener('click', e => {
+          const b = e.target.closest('[data-sum-find], [data-sum-review]'); if (!b) return;
+          e.stopPropagation();
+          const X = ctx && ctx.x, F = X && X.auditFull && X.auditFull.report; if (!F) return;
+          Proto.findingSheet({ opener: b, audit: X.auditFull, findings: F.headline || [], index: b.matches('[data-sum-find]') ? Number(b.dataset.sumFind) : 0 });
+        });
+      }
       const pg = root.querySelector('.pg-pr');
       if (!pg || pg.dataset.prReady) return;
       pg.dataset.prReady = '1';
       if (lastX) pg.__ideas = lastX.ideas || [];
       loadExtras(pg);
       pg.addEventListener('click', e => {
-        const b = e.target.closest('[data-pr-add], [data-pr-suggest], [data-pr-settings], [data-pr-open], [data-pr-idea]');
-        if (!b) return;
+        const b = e.target.closest('[data-pr-open], [data-pr-idea], [data-pr-row-run], [data-perf-metric], [data-perf-series], [data-win-find], [data-win-dismiss], [data-win-view], [data-dis]');
+        if (!b) {
+          // A click on a How to win card (not on one of its controls) opens that prompt.
+          const card = e.target.closest('.pz-win');
+          if (card && !e.target.closest('button, a, [data-copy]')) { e.stopPropagation(); openDetail(card, card.dataset.win); }
+          return;
+        }
         e.stopPropagation();
         if (b.matches('[data-pr-idea]')) addIdea(b, pg);
-        else if (b.matches('[data-pr-add]')) openEdit(b, null);
-        else if (b.matches('[data-pr-suggest]')) openSuggest(b);
-        else if (b.matches('[data-pr-settings]')) openSettings(b);
+        else if (b.matches('[data-pr-row-run]')) runRow(b);
+        else if (b.matches('[data-perf-metric]')) { perf.metric = b.dataset.perfMetric; redrawPerf(pg); }
+        else if (b.matches('[data-perf-series]')) { const id = b.dataset.perfSeries; if (perf.off.has(id)) perf.off.delete(id); else perf.off.add(id); redrawPerf(pg, id); }
+        else if (b.matches('[data-win-find]')) findGap(b, pg);
+        else if (b.matches('[data-win-dismiss]')) dismissWin(b, pg);
+        else if (b.matches('[data-win-view]')) { e.preventDefault(); viewRow(b); }
+        else if (b.matches('[data-dis]')) { if (lastX && lastX.div) disSheet(b, lastX.div, Number(b.dataset.dis)); }
         else openDetail(b, b.dataset.prOpen);
       });
     }
   });
 
+  // The chart redraws alone, and focus stays on the control that was used.
+  function redrawPerf(pg, seriesId) {
+    const slot = pg.querySelector('[data-pr-perf]'), P = Proto.promptsNow(); if (!slot || !P) return;
+    const had = document.activeElement && document.activeElement.dataset ? Object.assign({}, document.activeElement.dataset) : {};
+    slot.innerHTML = perfCard(Proto.c, P);
+    const sel = had.perfMetric ? `[data-perf-metric="${had.perfMetric}"]` : had.perfSeries ? `[data-perf-series="${had.perfSeries}"]` : '';
+    const el = sel && slot.querySelector(sel); if (el) el.focus({ preventScroll: true });
+  }
+
   // The AI search summary also reads content/summary (the AI part of the score, the newest audit). A failed read leaves
   // those two out and the rest of the page as it was; only a 401 goes back to sign in.
   Proto.addPages('ai', {
     summary: aiSummary,
-    load: page => (page ? null : Proto.get('content/summary').catch(err => { if (err && err.status === 401) throw err; return null; }))
+    load: async page => {
+      if (page) return null;
+      const X = await Proto.get('content/summary').catch(err => { if (err && err.status === 401) throw err; return null; });
+      if (X && X.audit && X.audit.status === 'done' && X.audit.id != null) {
+        const full = await Proto.get(`ai/audit?id=${X.audit.id}`).then(b => b.audit, err => { if (err && err.status === 401) throw err; return null; });
+        return Object.assign({}, X, { auditFull: full });
+      }
+      return X;
+    }
   });
 })();

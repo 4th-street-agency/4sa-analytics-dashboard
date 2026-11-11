@@ -109,6 +109,11 @@
     const r = rate(last, first), t = f.target, scale = Math.max(t * 1.33, r * 1.05);
     return `<div class="goal"><div class="big2">${r}<small>%</small></div><div class="muted">finished all ${f.steps.length} steps. Target ${t}%.</div><div class="bullet"><b style="width:${Math.min(r / scale * 100, 100).toFixed(1)}%"></b><em style="left:${Math.min(t / scale * 100, 100).toFixed(1)}%"></em></div>${r >= t ? c.pill('good', 'On target') : c.pill('warn', 'Under target')}</div>`;
   }
+  // The pinned funnel card on Traffic: its name and whether it is on target, then the half funnel.
+  function pinnedBody(c, f) {
+    const r = rate(f.steps[f.steps.length - 1][1], f.steps[0][1]);
+    return `<div class="tg-top"><p class="tg-name">${c.esc(f.name)}</p>${r >= f.target ? c.pill('good', '✓ On target') : c.pill('warn', `▼ Under ${f.target}% target`)}</div>${c.halfFunnel(f.steps, { h: 170, big: true })}`;
+  }
   // The step with the largest gap below its target.
   function worstStep(f) {
     let worst = null;
@@ -473,7 +478,7 @@
       if (T.engaged != null) tiles.push(c.tile({ label: 'Engaged rate', icon: 'eye', value: T.engaged, unit: '%', delta: T.dEngaged }));
       if (T.avgTime != null) tiles.push(c.tile({ label: 'Average time', icon: 'clock', value: none ? '0s' : T.avgTime, delta: T.dAvgTime }));
       const chart = Array.isArray(T.byDay) ? c.card({ title: `Visitors ${c.byUnit(d.unit)}`, icon: 'users', right: d.label, body: none ? c.empty(NONE) : c.bars({ series: T.byDay, unit: d.unit, noun: 'visitor' }) }) : '';
-      const fun = pf ? c.card({ title: 'Pinned funnel', icon: 'cursor', go: 'traffic/funnels', link: 'Funnels', body: `<div class="fname">${c.esc(pf.name)}</div>${none || !pf.steps[0][1] ? c.empty(NONE) : c.funnelShape(pf.steps)}` }) : '';
+      const fun = pf ? c.card({ title: 'Pinned funnel', icon: 'cursor', go: 'traffic/funnels', link: 'Funnels', body: none || !pf.steps[0][1] ? `<div class="fname">${c.esc(pf.name)}</div>${c.empty(NONE)}` : pinnedBody(c, pf) }) : '';
       const lists = [];
       if (T.sources) lists.push(c.card({ title: 'Top sources', icon: 'traffic', go: 'traffic/sources', link: 'Sources', body: any(T.sources) ? c.list(T.sources.slice().sort((a, b) => b[1] - a[1]).filter(s => s[1] > 0).slice(0, 4).map(s => [s[0], s[1], plural(s[2] || 0, 'lead')])) : c.empty(NONE) }));
       if (T.pages) lists.push(c.card({ title: 'Top pages', icon: 'eye', go: 'traffic/pages', link: 'Pages', body: byViews.length ? c.list(byViews.slice(0, 4).map(p => [p[0], p[1], `views, from ${plural(p[2] || 0, 'visitor')}`])) : c.empty(NONE) }));
@@ -566,7 +571,7 @@
           const r = done(f), on = f.id === sel.id;
           return `<div class="fitem${on ? ' on' : ''}"><button type="button" class="fpick${on ? ' on' : ''}" data-funnel-pick="${c.esc(f.id)}" aria-pressed="${on}"><b title="${c.esc(f.name)}">${c.esc(f.name)}</b><span class="rate">${r}%</span><span class="meta">${f.rows.length} steps, target ${f.target}% ${r >= f.target ? c.pill('good', 'On target') : c.pill('warn', 'Under target')}${f.pinned ? c.pill('acc', 'Pinned') : ''}</span></button>${actions(f)}</div>`;
         }).join('')}</div>`;
-        const pane = `<div class="fname">${c.esc(sel.name)}${sel.pinned ? c.pill('acc', 'Pinned to Target card') : ''}</div>${goal(c, { steps: sel.rows, target: sel.target })}${c.funnelShape(sel.rows)}
+        const pane = `<div class="fname">${c.esc(sel.name)}${sel.pinned ? c.pill('acc', 'Pinned to Target card') : ''}</div>${goal(c, { steps: sel.rows, target: sel.target })}${c.halfFunnel(sel.rows, { h: 170, big: true })}
           <p class="muted fmeta">Counts visitors, every visitor, steps in order.</p>`;
         return wrap([
           c.hl(`<strong>${c.esc(sel.name)}</strong> finished at <strong>${rateSel}%</strong> against a ${sel.target}% target.` + (w ? ` The biggest drop is from <strong>${c.esc(w.from.toLowerCase())}</strong> to <strong>${c.esc(w.to.toLowerCase())}</strong>: ${w.r}% continued, target ${w.t}%.` : rateSel >= sel.target ? ' Every step is on target.' : ` No single step is under its own target, but the funnel as a whole is under its ${sel.target}% target.`)),
