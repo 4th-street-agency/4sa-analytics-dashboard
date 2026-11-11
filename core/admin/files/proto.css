@@ -592,7 +592,10 @@ tr.flash td { animation: flashbg 1.4s var(--ease); }
 
 /* ===== Maps (proto-map.js): the condensed half ring, the full canvas, and the parts both map pages share ===== */
 .mp-card .lab .r .btn { font-size: 12.5px; padding: 6px 10px; text-decoration: none; color: var(--ink); }
-.mp-cm { display: grid; grid-template-columns: 1fr; gap: 20px; align-items: center; }
+/* One gap, --mp-gap, between the card header and the ring and between the ring and the table; the ring's viewBox is cropped to its drawing, so the gap is what shows. */
+.mp-card { --mp-gap: 20px; }
+.mp-card > .cbody { margin-top: var(--mp-gap); }
+.mp-cm { display: grid; grid-template-columns: 1fr; gap: var(--mp-gap); align-items: center; }
 .mp-cm > * { min-width: 0; }
 .mp-hr svg { width: 100%; max-width: 560px; height: auto; display: block; margin: 0 auto; }
 .mp-hr .w { stroke: var(--card); stroke-width: 2; }
@@ -601,10 +604,11 @@ tr.flash td { animation: flashbg 1.4s var(--ease); }
 .mp-hr .tick.cited { fill: var(--good); } .mp-hr .tick.named { fill: color-mix(in srgb, var(--good) 45%, var(--card)); } .mp-hr .tick.absent { fill: var(--t5); }
 .mp-hr .tick.none, .mp-hr .tick.unchecked { fill: var(--warn-soft); stroke: var(--warn-ink); stroke-width: 1; }
 .mp-hr text { font-family: var(--font); fill: var(--ink); pointer-events: none; }
-.mp-hr .hl1 { font-size: 12.5px; font-weight: 650; }
+.mp-hr .hl1 { font-size: 12.5px; font-weight: 650; dominant-baseline: central; fill: var(--t10); } /* the topic segments are light in both schemes, so the label is dark in both */ .mp-hr .hl1.off { display: none; }
 .mp-hr .ctr { fill: var(--card); stroke: var(--line); }
 .mp-hr .cn { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; } .mp-hr .cs { font-size: 11.5px; fill: var(--ink-3); }
-.mp-hr .trk, .mp-hr .prog { fill: none; stroke-width: 8; } .mp-hr .trk { stroke: var(--t3, var(--line-2)); } .mp-hr .prog { stroke: oklch(72% 0.14 150); stroke-linecap: round; }
+/* The score arc and its track are one path, drawn with one width: the arc fills the track from its left end, clockwise. */
+.mp-hr .trk, .mp-hr .prog { fill: none; stroke-width: 6; } .mp-hr .trk { stroke: var(--t4); } .mp-hr .prog { stroke: oklch(72% 0.14 150); stroke-linecap: butt; }
 /* The per topic summary under the half ring */
 .mp-ms { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
 .mp-ms th, .mp-ms td { padding: 9px 6px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }

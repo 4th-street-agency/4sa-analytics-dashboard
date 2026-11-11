@@ -12,6 +12,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 - **Page map Search Console dates.** The Page map's search clicks, impressions, positions and top queries now cover the same 28 days as Content > Search Console (ending on Search Console's newest final day), instead of the 28 days ending yesterday, which held only about 25 days of Search Console data. Views and leads keep the 28 days ending yesterday, and the page says which days each covers. Shared through `searchWindow` in `gsc.ts`; the API's `search` gains `from` and `to`.
 - The Page map browser checks no longer fail on a site whose `config.js` sets `pageMap.groups`: they load the site's config without it, and a new check proves a site's own groups come after Home in config order.
+- **Condensed half ring (Content > Keyword map and AI search > Topic map).** A topic label now shows only when its measured box fits inside its segment, a step smaller before it is hidden and never under 11px, so labels no longer straddle segment edges or run into the hub. The score arc is drawn on its track with the track's radius and width, starting at the track's left end (the track is visible, the cap no longer overhangs the baseline, and the fill is a plain length instead of a `pathLength` share). The card header, the ring and the table share one gap. New browser checks measure all of it at 1440 and 390 in light and dark.
 
 ## [0.9.0] 2026-11-11: agent keys, agents write target prompts, Page map
 

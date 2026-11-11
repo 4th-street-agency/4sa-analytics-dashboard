@@ -219,6 +219,7 @@
     const x = ctx.x;
     if (blocked(ctx.c, x)) return;
     if (ctx.query && ctx.query.view === 'canvas') { Proto.maps.mount(root, model(x)); return; }
+    Proto.maps.fitRings(root);
     const cardEl = root.querySelector('.kw-card'); if (!cardEl) return;
     cardEl.addEventListener('click', e => {
       const s = e.target.closest('[data-sort]');

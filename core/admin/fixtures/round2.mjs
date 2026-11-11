@@ -5,6 +5,8 @@
 //   promptsMany(n)     n prompts across 3 topics with long texts (the overlap checks)
 //   mapAnswer()        GET /admin/api/content/search?view=map, full
 //   mapMany(n)         the same with n queries
+//   mapRing()          the same with 5 topics of very unequal size and 22 queries, 6 in the top 10 (the half ring checks)
+//   promptsRing()      22 prompts across the same 5 topics, 3 cited (the Topic map half ring checks)
 //   mapEmpty()         connected, no data
 //   mapOff()           not configured or not connected
 //   auditList()        GET /admin/api/ai/audit
@@ -79,6 +81,36 @@ export function mapMany(n = 50) {
   return { ...a, queries, center: { top10: queries.filter(x => x.position <= 10).length, scored: n } };
 }
 
+// Five topics of very unequal size: one holds about 60 percent of the queries and their impressions, three are medium,
+// one holds a single query. 22 queries, 6 of them in the top 10. The half ring checks read this to put a narrow, a wide
+// and a tiny segment on one ring.
+export const RING_TOPICS = [['video wall', 13], ['projectors', 4], ['stage lighting', 2], ['audio mixing', 2], ['cables', 1]];
+export function mapRing() {
+  const a = mapAnswer(); let i = 0;
+  const queries = RING_TOPICS.flatMap(([topic, n]) => Array.from({ length: n }, (_, k) => {
+    const j = i++, position = j < 6 ? 2 + j : 12 + j;
+    return qrow(`g${j}`, `${topic} query ${k + 1}`, topic, k % 2 ? 'Cost' : 'Install', `/services/page-${j}`, j % 5, Math.round(topic === 'video wall' ? 90 : 60 - n * 8) + j, position, position + 2, { score: [100, 60, 25, 5][j % 4] });
+  }));
+  const topics = RING_TOPICS.map(([topic, n], t) => {
+    const q = queries.filter(x => x.topic === topic);
+    return { topic, score: 70 - t * 12, queries: n, clicks: q.reduce((s, x) => s + x.clicks, 0), impressions: q.reduce((s, x) => s + x.impressions, 0), position: 8 + t * 3, prev: { clicks: 1, impressions: 1, position: 9 + t * 3 } };
+  });
+  return { ...a, queries, topics, center: { top10: 6, scored: 22 } };
+}
+export function promptsRing() {
+  const base = liveAnswer(); let i = 0;
+  const bests = ['cited', 'cited', 'cited', 'named', 'absent', 'none'];
+  const prompts = RING_TOPICS.flatMap(([topic, n]) => Array.from({ length: n }, (_, k) => {
+    const j = i++, best = j < 3 ? 'cited' : bests[3 + (j % 3)];
+    return { ...base.prompts[0], id: `pr${String(j).padStart(8, '0')}`, text: `Who offers the best ${topic} in Columbus number ${k + 1}?`, topic, sub: k % 2 ? 'Cost' : 'Install', best,
+      score: best === 'cited' ? 100 : best === 'named' ? 50 : best === 'absent' ? 0 : null, bestPosition: best === 'cited' ? 1 + j : null, latest: {}, trend: [], instead: [], competitors: [] };
+  }));
+  const topics = RING_TOPICS.map(([topic, n], t) => {
+    const l = prompts.filter(p => p.topic === topic), c = k => l.filter(p => p.best === k).length;
+    return { topic, score: 80 - t * 15, prompts: n, cited: c('cited'), named: c('named'), absent: c('absent'), none: c('none') };
+  });
+  return { ...base, prompts, topics, center: { cited: 3, of: 22 }, losing: [], wins: {} };
+}
 export function mapEmpty() { return { ok: true, configured: true, connected: true, property: 'sc-domain:sample.test', ...win, center: { top10: 0, scored: 0 }, topics: [], queries: [], sources: {}, checks: {} }; }
 export function mapOff() { return { ok: true, configured: false, connected: false, property: '', ...win, center: { top10: 0, scored: 0 }, topics: [], queries: [], sources: {}, checks: {} }; }
 
@@ -109,6 +141,7 @@ const has = (file, needle) => { try { const t = fs.readFileSync(path.join(files,
 export function shapes() {
   const all = [
     ['map full', has('page-content-map.js'), { group: 'content', page: 'map', x: mapAnswer() }],
+    ['map ring', has('page-content-map.js'), { group: 'content', page: 'map', x: mapRing() }],
     ['map empty', has('page-content-map.js'), { group: 'content', page: 'map', x: mapEmpty() }],
     ['map not connected', has('page-content-map.js'), { group: 'content', page: 'map', x: mapOff() }],
     ['map failed', has('page-content-map.js'), { group: 'content', page: 'map', x: null }],
@@ -116,7 +149,8 @@ export function shapes() {
     ['audit list', has('page-ai-audit.js'), { group: 'ai', page: 'audit', x: { list: auditList(), audit: null, id: null } }],
     ['audit report', has('page-ai-audit.js'), { group: 'ai', page: 'audit', x: { list: auditList(), audit: auditReport().audit, id: '7' } }],
     ['platforms', has('page-settings.js', "'platforms'") || has('page-settings.js', ' platforms:'), { group: 'settings', page: 'platforms', x: promptsLive() }],
-    ['ai map', has('page-ai-map.js'), { group: 'ai', page: 'map', x: null, prompts: promptsLive() }]
+    ['ai map', has('page-ai-map.js'), { group: 'ai', page: 'map', x: null, prompts: promptsLive() }],
+    ['ai map ring', has('page-ai-map.js'), { group: 'ai', page: 'map', x: null, prompts: promptsRing() }]
   ];
   return all.filter(s => s[1]).map(s => [s[0], s[2]]);
 }
