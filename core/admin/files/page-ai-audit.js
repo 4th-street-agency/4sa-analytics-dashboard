@@ -47,6 +47,7 @@
     .pg-au-frs { display: flex; flex-direction: column; }
     .pg-au-sub { margin: 4px 0 0; font-size: 12.5px; color: var(--ink-3); overflow-wrap: anywhere; }
     .fx .au-fs { display: flex; flex-direction: column; gap: 10px; font-size: 13.5px; line-height: 1.5; color: var(--ink-2); }
+    .fx .au-fs > .pill { align-self: flex-start; }
     .fx .au-fs h3 { font-size: 17px; font-weight: 700; line-height: 1.3; margin: 0; color: var(--ink); overflow-wrap: anywhere; }
     .fx .au-fs h4 { font-size: 12px; font-weight: 600; color: var(--ink-3); margin: 8px 0 0; }
     .fx .au-fs p { margin: 0; overflow-wrap: anywhere; }
