@@ -22,6 +22,9 @@
     .pg-hl-nav span { flex: 1; }
     .pg-hl-status { font-size: 13px; color: var(--ink-2); margin: 0; }
     .pg-hl-status:empty { display: none; }
+    .pg-hl .tbl td .btn[data-hl-mark] { white-space: nowrap; }
+    .pg-hl .tbl td .pg-hl-cell { white-space: normal; min-width: 0; }
+    .pg-hl .tbl td .pg-hl-cell .muted { overflow-wrap: anywhere; }
     .pg-hl-err { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
     .pg-hl-err b { color: var(--ink); }
   </style>`;
@@ -137,12 +140,12 @@
   }
 
   const score = (c, s) => !s ? { html: '<span class="muted">Not measured</span>', sort: -1 }
-    : s.performance == null ? { html: `<span class="pg-hl-cell"><span class="muted">No answer</span>${s.error ? `<span class="muted">${c.esc(s.error)}</span>` : ''}</span>`, sort: -1 }
+    : s.performance == null ? { html: '<span class="muted">No answer</span>', sort: -1 }
     : { html: c.esc(String(s.performance)), sort: s.performance };
   function speedTable(c, rows) {
     return c.table({ cols: [{ label: 'Page' }, { label: 'Mobile', num: true }, { label: 'Desktop', num: true }, { label: 'Largest paint, mobile', num: true }, { label: 'Blocking time, mobile', num: true }],
       rows: rows.map(r => [
-        { html: `<span class="pg-hl-cell"><b>${c.esc(shortUrl(r.url))}</b>${r.mobile && r.mobile.takenAt ? `<span class="muted">Measured ${c.esc(day(r.mobile.takenAt))}</span>` : ''}</span>`, sort: r.url },
+        { html: `<span class="pg-hl-cell"><b>${c.esc(shortUrl(r.url))}</b>${r.mobile && r.mobile.takenAt ? `<span class="muted">Measured ${c.esc(day(r.mobile.takenAt))}</span>` : ''}${[r.mobile, r.desktop].filter(s => s && s.performance == null && s.error).map(s => `<span class="muted">${c.esc(s.error)}</span>`).filter((v, i, a) => a.indexOf(v) === i).join('')}</span>`, sort: r.url },
         score(c, r.mobile), score(c, r.desktop),
         r.mobile && r.mobile.lcpMs != null ? { html: `${(r.mobile.lcpMs / 1000).toFixed(1)} s`, sort: r.mobile.lcpMs } : { html: '<span class="muted">None</span>', sort: -1 },
         r.mobile && r.mobile.tbtMs != null ? { html: `${n(r.mobile.tbtMs)} ms`, sort: r.mobile.tbtMs } : { html: '<span class="muted">None</span>', sort: -1 }

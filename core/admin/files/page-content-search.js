@@ -32,6 +32,7 @@
     .pg-gsc code { font-size: 12px; overflow-wrap: anywhere; }
     .pg-gsc a.btn { text-decoration: none; }
     .pg-gsc-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+    .pg-gsc .tbl td, .pg-gsc .tbl th { font-variant-numeric: tabular-nums; }
     .pg-gsc .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   </style>`;
 
@@ -194,8 +195,12 @@
   }
   function pagesTable(c, list) {
     if (!list.length) return c.empty('No pages in this range yet.');
-    return c.table({ sort: 2, cols: [{ label: 'Page', strong: true }, { label: 'Clicks', num: true }, { label: 'Impressions', num: true, bar: true }, { label: 'CTR', num: true }, { label: 'Position', num: true }, { label: 'Change', num: true }],
-      rows: list.map(([p, cl, im, ctr, pos, ch]) => [{ html: c.esc(path(p)), sort: path(p) }, cl, im, { html: pct(ctr), sort: ctr }, { html: pos == null ? '' : one(pos), sort: pos == null ? 0 : pos }, changeCell(c, ch)]) });
+    // The server sends no earlier position for pages, so a Change column would read New on every row: it shows only when a row has one.
+    const moved = list.some(r => r[5] != null);
+    const cols = [{ label: 'Page', strong: true }, { label: 'Clicks', num: true }, { label: 'Impressions', num: true, bar: true }, { label: 'CTR', num: true }, { label: 'Position', num: true }];
+    if (moved) cols.push({ label: 'Change', num: true });
+    return c.table({ sort: 2, cols,
+      rows: list.map(([p, cl, im, ctr, pos, ch]) => [{ html: c.esc(path(p)), sort: path(p) }, cl, im, { html: pct(ctr), sort: ctr }, { html: pos == null ? '' : one(pos), sort: pos == null ? 0 : pos }].concat(moved ? [changeCell(c, ch)] : [])) });
   }
   function moversTable(c, list, up) {
     if (!list.length) return c.empty(up ? 'No query moved up by enough to show.' : 'No query moved down by enough to show.');

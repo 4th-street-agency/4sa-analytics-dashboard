@@ -20,6 +20,11 @@
     .pg-cs-area .big { font-size: 22px; font-weight: 650; color: var(--ink); font-variant-numeric: tabular-nums; line-height: 1.2; }
     .pg-cs-area code, .pg-cs code { font-size: 12px; overflow-wrap: anywhere; }
     .pg-cs-off p { color: var(--ink-3); }
+    .pg-cs-now { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 0 0 12px; }
+    .pg-cs-now .big { font-size: 28px; font-weight: 650; line-height: 1.15; color: var(--ink); font-variant-numeric: tabular-nums; }
+    .pg-cs-now .of { font-size: 13px; color: var(--ink-3); }
+    .pg-cs-area .btn, .pg-cs-more:focus-visible { border-radius: 6px; }
+    .pg-cs-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .pg-cs-more { display: inline-block; margin-top: 10px; font-size: 13px; font-weight: 600; color: var(--ink); min-height: 24px; line-height: 24px; }
   </style>`;
 
@@ -87,7 +92,10 @@
     const h = history(S.byDay);
     if (!h) return c.card({ title: 'Visibility score', icon: 'rank', body: c.empty('No score yet. The first one is worked out the day after Search Console, target prompts or the site\'s own tracking has a day of data.') });
     const right = h.unit === 'day' ? `${plural(h.days, 'day')}` : `${plural(h.days, 'day')}, by week`;
-    return `<div class="pg-cs-chart">${c.card({ title: `Visibility score ${c.byUnit(h.unit)}`, icon: 'rank', right: c.esc(right), body: c.bars({ series: h.series, unit: h.unit, noun: 'point', end: h.end }) })}</div>`;
+    // The number first: today's score and how it moved, then the history.
+    const d = scoreDelta(S);
+    const now = typeof S.today === 'number' ? `<p class="pg-cs-now"><span class="big">${fmt(S.today)}</span><span class="of">of 100 today</span>${d ? c.delta(d) : ''}</p>` : '';
+    return `<div class="pg-cs-chart">${c.card({ title: `Visibility score ${c.byUnit(h.unit)}`, icon: 'rank', right: c.esc(right), body: now + c.bars({ series: h.series, unit: h.unit, noun: 'point', end: h.end }) })}</div>`;
   }
 
   function suggestionsCard(c, G) {
@@ -134,7 +142,7 @@
       : `<p class="big">${fmt(H.open)}</p><p>open ${H.open === 1 ? 'issue' : 'issues'}${H.high ? `, ${fmt(H.high)} high severity` : ''}. Checked ${c.esc(when(H.checkedAt))}.</p>`;
     const sgBody = `<p class="big">${fmt(sg.open || 0)}</p><p>open: ${fmt(counts.suggested || 0)} suggested, ${fmt(counts.in_progress || 0)} in progress.</p>${M.notion ? '' : `<p>Push to Notion is off until ${code(c, ['NOTION_TOKEN'])} is set.</p>`}`;
     const cpBody = `<p>Who AI answers cite instead of this site, free from target prompts${M.dataforseo ? ', and each competitor\'s keywords and authority from DataForSEO' : ''}.</p>${M.dataforseo ? '' : `<p>Keywords and authority are off until ${code(c, ['MONID_API_KEY'])} is set.</p>`}`;
-    const calBody = `<p class="big">${fmt(counts.published || 0)}</p><p>published in all. The calendar shows target dates and publish days, by month.</p>`;
+    const calBody = `<p class="big">${fmt(counts.published || 0)}</p><p>published in all. Target dates and publish days, by month.</p>`;
     const cards = [
       area(c, { title: 'Search Console', icon: 'search', go: 'content/search', body: searchBody,
         off: G.configured ? '' : { key: 'google', text: `Off until ${code(c, ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET'])} are set, from the site's own Google OAuth app.` } }),
