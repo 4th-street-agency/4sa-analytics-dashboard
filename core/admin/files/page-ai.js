@@ -124,19 +124,19 @@
     .pg-pr .pz-gut { position: relative; height: 200px; }
     .pg-pr .pend { position: absolute; left: 0; transform: translateY(-50%); display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2); white-space: nowrap; }
     .pg-pr .pend b { color: var(--ink); font-variant-numeric: tabular-nums; }
-    .pg-pr .pend-n { display: block; color: var(--ink-3); font-weight: 500; font-size: 10.5px; padding-left: 22px; line-height: 1.2; flex-basis: 100%; }
-    .pg-pr .pend:has(.pend-n) { flex-wrap: wrap; row-gap: 0; width: 120px; }
+    .pg-pr .pend-n { position: absolute; left: 0; top: 100%; color: var(--ink-3); font-weight: 500; font-size: 10.5px; padding-left: 22px; line-height: 1.2; }
     .pg-pr .pz-px { position: relative; height: 16px; margin: 0 128px 0 34px; font-size: 11px; color: var(--ink-3); }
     .pg-pr .pz-px span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
     .pg-pr .pz-px span:first-child { transform: none; } .pg-pr .pz-px span:last-child { transform: translateX(-100%); }
     @container (max-width: 720px) {
       .pg-pr .pchips { margin-left: 0; width: 100%; }
-      .pg-pr .pz-plot { grid-template-columns: minmax(0, 1fr) 92px; gap: 6px; }
-      .pg-pr .pz-px { margin-right: 98px; } .pg-pr .pz-px span.odd { display: none; }
-      .pg-pr .pend { font-size: 11px; gap: 4px; } .pg-pr .pend .sw { width: 10px; }
-      .pg-pr .pend:has(.pend-n) { width: 92px; } .pg-pr .pend-n { padding-left: 14px; }
+      .pg-pr .pz-plot { grid-template-columns: minmax(0, 1fr) 100px; gap: 6px; }
+      .pg-pr .pz-px { margin-right: 106px; } .pg-pr .pz-px span.odd { display: none; }
+      .pg-pr .pend { font-size: 11px; gap: 3px; max-width: 100px; } .pg-pr .pend .sw { width: 8px; }
+      .pg-pr .pend-n { padding-left: 14px; }
     }
     .pg-pr .pz-wins { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4, 14px); }
+    .pg-pr .pz-wins:has(> .pz-win:only-child) { grid-template-columns: minmax(0, 1fr); }
     .pg-pr .pz-win { border: 1px solid var(--line); border-radius: 16px; padding: var(--sp-5, 18px); display: flex; flex-direction: column; gap: 0; scroll-margin: 90px; min-width: 0; cursor: pointer; }
     .pg-pr .pz-win-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
     .pg-pr .pz-win-n { width: 20px; height: 20px; border-radius: 6px; background: var(--ink); color: var(--card); font-size: 11.5px; font-weight: 700; display: inline-grid; place-items: center; flex: none; }
@@ -294,8 +294,10 @@
       flush();
     });
     const H = 200, ends = vis.map(s => ({ s, v: data(s.id)[n - 1] })).filter(x => x.v != null).map(x => ({ ...x, y: Y(x.v) / 100 * H })).sort((a, b) => a.y - b.y);
-    for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 18);
-    const over = ends.length ? ends[ends.length - 1].y - (H - 4) : 0; if (over > 0) ends.forEach(e => { e.y -= over; });
+    // An end label that carries an "N answers" note is taller (the note hangs under it), so it asks the next label for more room.
+    ends.forEach(e => { const r = rowOf(e.s.id, weeks[n - 1]); e.note = r && r.of < 5 ? 13 : 0; });
+    for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 18 + ends[i - 1].note);
+    const over = ends.length ? ends[ends.length - 1].y + ends[ends.length - 1].note - (H - 4) : 0; if (over > 0) ends.forEach(e => { e.y -= over; });
     const endl = ends.map(e => { const r = rowOf(e.s.id, weeks[n - 1]), few = r && r.of < 5;
       return `<span class="pend" style="top:${e.y.toFixed(1)}px"><i class="sw ${e.s.cls}"></i>${c.esc(e.s.label.replace('All platforms', 'All'))} <b>${e.v}%</b>${few ? ` <small class="pend-n">${r.of} answers</small>` : ''}</span>`; }).join('');
     const grid = [0, ymax / 2, ymax].map(v => `<i class="pg" style="top:${Y(v)}%"></i><span class="py" style="top:${Y(v)}%">${v}%</span>`).join('');

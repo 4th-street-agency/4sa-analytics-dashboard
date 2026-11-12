@@ -28,22 +28,25 @@ a.livechip:focus-visible { outline: 2px solid var(--ring, #3F4651); outline-offs
 /* Signed out: the sign-in card alone in the frame */
 .app.signedout .side, .app.signedout .scrim, .app.signedout .top { display: none; }
 .app.signedout .main, .app.signedout.rail .main { padding: 24px 16px; display: grid; place-items: center; }
-.app.signedout #content { margin-top: 0; width: 100%; max-width: 420px; }
-.signin { padding: 28px 26px 24px; gap: 0; }
-.signin .si-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+.app.signedout #content { margin-top: 0; width: 100%; max-width: 440px; }
+.signin { padding: 36px 34px 32px; gap: 0; }
+.signin .si-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 26px; }
 .signin .si-brand .logo { width: 36px; height: 36px; }
 .signin .si-brand b { font-size: 15px; font-weight: 650; }
-.signin h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; margin-bottom: 6px; }
+.signin h1 { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; margin-bottom: 8px; text-wrap: balance; }
 .signin h1:focus { outline: none; }
-.signin .si-sub { color: var(--ink-2); font-size: 14px; line-height: 1.45; margin-bottom: 16px; }
-.signin label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 6px; }
-.signin input[type=email] { width: 100%; font: inherit; font-size: 15px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--card); color: var(--ink); }
-.signin input[type=email]:focus { border-color: var(--accent); }
-.signin .btn { width: 100%; justify-content: center; margin-top: 12px; padding: 10px 14px; font-size: 14px; }
+.signin .si-sub { color: var(--ink-2); font-size: 14px; line-height: 1.5; margin-bottom: 24px; }
+.signin label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 8px; }
+.signin input[type=email] { width: 100%; font: inherit; font-size: 15px; height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--card); color: var(--ink); transition: border-color .15s, box-shadow .15s; }
+.signin input[type=email]:hover { border-color: var(--ink-3); }
+.signin input[type=email]:focus, .signin input[type=email]:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--acc-soft), 0 0 0 1px var(--accent); }
+.signin .btn { width: 100%; justify-content: center; margin-top: 14px; min-height: 44px; padding: 0 14px; font-size: 14px; border-radius: 10px; }
+.signin .btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .signin .btn[aria-disabled="true"] { opacity: .6; pointer-events: none; }
-.signin .si-msg { margin-top: 14px; font-size: 13.5px; line-height: 1.45; color: var(--ink); background: var(--raised); border-radius: 12px; padding: 10px 12px; }
+.signin .si-msg { margin-top: 16px; font-size: 13.5px; line-height: 1.45; color: var(--ink); background: var(--raised); border-radius: 12px; padding: 10px 12px; }
 .signin .si-msg:empty { display: none; }
 .signin .si-msg.warn { background: var(--warn-soft); color: var(--warn-ink); }
+@media (max-width: 480px) { .signin { padding: 28px 22px 24px; } .signin h1 { font-size: 24px; } }
 
 /* Loading: a flat gray bar the size of the value. No shimmer. */
 .skbar { display: block; border-radius: 6px; background: var(--raised); height: 14px; }

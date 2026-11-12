@@ -82,7 +82,13 @@
     .pg-leads .tiles .v { overflow-wrap: break-word; }
     @container (max-width: 480px) { .pg-leads .tiles.n3 .v { font-size: 18px; } }
     .pg-leads .rows .r > span { min-width: 0; overflow-wrap: anywhere; }
-    .pg-leads .lead-x { min-height: 28px; padding: 4px 10px; font-size: 12.5px; white-space: nowrap; }
+    .pg-leads .lead-x { min-height: 28px; padding: 4px 10px; font-size: 12.5px; white-space: nowrap; color: var(--ink-2); }
+    .pg-leads .lead-x[data-lead-remove]:hover:not(:disabled) { color: var(--bad); }
+    .pg-leads .chart + .legend { margin-top: 14px; }
+    .pg-leads .chart ~ .muted { margin-top: 10px; }
+    .pg-leads .big2 + .muted { margin-top: 2px; }
+    .pg-leads .big2 + .muted + .rows { margin-top: 12px; }
+    @container (max-width: 240px) { .pg-leads .tiles .v:not(.num) small { display: block; margin: 5px 0 0; } }
   </style>`;
   const wrap = parts => `${STYLE}<div class="pg-leads" style="display:flex;flex-direction:column;gap:12px;min-width:0">${parts.join('')}</div>`;
 
@@ -147,7 +153,7 @@
     return c.card({ title: 'Removed from leads', icon: 'leads', right: plural(list.length, 'lead'), cls: 'pg-leads-removed', body: c.table({
       cols: [{ label: 'When' }, { label: 'Type' }, { label: 'Page', strong: true }, { label: 'Removed by' }, { label: 'Note' }, { label: 'Restore', srOnly: true }],
       rows: list.map(r => [r.when, { html: c.pill(TYPE[r.type][0], TYPE[r.type][1]), sort: r.type }, r.page, { html: `${c.esc(r.removedBy)}<span class="muted" style="display:block;font-size:12px">${c.esc(r.removedWhen)}</span>`, sort: r.removedBy },
-        r.note ? r.note : { html: '<span class="muted">None</span>', sort: '' },
+        r.note ? r.note : { html: '', sort: '' },
         { html: `<button type="button" class="btn quiet lead-x" data-lead-restore="${c.esc(r.id)}" aria-label="Restore the ${c.esc(r.type.toLowerCase())} lead from ${c.esc(r.when)}">Restore</button>`, sort: '' }])
     }) + c.muted('These are left out of every lead figure. Restore one to count it again.') });
   }
@@ -230,7 +236,7 @@
       all({ d, c }) {
         const L = d.leads, log = L.log; // every lead in the period, newest first
         const rm = r => ({ html: `<button type="button" class="btn quiet lead-x" data-lead-remove="${c.esc(r.id || '')}" aria-label="Remove the ${c.esc(r.type.toLowerCase())} lead from ${c.esc(r.when)}"${r.id ? '' : ' disabled'}>Remove</button>`, sort: '' });
-        const kw = r => r.keyword ? { html: `${c.esc(r.keyword)}<span class="muted" style="display:block;font-size:12px">${c.esc(r.campaign)}</span>`, sort: r.keyword } : { html: '<span class="muted">None</span>', sort: '' };
+        const kw = r => r.keyword ? { html: `${c.esc(r.keyword)}<span class="muted" style="display:block;font-size:12px">${c.esc(r.campaign)}</span>`, sort: r.keyword } : { html: '', sort: '' };
         const tbl = rows => rows.length ? c.table({
           cols: [{ label: 'When' }, { label: 'Type' }, { label: 'Page', strong: true }, { label: 'Source' }, { label: 'Campaign or keyword' }, { label: 'Remove', srOnly: true }],
           rows: rows.map(r => [{ html: c.esc(r.when), sort: r.t }, { html: c.pill(TYPE[r.type][0], TYPE[r.type][1]), sort: r.type }, r.page, r.source, kw(r), rm(r)]),

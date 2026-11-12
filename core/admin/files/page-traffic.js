@@ -7,9 +7,13 @@
 .pg-traffic .segwrap { overflow-x: auto; scrollbar-width: none; margin: 12px 0 2px; }
 .pg-traffic .segwrap::-webkit-scrollbar { display: none; }
 .pg-traffic .fname { font-size: 13px; font-weight: 600; color: var(--ink); margin-top: 8px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.pg-traffic .goal .big2 small { margin-left: 2px; }
+.pg-traffic .goal .big2 small { margin-left: 1px; }
+.pg-traffic .goal { margin-top: 14px; }
+.pg-traffic .goal-top { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.pg-traffic .goal-top .big2 { margin-top: 0; line-height: 1; }
+.pg-traffic .goal .bullet { margin: 12px 0 16px; }
 .pg-traffic .fmeta { margin-top: 14px; }
-.pg-traffic .flist.h { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.pg-traffic .flist.h { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); align-items: stretch; }
 .pg-traffic .flist { display: flex; flex-direction: column; gap: 4px; margin: 10px -10px 0; }
 .pg-traffic .fpick { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; width: 100%; text-align: left; border: 0; background: transparent; font: inherit; color: var(--ink); padding: 10px; border-radius: 10px; cursor: pointer; transition: background-color .15s, transform .1s; }
 .pg-traffic .fpick:hover { background: color-mix(in oklch, var(--ink) 5%, transparent); }
@@ -17,7 +21,7 @@
 .pg-traffic .fpick.on { background: var(--raised); }
 .pg-traffic .fpick b { font-size: 13.5px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .pg-traffic .fpick { grid-template-columns: minmax(0, 1fr) auto; }
-.pg-traffic .fpick .meta { grid-column: 1 / -1; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; color: var(--ink-3); font-size: 12px; }
+.pg-traffic .fpick .meta { grid-column: 1 / -1; display: flex; gap: 4px 6px; align-items: center; flex-wrap: wrap; font-variant-numeric: tabular-nums; color: var(--ink-3); font-size: 12px; }
 .pg-traffic .fpick .rate { font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .pg-traffic .share .sub { margin-top: 0; }
 .pg-traffic .split { display: flex; height: 22px; border-radius: 6px; overflow: hidden; margin-top: 14px; gap: 2px; }
@@ -37,7 +41,10 @@
 .pg-traffic .fitem .fpick.on { background: transparent; }
 .pg-traffic .fitem > .fpick:not(button) { cursor: default; }
 .pg-traffic .fitem > .fpick:not(button):hover { background: transparent; }
-.pg-traffic .fact { display: flex; gap: 8px; padding: 4px 4px 6px; }
+.pg-traffic .fact { display: flex; gap: 8px; padding: 4px 4px 6px; margin-top: auto; }
+.pg-traffic .fpick:focus-visible, .pg-traffic .fact .btn:focus-visible, .pg-traffic details.more > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pg-traffic .sub-note { margin-top: 12px; }
+@media (prefers-reduced-motion: reduce) { .pg-traffic .fpick, .pg-traffic details.more > summary svg { transition: none; } .pg-traffic .fpick:active { transform: none; } }
 .pg-traffic .fact .btn { padding: 4px 10px; font-size: 12.5px; min-height: 28px; }
 @container (max-width: 720px) { .pg-traffic .fact .btn { min-height: 36px; padding: 6px 12px; } }
 .pg-traffic .lab .r .btn { font-size: 12.5px; padding: 4px 9px; color: var(--ink-2); }
@@ -107,7 +114,7 @@
   function goal(c, f) {
     const first = f.steps[0][1], last = f.steps[f.steps.length - 1][1];
     const r = rate(last, first), t = f.target, scale = Math.max(t * 1.33, r * 1.05);
-    return `<div class="goal"><div class="big2">${r}<small>%</small></div><div class="muted">finished all ${f.steps.length} steps. Target ${t}%.</div><div class="bullet"><b style="width:${Math.min(r / scale * 100, 100).toFixed(1)}%"></b><em style="left:${Math.min(t / scale * 100, 100).toFixed(1)}%"></em></div>${r >= t ? c.pill('good', 'On target') : c.pill('warn', 'Under target')}</div>`;
+    return `<div class="goal"><div class="goal-top"><div class="big2">${r}<small>%</small></div>${r >= t ? c.pill('good', '\u2713 On target') : c.pill('warn', `\u25BC Under ${t}% target`)}</div><div class="muted">finished all ${f.steps.length} steps. Target ${t}%.</div><div class="bullet"><b style="width:${Math.min(r / scale * 100, 100).toFixed(1)}%"></b><em style="left:${Math.min(t / scale * 100, 100).toFixed(1)}%"></em></div></div>`;
   }
   // The pinned funnel card on Traffic: its name and whether it is on target, then the half funnel.
   function pinnedBody(c, f) {
@@ -500,7 +507,7 @@
         const best = channels.filter(r => r[1] > 0).sort((a, b) => rate(b[3], b[1]) - rate(a[3], a[1]))[0];
         const withEngaged = rows => ({
           cols: [{ label: 'Channel', strong: true }, { label: 'Visitors', num: true, bar: true }, { label: 'Engaged rate', num: true }, { label: 'Leads', num: true }, { label: 'Conversion rate', num: true }],
-          rows: rows.map(([n, v, e, l]) => [n, v, pctCell(e), l, pctCell(rate(l, v))]), sort: 1
+          rows: rows.slice().sort((a, b) => b[1] - a[1]).map(([n, v, e, l]) => [n, v, pctCell(e), l, pctCell(rate(l, v))]), sort: 1
         });
         const plain = (label, rows) => ({
           cols: [{ label, strong: true }, { label: 'Visitors', num: true, bar: true }, { label: 'Leads', num: true }, { label: 'Conversion rate', num: true }],
@@ -516,7 +523,7 @@
             (panes.length > 1 ? `<div class="segwrap">${c.seg('dim', panes.map(p => [p[0], p[1]]), 'channel')}</div>` : '') +
             panes.map(([val, , t]) => `<div data-pane="dim:${val}"${val === 'channel' ? '' : ' hidden'}>${table(t)}</div>`).join('') +
             `<p class="muted" style="margin-top:10px">Conversion rate is leads divided by visitors. Engaged rate is shown for channels only.</p>` }),
-          c.note(`Channels follow Google's default channel groups, rebuilt here from the referring site and the UTM tags on each link. We add one more channel, <strong>AI answers</strong>, for visits that come from ChatGPT, Perplexity, Gemini and other AI assistants, so they do not get mixed in with ordinary referrals.`)
+          c.note(`Channels follow Google's default channel groups, worked out from the referring site and each link's UTM tags. <strong>AI answers</strong> is our own addition, for visits from ChatGPT, Perplexity, Gemini and other assistants, kept apart from ordinary referrals.`)
         ]);
       },
 
@@ -571,14 +578,13 @@
           const r = done(f), on = f.id === sel.id;
           return `<div class="fitem${on ? ' on' : ''}"><button type="button" class="fpick${on ? ' on' : ''}" data-funnel-pick="${c.esc(f.id)}" aria-pressed="${on}"><b title="${c.esc(f.name)}">${c.esc(f.name)}</b><span class="rate">${r}%</span><span class="meta">${f.rows.length} steps, target ${f.target}% ${r >= f.target ? c.pill('good', 'On target') : c.pill('warn', 'Under target')}${f.pinned ? c.pill('acc', 'Pinned') : ''}</span></button>${actions(f)}</div>`;
         }).join('')}</div>`;
-        const pane = `<div class="fname">${c.esc(sel.name)}${sel.pinned ? c.pill('acc', 'Pinned to Target card') : ''}</div>${goal(c, { steps: sel.rows, target: sel.target })}${c.halfFunnel(sel.rows, { h: 170, big: true })}
-          <p class="muted fmeta">Counts visitors, every visitor, steps in order.</p>`;
+        const pane = `<div class="fname">${c.esc(sel.name)}${sel.pinned ? c.pill('acc', 'Pinned') : ''}</div>${goal(c, { steps: sel.rows, target: sel.target })}${c.halfFunnel(sel.rows, { h: 170, big: true })}
+          <p class="muted fmeta">Counts every visitor, in step order. A step with no target of its own is judged against one suggested from this site's traffic.</p>`;
         return wrap([
           c.hl(`<strong>${c.esc(sel.name)}</strong> finished at <strong>${rateSel}%</strong> against a ${sel.target}% target.` + (w ? ` The biggest drop is from <strong>${c.esc(w.from.toLowerCase())}</strong> to <strong>${c.esc(w.to.toLowerCase())}</strong>: ${w.r}% continued, target ${w.t}%.` : rateSel >= sel.target ? ' Every step is on target.' : ` No single step is under its own target, but the funnel as a whole is under its ${sel.target}% target.`)),
           c.card({ ...head, body: list.replace('class="flist"', 'class="flist h"') }),
           c.row('1',
-            c.card({ title: 'Steps', icon: 'pulse', body: pane +
-              c.muted(`<span style="display:block;margin-top:12px">Each step gets a suggested target from this site's own traffic, unless the funnel sets its own target for that step.</span>`) })
+            c.card({ title: 'Steps', icon: 'pulse', body: pane })
           )
         ]);
       },
@@ -609,7 +615,7 @@
         if (countries.length) parts.push(c.card({ title: 'Countries', icon: 'users', right: d.label, body:
           c.table({ cols: [{ label: 'Country', strong: true }, { label: 'Visitors', num: true, bar: true }, { label: 'Share', num: true }], rows: rows.map(r => [r[0], r[1], pctCell(rate(r[1], T.visitors))]), sort: 1 }) +
           c.muted(`<span style="display:block;margin-top:10px">${big.length >= 2 ? 'A map shows here because 2 or more countries each bring 5% or more of visitors.' : `A map shows here once 2 or more countries each bring 5% or more of visitors. Right now only ${(n => (/^United/.test(n) ? 'the ' : '') + c.esc(n))(big[0] ? big[0][0] : lead[0])} does.`}</span>`) }));
-        if (Array.isArray(T.browsers) && T.browsers.length) parts.push(`<details class="more"><summary>More ${c.icon('chevR', '')}</summary>${c.row('11', c.card({ title: 'Browsers', icon: 'eye', right: d.label, body: share(c, T.browsers.map(([n, p]) => [n, p, `About ${count(p)} visitors`])) }))}</details>`);
+        if (Array.isArray(T.browsers) && T.browsers.length) parts.push(`<details class="more"><summary>Show browsers ${c.icon('chevR', '')}</summary>${c.row('11', c.card({ title: 'Browsers', icon: 'eye', right: d.label, body: share(c, T.browsers.map(([n, p]) => [n, p, `About ${count(p)} visitors`])) }))}</details>`);
         return wrap(parts);
       }
     },

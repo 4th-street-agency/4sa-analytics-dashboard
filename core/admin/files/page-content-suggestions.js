@@ -65,11 +65,14 @@
     .pg-cal-grid td[aria-current=date] { box-shadow: inset 0 0 0 2px var(--ink-2); }
     .pg-cal-n { display: block; font-size: 12px; font-weight: 650; color: var(--ink-2); font-variant-numeric: tabular-nums; margin-bottom: 4px; }
     .pg-cal-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-    .pg-cal-item { all: unset; box-sizing: border-box; cursor: pointer; display: block; width: 100%; min-height: 24px; padding: 3px 6px; border-radius: 6px; background: var(--card); border-left: 3px solid var(--line-2); font-size: 12px; line-height: 1.3; color: var(--ink); overflow-wrap: anywhere; }
+    .pg-cal-item { all: unset; box-sizing: border-box; cursor: pointer; display: block; width: 100%; min-height: 24px; padding: 3px 6px; border-radius: 6px; background: var(--card); font-size: 12px; line-height: 1.3; color: var(--ink); overflow-wrap: anywhere; }
     .pg-cal-item:hover { text-decoration: underline; text-underline-offset: 2px; }
     .pg-cal-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-    .pg-cal-item.published { border-left-color: var(--good); }
-    .pg-cal-item.late { border-left-color: var(--warn-ink); }
+    .pg-cal-item::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; background: var(--line-2); box-shadow: inset 0 0 0 1px var(--ink-3); }
+    .pg-cal-item.published::before { background: var(--good); box-shadow: none; }
+    .pg-cal-item.late::before { background: var(--warn-ink); box-shadow: none; }
+    .pg-sg-acts .btn, .pg-cal-nav .btn { white-space: nowrap; }
+    @media (prefers-reduced-motion: no-preference) { .pg-sg-card { transition: box-shadow .15s ease; } .pg-sg-card:hover { box-shadow: var(--shadow-card), 0 0 0 1px var(--line-2); } }
     .pg-cal-agenda { display: none; list-style: none; margin: 0; padding: 0; flex-direction: column; gap: 14px; }
     .pg-cal-agenda h2 { font-size: 13px; font-weight: 650; color: var(--ink-2); margin: 0 0 6px; }
     .pg-cal-agenda .pg-cal-item { font-size: 13px; padding: 6px 8px; }
@@ -419,6 +422,7 @@
     const draw = msg => Proto.redraw(s.body, briefBody(B, msg));
     s.body.innerHTML = '<p class="muted" role="status">Building the brief</p>';
     Proto.get(`${LIST}?id=${id}&brief=1`, { force: true }).then(r => {
+      if (!r || typeof r.markdown !== 'string' || !r.markdown) { s.body.innerHTML = '<div class="card err"><div class="errmsg"><span>Could not build the brief. Try again.</span></div></div>'; return; }
       B = Object.assign({}, r, { id: Number(id) }); draw();
       const f = s.body.querySelector('[data-sg-copy]');
       if (f && !s.body.contains(document.activeElement)) f.focus();

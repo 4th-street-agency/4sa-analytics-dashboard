@@ -58,7 +58,7 @@
         .map(p => ({ id: p.id, topic: p.topic, sub: p.sub, cls: p.best || 'unchecked', label: p.text, tip: `${c.esc(p.text)}<br><b>${WORD[p.best || 'unchecked']}</b>` })),
       topicScore, shortTopic: topicName,
       topicLine: t => { const v = tmap.get(t) || {}; return `${v.cited || 0} of ${v.prompts || 0} cited`; },
-      center: () => ({ num: `${ce.cited} of ${ce.of}`, sub: 'prompts cited', short: 'cited', pct: ce.of ? ce.cited / ce.of * 100 : 0 }),
+      center: () => ({ num: `${ce.cited} of ${ce.of}`, sub: 'cited', short: 'cited', pct: ce.of ? ce.cited / ce.of * 100 : 0 }),
       sentence: () => topics.map(t => `${topicName(t.topic)}: score ${fin(t.score) ? t.score : 'none'}`).join('. ') || 'No prompts yet.',
       summary: () => summary(topics),
       legend: () => `<div class="mp-legend">${['cited', 'named', 'absent', 'none'].map(k => `<span><i class="sd ${k}" aria-hidden="true"></i>${WORD[k]}</span>`).join('')}</div>`,

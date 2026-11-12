@@ -23,6 +23,9 @@
     .pg-kw-status { flex: 1 0 100%; font-size: 13px; color: var(--ink-2); margin: 0; }
     .pg-kw-status:empty { display: none; }
     .pg-kw .btn { min-height: 28px; }
+    .pg-kw .tbl td, .pg-kw .tbl th { font-variant-numeric: tabular-nums; }
+    .pg-kw td .btn[data-kw-reject] { white-space: nowrap; }
+    .pg-kw-rej li > span { min-width: 0; flex: 1 1 220px; }
     .pg-kw-topics { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
     .pg-kw-topic { padding: 10px 0; border-top: 1px solid var(--line); }
     .pg-kw-topic:first-child { border-top: 0; padding-top: 2px; }
@@ -275,7 +278,7 @@
     const status = `<p class="pg-kw-status" role="status" aria-live="polite">${c.esc(said)}</p>`;
     const line = !list.length ? 'No competitors yet. Add the businesses you compete with to see how often AI answers name and cite them next to you.'
       : !S.answers ? `<strong>${plural(list.length, 'competitor')}</strong> tracked. There are no AI answers from the last ${x.windowDays} days yet, so there is no share to compare. Add target prompts to start.`
-      : `Your site is cited in <strong>${c.esc(pct(S.aiCitedShare))}</strong> of the last ${x.windowDays} days of AI answers${S.aiNamedShare != null ? ` and named in <strong>${c.esc(pct(S.aiNamedShare))}</strong>` : ''}. ${plural(list.length, 'competitor')} tracked.`;
+      : `Your site is cited in <strong>${c.esc(pct(S.aiCitedShare))}</strong> of the last ${x.windowDays} days of AI answers${S.aiNamedShare != null ? ` and named&nbsp;in&nbsp;<strong>${c.esc(pct(S.aiNamedShare))}</strong>` : ''}. ${plural(list.length, 'competitor')} tracked.`;
     parts.push(c.hl(line, 'Highlights', `<div class="pg-kw-act">${buttons.join('')}</div>${status}`));
     parts.push(c.tiles([
       c.tile({ label: 'Competitors tracked', icon: 'users', value: list.length }),
@@ -286,7 +289,7 @@
     if (!x.configured) parts.push(lockedCard(c, 'Turn on competitor keywords and authority', `AI share below is free and always current. Each competitor's keywords and the authority numbers come from DataForSEO, through Monid or your own DataForSEO account: keywords take 2 calls per competitor and authority takes 3 calls in all, only when you ask. ${keyLine}`));
     const err = errorCard(c, x);
     if (err) parts.push(err);
-    parts.push(c.card({ title: 'War room', icon: 'rank', right: n(list.length), body: list.length ? competitorsTable(c, x) : c.empty('No competitors yet.') }));
+    parts.push(c.card({ title: 'Competitor comparison', icon: 'rank', right: n(list.length), body: list.length ? competitorsTable(c, x) : c.empty('No competitors yet.') }));
     const nb = namedCard(c, x);
     if (nb) parts.push(nb);
     const sg = suggestedCard(c, x);
