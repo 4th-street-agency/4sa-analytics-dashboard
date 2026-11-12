@@ -439,3 +439,71 @@ CREATE TABLE IF NOT EXISTS a_crawl_pages (
   title text,
   seen_at timestamptz NOT NULL
 );
+
+-- ---------- Optimize: heatmaps and A/B tests ----------
+
+-- Heatmaps: one row per recorded click. selector is a short CSS path the tracker built (ids, data attributes, tag and
+-- nth-of-type; never text or values). rx and ry are the click's place inside that element, 0 to 1, null for a click in
+-- a form field (only the element is kept). px is the page x as a share of the document width, py the page y in CSS px,
+-- doc_h the document height. device is the tracker's viewport class. No visitor id, no IP. Kept ANALYTICS_HEAT_DAYS
+-- (default 90), purged by the heat-retention job.
+CREATE TABLE IF NOT EXISTS a_heat_clicks (
+  id bigserial PRIMARY KEY,
+  ts timestamptz NOT NULL DEFAULT now(),
+  env text NOT NULL,
+  path text NOT NULL,
+  device text NOT NULL CHECK (device IN ('desktop', 'tablet', 'mobile')),
+  selector text NOT NULL,
+  rx real,
+  ry real,
+  px real,
+  py int,
+  doc_h int,
+  is_test bool NOT NULL DEFAULT false,
+  is_internal bool NOT NULL DEFAULT false
+);
+
+CREATE INDEX IF NOT EXISTS a_heat_clicks_env_path_ts ON a_heat_clicks (env, path, device, ts);
+
+CREATE INDEX IF NOT EXISTS a_heat_clicks_ts ON a_heat_clicks (ts);
+
+-- Heatmaps: the deepest share of the document seen, one row per pageview (pv is the tracker's per-pageview id, a later
+-- beacon for the same pageview keeps the larger depth). Same retention as the clicks.
+CREATE TABLE IF NOT EXISTS a_heat_scroll (
+  env text NOT NULL,
+  pv text NOT NULL,
+  ts timestamptz NOT NULL DEFAULT now(),
+  path text NOT NULL,
+  device text NOT NULL CHECK (device IN ('desktop', 'tablet', 'mobile')),
+  depth int NOT NULL CHECK (depth BETWEEN 0 AND 100),
+  is_test bool NOT NULL DEFAULT false,
+  is_internal bool NOT NULL DEFAULT false,
+  PRIMARY KEY (env, pv)
+);
+
+CREATE INDEX IF NOT EXISTS a_heat_scroll_env_path_ts ON a_heat_scroll (env, path, device, ts);
+
+CREATE INDEX IF NOT EXISTS a_heat_scroll_ts ON a_heat_scroll (ts);
+
+-- A/B tests: the variant each event's visitor was assigned, from the edge middleware's cookies, as { "<test id>": "<variant key>" }.
+ALTER TABLE a_events ADD COLUMN IF NOT EXISTS ab jsonb;
+
+-- A/B tests. variants is [{ key, label, path, weight }], the first one the control (its path is control_path). status
+-- moves draft, running, then stopped or won. The goal is the site's counted leads per visitor.
+CREATE TABLE IF NOT EXISTS a_ab_tests (
+  id text PRIMARY KEY,
+  name text NOT NULL,
+  control_path text NOT NULL,
+  variants jsonb NOT NULL,
+  status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'running', 'stopped', 'won')),
+  goal text NOT NULL DEFAULT 'leads' CHECK (goal IN ('leads')),
+  started_at timestamptz,
+  stopped_at timestamptz,
+  winner text,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- No two running tests on one page.
+CREATE UNIQUE INDEX IF NOT EXISTS a_ab_tests_running_path ON a_ab_tests (control_path) WHERE status = 'running';

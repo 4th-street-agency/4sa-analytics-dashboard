@@ -1,0 +1,187 @@
+// A/B split at the edge: a framework-agnostic Vercel Routing Middleware. Copy this file to middleware.ts at the site's
+// root (see README.md in this folder). It has no package dependency and no node: import, so it runs on the Edge runtime.
+//
+// For a GET or HEAD to a page that is a running test's control path:
+//   - a visitor whose cookie _4sa_ab_<test id> names a current variant keeps it (the cookie is left as it is);
+//   - anyone else is given a variant at random by the test's weights, and the cookie is set for 90 days;
+//   - the control (variant a) is served as is (x-middleware-next: 1); another variant is served from its own path by a
+//     rewrite (x-middleware-rewrite), so the address bar keeps the control path and nothing flickers.
+// Bots and a request with _4sa_nt in its query (the dashboard's heatmap frame) get the control and no cookie.
+// The running tests come from the dashboard's public /admin/api/ab/active, cached in memory for cacheMs. Any problem
+// reading it (an error, a status other than 200, bad JSON, or no answer within timeoutMs) serves the control with no
+// cookie, so a broken dashboard can never break the site.
+
+export interface ActiveVariant { key: string; path: string; weight: number }
+export interface ActiveTest { id: string; path: string; variants: ActiveVariant[] }
+
+export interface MiddlewareOptions {
+  /** fetch used for the config. Defaults to the global fetch. */
+  fetch?: typeof fetch;
+  /** Clock in ms. Defaults to Date.now. */
+  now?: () => number;
+  /** Random numbers in [0, 1) for the weighted pick. Defaults to Math.random. */
+  random?: () => number;
+  /** How long to wait for the config before serving the control. Default 75 ms. */
+  timeoutMs?: number;
+  /** How long a config read is kept in memory. Default 30000 ms. */
+  cacheMs?: number;
+  /** Where the config is read. Default /admin/api/ab/active on the request's own origin. */
+  configUrl?: string;
+}
+
+const COOKIE_PREFIX = '_4sa_ab_';
+const COOKIE_MAX_AGE = 7776000; // 90 days
+/** A failed config read is tried again after this long, so a dashboard outage does not slow every page view. */
+const FAIL_CACHE_MS = 5000;
+const TEST_ID = /^[a-z0-9]{6,16}$/;
+const KEY = /^[a-z0-9-]{1,20}$/;
+
+// Known bots, the same list as core/server/classify.ts (copied, because this file must not import server code).
+const BOT = new RegExp([
+  'bot\\b', 'bot/', 'crawl', 'spider', 'slurp', 'scrape', 'archiver', 'fetcher',
+  'gptbot', 'chatgpt-user', 'oai-searchbot', 'claudebot', 'claude-user', 'claude-searchbot', 'claude-web', 'anthropic-ai',
+  'perplexitybot', 'perplexity-user', 'ccbot', 'bytespider', 'amazonbot', 'applebot', 'google-extended', 'googleother',
+  'google-inspectiontool', 'cohere-ai', 'diffbot', 'youbot', 'meta-externalagent', 'meta-externalfetcher', 'facebookexternalhit',
+  'facebookcatalog', 'imagesiftbot', 'timpibot', 'omgili', 'petalbot', 'semrush', 'ahrefs', 'mj12', 'dotbot', 'dataforseo',
+  'headlesschrome', 'headless', 'phantomjs', 'puppeteer', 'playwright', 'selenium', 'webdriver', 'electron/',
+  'lighthouse', 'chrome-lighthouse', 'pagespeed', 'gtmetrix', 'pingdom', 'uptime', 'statuscake', 'site24x7', 'newrelic',
+  'curl/', 'wget', 'python-requests', 'python-urllib', 'aiohttp', 'httpx', 'go-http-client', 'java/', 'okhttp', 'axios',
+  'node-fetch', 'undici', 'libwww', 'httpclient', 'postman', 'insomnia', 'embedly', 'quora link preview', 'slackbot',
+  'discordbot', 'telegrambot', 'whatsapp', 'skypeuripreview', 'vercel-screenshot', 'vercelbot'
+].join('|'), 'i');
+const isBot = (ua: string | null) => !ua || ua.length < 20 || BOT.test(ua);
+
+/** Paths the split never touches: the dashboard, APIs, framework folders and files with an extension. */
+function skipped(path: string): boolean {
+  if (/^\/(admin|api)(\/|$)/.test(path) || path.startsWith('/_')) return true;
+  const last = path.slice(path.lastIndexOf('/') + 1);
+  return last.includes('.');
+}
+
+const cleanPath = (p: string) => (p.length > 1 ? p.replace(/\/+$/, '') || '/' : p);
+
+function cookieValue(request: Request, name: string): string | null {
+  const raw = request.headers.get('cookie');
+  if (!raw) return null;
+  for (const part of raw.split(';')) {
+    const i = part.indexOf('=');
+    if (i >= 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+  }
+  return null;
+}
+
+/** Keeps only well-formed tests; anything else in the config is ignored. Null when the config itself is not usable. */
+export function parseActive(raw: unknown): ActiveTest[] | null {
+  if (!raw || typeof raw !== 'object' || !Array.isArray((raw as { tests?: unknown }).tests)) return null;
+  const out: ActiveTest[] = [];
+  for (const t of (raw as { tests: unknown[] }).tests) {
+    if (!t || typeof t !== 'object') continue;
+    const o = t as Record<string, unknown>;
+    if (typeof o.id !== 'string' || !TEST_ID.test(o.id) || typeof o.path !== 'string' || !o.path.startsWith('/') || !Array.isArray(o.variants)) continue;
+    const variants: ActiveVariant[] = [];
+    let good = o.variants.length >= 2;
+    for (const v of o.variants) {
+      const x = v as Record<string, unknown> | null;
+      if (!x || typeof x.key !== 'string' || !KEY.test(x.key) || typeof x.path !== 'string' || !x.path.startsWith('/') || x.path.startsWith('//')
+        || typeof x.weight !== 'number' || !(x.weight > 0)) { good = false; break; }
+      variants.push({ key: x.key, path: x.path, weight: x.weight });
+    }
+    if (good) out.push({ id: o.id, path: cleanPath(o.path), variants });
+  }
+  return out;
+}
+
+function next(cookie?: string): Response {
+  const headers = new Headers({ 'x-middleware-next': '1' });
+  if (cookie) headers.set('set-cookie', cookie);
+  return new Response(null, { headers });
+}
+function rewrite(url: string, cookie?: string): Response {
+  const headers = new Headers({ 'x-middleware-rewrite': url });
+  if (cookie) headers.set('set-cookie', cookie);
+  return new Response(null, { headers });
+}
+
+function pick(variants: ActiveVariant[], r: number): ActiveVariant {
+  const total = variants.reduce((s, v) => s + v.weight, 0);
+  let x = r * total;
+  for (const v of variants) if ((x -= v.weight) < 0) return v;
+  return variants[variants.length - 1]!;
+}
+
+export function createMiddleware(opts: MiddlewareOptions = {}): (request: Request) => Promise<Response> {
+  const now = opts.now ?? Date.now;
+  const random = opts.random ?? Math.random;
+  const timeoutMs = opts.timeoutMs ?? 75;
+  const cacheMs = opts.cacheMs ?? 30000;
+  let cache: { until: number; tests: ActiveTest[] | null } | null = null;
+  let pending: Promise<ActiveTest[] | null> | null = null;
+
+  async function read(url: string): Promise<ActiveTest[] | null> {
+    const doFetch = opts.fetch ?? fetch;
+    const ctrl = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<null>(resolve => { timer = setTimeout(() => { ctrl.abort(); resolve(null); }, timeoutMs); });
+    const load = (async () => {
+      try {
+        const res = await doFetch(url, { signal: ctrl.signal, headers: { accept: 'application/json' } });
+        if (res.status !== 200) return null;
+        return parseActive(JSON.parse(await res.text()));
+      } catch {
+        return null;
+      }
+    })();
+    try {
+      return await Promise.race([load, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function active(request: Request): Promise<ActiveTest[] | null> {
+    const t = now();
+    if (cache && t < cache.until) return cache.tests;
+    if (!pending) {
+      const url = opts.configUrl ?? new URL('/admin/api/ab/active', request.url).toString();
+      pending = read(url).then(tests => {
+        cache = { until: now() + (tests ? cacheMs : Math.min(cacheMs, FAIL_CACHE_MS)), tests };
+        pending = null;
+        return tests;
+      });
+    }
+    return pending;
+  }
+
+  return async function middleware(request: Request): Promise<Response> {
+    if (request.method !== 'GET' && request.method !== 'HEAD') return next();
+    let url: URL;
+    try { url = new URL(request.url); } catch { return next(); }
+    if (skipped(url.pathname)) return next();
+    if (url.searchParams.has('_4sa_nt') || isBot(request.headers.get('user-agent'))) return next();
+    const tests = await active(request);
+    if (!tests) return next();
+    const path = cleanPath(url.pathname);
+    const test = tests.find(t => t.path === path);
+    if (!test) return next();
+
+    const name = COOKIE_PREFIX + test.id;
+    const had = cookieValue(request, name);
+    let variant = test.variants.find(v => v.key === had);
+    let cookie: string | undefined;
+    if (!variant) {
+      variant = pick(test.variants, random());
+      cookie = `${name}=${variant.key}; Path=/; Max-Age=${COOKIE_MAX_AGE}; SameSite=Lax; Secure`;
+    }
+    if (variant.key === test.variants[0]!.key || cleanPath(variant.path) === path) return next(cookie);
+    const target = new URL(variant.path, url.origin);
+    target.search = url.search;
+    return rewrite(target.toString(), cookie);
+  };
+}
+
+export default createMiddleware();
+
+// Runs only on page paths: never the dashboard, APIs, framework folders, or a path with a dot (a file).
+export const config = {
+  matcher: ['/((?!admin|api|_next|_astro|_vercel|.*\\..*).*)']
+};
