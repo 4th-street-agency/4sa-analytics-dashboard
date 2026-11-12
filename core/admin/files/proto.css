@@ -291,7 +291,6 @@ a.btn { text-decoration: none; }
   .hl p { font-size: 15.5px; }
   .chart { height: 170px; }
   .top .pseg { order: 5; width: 100%; } .top .pseg button { flex: 1; }
-  .spark { display: none; }
   .row.l11 { grid-template-columns: 1fr; }
   .lseg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
   .delta { white-space: normal; }
@@ -713,3 +712,6 @@ tr.flash td { animation: flashbg 1.4s var(--ease); }
 .card.err .errmsg b { color: var(--ink); font-weight: 650; }
 /* Empty states: a little more air and a readable measure. */
 .empty { line-height: 1.5; max-width: 52ch; margin: 0 auto; }
+/* Sparklines stay on every KPI tile (each tile is its own container, so a frame query must not hide them); in a narrow
+   tile the sparkline drops under the change at full width. */
+@container (max-width: 260px) { .tfoot > .spark { flex: 1 1 100%; width: 100%; } }
