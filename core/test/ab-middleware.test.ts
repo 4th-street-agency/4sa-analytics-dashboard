@@ -193,3 +193,53 @@ test('a malformed test entry is skipped, the good ones still work', async () => 
   const home = await mw(req('/'));
   assert.equal(home.headers.get('x-middleware-rewrite'), `${SITE}/home-c`);
 });
+
+test('config pins the Edge runtime, so Vercel does not build the middleware as a Node function', () => {
+  assert.equal((config as { runtime?: string }).runtime, 'edge');
+});
+
+test('a stale config is used at once while a refresh runs in the background, handed to waitUntil', async () => {
+  let now = 0, n = 0, release: (() => void) | null = null;
+  const f = (async () => {
+    n++;
+    if (n === 1) return new Response(JSON.stringify(ACTIVE), { status: 200 });
+    await new Promise<void>(r => { release = r; });
+    return new Response(JSON.stringify({ tests: [] }), { status: 200 });
+  }) as Fetch;
+  const waited: Promise<unknown>[] = [];
+  const ctx = { waitUntil: (p: Promise<unknown>) => { waited.push(p); } };
+  const mw = createMiddleware({ fetch: f, now: () => now, random: () => 0.75, cacheMs: 30000, timeoutMs: 10_000 });
+  assert.ok((await mw(req('/pricing'), ctx)).headers.get('x-middleware-rewrite'));
+  now += 30_001;
+  const t0 = performance.now();
+  const r = await mw(req('/pricing'), ctx);
+  assert.ok(performance.now() - t0 < 50, 'the stale request did not wait for the refresh');
+  assert.ok(r.headers.get('x-middleware-rewrite'), 'the stale config still splits');
+  assert.equal(n, 2); assert.equal(waited.length, 1);
+  await mw(req('/pricing'), ctx);
+  assert.equal(n, 2, 'one refresh at a time'); assert.equal(waited.length, 1);
+  release!(); await waited[0];
+  assert.ok(isNext(await mw(req('/pricing'), ctx)), 'the refreshed config (no tests) applies');
+});
+
+test('a stale config is not used forever: past five minutes the request waits for a fresh read', async () => {
+  const { f, calls } = okFetch();
+  let now = 0;
+  const mw = createMiddleware({ fetch: f, now: () => now, random: () => 0.75, cacheMs: 30000 });
+  await mw(req('/pricing'));
+  now += 30_000 + 300_001;
+  const waited: Promise<unknown>[] = [];
+  await mw(req('/pricing'), { waitUntil: p => { waited.push(p); } });
+  assert.equal(calls.length, 2); assert.equal(waited.length, 0);
+});
+
+test('a failed refresh ends the stale period: the next request gets the control', async () => {
+  let now = 0, n = 0;
+  const f = (async () => { n++; if (n === 1) return new Response(JSON.stringify(ACTIVE), { status: 200 }); throw new Error('down'); }) as Fetch;
+  const mw = createMiddleware({ fetch: f, now: () => now, random: () => 0.75 });
+  await mw(req('/pricing'));
+  now += 30_001;
+  await mw(req('/pricing'));
+  await new Promise(r => setTimeout(r, 5));
+  assert.ok(isNext(await mw(req('/pricing'))));
+});

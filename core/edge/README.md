@@ -4,14 +4,16 @@
 served, so there is no flicker: the original page is served as is, and another version is served from its own path by a
 rewrite while the address bar keeps the original address. A cookie keeps each visitor on the same version.
 
-It has no package dependency and no `node:` import, so it runs on the Edge runtime of any framework Vercel deploys.
+It has no package dependency and no `node:` import, and its `config` sets `runtime: 'edge'`, so it runs on the Edge runtime of any framework Vercel deploys. Without that line Vercel may build it as a Node function, which is slower to answer and billed as active CPU on every page view. Keep `runtime: 'edge'` if you merge its `config` into your own.
 
 ## Install
 
 1. Copy `core/edge/ab-middleware.ts` to `middleware.ts` at the root of the site (next to `package.json`). On a site with
    a `src/` folder that already uses `src/middleware.ts`, see "A site that already has a middleware" below.
 2. Deploy. Nothing else is set up: the middleware reads the running tests from the dashboard's public
-   `/admin/api/ab/active` on the same site, cached for 30 seconds in memory and 60 seconds at the edge.
+   `/admin/api/ab/active` on the same site, cached for 30 seconds in memory and 60 seconds at the edge. After 30 seconds the
+   cached tests keep being used while a fresh read runs in the background, for up to 5 more minutes, so only the first
+   request a new instance handles waits for the read (at most 75 ms).
 3. Start a test in the dashboard (Optimize, A/B tests). Within about a minute the page splits.
 
 When the dashboard is not on the same domain as the site, change the default export to point at it:
@@ -43,8 +45,8 @@ Keep one `middleware.ts`. Put this file next to it as `ab-middleware.ts`, and ca
 import abSplit from './ab-middleware';
 export { config } from './ab-middleware'; // or merge its matcher into your own
 
-export default async function middleware(request: Request) {
-  const split = await abSplit(request);
+export default async function middleware(request: Request, context?: { waitUntil?: (p: Promise<unknown>) => void }) {
+  const split = await abSplit(request, context); // context lets the config refresh finish in the background
   if (split.headers.get('x-middleware-rewrite')) return split; // a variant: serve it as is
   const mine = await yourExistingMiddleware(request);           // your current logic
   const cookie = split.headers.get('set-cookie');

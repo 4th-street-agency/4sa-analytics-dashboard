@@ -2,6 +2,17 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [0.10.1] 2026-11-12: A/B middleware on the Edge runtime, no wait on refresh
+
+### Fixed
+
+- **The A/B middleware runs on the Edge runtime.** Its `config` now sets `runtime: 'edge'`. Without it Vercel built `middleware.ts` as a Node function, so every page view was a function invocation billed as active CPU, and a first install measured about 20 to 34 ms more time to first byte at the median.
+- **A config refresh no longer holds up a page view.** After the 30 second memory cache, the cached tests keep being used while the fresh read runs in the background (through the platform's `waitUntil`), for up to 5 minutes. Only the first request a new instance handles waits for the read, still at most 75 ms. A failed refresh still serves the control, as before.
+
+**Action needed:**
+
+- Copy the new `analytics/edge/ab-middleware.ts` over `middleware.ts` at the site root again (or, on a site that chains it, add `runtime: 'edge'` to the merged `config` and pass the second argument through: `abSplit(request, context)`). No migration.
+
 ## [0.10.0] 2026-11-12: Optimize (Heatmaps and A/B tests), every page polished
 
 ### Added
