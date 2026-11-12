@@ -26,6 +26,19 @@ function change(cur, prev, pair, label) {
   return pair[0] === 'flat' ? `the same as the ${label} before` : `${pair[1].split(',')[0].toLowerCase()} from the ${label} before`;
 }
 
+const STYLE = `<style>
+  .pg-summary .chart + .legend { margin-top: 14px; }
+</style>`;
+const wrap = parts => `${STYLE}<div class="pg-summary" style="display:flex;flex-direction:column;gap:12px;min-width:0">${parts.join('')}</div>`;
+
+// The lead kinds a site counts (d.leads.kinds; all three when missing), so the chart splits the way Leads does.
+const KINDS = [['form', 'forms', 'Form submits'], ['call', 'calls', 'Phone clicks'], ['email', 'emails', 'Email clicks']];
+const stackOf = L => {
+  const ks = KINDS.filter(k => !Array.isArray(L.kinds) || L.kinds.includes(k[0]));
+  const ok = ks.length > 1 && ks.every(k => Array.isArray(L[k[1] + 'ByDay']) && L[k[1] + 'ByDay'].length === L.byDay.length);
+  return ok ? ks.map(k => ({ name: k[2], values: L[k[1] + 'ByDay'] })) : null;
+};
+
 Proto.register('summary', {
   summary({ d, c }) {
     const L = d.leads, T = d.traffic, A = d.ai;
@@ -55,7 +68,7 @@ Proto.register('summary', {
 
     // Chart and target
     const pf = T && T.funnels && T.funnels.length ? pinned(d) : null;
-    const chart = has(L, 'byDay') ? c.card({ title: `Leads ${c.byUnit(d.unit)}`, right: d.label, body: L.total ? c.bars({ series: L.byDay, unit: d.unit, noun: 'lead' }) : c.empty('No leads yet.') }) : '';
+    const chart = has(L, 'byDay') ? c.card({ title: `Leads ${c.byUnit(d.unit)}`, right: d.label, body: L.total ? c.bars(Object.assign({ series: L.byDay, unit: d.unit, noun: 'lead' }, stackOf(L) ? { stack: stackOf(L) } : {})) : c.empty('No leads yet.') }) : '';
     const target = pf ? c.card({ title: 'Target', go: 'traffic/funnels', link: 'Funnels', body: targetCard(c, pf) }) : '';
     if (chart && target) parts.push(c.row('21', chart, target));
     else if (chart || target) parts.push(c.row('1', chart || target));
@@ -75,7 +88,7 @@ Proto.register('summary', {
     else if (lists.length === 2) parts.push(c.row('11', ...lists));
     else if (lists.length === 1) parts.push(c.row('1', lists[0]));
 
-    return parts.length ? parts.join('') : c.card({ body: c.empty('No data yet.') });
+    return parts.length ? wrap(parts) : c.card({ body: c.empty('No data yet.') });
   }
 });
 })();
