@@ -1,5 +1,7 @@
-// A/B split at the edge: a framework-agnostic Vercel Routing Middleware. Copy this file to middleware.ts at the site's
-// root (see README.md in this folder). It has no package dependency and no node: import, so it runs on the Edge runtime.
+// A/B split at the edge: a framework-agnostic Vercel Routing Middleware. Install it only while a test runs: copy this
+// file to middleware.ts at the site's root in the deploy that adds the variant page, set config.matcher to the test's
+// original page, and remove it in the deploy that ends the test (see README.md in this folder). Every request it matches
+// pays for one middleware call (about 35 ms measured on a site with no test running), so it never matches the whole site. It has no package dependency and no node: import, so it runs on the Edge runtime.
 //
 // For a GET or HEAD to a page that is a running test's control path:
 //   - a visitor whose cookie _4sa_ab_<test id> names a current variant keeps it (the cookie is left as it is);
@@ -7,9 +9,11 @@
 //   - the control (variant a) is served as is (x-middleware-next: 1); another variant is served from its own path by a
 //     rewrite (x-middleware-rewrite), so the address bar keeps the control path and nothing flickers.
 // Bots and a request with _4sa_nt in its query (the dashboard's heatmap frame) get the control and no cookie.
-// The running tests come from the dashboard's public /admin/api/ab/active, cached in memory for cacheMs. Any problem
-// reading it (an error, a status other than 200, bad JSON, or no answer within timeoutMs) serves the control with no
-// cookie, so a broken dashboard can never break the site.
+// The running tests come from the dashboard's public /admin/api/ab/active, cached in memory for cacheMs. After that the
+// cached tests keep being used while a fresh read runs in the background (handed to the platform's waitUntil), so only
+// an instance's very first request waits for the read. Any problem reading it (an error, a status other than 200, bad
+// JSON, or no answer within timeoutMs) serves the control with no cookie, so a broken dashboard can never break the site.
+// config.runtime pins the Edge runtime: without it Vercel may build the file as a Node function.
 
 export interface ActiveVariant { key: string; path: string; weight: number }
 export interface ActiveTest { id: string; path: string; variants: ActiveVariant[] }
@@ -33,6 +37,8 @@ const COOKIE_PREFIX = '_4sa_ab_';
 const COOKIE_MAX_AGE = 7776000; // 90 days
 /** A failed config read is tried again after this long, so a dashboard outage does not slow every page view. */
 const FAIL_CACHE_MS = 5000;
+/** How long past cacheMs a good config may still be used while it is refreshed in the background. */
+const STALE_MS = 300000;
 const TEST_ID = /^[a-z0-9]{6,16}$/;
 const KEY = /^[a-z0-9-]{1,20}$/;
 
@@ -109,7 +115,10 @@ function pick(variants: ActiveVariant[], r: number): ActiveVariant {
   return variants[variants.length - 1]!;
 }
 
-export function createMiddleware(opts: MiddlewareOptions = {}): (request: Request) => Promise<Response> {
+/** The platform's request context. Vercel passes it as the second argument; waitUntil keeps a background refresh alive. */
+export interface MiddlewareContext { waitUntil?: (promise: Promise<unknown>) => void }
+
+export function createMiddleware(opts: MiddlewareOptions = {}): (request: Request, context?: MiddlewareContext) => Promise<Response> {
   const now = opts.now ?? Date.now;
   const random = opts.random ?? Math.random;
   const timeoutMs = opts.timeoutMs ?? 75;
@@ -138,9 +147,10 @@ export function createMiddleware(opts: MiddlewareOptions = {}): (request: Reques
     }
   }
 
-  async function active(request: Request): Promise<ActiveTest[] | null> {
+  async function active(request: Request, context?: MiddlewareContext): Promise<ActiveTest[] | null> {
     const t = now();
     if (cache && t < cache.until) return cache.tests;
+    const stale = cache && cache.tests && t < cache.until + STALE_MS ? cache.tests : null;
     if (!pending) {
       const url = opts.configUrl ?? new URL('/admin/api/ab/active', request.url).toString();
       pending = read(url).then(tests => {
@@ -148,17 +158,19 @@ export function createMiddleware(opts: MiddlewareOptions = {}): (request: Reques
         pending = null;
         return tests;
       });
+      // A good config that is only a little old is used at once; the refresh finishes in the background.
+      if (stale) { try { context?.waitUntil?.(pending); } catch { /* no waitUntil: the refresh still runs */ } }
     }
-    return pending;
+    return stale ?? pending;
   }
 
-  return async function middleware(request: Request): Promise<Response> {
+  return async function middleware(request: Request, context?: MiddlewareContext): Promise<Response> {
     if (request.method !== 'GET' && request.method !== 'HEAD') return next();
     let url: URL;
     try { url = new URL(request.url); } catch { return next(); }
     if (skipped(url.pathname)) return next();
     if (url.searchParams.has('_4sa_nt') || isBot(request.headers.get('user-agent'))) return next();
-    const tests = await active(request);
+    const tests = await active(request, context);
     if (!tests) return next();
     const path = cleanPath(url.pathname);
     const test = tests.find(t => t.path === path);
@@ -181,7 +193,11 @@ export function createMiddleware(opts: MiddlewareOptions = {}): (request: Reques
 
 export default createMiddleware();
 
-// Runs only on page paths: never the dashboard, APIs, framework folders, or a path with a dot (a file).
+// Set matcher to the original page of each running test, exactly as the site serves it (for example ['/pricing'], or
+// ['/pricing', '/pricing/'] on a site with trailing slashes). The placeholder below matches no page, so a copy that was
+// not edited costs nothing and splits nothing; the dashboard's test page warns when visitors are not being split.
+// Vercel reads this object when it builds, so it must stay a plain literal.
 export const config = {
-  matcher: ['/((?!admin|api|_next|_astro|_vercel|.*\\..*).*)']
+  runtime: 'edge',
+  matcher: ['/replace-with-the-test-page']
 };

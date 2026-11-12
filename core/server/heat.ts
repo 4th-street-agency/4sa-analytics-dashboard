@@ -92,7 +92,7 @@ export interface Heat {
   retentionDays: number;
 }
 
-async function readHeat(q: Query, env: Env, envName: string, from: string, to: string, tz: string, device: typeof DEVICES[number], asked: string | null): Promise<Heat> {
+export async function readHeat(q: Query, env: Env, envName: string, from: string, to: string, tz: string, device: typeof DEVICES[number], asked: string | null): Promise<Heat> {
   const base = [envName, from, to, tz];
   const pages = (await q(PAGES_SQL, base)).map(r => ({ path: String(r.path), clicks: num(r.n) }));
   const path = asked ?? pages[0]?.path ?? null;

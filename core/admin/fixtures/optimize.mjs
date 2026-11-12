@@ -70,14 +70,15 @@ function days(n, start, perDay) {
 }
 
 // A running test that needs more time: B leads, 87% likely best.
-export function abResultsRunning() {
+export function abResultsRunning(s) {
   return { ok: true, test: testRunning(), results: {
     variants: [
       { key: 'a', label: 'Original', path: '/pricing', visitors: 415, leads: 21, rate: 0.0506, pBest: 0.13, lift: null },
-      { key: 'b', label: 'Variant B', path: '/pricing-b', visitors: 61, leads: 5, rate: 0.082, pBest: 0.87, lift: { mean: 0.18, low: 0.04, high: 0.33 } }
+      { key: 'b', label: 'Variant B', path: '/pricing-b', visitors: 61, leads: 5, rate: 0.082, pBest: 0.87, lift: { mean: 0.62, low: -0.21, high: 1.58 } }
     ],
     days: 5,
-    verdict: { state: 'keep-running', missing: ['Variant B needs 37 more visitors', '2 more days'] },
+    verdict: { state: 'keep-running', missing: ['Variant B needs 39 more visitors', '2 more days', 'No variant is 95% likely to be best yet'] },
+    split: s && s.abSplitBad ? { assigned: 3, unassigned: 41, ok: false } : { assigned: 476, unassigned: 2, ok: true },
     // Running totals per day, as ab.ts sends them; the last day equals the totals above.
     daily: days(5, '2026-11-03', i => ({ a: { visitors: 83 * (i + 1), leads: 4 * (i + 1) + (i > 3 ? 1 : 0) }, b: { visitors: 12 * (i + 1) + 1, leads: i + 1 } }))
   } };

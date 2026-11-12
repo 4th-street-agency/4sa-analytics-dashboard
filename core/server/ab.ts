@@ -148,6 +148,26 @@ export interface Results {
   days: number;
   verdict: Verdict;
   daily: Array<Record<string, unknown>>;
+  /** While a test runs: visitors to the original page since the start with and without a version. A site whose
+   * middleware.ts does not match the page leaves them all without one; split.ok is false once that is clear. */
+  split?: { assigned: number; unassigned: number; ok: boolean };
+}
+
+/** Unsplit visitors before the test page warns: at least this many, and at least half of the page's visitors. */
+export const UNSPLIT_MIN = 5;
+
+// $1 env, $2 test id, $3 run start, $4 run end, $5 the original path. Distinct visitors with a counted pageview of the
+// original page (with or without a trailing slash), split by whether that pageview carried this test's assignment.
+const SPLIT_SQL = `
+SELECT (ab ->> $2::text IS NOT NULL) AS assigned, count(DISTINCT visitor)::int AS n
+FROM a_events
+WHERE env = $1::text AND NOT is_test AND NOT is_internal AND type = 'pageview'
+  AND ts >= $3::timestamptz AND ts <= $4::timestamptz
+  AND (path = $5::text OR path = $5::text || '/')
+GROUP BY 1`;
+
+export function splitOk(assigned: number, unassigned: number): boolean {
+  return !(unassigned >= UNSPLIT_MIN && unassigned * 2 >= assigned + unassigned);
 }
 
 // $1 env, $2 test id, $3 run start, $4 run end, $5 counted lead kinds, $6 time zone. One row per (count, variant, day):
@@ -177,6 +197,7 @@ async function results(q: Query, t: Test, envName: string, env: Env): Promise<Re
   const keys = t.variants.map(v => v.key);
   const totals = new Map(keys.map(k => [k, { visitors: 0, leads: 0 }]));
   let days = 0;
+  let split: Results['split'];
   const daily: Array<Record<string, unknown>> = [];
   if (t.startedAt) {
     const tz = timezone(env), now = nowOf(env);
@@ -207,6 +228,13 @@ async function results(q: Query, t: Test, envName: string, env: Env): Promise<Re
     }
     // Totals over every day, including any recorded outside the listed days.
     for (const m of perDay.values()) for (const [k, v] of m) { const c = totals.get(k)!; c.visitors += v.visitors; c.leads += v.leads; }
+    if (t.status === 'running') {
+      let assigned = 0, unassigned = 0;
+      for (const r of await q(SPLIT_SQL, [envName, t.id, start.toISOString(), end.toISOString(), t.controlPath])) {
+        if (r.assigned === true || r.assigned === 't') assigned += Number(r.n) || 0; else unassigned += Number(r.n) || 0;
+      }
+      split = { assigned, unassigned, ok: splitOk(assigned, unassigned) };
+    }
   }
   const arms = keys.map(k => totals.get(k)!);
   const sim = simulate(arms, 0);
@@ -218,7 +246,8 @@ async function results(q: Query, t: Test, envName: string, env: Env): Promise<Re
     }),
     days,
     verdict: verdict({ arms, days, labels, keys, pBest: sim.pBest }),
-    daily
+    daily,
+    ...(split ? { split } : {})
   };
 }
 
@@ -251,7 +280,7 @@ const notFound = () => json({ ok: false, message: 'That test no longer exists. R
 const conflict = (message: string) => json({ ok: false, message }, 409);
 const one = async (q: Query, id: string) => (await q(`SELECT ${COLS} FROM a_ab_tests WHERE id = $1::text`, [id]))[0];
 
-async function start(q: Query, id: string, now: Date): Promise<Response> {
+export async function startTest(q: Query, id: string, now: Date): Promise<Response> {
   let rows: Row[];
   try {
     rows = await q(
@@ -277,7 +306,7 @@ async function start(q: Query, id: string, now: Date): Promise<Response> {
   return conflict(`${MAX_RUNNING} tests are running, the most at once. Stop one first.`);
 }
 
-async function stop(q: Query, id: string, now: Date): Promise<Response> {
+export async function stopTest(q: Query, id: string, now: Date): Promise<Response> {
   const rows = await q(
     `UPDATE a_ab_tests SET status = 'stopped', stopped_at = $2::timestamptz, updated_at = $2::timestamptz
      WHERE id = $1::text AND status = 'running' RETURNING ${COLS}`, [id, now.toISOString()]);
@@ -285,19 +314,70 @@ async function stop(q: Query, id: string, now: Date): Promise<Response> {
   return (await one(q, id)) ? conflict('Only a running test can be stopped.') : notFound();
 }
 
-async function declare(request: Request, q: Query, id: string, now: Date): Promise<Response> {
+export async function declareWinner(q: Query, id: string, key: unknown, now: Date): Promise<Response> {
   const r = await one(q, id);
   if (!r) return notFound();
   const t = shape(r);
   if (t.status !== 'running' && t.status !== 'stopped') return conflict('A winner can be declared only for a running or stopped test.');
-  const read = await readBody(request);
-  if (!read.ok) return read.res;
-  const key = (read.body as { key?: unknown } | null)?.key;
   if (typeof key !== 'string' || !t.variants.some(v => v.key === key)) return json({ ok: false, message: 'Pick the version that won.', field: 'key' }, 400);
   const rows = await q(
     `UPDATE a_ab_tests SET status = 'won', winner = $2::text, stopped_at = coalesce(stopped_at, $3::timestamptz), updated_at = $3::timestamptz
      WHERE id = $1::text AND status IN ('running', 'stopped') RETURNING ${COLS}`, [id, key, now.toISOString()]);
   return rows[0] ? json({ ok: true, test: shape(rows[0]) }) : conflict('This test changed. Reload the page.');
+}
+
+/** Every test, newest first, with the leading version of each started one. */
+export async function listTests(q: Query, env: Env, envName = 'production') {
+  const rows = await q(`SELECT ${COLS} FROM a_ab_tests ORDER BY created_at DESC, id`, []);
+  const tests = [];
+  for (const r of rows) {
+    const t = shape(r);
+    tests.push({ ...t, leader: t.startedAt ? leaderOf(t, await results(q, t, envName, env)) : null });
+  }
+  return { ok: true as const, tests, maxRunning: MAX_RUNNING };
+}
+
+/** One test with its results, or null when there is no such test. */
+export async function getTest(q: Query, env: Env, id: string, envName = 'production'): Promise<{ test: Test; results: Results } | null> {
+  const r = await one(q, id);
+  if (!r) return null;
+  const test = shape(r);
+  return { test, results: await results(q, test, envName, env) };
+}
+
+export async function createTest(q: Query, v: TestInput, by: string, now: Date): Promise<Test> {
+  const rows = await q(
+    `INSERT INTO a_ab_tests (id, name, control_path, variants, status, goal, created_by, created_at, updated_at)
+     VALUES ($1::text, $2::text, $3::text, $4::jsonb, 'draft', 'leads', $5::text, $6::timestamptz, $6::timestamptz) RETURNING ${COLS}`,
+    [newId(), v.name, v.controlPath, JSON.stringify(v.variants), by, now.toISOString()]
+  );
+  return shape(rows[0]!);
+}
+
+export async function updateDraft(q: Query, id: string, v: TestInput, now: Date): Promise<Response> {
+  const rows = await q(
+    `UPDATE a_ab_tests SET name = $2::text, control_path = $3::text, variants = $4::jsonb, updated_at = $5::timestamptz
+     WHERE id = $1::text AND status = 'draft' RETURNING ${COLS}`,
+    [id, v.name, v.controlPath, JSON.stringify(v.variants), now.toISOString()]
+  );
+  if (rows[0]) return json({ ok: true, test: shape(rows[0]) });
+  return (await one(q, id)) ? conflict('Only a draft can be edited. Make a new test to try a change.') : notFound();
+}
+
+export async function deleteDraft(q: Query, id: string): Promise<Response> {
+  const rows = await q(`DELETE FROM a_ab_tests WHERE id = $1::text AND status = 'draft' RETURNING id`, [id]);
+  if (rows[0]) return json({ ok: true });
+  return (await one(q, id)) ? conflict('Only a draft can be deleted. Stop the test instead.') : notFound();
+}
+
+/** What the site needs while a test runs: middleware.ts matching only the original page, and noindex variant pages. */
+export function siteSetup(t: Pick<Test, 'controlPath' | 'variants'>) {
+  const p = t.controlPath, matcher = p === '/' ? ['/'] : [p, p + '/'];
+  return {
+    middleware: { file: 'middleware.ts at the site root', copyOf: 'analytics/edge/ab-middleware.ts', config: { runtime: 'edge', matcher },
+      note: 'List only the paths the site serves for this page. Add it in the deploy that publishes the variant pages, and remove it (or this page from its matcher) in the deploy that ends the test.' },
+    variantPages: t.variants.slice(1).map(v => ({ path: v.path, needs: ['returns 200', 'noindex (meta robots or X-Robots-Tag)', `rel=canonical to ${p}`, 'not in the sitemap or menus'] }))
+  };
 }
 
 async function read(request: Request, env: Env, q: Query): Promise<Response> {
@@ -307,18 +387,10 @@ async function read(request: Request, env: Env, q: Query): Promise<Response> {
   const id = url.searchParams.get('id');
   if (id !== null) {
     if (!ID.test(id)) return json({ ok: false, message: 'Say which test, as ?id=.' }, 400);
-    const r = await one(q, id);
-    if (!r) return notFound();
-    const test = shape(r);
-    return json({ ok: true, test, results: await results(q, test, envName, env) });
+    const got = await getTest(q, env, id, envName);
+    return got ? json({ ok: true, ...got }) : notFound();
   }
-  const rows = await q(`SELECT ${COLS} FROM a_ab_tests ORDER BY created_at DESC, id`, []);
-  const tests = [];
-  for (const r of rows) {
-    const t = shape(r);
-    tests.push({ ...t, leader: t.startedAt ? leaderOf(t, await results(q, t, envName, env)) : null });
-  }
-  return json({ ok: true, tests, maxRunning: MAX_RUNNING });
+  return json(await listTests(q, env, envName));
 }
 
 async function route(request: Request, env: Env): Promise<Response> {
@@ -338,39 +410,26 @@ async function route(request: Request, env: Env): Promise<Response> {
     if (!body.ok) return body.res;
     const checked = checkTest(body.body);
     if (!checked.ok) return json({ ok: false, message: checked.message, field: checked.field }, 400);
-    const v = checked.value;
-    const rows = await q(
-      `INSERT INTO a_ab_tests (id, name, control_path, variants, status, goal, created_by, created_at, updated_at)
-       VALUES ($1::text, $2::text, $3::text, $4::jsonb, 'draft', 'leads', $5::text, $6::timestamptz, $6::timestamptz) RETURNING ${COLS}`,
-      [newId(), v.name, v.controlPath, JSON.stringify(v.variants), email, now.toISOString()]
-    );
-    return json({ ok: true, test: shape(rows[0]!) }, 201);
+    return json({ ok: true, test: await createTest(q, checked.value, email, now) }, 201);
   }
   if (!id || !ID.test(id)) return json({ ok: false, message: 'Say which test, as ?id=.' }, 400);
 
-  if (method === 'DELETE') {
-    const rows = await q(`DELETE FROM a_ab_tests WHERE id = $1::text AND status = 'draft' RETURNING id`, [id]);
-    if (rows[0]) return json({ ok: true });
-    return (await one(q, id)) ? conflict('Only a draft can be deleted. Stop the test instead.') : notFound();
-  }
+  if (method === 'DELETE') return deleteDraft(q, id);
   if (method === 'PUT') {
     const body = await readBody(request);
     if (!body.ok) return body.res;
     const checked = checkTest(body.body);
     if (!checked.ok) return json({ ok: false, message: checked.message, field: checked.field }, 400);
-    const v = checked.value;
-    const rows = await q(
-      `UPDATE a_ab_tests SET name = $2::text, control_path = $3::text, variants = $4::jsonb, updated_at = $5::timestamptz
-       WHERE id = $1::text AND status = 'draft' RETURNING ${COLS}`,
-      [id, v.name, v.controlPath, JSON.stringify(v.variants), now.toISOString()]
-    );
-    if (rows[0]) return json({ ok: true, test: shape(rows[0]) });
-    return (await one(q, id)) ? conflict('Only a draft can be edited. Make a new test to try a change.') : notFound();
+    return updateDraft(q, id, checked.value, now);
   }
   const action = url.searchParams.get('action');
-  if (action === 'start') return start(q, id, now);
-  if (action === 'stop') return stop(q, id, now);
-  if (action === 'winner') return declare(request, q, id, now);
+  if (action === 'start') return startTest(q, id, now);
+  if (action === 'stop') return stopTest(q, id, now);
+  if (action === 'winner') {
+    const read = await readBody(request);
+    if (!read.ok) return read.res;
+    return declareWinner(q, id, (read.body as { key?: unknown } | null)?.key, now);
+  }
   return json({ ok: false, message: 'That is not an A/B test action. Use start, stop or winner.' }, 400);
 }
 
