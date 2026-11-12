@@ -14,7 +14,8 @@
     .pm-search { flex: 1 1 240px; min-width: 0; max-width: 30rem; }
     .pm-search input { width: 100%; box-sizing: border-box; height: 34px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--card); color: var(--ink); font: inherit; font-size: 13px; }
     .pm-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-    .pm-tools .btn { min-height: 32px; padding: 6px 10px; font-size: 12.5px; }
+    .pm-tools .btn { min-height: 32px; min-width: 32px; padding: 6px 10px; font-size: 12.5px; }
+    .pm-tools .btn:focus-visible, .pm-search input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
     .pm-tools .btn svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; }
     .pm-pct { min-width: 44px; text-align: center; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
     .pm-sep { width: 1px; align-self: stretch; background: var(--line); margin: 2px 2px; }
@@ -28,25 +29,26 @@
     .pm-stage.drag { cursor: grabbing; }
     .pm-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
     .pm-head, .pm-card { position: absolute; box-sizing: border-box; width: 240px; border: 1px solid var(--line); border-radius: 12px; transition: transform 160ms ease, box-shadow 160ms ease; }
-    .pm-head { padding: 12px 14px 10px; background: var(--raised); box-shadow: var(--pill-shadow); cursor: grab; }
-    .pm-head h2 { margin: 0 0 4px; font-size: 12.5px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--ink); overflow-wrap: anywhere; line-height: 1.3; }
-    .pm-head p { margin: 0; font-size: 12px; color: var(--ink-3); }
+    .pm-head { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 12px; padding: 11px 12px; background: var(--raised); box-shadow: var(--pill-shadow); cursor: grab; }
+    .pm-head h2 { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 12.5px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--ink); overflow-wrap: anywhere; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .pm-head p { flex: none; margin: 0; font-size: 12px; color: var(--ink-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
     .pm-card { display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 11px 12px; background: var(--card); color: var(--ink); font: inherit; text-align: left; cursor: grab; box-shadow: var(--pill-shadow); }
-    .pm-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-lift); }
+    .pm-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-lift); border-color: var(--line-2); }
     .pm-card:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
     .pm-card.dragging, .pm-head.dragging { z-index: 4; cursor: grabbing; transform: translateY(-4px); box-shadow: var(--shadow-lift); }
     .pm-card[hidden] { display: none; }
     .pm-card.off { border-style: dashed; }
-    .pm-path { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; line-height: 1.35; }
+    .pm-path { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; word-break: break-all; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
     .pm-title { font-size: 12.5px; color: var(--ink-2); line-height: 1.35; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-    .pm-nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px 8px; font-size: 11.5px; color: var(--ink-3); }
-    .pm-nums b { display: block; font-size: 13.5px; font-weight: 650; color: var(--ink); font-variant-numeric: tabular-nums; }
+    .pm-nums { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, .8fr) minmax(0, 1.5fr); gap: 2px 8px; font-size: 11.5px; line-height: 1.3; color: var(--ink-3); }
+    .pm-nums > span { min-width: 0; white-space: nowrap; }
+    .pm-nums b { display: block; font-size: 13.5px; font-weight: 650; color: var(--ink); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
     .pm-flags { display: flex; flex-wrap: wrap; gap: 4px; }
     .pm-flags .pill { font-size: 11px; padding: 2px 7px; }
-    .pm-mig { font-size: 12px; line-height: 1.4; color: var(--ink-2); border-top: 1px solid var(--line); padding-top: 6px; overflow-wrap: anywhere; }
+    .pm-mig { font-size: 12px; line-height: 1.4; color: var(--ink-2); border-top: 1px solid var(--line); padding-top: 6px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
     .pm-mig b { color: var(--ink); font-weight: 650; }
     .pm-hint { position: absolute; left: 14px; bottom: 12px; right: 14px; margin: 0; pointer-events: none; font-size: 11.5px; color: var(--ink-3); }
-    .pm-hint span { background: color-mix(in oklch, var(--canvas) 85%, transparent); padding: 2px 6px; border-radius: 6px; }
+    .pm-hint span { background: color-mix(in oklch, var(--canvas) 85%, transparent); padding: 2px 6px; border-radius: 6px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
     .pm-msg { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; }
     .pm-msg > div { max-width: 30rem; text-align: center; font-size: 14px; line-height: 1.5; color: var(--ink-2); display: flex; flex-direction: column; gap: 12px; align-items: center; }
     .pm-msg .card { width: 100%; text-align: left; }
@@ -54,6 +56,7 @@
     .pm-det h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--ink-3); }
     .pm-det p { margin: 0; overflow-wrap: anywhere; }
     .pm-det dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px 14px; margin: 0; }
+    .pm-det dl + p { margin-top: 12px; }
     .pm-det dt { font-size: 12px; color: var(--ink-3); }
     .pm-det dd { margin: 0; font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
     .pm-det ul { list-style: none; margin: 0; padding: 0; }
