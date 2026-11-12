@@ -52,7 +52,7 @@
     // A path asked for that has no clicks in the window still shows as the one picked.
     const extra = cur && !pages.some(p => p.path === cur) ? `<option value="${c.esc(cur)}" selected>${c.esc(cur)}, no clicks</option>` : '';
     const pick = pages.length || cur
-      ? `<div class="hm-pick"><label class="fl" for="hm-page">Page</label><select id="hm-page" data-hm-page>${extra}${opts}</select></div>` : '';
+      ? `<div class="hm-pick"><label class="fl" for="hm-page">Page</label><span class="hm-sel"><select id="hm-page" data-hm-page>${extra}${opts}</select></span></div>` : '';
     const seg = c.seg('hm-device', DEVICES.map(d => [d[0], d[1]]), device).replace('role="group"', 'role="group" aria-labelledby="hm-dev-l"');
     return `<div class="card hm-ctl">${pick}<div class="hm-dev"><span class="fl" id="hm-dev-l">Device</span>${seg}</div></div>`;
   }

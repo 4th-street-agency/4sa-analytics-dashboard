@@ -90,7 +90,10 @@ a.livechip:focus-visible { outline: 2px solid var(--ring, #3F4651); outline-offs
 .hm-ctl { flex-direction: row; flex-wrap: wrap; align-items: flex-end; gap: 12px 24px; }
 .hm-ctl .fl { display: block; font-size: 12px; font-weight: 600; color: var(--ink-3); margin-bottom: 6px; }
 .hm-pick { flex: 1 1 260px; min-width: 0; max-width: 520px; }
-.hm-pick select { font: inherit; font-size: 14px; color: var(--ink); background: var(--card); border: 1px solid var(--line-2); border-radius: 10px; height: 38px; padding: 0 10px; width: 100%; }
+.hm-sel { position: relative; display: block; }
+.hm-sel::after { content: ""; position: absolute; right: 16px; top: 50%; width: 7px; height: 7px; margin-top: -6px; border-right: 1.5px solid var(--ink-3); border-bottom: 1.5px solid var(--ink-3); transform: rotate(45deg); pointer-events: none; }
+.hm-pick select { font: inherit; font-size: 14px; color: var(--ink); background: var(--card); border: 1px solid var(--line-2); border-radius: 10px; height: 40px; padding: 0 40px 0 14px; width: 100%; appearance: none; -webkit-appearance: none; cursor: pointer; text-overflow: ellipsis; }
+.hm-pick select:hover { border-color: var(--ink-3); }
 .hm-pick select:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .hm-dev .lseg button { min-height: 28px; }
 .hm-row { align-items: start; }
