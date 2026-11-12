@@ -44,6 +44,12 @@
                                      call adds (null for none). The app awaits it, passes the answer as ctx.x, and
                                      after a failure ctx.x is null and Proto.loadError(group, page) is the HTTP status
                                      (503 means the migration has not run, or the route is not built yet).
+   Proto.heatmaps({ path, device })  GET /admin/api/heatmaps for the period on screen (Proto.state), a page path and a
+                                     device (desktop, tablet or mobile), through Proto.get. Rejects with an HttpError.
+   Proto.abTests()  Proto.abTest(id) GET /admin/api/ab (the list) and ab?id= (one test with its results), through Proto.get.
+   Proto.saveAbTest(t, id)  Proto.abAction(id, action, body)  Proto.deleteAbTest(id)
+                                     POST ab (a new draft) or PUT ab?id= (a draft edited), POST ab?id=&action=start|stop|winner,
+                                     DELETE ab?id=. Resolve like Proto.write and drop the cached ab reads.
    Failures reject with an HttpError: status 401 means signed out, 0 means the network failed.
 
    Endpoint shapes follow docs/mvp-contract.md. Where the contract is open, this file accepts the likely forms and
@@ -290,6 +296,16 @@
     P.dropGets(scopeOf(path));
     return { ok: r.ok, status: r.status, message: r.message, field: r.field, body: r.body || {} };
   };
+
+  // ---------- Optimize: heatmaps and A/B tests (core/server/heat.ts, core/server/ab.ts) ----------
+  // The heatmap reads the period on screen, as the data read does; A/B tests count from each test's own start.
+  const periodQ = () => { const s = P.state; return s && s.range ? `from=${s.range.from}&to=${s.range.to}` : `p=${(s && s.p) || 28}`; };
+  P.heatmaps = ({ path, device } = {}) => P.get(`heatmaps?${periodQ()}${path ? `&path=${encodeURIComponent(path)}` : ''}${device ? `&device=${encodeURIComponent(device)}` : ''}${envQ('&')}`);
+  P.abTests = () => P.get('ab');
+  P.abTest = id => P.get(`ab?id=${encodeURIComponent(id)}`);
+  P.saveAbTest = (t, id) => (id ? P.write('PUT', `ab?id=${encodeURIComponent(id)}`, t) : P.write('POST', 'ab', t));
+  P.abAction = (id, action, body) => P.write('POST', `ab?id=${encodeURIComponent(id)}&action=${encodeURIComponent(action)}`, body);
+  P.deleteAbTest = id => P.write('DELETE', `ab?id=${encodeURIComponent(id)}`);
 
   // ---------- Page modules that several files add to ----------
   // Defined here, not in proto-app.js, because the page files run before it. proto-app.js reads P.pageLoader and

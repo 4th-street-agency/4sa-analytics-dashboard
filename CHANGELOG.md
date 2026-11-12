@@ -2,6 +2,31 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [Unreleased]
+
+### Added
+
+- **Optimize** (a new menu group between Content and Page map), with a summary card for each of its two pages.
+- **Heatmaps** (Optimize > Heatmaps). Where people click on each page, and how far down they scroll, on Desktop, Tablet and Mobile.
+  - The tracker records each click's element as a short CSS path (ids, data attributes, tag and position; never text or form values), the click's place inside that element, and its place on the page, plus the deepest share of the page seen per pageview. A click in a form field records only the field. At most 50 clicks a pageview. `data-heat-sample` on the tracker tag records a share of sessions; `data-heat="off"` turns it off.
+  - The page shows the live page in a same-origin frame at the device's width and draws the heat over it at each element. A click whose element is gone is drawn at its page position, and the page says how many. Fold lines at 25, 50, 75 and 100% say what share of visits reached them. A side list ranks the most-clicked elements.
+  - A site whose pages refuse to be framed is told so in plain words, with the fix.
+  - New tables `a_heat_clicks` and `a_heat_scroll`, kept 90 days (`ANALYTICS_HEAT_DAYS`, 1 to 365) and purged by the new daily `heat-retention` job. New route `GET /admin/api/heatmaps`.
+- **A/B tests** (Optimize > A/B tests). Split visitors to one page between it and one or two variant pages, at the edge, with no flicker, and see which brings more leads.
+  - `core/edge/ab-middleware.ts`, a Vercel Routing Middleware for any framework, assigns each visitor a variant with a 90 day cookie and rewrites to the variant's page at the control's address. Crawlers and the dashboard's own frame always get the control, and on any error or timeout reading the tests it serves the control and sets no cookie.
+  - The tracker adds each visitor's assignments to pageview and lead events (new column `a_events.ab`).
+  - Results per page: visitors, counted leads, conversion rate, the chance each page is best, the lift against the control with a 90% range, and a daily chart. A Bayesian model on leads per visitor says Keep running, with what is missing, until one page is at least 95% likely to be best, each has 100 visitors and the test has run 7 days. Never a p-value.
+  - Create, edit while draft, Start, Stop, Declare winner and Delete draft, with confirms. At most 5 running tests, and one per page.
+  - New table `a_ab_tests`. New routes `GET, POST, PUT, DELETE /admin/api/ab` (signed in) and the public, cached `GET /admin/api/ab/active` (running tests' paths and splits only, no names or results).
+
+**Action needed:**
+
+- Run the migration (`INSTALL.md` step 3) for Preview and Production, once. It adds `a_heat_clicks`, `a_heat_scroll`, `a_ab_tests` and the column `a_events.ab`, and is safe to run twice. Until it runs, the tracker and collect work as before and both Optimize pages say they need a database update.
+- Copy `analytics/edge/ab-middleware.ts` to `middleware.ts` at the site root (`INSTALL.md` step 11).
+- Allow SAMEORIGIN framing on the site's own pages (not `/admin`) for Heatmaps (`INSTALL.md` step 11).
+- Build each A/B variant page with `noindex` and a canonical to the control, out of the sitemap and menus (`INSTALL.md` step 11).
+- Optional: tell the client about the privacy line in `INSTALL.md` step 11.
+
 ## [0.9.1] 2026-11-11: Page map Search Console dates, Keyword map ring, Connections trimmed
 
 ### Changed

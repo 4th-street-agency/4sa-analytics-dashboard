@@ -11,6 +11,8 @@
     { id: 'ai', icon: 'ai', label: 'AI search', kids: [['referrals', 'AI referrals'], ['prompts', 'Target prompts'], ['map', 'Topic map'], ['audit', 'AI audit']] },
     // The Suggestions badge is the count of open suggestions, from the content module's badges(ctx).
     { id: 'content', icon: 'page', label: 'Content', kids: [['search', 'Search Console'], ['keywords', 'Keywords'], ['map', 'Keyword map'], ['competitors', 'Competitors'], ['health', 'Site health'], ['suggestions', 'Suggestions', 'acc'], ['calendar', 'Calendar']] },
+    // Heatmaps and A/B tests (page-optimize.js, page-heatmaps.js, page-ab.js).
+    { id: 'optimize', icon: 'improve', label: 'Optimize', kids: [['heatmaps', 'Heatmaps'], ['ab', 'A/B tests']] },
     // Every live page on one canvas (page-map.js). A site page with the id 'page-map' (0.7.0) is left out in its favor.
     { id: 'page-map', icon: 'map', label: 'Page map' },
     'sep',
@@ -186,7 +188,10 @@
   // prompts, the AI audit and every Content page. The Content summary reads content/summary, whose score already
   // holds the engaged-visit part, so it needs no period data either.
   // The Page map reads page-map, whose window is always the 28 days ending yesterday.
-  const TIMELESS = new Set(['ai/prompts', 'ai/map', 'ai/audit', 'page-map']);
+  // A/B tests count from each test's own start, so they have no period either.
+  const TIMELESS = new Set(['ai/prompts', 'ai/map', 'ai/audit', 'page-map', 'optimize/ab']);
+  // Sub pages that keep the period control in their own header, because the page itself reads the period (Heatmaps).
+  const PERIOD_KIDS = new Set(['optimize/heatmaps']);
   // The two maps open full size at ?view=canvas: the page fills .main (app.fullpage), with no crossfade and no period.
   // The Page map is always a canvas.
   const CANVAS = new Set(['ai/map', 'content/map']), ALWAYS_CANVAS = new Set(['page-map']);
@@ -383,7 +388,8 @@
     app.classList.toggle('fullpage', !!(site && site.full) || canvas);
     app.classList.toggle('canvas', canvas);
     const timeless = group === 'settings' || missing || !!site || timelessPage() || canvas;
-    $('#period').hidden = timeless || !!page; $('#fresh').hidden = timeless;
+    const ownPeriod = !!page && PERIOD_KIDS.has(navKey);
+    $('#period').hidden = timeless || (!!page && !ownPeriod); $('#fresh').hidden = timeless;
     acts.innerHTML = ''; acts.hidden = true;
     const r = periodRange(), days = `${state.p} ${state.p === 1 ? 'day' : 'days'}`;
     if (d && d.meta) {
@@ -392,7 +398,7 @@
       const when = today ? 'Today so far' : preset ? (page ? `Last ${days}, through yesterday` : 'Through yesterday') : from === to ? fmtDay(from) : `${fmtDay(from)} to ${fmtDay(to)}`;
       const vs = today ? 'Changes are against all of yesterday.' : `Changes are against the ${days} before.`;
       const last = d.meta.lastEventAt ? `Last visit recorded ${ago(d.meta.lastEventAt)}.` : 'No visits recorded yet.';
-      const change = page ? ` <a href="${hrefFor(group)}">Change the period on ${c.esc(titleOf(group))}</a>` : '';
+      const change = page && !ownPeriod ? ` <a href="${hrefFor(group)}">Change the period on ${c.esc(titleOf(group))}</a>` : '';
       $('#fresh').innerHTML = `${c.esc(`${when}. ${vs} ${last}`)}${change}`;
     } else $('#fresh').textContent = '';
     requestAnimationFrame(() => moveThumb(per, per.querySelector('.on'), true));

@@ -39,11 +39,15 @@ One route file serves every path in `ROUTES`, keyed by the path after `/admin/ap
 | `agent-keys` | `agent-keys.ts` | GET, POST, DELETE | agent keys for `mcp`: list, create (`{ label, scope }`, answers the key once as `secret`), revoke (`DELETE ?id=`) (below) |
 | `page-map` | `page-map.ts` | GET, POST, DELETE | the Page map (below): every live page with its last 28 days, import the URL map (`POST ?action=import`, JSON `{ csv }` or the CSV as `text/csv`), Remove URL map (`DELETE`) |
 
+| `heatmaps` | `heat.ts` | GET | Heatmaps: clicks grouped by element and place, the most-clicked elements and scroll bands for one page and device (`?path=&device=desktop\|tablet\|mobile`, the period as on `data`). Answers `{ ok, from, to, device, pages, path, total, fallback, fields, clicks: [{ s, rx, ry, x, y, h, n }], elements: [{ s, count, share }], scroll: { views, bands: [{ pct, reached, share }] }, retentionDays }`. `503` before the migration. The daily `heat-retention` job deletes clicks and scroll rows older than `ANALYTICS_HEAT_DAYS` (1 to 365, default 90) |
+| `ab` | `ab.ts` | GET, POST, PUT, DELETE | A/B tests: list (`{ ok, tests, maxRunning }`), results (`?id=`: visitors, counted leads, rate, chance to be best, lift with a 90% range, the verdict and a daily cumulative series), create a draft, edit a draft (`PUT ?id=`), `POST ?id=&action=start\|stop\|winner`, delete a draft. At most 5 running, one per page. Stats in `ab-stats.ts` (Beta(1,1), seeded Monte Carlo, 20,000 draws). `503` before the migration |
+| `ab/active` | `ab.ts` | GET | Public, no session: the running tests' id, control path and variants (key, path, weight) for `core/edge/ab-middleware.ts`, with `cache-control: public, s-maxage=60, stale-while-revalidate=300`. No names or results. `{ tests: [] }` before the migration |
+
 An unknown path is `404 { ok: false, message: 'No such route.' }`. To add a route, import the handler in `router.ts` and put it in `ROUTES` under its path; nothing else changes.
 
 ## Jobs (`jobs.ts`)
 
-`GET /admin/api/cron` with `Authorization: Bearer <CRON_SECRET>` (a daily Vercel Cron at `0 13 * * *`) runs every registered job that is due, in order: `gsc-sync`, `prompts`, `detect`, `notion-watch`, `measure`, `health` (weekly), `audit` (continuous), `score`, `content-index` (weekly). It answers `{ ok: true, ran: [{ id, more, note, error }], chained }`.
+`GET /admin/api/cron` with `Authorization: Bearer <CRON_SECRET>` (a daily Vercel Cron at `0 13 * * *`) runs every registered job that is due, in order: `gsc-sync`, `prompts`, `detect`, `notion-watch`, `measure`, `health` (weekly), `audit` (continuous), `score`, `content-index` (weekly), `heat-retention`. It answers `{ ok: true, ran: [{ id, more, note, error }], chained }`.
 
 - A job is `{ id, every: 'daily' | 'weekly' | 'continuous', enabled(env), run({ q, env, request, deadline }) }` returning `{ more, note? }`. It registers with `registerJob(job)` when its module is imported; the same id replaces the one there, in place.
 - Daily is once per day in the site time zone, weekly once in 7 days, continuous on every call. A job that returned `more: true` is due again on the next call. Each job runs at most 12 times a day.

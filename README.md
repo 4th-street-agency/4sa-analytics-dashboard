@@ -73,12 +73,13 @@ Only with the Owner's explicit yes (`INSTALL.md` step 9):
 
 | Folder | What it is |
 |---|---|
-| `core/tracker/` | The browser script, under 3 KB gzip, no cookies, no third parties |
+| `core/tracker/` | The browser script, no cookies of its own, no third parties |
+| `core/edge/` | The A/B test middleware, copied to `middleware.ts` at the site root; it sets one cookie per running test |
 | `core/server/` | Framework-free request handlers: collect, sign-in, data, funnels, status |
 | `core/db/` | The Postgres schema and an idempotent migration |
 | `core/admin/` | The dashboard UI, brand neutral; each site sets its name, logo and color |
 
-Pages in this release: Summary, Leads, Traffic (Sources, Pages, Audience, Funnels), AI search (AI referrals), Settings (People, Connections). Everyone who can sign in sees everything and can add, edit or delete funnels. There are no roles.
+Pages in this release: Summary, Leads, Traffic (Sources, Pages, Audience, Funnels), AI search, Content, Optimize (Heatmaps, A/B tests), Page map, Settings (People, Connections). Everyone who can sign in sees everything and can add, edit or delete funnels. There are no roles.
 
 ## Checks
 
