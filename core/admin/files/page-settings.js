@@ -71,7 +71,6 @@
 .pg-settings .pgs-chips .chip button:hover { background: var(--line); color: var(--ink); }
 .pg-settings .pgs-chips input::placeholder { color: var(--ink-2); opacity: 1; }
 .pg-settings .pgs-chips input { border: 0 !important; height: 28px !important; padding: 0 4px !important; flex: 1; min-width: 90px; width: auto !important; outline: none; background: transparent; color: var(--ink); font: inherit; }
-.pg-settings .pgs-chips:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pg-settings .pgs-plats { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
 .pg-settings .pgs-plat { border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; background: var(--card); }
 .pg-settings .pgs-plat.off { background: var(--raised); }
@@ -84,8 +83,20 @@
 .pg-settings .pgs-hs { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-2); }
 .pg-settings .pgs-hs i { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
 .pg-settings .pgs-hs.ok i { background: var(--good-ink, #1a7f4b); }
-.pg-settings .pgs-hs.failing i { background: var(--bad-ink, #b42318); }
+.pg-settings .pgs-hs.failing i { background: var(--bad); }
 .pg-settings .pgs-pm { font-size: 12.5px; color: var(--ink-3); overflow-wrap: anywhere; }
+.pg-settings :is(input[type="text"], select) { font: inherit; font-size: 14px; color: var(--ink); background: var(--card); border: 1px solid var(--line-2); border-radius: 10px; height: 38px; padding: 0 12px; transition: border-color .15s, box-shadow .15s; }
+.pg-settings :is(input[type="text"], select):hover { border-color: var(--ink-3); }
+.pg-settings :is(input[type="text"], select):focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--acc-soft); }
+.pg-settings .pgs-url input { height: 32px; padding: 0 10px; border-radius: 8px; background: var(--raised); }
+.pg-settings .pgs-chips:focus-within { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--acc-soft); }
+.pg-settings .pgs-chips input { font-size: 14px !important; }
+.pg-settings .pgs-chips input:hover { border: 0 !important; }
+.pg-settings :is(.btn, .tog, a):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.pg-settings .pgs-key { background: var(--card); }
+.pg-settings .pgs-key .btn { color: var(--ink-2); }
+.pg-settings .pgs-key .btn:hover { color: var(--bad); }
+.pg-settings .pgs-item .name, .pg-settings .pgs-key-name { font-variant-numeric: tabular-nums; }
 @container (max-width: 640px) { .pg-settings .pgs-field { grid-template-columns: 1fr; } .pg-settings .pgs-field > label, .pg-settings .pgs-field > .fl2 { padding-top: 0; } }
 @container (max-width: 340px) {
   .pg-settings .pgs-item { grid-template-columns: 1fr; }
