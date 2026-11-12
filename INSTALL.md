@@ -284,6 +284,43 @@ Known limit: some email security scanners open links to check them, which can us
 - Tell the client the dashboard address and who is on the allowlist.
 - The privacy policy may need a line about first-party analytics (no cookies, no third parties, a random visitor id in the browser's storage). That is the client's wording; raise it, do not write it yourself.
 
+## 11. Optimize: heatmaps and A/B tests (Agent)
+
+Both live under **Optimize** in the dashboard menu, between Content and Page map. Both need the migration (step 3); until it runs, each page says it needs a database update and the tracker and collect keep working as before.
+
+### Heatmaps
+
+The tracker from step 6 records clicks and scroll depth on its own; nothing new goes in the site's layout.
+
+- **Allow the dashboard to frame site pages.** The Heatmaps page shows the live page in a same-origin frame and draws the clicks over it. A site whose pages send `X-Frame-Options: DENY` or `Content-Security-Policy: frame-ancestors 'none'` refuses that, and the page says so. On the site's own pages (not on `/admin`), send `X-Frame-Options: SAMEORIGIN`, or `frame-ancestors 'self'` in the CSP, instead. Keep `/admin` as it is in step 4 (`frame-ancestors 'none'` and `DENY`): only the site pages change, and the dashboard's `default-src 'self'` already lets it frame them.
+- **Sampling (optional).** On a busy site, record heat for a share of sessions with `data-heat-sample` on the tracker tag, from 0 to 1 (default 1, every session). `data-heat="off"` turns heat off and leaves pageviews and leads as they are:
+
+  ```astro
+  <script is:inline defer src="/a.js" data-endpoint="/api/a/collect" data-heat-sample="0.5"></script>
+  ```
+
+- **Retention.** Clicks and scroll depth are kept 90 days and purged by the daily cron (step 4). `ANALYTICS_HEAT_DAYS` (1 to 365) changes it.
+- The dashboard's frame loads each page with `?_4sa_nt=1` and the frame name `_4sa_nt`. The tracker records nothing on such a page, or on any page the frame navigates to.
+
+### A/B tests
+
+A test splits visitors to one page (the control) between it and one or two variant pages the site builds itself. The split happens at the edge before the page loads, so there is no flicker, and the winner is the variant with the most counted leads per visitor.
+
+1. **Install the middleware.** Copy `analytics/edge/ab-middleware.ts` to `middleware.ts` at the root of the site repo (beside `package.json`, not in `src/`). It is a Vercel Routing Middleware and works with any framework. Keep the copy in step 2's update list, so package updates replace it. If the site already has a `middleware.ts`, call this one from it first for GET requests and use its answer when it returns one; see `analytics/edge/README.md`.
+2. **Build each variant page.** A variant is an ordinary page of the site, for example `/services-b` beside `/services`. Each one must:
+   - send `<meta name="robots" content="noindex">` and `<link rel="canonical" href="https://<domain>/services">` (the control's address),
+   - stay out of the sitemap and out of every menu and internal link,
+   - fire the same lead events as the control (step 6), so leads count the same way.
+3. **Create the test** in the dashboard (Optimize, A/B tests, New test), then **Start** it after the variant page is live on Production.
+4. **How it serves.** For a GET of the control's path, the middleware reads the visitor's cookie `_4sa_ab_<test id>` (90 days), or picks a variant by the split and sets it, then serves the control or rewrites to the variant's page at the same address. Crawlers, requests with `?_4sa_nt`, and anything under `/admin`, `/api` or with a file extension always get the control. It reads the running tests from the public `GET /admin/api/ab/active` (paths and splits only, cached 60 seconds at the edge and 30 seconds in memory) with a 75 ms timeout; on any error or timeout it serves the control and sets no cookie.
+5. **When it ends.** The page says Keep running, with what is missing, until one page is at least 95% likely to be best, each page has 100 visitors or more, and the test has run 7 days. Then make the winning page the control in the site's code (move its content to the control path), Declare winner, and remove the variant page.
+
+### Privacy line for the client
+
+A line the client can paste into their privacy policy, if they want one:
+
+> This site measures its own use with first-party analytics: pages viewed, where on a page people click, how far down a page they scroll, and, during a page test, which version of a page was shown, kept by a cookie for up to 90 days. It records no text you type, no form values, and no IP addresses, and shares nothing with third parties.
+
 ## Updating an installed site
 
 When asked to "pull the latest version of the analytics dashboard":

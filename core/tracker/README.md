@@ -1,6 +1,6 @@
 # Tracker
 
-`tracker.js` is the browser script for the analytics dashboard. Plain ES2019, no build step, no dependencies, no cookies, no third parties. About 2.6 KB gzip. Contract: `docs/mvp-contract.md`, "Tracker rules".
+`tracker.js` is the browser script for the analytics dashboard. Plain ES2019, no build step, no dependencies, no third parties. It sets no cookies; it only reads the A/B assignment cookies the edge middleware sets. About 4.2 KB gzip. Contract: `docs/mvp-contract.md`, "Tracker rules".
 
 The site serves it as `/a.js` (copy or route `core/tracker/tracker.js`).
 
@@ -44,7 +44,12 @@ A JSON object per request (`text/plain`, under 4 KB) by `navigator.sendBeacon`, 
 | `pageview` | the common keys |
 | `engage` | the common keys and `engaged_ms` |
 | `lead` | the common keys and `lead_kind` (`call`, `email`, `form`), `lead_target` |
+| `heat` | `type`, `visitor`, `session`, `path`, `pv` (an id per pageview), `device` (`mobile` under 768 px wide, `tablet` under 1024, else `desktop`), then `clicks` and or `scroll` (below). Never stored with the other events and never counted as a visit |
 | test | any of the above with `test: true` |
+
+Pageviews and leads also carry `ab: { "<test id>": "<variant key>" }` when the visitor has A/B assignment cookies (`_4sa_ab_<id>`, id `[a-z0-9]{6,16}`, key `[a-z0-9-]{1,20}`). Engage and heat never do.
+
+A click in `clicks` is `{ s, rx, ry, x, y, h }`: `s` a short CSS selector for the clicked element, `rx` and `ry` the place inside it (0 to 1), `x` the page x as a share of the document width, `y` the page y in px, `h` the document height in px. A click in a form field (input, textarea, select, contenteditable, password fields included) is `{ s, f: 1, x, y, h }`, with no place inside the field. `scroll` is the deepest share of the document seen on this pageview, 0 to 100.
 
 ## Behaviour
 
@@ -52,6 +57,15 @@ A JSON object per request (`text/plain`, under 4 KB) by `navigator.sendBeacon`, 
 - Session id lives in `sessionStorage` (`_4sa_s`) and renews after 30 minutes idle (the next interaction or page change starts a new session with its own pageview). UTMs and the referrer host are captured when a session starts and sent with every event of it.
 - Pageviews: on load, on `astro:page-load`, on `pushState`, and on back and forward. One per URL change, so Astro's page-load plus its own `pushState` never double count.
 - Engage: focused, visible time is accumulated and sent as one `engage` event each time the tab hides, the page unloads, or the visitor navigates to another page. Each event carries only the time since the last one, so the server sums them. One event is capped at 30 minutes.
+- Heatmap clicks: every mouse or touch click is recorded on the way down (capture phase), so a page that stops the click still counts it. Keyboard and synthetic clicks have no place on the page and are skipped. Clicks are sent 10 at a time, and the rest at the next flush (tab hidden, page unload, navigation). At most 50 clicks per pageview.
+- Selector: the walk up from the clicked element stops at the first usable `id`; above that each level is named by a short `data-*` attribute (name and value letters, digits, `_` and `-`, up to 30 characters) or else `tag:nth-of-type(n)`. At most 6 levels and 200 characters, deepest kept.
+- Scroll depth: `(scrollY + innerHeight) / document height`, the most seen per pageview, sent at the flush only when it grew since the last send.
+- Heat sampling: `data-heat-sample="0.25"` on the script tag records heat for that share of sessions (0 to 1, default 1). The choice is made once per session and kept in the session object. `data-heat="off"` turns heat off. Pageviews, engage and leads are never sampled.
+- No-track flag: with `_4sa_nt=1` in the query, or `window.name` set to `_4sa_nt`, the tracker returns at once. It sends nothing, adds no listeners, stores nothing and defines no `window.__4saAnalytics`. The dashboard's heatmap frame sets both, so a click inside the frame, even after it navigates, is never recorded.
+
+## Privacy
+
+Heat beacons hold no text content, no form field values and no query strings: the selector uses only ids, short `data-*` values and element positions, and the path is sent without its query. A form field click keeps only which field was clicked. The server stores heat with no visitor id and no IP. The internal device tag and the test flag apply to heat exactly as to the other events.
 
 ## Tests
 

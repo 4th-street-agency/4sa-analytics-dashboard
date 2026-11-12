@@ -44,6 +44,10 @@ import { agentKeys } from './agent-keys.ts';
 // Page map imports.
 import { pageMapRoute } from './page-map.ts';
 
+// Optimize imports (heatmaps; the heat-retention job registers on import).
+import { heatmaps } from './heat.ts';
+import { ab, abActive } from './ab.ts';
+
 export type Handler = (request: Request, env: Env) => Promise<Response>;
 
 /** The answer for a route whose workstream has not landed yet. */
@@ -79,7 +83,13 @@ export const ROUTES: Record<string, Handler> = {
   'agent-keys': agentKeys,
 
   // Page map
-  'page-map': pageMapRoute
+  'page-map': pageMapRoute,
+
+  // Optimize
+  heatmaps,
+  ab,
+  // Public and cached: the running tests' paths and splits for core/edge/ab-middleware.ts. No names or results.
+  'ab/active': abActive
 };
 
 // /api/admin/ is where a plain Vercel function lives when a rewrite sends /admin/api/* to it (INSTALL.md step 4).

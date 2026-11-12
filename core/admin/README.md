@@ -38,7 +38,7 @@ pages: [
 
 | Field | What it does |
 | --- | --- |
-| `id` | Lowercase letters, digits and hyphens, up to 40 characters, starting with a letter. It becomes `#/<id>`. It cannot be a core page id (`summary`, `leads`, `traffic`, `ai`, `content`, `page-map`, `settings`). |
+| `id` | Lowercase letters, digits and hyphens, up to 40 characters, starting with a letter. It becomes `#/<id>`. It cannot be a core page id (`summary`, `leads`, `traffic`, `ai`, `content`, `optimize`, `page-map`, `settings`). |
 | `label` | The menu item and the page title. |
 | `icon` | A core icon name (`map`, `page`, `search`, `eye` and the rest of `Proto.ICONS` in `files/proto-components.js`). Default `page`. |
 | `script` | A path on this site. It must be same origin. Serve it from outside `analytics/`, and from somewhere the build does not wipe: for example keep the source in the site's own folder and copy it to `public/admin/site/` in the same prebuild step that copies `analytics/admin/`. |
@@ -112,6 +112,16 @@ pageMap: {
 ```
 
 Card places and the zoom are kept per browser, in `localStorage` under `4sa-page-map:<domain>:v1`. Reset layout clears them.
+
+## Optimize
+
+The Optimize group (`#/optimize`) sits after Content and before Page map. Its summary has one card per page.
+
+- **Heatmaps** (`#/optimize/heatmaps`, `files/page-heatmaps.js`) reads `GET /admin/api/heatmaps` for the period on screen, a page (`?path=`) and a device (`?device=desktop|tablet|mobile`). It keeps the period control on the page. The page is shown in a same-origin frame of `<path>?_4sa_nt=1` named `_4sa_nt`, so the tracker records nothing inside it, at 1280, 834 or 390 px and scaled to fit. Clicks are drawn over it at their element, or at their page position when the element changed (the page says how many). Fold lines mark 25, 50, 75 and 100% of the page with the share of visits that reached them. A side list names the most clicked elements; selecting one outlines it on the page.
+- The frame needs the site to allow framing by itself. A site that sends `X-Frame-Options: DENY`, or a `frame-ancestors` that leaves out `'self'`, gets a plain message with the fix: send `X-Frame-Options: SAMEORIGIN` or `Content-Security-Policy: frame-ancestors 'self'` on the site's pages. The side list and the scroll figures still show.
+- **A/B tests** (`#/optimize/ab`, `files/page-ab.js`) reads `GET /admin/api/ab`, and `ab?id=` for one test (`#/optimize/ab?id=<id>`). New test makes a draft; Start, Stop, Declare winner and Delete draft each ask first. Results give each page's visitors, leads, conversion rate, chance to be best and lift against the original with its 90% range, a chart of the conversion so far, and the verdict in plain words. Variant pages must be `noindex`, with a canonical link to the original page.
+
+Before the database migration both pages say they need a database update. The data layer calls are `Proto.heatmaps`, `Proto.abTests`, `Proto.abTest`, `Proto.saveAbTest`, `Proto.abAction` and `Proto.deleteAbTest` (`files/admin-data.js`).
 
 ## Checks
 

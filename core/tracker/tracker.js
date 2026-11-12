@@ -3,13 +3,19 @@
 (function (w, d) {
   'use strict';
   try {
-    if (/^\/admin(\/|$)/.test(w.location.pathname) || w.__4saAnalytics) return;
+    // No-track flag (?_4sa_nt=1 or window.name _4sa_nt): nothing runs.
+    if (/^\/admin(\/|$)/.test(w.location.pathname) || /[?&]_4sa_nt=1(&|$)/.test(w.location.search) || w.name === '_4sa_nt' || w.__4saAnalytics) return;
 
     var el = d.currentScript || d.querySelector('script[data-endpoint]');
     var EP = (el && el.getAttribute('data-endpoint')) || '/api/a/collect';
     var IDLE = 18e5, CAP = 18e5, SK = '_4sa_s', VK = '_4sa_v';
     var now = Date.now, st = null, vid = null, lastKey = null;
     var cur = { p: '', t: '' }, acc = 0, t0 = null, hasFocus = true, internal = false;
+    // Heat: data-heat-sample (0 to 1, default 1) of sessions; data-heat="off" is 0.
+    // Per pageview: pid id, hb buffer, hn count, sc deepest scroll, ss last sent.
+    var HS = el && el.getAttribute('data-heat') === 'off' ? 0 : parseFloat(el && el.getAttribute('data-heat-sample'));
+    if (!(HS >= 0)) HS = 1;
+    var pid = '', hb = [], hn = 0, sc = 0, ss = 0, de = d.documentElement;
 
     // Internal device tag: ?internal=1 marks this browser as the team's or the client's own, ?internal=0 clears it.
     // The dashboard sets it when someone signs in. localStorage holds only '1' or '0' under _4sa_i.
@@ -75,8 +81,13 @@
       o.visitor = visitor();
       o.session = st.id;
       if (internal) o.internal = true;
-      var k, u = st.u;
+      var k, u = st.u, m, ab = null, re = /(?:^|;\s*)_4sa_ab_([a-z0-9]{6,16})=([a-z0-9-]{1,20})(?=;|$)/g;
       for (k in u) o[k] = u[k];
+      // A/B assignment cookies, read only.
+      if (o.type === 'pageview' || o.type === 'lead') {
+        while ((m = re.exec(d.cookie))) (ab = ab || {})[m[1]] = m[2];
+        if (ab) o.ab = ab;
+      }
       var body = JSON.stringify(o);
       var ok = false;
       if (!wait) {
@@ -100,6 +111,56 @@
       var ms = Math.min(acc, CAP);
       acc = 0;
       if (ms > 0 && st && cur.p) send({ type: 'engage', path: cur.p, title: cur.t, engaged_ms: Math.round(ms) });
+      hsend(1);
+    }
+
+    // Heat: clicks in chunks of 10, the rest and scroll at the flush. Never text or values.
+    function heat() { return st && st.h && cur.p; }
+    function depth() {
+      if (heat()) sc = Math.max(sc, Math.min(100, Math.round((w.scrollY + w.innerHeight) / (de.scrollHeight || 1) * 100)));
+    }
+    function hsend(all) {
+      if (!heat()) return;
+      var o = { type: 'heat', path: cur.p, pv: pid, device: w.innerWidth < 768 ? 'mobile' : w.innerWidth < 1024 ? 'tablet' : 'desktop' };
+      if (hb.length) o.clicks = hb.splice(0, 10);
+      if (all) { depth(); if (sc > ss) o.scroll = ss = sc; }
+      if (o.clicks || o.scroll) send(o);
+      if (all && hb.length) hsend(1);
+    }
+    // Selector: id ends it, else short data-*, else tag:nth-of-type. 6 levels, 200 chars.
+    function path(e) {
+      var out = [], i, j, s, a, t, n, x;
+      for (i = 0; e && e !== d.body && e !== de && i < 6; i++, e = e.parentElement) {
+        if (/^[A-Za-z][\w-]{0,59}$/.test(e.id)) { out.unshift('#' + e.id); break; }
+        s = t = e.tagName.toLowerCase();
+        for (a = e.attributes, j = 0; j < a.length; j++) {
+          if (/^data-[a-z0-9-]{1,30}$/.test(a[j].name) && /^[\w-]{1,30}$/.test(a[j].value)) { s += '[' + a[j].name + '="' + a[j].value + '"]'; break; }
+        }
+        if (s === t) {
+          for (n = 1, x = e; (x = x.previousElementSibling);) if (x.tagName === e.tagName) n++;
+          s += ':nth-of-type(' + n + ')';
+        }
+        out.unshift(s);
+      }
+      while (out.join(' > ').length > 200) out.shift();
+      return out.join(' > ');
+    }
+    function hclick(e) {
+      var t = e.target, f, r, o, W = de.scrollWidth || 1, c = function (v) { return Math.round(Math.min(1, Math.max(0, v || 0)) * 1000) / 1000; };
+      // detail 0: keyboard or synthetic, no place on the page.
+      if (!heat() || hn >= 50 || !e.detail || !t || t.nodeType !== 1) return;
+      f = t.closest('input,textarea,select') || (t.isContentEditable && t.closest('[contenteditable]'));
+      o = { s: path(f || t), x: c(e.pageX / W), y: Math.round(e.pageY), h: de.scrollHeight };
+      if (!/^[\w\-#.:\[\]()=" >*]+$/.test(o.s)) return;
+      if (f) o.f = 1;
+      else {
+        r = t.getBoundingClientRect();
+        o.rx = c((e.clientX - r.left) / r.width);
+        o.ry = c((e.clientY - r.top) / r.height);
+      }
+      hb.push(o);
+      hn++;
+      if (hb.length >= 10) hsend(0);
     }
 
     function pv(force) {
@@ -110,10 +171,14 @@
       if (/^\/admin(\/|$)/.test(w.location.pathname)) { cur.p = ''; return; }
       if (missing() || now() - st.last > IDLE) newSession();
       st.last = now();
+      // Heat sampled once per session.
+      if (st.h == null) st.h = Math.random() < HS ? 1 : 0;
       saveS();
       cur.p = clip(w.location.pathname, 300);
       cur.t = clip(d.title, 200);
+      pid = rid(); hb = []; hn = sc = ss = 0;
       send({ type: 'pageview', path: cur.p, title: cur.t });
+      depth();
       run();
     }
 
@@ -131,7 +196,8 @@
     }
 
     d.addEventListener('click', safe(function (e) {
-      var a = e.target && e.target.closest && e.target.closest('a[href^="tel:"],a[href^="mailto:"]');
+      safe(hclick)(e);
+      var a =e.target && e.target.closest && e.target.closest('a[href^="tel:"],a[href^="mailto:"]');
       if (!a) { act(); return; }
       var h = a.getAttribute('href'), t = h.replace(/^[a-z]+:/i, ''), call = h.charAt(0).toLowerCase() === 't';
       // mailto:?subject=... has no address: it shares the page, so it is not an email lead.
@@ -141,6 +207,7 @@
     ['keydown', 'scroll', 'pointerdown'].forEach(function (n) {
       d.addEventListener(n, safe(act), { capture: true, passive: true });
     });
+    w.addEventListener('scroll', safe(depth), { passive: true });
     w.addEventListener('analytics:lead', safe(function (e) {
       var x = e.detail || {};
       if (x.kind === 'form') lead('form', x.target);

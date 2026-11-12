@@ -735,7 +735,7 @@ try {
     const { ctx, page, s } = await sitePage(1440, 900, BASE + '#/summary?p=28');
     await page.waitForSelector('.tiles .v');
     const nav = await page.evaluate(() => [...document.querySelectorAll('#tree > *')].map(n => n.matches('.sep') ? '|' : n.querySelector('a[data-nav]').textContent.trim() + ' ' + n.querySelector('a[data-nav]').getAttribute('href')));
-    const want = ['Summary', 'Leads', 'Traffic', 'AI search', 'Content', 'Page map', 'Site check','Site notes', 'Site broken', 'Site throws', '|', 'Settings'];
+    const want = ['Summary', 'Leads', 'Traffic', 'AI search', 'Content', 'Optimize', 'Page map', 'Site check','Site notes', 'Site broken', 'Site throws', '|', 'Settings'];
     ok('site pages are listed before the separator, with a hash link that carries no period, and invalid entries are left out',
       JSON.stringify(nav.map(x => x.split(' #')[0])) === JSON.stringify(want) && nav.includes('Site check #/site-check') && !nav.some(x => /Taken id|Site away|Bad id/.test(x)), JSON.stringify(nav));
     ok('no site script loads before its page is opened', Object.keys(s.siteHits).length === 0, JSON.stringify(s.siteHits));

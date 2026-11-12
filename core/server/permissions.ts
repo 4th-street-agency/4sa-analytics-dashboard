@@ -41,3 +41,8 @@ export const canEditCompetitors = canEditKeywords;
 export function canManageAgentKeys(email: string): boolean {
   return email.trim().length > 0;
 }
+
+/** True when this signed-in email may create, edit, start, stop, delete and decide A/B tests: everyone who can sign in. */
+export function canEditAbTests(email: string): boolean {
+  return email.trim().length > 0;
+}

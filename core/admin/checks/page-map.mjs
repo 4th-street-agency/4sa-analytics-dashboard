@@ -59,7 +59,7 @@ export async function run({ open: openAny, ok, BASE, OUT, AXE }) {
       width: Math.round(document.querySelector('.pm-card').getBoundingClientRect().width / (parseFloat(document.querySelector('[data-pm-pct]').textContent) / 100))
     }));
     ok('page map: a top-level menu item between AI search and Settings, with the map icon, and current on its page',
-      m.nav.join() === 'Summary,Leads,Traffic,AI search,Content,Page map,|,Settings' && m.current === 'Page map' && m.icon && m.title === 'Page map', JSON.stringify(m.nav));
+      m.nav.join() === 'Summary,Leads,Traffic,AI search,Content,Optimize,Page map,|,Settings' && m.current === 'Page map' && m.icon && m.title === 'Page map', JSON.stringify(m.nav));
     ok('page map: Search Console figures name their own days, the same as Content, Search Console',
       /Search Console figures are Sep 20 to Oct 17, as on Content, Search Console\./.test(m.text), m.text.slice(0, 300));
     ok('page map: groups run Home, Pages, then sections, then Redirects', m.heads.join() === 'Home,Pages,Blog,Services,Redirects', m.heads.join());
