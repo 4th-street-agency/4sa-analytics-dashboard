@@ -29,14 +29,9 @@ function req(path: string, opts: { method?: string; cookie?: string; ua?: string
 const isNext = (r: Response) => r.headers.get('x-middleware-next') === '1' && !r.headers.get('x-middleware-rewrite');
 const cookieOf = (r: Response) => r.headers.get('set-cookie');
 
-test('exports: a default middleware and a matcher that skips admin, api, framework folders and files', () => {
+test('exports: a default middleware, and a placeholder matcher that matches no real page until a site sets its test page', () => {
   assert.equal(typeof middleware, 'function');
-  const m = config.matcher;
-  assert.ok(Array.isArray(m) && m.length === 1);
-  const re = new RegExp('^' + m[0] + '$');
-  for (const p of ['/', '/pricing', '/services/design']) assert.ok(re.test(p), p);
-  for (const p of ['/admin', '/admin/api/ab/active', '/api/a/collect', '/_next/static/x.js', '/_astro/a.css', '/_vercel/insights', '/logo.png', '/robots.txt'])
-    assert.ok(!re.test(p), p);
+  assert.deepEqual(config.matcher, ['/replace-with-the-test-page'], 'an unedited copy costs nothing and splits nothing');
 });
 
 test('a new visitor gets a weighted variant, a cookie, and a rewrite for B with the query kept', async () => {

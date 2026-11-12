@@ -27,7 +27,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { anyKey, findKey, touchKey, type Scope } from './agent-keys.ts';
 import { divergence, latestOk, competitorsIn } from './answers.ts';
 import { auditMarkdown, createAudit, getAudit, listAudits, suggestAuditPrompts } from './audit.ts';
-import { addDays, timezone } from './data.ts';
+import { addDays, timezone, windowOf } from './data.ts';
 import { AUTHORITY_CALLS, cleanKeyword, remaining, usage, type KeywordRow } from './dataforseo.ts';
 import { detectLowClickRate } from './detect.ts';
 import { siteHealth, runSiteAudit } from './health.ts';
@@ -43,6 +43,9 @@ import { clientIp, ConfigError, db, hit, keyedHash, nowOf, redactSecrets, empty,
 import { canSpend, dataforseoCap, spent } from './spend.ts';
 import { domainAuthority, listCompetitors, refreshAuthority, refreshWarRoom, siteDomain, storedAuthority, suggestCompetitors, warRoom } from './competitors.ts';
 import { topicsOf } from './topics.ts';
+import { checkTest, createTest, declareWinner, deleteDraft, getTest, listTests, siteSetup, startTest, stopTest, updateDraft, type Test } from './ab.ts';
+import { cleanHeatPath, DEVICES, readHeat } from './heat.ts';
+import { guardedFollow } from './guarded-fetch.ts';
 
 export const SERVER_NAME = 'analytics-dashboard';
 /** The version of this tool set. It changes when a tool's name or arguments do, not with the package. */
@@ -725,13 +728,132 @@ async function runTool(c: Ctx, t: Tool, raw: unknown): Promise<ToolResult> {
   return result;
 }
 
+// Optimize: A/B tests and heatmaps. An agent usually drives a test end to end: it reads the heatmap and results, builds
+// the variant page and middleware.ts in the site's code, then creates and starts the test here.
+
+const AB_ID = /^[a-z0-9]{10}$/;
+HINT[AB_ID.source] = 'a test id, such as one from list_ab_tests';
+const abId = str('The test\'s id, from list_ab_tests.', { pattern: AB_ID.source });
+const abVariants = { type: 'array', minItems: 2, maxItems: 3, description: 'The versions in order: first the original page (its path is controlPath, so path may be left out), then one or two variant pages. Leave every weight out for an even split, or give each a whole percent so they add up to 100.', items: { type: 'object', properties: {
+  label: str('A short name, up to 40 characters. Default Original, Variant B, Variant C.', { maxLength: 40 }),
+  path: str('The page\'s path on the site, such as /pricing-b.', { maxLength: 300 }),
+  weight: int('Share of visitors, 1 to 99.', 1, 99)
+} } } as unknown as Prop;
+const abEnv = oneOf('Which traffic to count, default production.', ['production', 'preview']);
+const abOut = (t: Test) => ({ test: t, setup: siteSetup(t) });
+const withBody = async (res: Response) => answerOf(res);
+
+/** Reads each variant page from the live site, as a crawler would, and lists what would hurt search or the test. */
+async function checkVariantPages(c: Ctx, t: Test): Promise<string[]> {
+  const origin = siteOrigin(c.request, c.env), problems: string[] = [];
+  const same = (a: string, b: string) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
+  for (const v of t.variants) {
+    const control = v.path === t.controlPath, url = origin + v.path;
+    let got: Awaited<ReturnType<typeof guardedFollow>> = null;
+    try { got = await guardedFollow(c.env, url, { headers: { 'user-agent': 'Mozilla/5.0 (compatible; 4SA analytics A/B check)', accept: 'text/html' }, signal: AbortSignal.timeout(8000) }); }
+    catch (err) { problems.push(`${v.path} could not be read: ${(err as Error).message}`); continue; }
+    if (!got) { problems.push(`${v.path} could not be read (refused or too many redirects).`); continue; }
+    const { res } = got;
+    if (res.status !== 200) { problems.push(`${v.path} answers ${res.status}, not 200.`); try { await res.body?.cancel(); } catch { /* nothing */ } continue; }
+    if (!same(new URL(got.url).pathname, v.path)) problems.push(`${v.path} redirects to ${new URL(got.url).pathname}.`);
+    if (control) { try { await res.body?.cancel(); } catch { /* nothing */ } continue; }
+    const html = (await res.text()).slice(0, 512_000);
+    const tags = (name: string) => html.match(new RegExp(`<${name}\\b[^>]*>`, 'gi')) || [];
+    const attr = (tag: string, a: string) => (tag.match(new RegExp(`\\b${a}\\s*=\\s*["']([^"']*)["']`, 'i')) || [])[1] ?? null;
+    const noindex = /noindex/i.test(res.headers.get('x-robots-tag') || '')
+      || tags('meta').some(m => /^(robots|googlebot)$/i.test(attr(m, 'name') || '') && /noindex/i.test(attr(m, 'content') || ''));
+    if (!noindex) problems.push(`${v.path} is not noindex. Add <meta name="robots" content="noindex"> or an X-Robots-Tag: noindex header.`);
+    const canon = tags('link').find(l => /(^|\s)canonical(\s|$)/i.test(attr(l, 'rel') || ''));
+    const href = canon ? attr(canon, 'href') : null;
+    let canonPath: string | null = null;
+    try { canonPath = href ? new URL(href, url).pathname : null; } catch { canonPath = null; }
+    if (!canonPath || !same(canonPath, t.controlPath)) problems.push(`${v.path} needs <link rel="canonical"> pointing to ${t.controlPath}${canonPath ? ` (it points to ${canonPath})` : ''}.`);
+  }
+  return problems;
+}
+
+tool('list_ab_tests', true, 'Every A/B test, newest first: name, original page, versions and their shares, status (draft, running, stopped, won), and for a started test the version most likely to be best. At most 5 run at once, one per page. Free.', schema({ env: abEnv }), async (c, a) =>
+  done(await listTests(c.q, c.env, String(a.env || 'production'))));
+
+tool('get_ab_test', true, 'One A/B test in full: per version its visitors, counted leads, conversion rate, chance to be best and lift against the original (Bayesian, on leads per visitor), the verdict (keep running with what is missing, or the winner once one version is 95% likely to be best, each has 100 visitors and it has run 7 days), the daily running totals, and while it runs whether visitors are actually being split (split.ok false means middleware.ts is not matching the page). setup says what the site must have deployed. Free.', schema({ testId: abId, env: abEnv }, ['testId']), async (c, a) => {
+  const got = await getTest(c.q, c.env, a.testId, String(a.env || 'production'));
+  return got ? done({ ...got, setup: siteSetup(got.test) }) : fail('There is no A/B test with that id.');
+});
+
+tool('create_ab_test', false, 'Create an A/B test as a draft, as the A/B tests page\'s New test does. Nothing is split until start_ab_test. Build the variant pages first: each needs noindex and a canonical link to the original, and stays out of the sitemap and menus. The answer\'s setup gives the exact middleware.ts matcher to deploy with them. Free.', schema({
+  name: str('What the test tries, up to 80 characters, such as "Pricing headline: outcome first".', { maxLength: 80 }),
+  controlPath: str('The original page being tested, such as /pricing. Not under /admin or /api.', { maxLength: 300 }),
+  variants: abVariants
+}, ['name', 'controlPath', 'variants']), async (c, a) => {
+  const checked = checkTest(a);
+  if (!checked.ok) return fail(checked.message, { field: checked.field });
+  return done({ ...abOut(await createTest(c.q, checked.value, c.by, nowOf(c.env))), next: 'Deploy the variant pages and middleware.ts as setup says, then call start_ab_test.' });
+});
+
+tool('update_ab_test', false, 'Change a draft A/B test: its name, original page, versions or shares. Send the whole test, as for create_ab_test. Only a draft can change; a started test is changed by making a new one. Free.', schema({
+  testId: abId,
+  name: str('The test\'s name, up to 80 characters.', { maxLength: 80 }),
+  controlPath: str('The original page being tested.', { maxLength: 300 }),
+  variants: abVariants
+}, ['testId', 'name', 'controlPath', 'variants']), async (c, a) => {
+  const { testId, ...rest } = a;
+  const checked = checkTest(rest);
+  if (!checked.ok) return fail(checked.message, { field: checked.field });
+  const r = await withBody(await updateDraft(c.q, testId, checked.value, nowOf(c.env)));
+  return r.status === 200 ? done(abOut(r.body.test)) : fail(String(r.body.message || 'Not changed.'));
+});
+
+tool('start_ab_test', false, 'Start a draft or stopped A/B test, as the page\'s Start test does. First it reads the original and each variant page from the live site: every page must answer 200 without redirecting, and every variant must be noindex with a canonical link to the original. Any problem refuses the start and is listed. It cannot see middleware.ts: deploy it with the matcher from setup before starting, then check get_ab_test after some visits (split.ok). A stopped test starts a fresh run. Reads the site\'s pages; otherwise free.', schema({ testId: abId }, ['testId']), async (c, a) => {
+  const got = await getTest(c.q, c.env, a.testId);
+  if (!got) return fail('There is no A/B test with that id.');
+  if (got.test.status === 'draft' || got.test.status === 'stopped') {
+    const problems = await checkVariantPages(c, got.test);
+    if (problems.length) return fail('Not started: the site is not ready for this test.', { problems, setup: siteSetup(got.test) });
+  }
+  const r = await withBody(await startTest(c.q, a.testId, nowOf(c.env)));
+  return r.status === 200 ? done({ ...abOut(r.body.test), next: 'Visitors to the original page are split from now on. Check get_ab_test after the first visits: split.ok should stay true.' }) : fail(String(r.body.message || 'Not started.'));
+});
+
+tool('stop_ab_test', false, 'Stop a running A/B test, as the page\'s Stop test does. Every visitor gets the original page again. Results stay, and it can be started again (a fresh run) or given a winner. Then remove middleware.ts, or this page from its matcher, in the site\'s next deploy. Free.', schema({ testId: abId }, ['testId']), async (c, a) => {
+  const r = await withBody(await stopTest(c.q, a.testId, nowOf(c.env)));
+  return r.status === 200 ? done({ ...abOut(r.body.test), next: 'Remove middleware.ts, or this page from its matcher, in the next deploy.' }) : fail(String(r.body.message || 'Not stopped.'));
+});
+
+tool('declare_ab_winner', false, 'Record which version won a running or stopped A/B test, as the page\'s Declare winner does. It ends the test for good. Then make the winning page the original in the site\'s code and remove middleware.ts (or this page from its matcher) and the losing pages in the same deploy. Prefer waiting for get_ab_test\'s verdict to name a winner. Free.', schema({
+  testId: abId,
+  key: str('The winning version\'s key: a for the original, b or c for a variant.', { pattern: '^[abc]$' })
+}, ['testId', 'key']), async (c, a) => {
+  const r = await withBody(await declareWinner(c.q, a.testId, a.key, nowOf(c.env)));
+  return r.status === 200 ? done({ ...abOut(r.body.test), next: 'Make the winner the original page in the site\'s code, and remove middleware.ts and the other versions in the same deploy.' }) : fail(String(r.body.message || 'Not declared.'));
+});
+
+tool('delete_ab_draft', false, 'Delete a draft A/B test that never started. A started test cannot be deleted; stop it instead. Free.', schema({ testId: abId }, ['testId']), async (c, a) => {
+  const r = await withBody(await deleteDraft(c.q, a.testId));
+  return r.status === 200 ? done({ deleted: a.testId }) : fail(String(r.body.message || 'Not deleted.'));
+});
+
+tool('get_heatmap', true, 'Where people click on one page and how far down they scroll, as on Optimize, Heatmaps: the pages with clicks, and for the page asked (or the most clicked one) the top elements by clicks with their share, and the share of visits that reached 25, 50, 75 and 100% of the page. Elements are short CSS paths, never text or form values. Use it to choose what a variant should change. Free.', schema({
+  path: str('The page, such as /pricing. Default the page with the most clicks.', { maxLength: 300 }),
+  device: oneOf('Which device, default desktop.', DEVICES),
+  days: int('How many days back from yesterday, default 28.', 1, 365),
+  env: abEnv
+}), async (c, a) => {
+  const tz = timezone(c.env), u = new URL('https://x/'); u.searchParams.set('p', String(a.days || 28));
+  const w = windowOf(u, nowOf(c.env), tz);
+  if (typeof w === 'string') return fail(w);
+  let path: string | null = null;
+  if (a.path) { path = cleanHeatPath(String(a.path)); if (path === null) return fail('path must be a page path that starts with /, such as /services.'); }
+  const h = await readHeat(c.q, c.env, String(a.env || 'production'), w.from, w.to, tz, (a.device || 'desktop') as typeof DEVICES[number], path);
+  return done({ from: h.from, to: h.to, device: h.device, pages: h.pages.slice(0, 50), path: h.path, clicks: h.total, formFieldClicks: h.fields, elements: h.elements, scroll: h.scroll, keptDays: h.retentionDays });
+});
+
 const protocolFor = (asked: unknown) => (PROTOCOLS as readonly string[]).includes(String(asked)) ? String(asked) : PROTOCOLS[0];
 /** Tools that call an outside service or read outside pages (a provider, Google, Notion, a site's sitemap or pages). */
 export const OPEN_WORLD = new Set(['sync_gsc', 'push_to_notion', 'inspect_notion_database', 'get_brief', 'research_keywords', 'get_keyword_data',
   'refresh_keyword_targets', 'refresh_war_room', 'get_domain_authority', 'refresh_domain_authority', 'run_site_audit', 'run_ai_platform_prompts',
-  'get_client_content', 'index_client_site', 'create_audit', 'suggest_audit_prompts']);
+  'get_client_content', 'index_client_site', 'create_audit', 'suggest_audit_prompts', 'start_ab_test']);
 /** Tools that remove something a person made. */
-export const DESTRUCTIVE = new Set(['delete_target_prompt']);
+export const DESTRUCTIVE = new Set(['delete_target_prompt', 'delete_ab_draft']);
 const listing = (scope: Scope) => TOOLS.filter(t => scope === 'full' || t.readOnly).map(t => ({
   name: t.name, title: t.name.replace(/_/g, ' ').replace(/^./, ch => ch.toUpperCase()), description: t.description, inputSchema: t.input,
   annotations: { readOnlyHint: t.readOnly, openWorldHint: OPEN_WORLD.has(t.name), ...(DESTRUCTIVE.has(t.name) ? { destructiveHint: true } : {}) }

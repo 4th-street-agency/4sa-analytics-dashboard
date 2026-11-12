@@ -19,7 +19,7 @@ export function mock(ep, req, url, s, answer) {
   if (m === 'GET') {
     if (s.abStatus) return answer(s.abStatus, { ok: false, message: MIGRATE });
     if (!id) return answer(200, abList(s.abEmpty ? 'empty' : 'full'));
-    if (id === RUNNING) return answer(200, s.abWinner ? abResultsWinner() : abResultsRunning());
+    if (id === RUNNING) return answer(200, s.abWinner ? abResultsWinner() : abResultsRunning(s));
     if (id === DRAFT) return answer(200, abResultsDraft());
     if (id === WON) return answer(200, { ...abResultsWinner(), test: testWon() });
     return answer(404, { ok: false, message: 'There is no test with that id.' });
@@ -118,8 +118,8 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     const t = await page.locator('#content').innerText();
     ok('ab: per variant, visitors, leads and conversion rate', /Original\s*\/pricing\s*415\s*21\s*5\.1%/.test(t) && /Variant B\s*\/pricing-b\s*61\s*5\s*8\.2%/.test(t), t.slice(0, 600));
     ok('ab: chance to be best as a percent', /Chance to be best/.test(t) && /87%/.test(t) && /13%/.test(t), '');
-    ok('ab: lift against the original with its 90% range, in words', t.includes('+18%, likely between +4% and +33%') && /Baseline/.test(t), '');
-    ok('ab: the verdict in plain words', t.includes('Keep running: Variant B needs 37 more visitors; 2 more days.'), t.slice(0, 300));
+    ok('ab: lift against the original with its 90% range, in words', t.includes('+62%, likely between -21% and +158%') && /Baseline/.test(t), '');
+    ok('ab: the verdict in plain words', t.includes('Keep running: Variant B needs 39 more visitors; 2 more days; No variant is 95% likely to be best yet.') && !/not being split/.test(t), t.slice(0, 300));
     ok('ab: never a p-value, and the noindex note', !/p-value|p value|p =|significan/i.test(t) && /noindex, with a canonical link/.test(t), '');
     const chart = await page.evaluate(() => ({ lines: document.querySelectorAll('.ab-pa polyline').length, ends: [...document.querySelectorAll('.ab-end')].map(x => x.textContent), label: document.querySelector('.ab-plot').getAttribute('aria-label') }));
     ok('ab: a daily cumulative conversion chart, one line per variant', chart.lines === 2 && chart.ends.length === 2 && /Conversion rate from the start of the test to each day/.test(chart.label), JSON.stringify(chart).slice(0, 300));
@@ -155,6 +155,23 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     await ctx.close();
   }
 
+  // Visitors not split: middleware.ts is not matching the page. The warning names the page and the matcher line.
+  {
+    const s = { signedIn: true, ab: true, abSplitBad: true };
+    const { ctx, page } = await open(390, 900, s, { url: BASE + `#/optimize/ab?id=${RUNNING}` });
+    await page.waitForSelector('.pg-ab-warn');
+    const w = await page.locator('.pg-ab-warn').innerText();
+    ok('ab: a running test that is not splitting says so, with the count and the matcher to deploy',
+      /Visitors to \/pricing are not being split\./.test(w) && /41 visitors saw it/.test(w) && w.includes("matcher: ['/pricing', '/pricing/']"), w);
+    const fit = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+    ok('ab: the warning fits at 390px', fit);
+    await page.addScriptTag({ content: AXE });
+    const v = await axeRun(page);
+    ok('ab: not-splitting warning axe: 0 violations', v.length === 0, v.join('; '));
+    await page.screenshot({ path: path.join(OUT, 'ab-not-split-390.png') });
+    await ctx.close();
+  }
+
   // A clear winner: the verdict and what to do now. Dark mode: axe and a screenshot.
   {
     const s = { signedIn: true, ab: true, abWinner: true };
@@ -162,7 +179,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     await page.waitForSelector('.pg-ab-verdict');
     const t = await page.locator('.pg-ab-verdict').innerText();
     ok('ab: a winner is named in plain words, with what to do now',
-      /Variant B is the winner: 98% likely to be best\./.test(t) && t.includes('What to do now: make the winning page the control in your site\'s code, then stop the test.'), t);
+      /Variant B is the winner: 98% likely to be best\./.test(t) && t.includes('What to do now: make the winning page the control in your site\'s code and remove middleware.ts in the same deploy, then declare the winner here.'), t);
     await page.waitForTimeout(600);
     await page.screenshot({ path: path.join(OUT, 'ab-results-1440-dark.png') });
     await page.addScriptTag({ content: AXE });
@@ -182,6 +199,8 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     const s = { signedIn: true, ab: true };
     const { ctx, page } = await open(1440, 900, s, { url: BASE + `#/optimize/ab?id=${DRAFT}` });
     await page.waitForSelector('[data-ab-start]');
+    const su = await page.locator('.pg-ab-setup').innerText();
+    ok('ab: a draft lists the site setup before Start, with the exact matcher line', /Before you start/.test(su) && su.includes("matcher: ['/contact', '/contact/']") && /noindex/.test(su), su);
     ok('ab: a draft offers Start and Delete draft, not Stop or Declare winner', await page.locator('[data-ab-delete]').count() === 1 && await page.locator('[data-ab-stop], [data-ab-winner]').count() === 0);
     await page.locator('[data-ab-start]').click(); await openSheet(page);
     const st = await dialog(page).innerText();

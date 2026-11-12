@@ -122,6 +122,19 @@
       <div class="ab-px" aria-hidden="true">${xl}</div></div>` });
   }
 
+  // middleware.ts is installed only while a test runs and matches only its original page (core/edge/README.md).
+  const matcherLine = p => `matcher: [${[p].concat(p !== '/' ? [p + '/'] : []).map(x => `'${x}'`).join(', ')}]`;
+  function setupCard(c, t, R) {
+    const p = t.controlPath, line = c.esc(matcherLine(p)), sp = R.split;
+    if (t.status === 'draft') return c.card({ title: 'Before you start', icon: 'check', cls: 'pg-ab-setup', body: `<ol>
+      <li>Publish each variant page with <code>noindex</code> and a canonical link to <code>${c.esc(p)}</code>, out of the sitemap and menus.</li>
+      <li>In the same deploy, add <code>middleware.ts</code> at the site root (a copy of <code>analytics/edge/ab-middleware.ts</code>) with <code>${line}</code>. Use only the paths your site serves.</li>
+      <li>Then start the test. Only <code>${c.esc(p)}</code> pays for the split; the rest of the site is untouched.</li></ol>` });
+    if (t.status === 'running' && sp && sp.ok === false) return `<div class="card pg-ab-setup pg-ab-warn" role="status"><p><b>Visitors to <code>${c.esc(p)}</code> are not being split.</b> ${c.esc(O().plural(Number(sp.unassigned) || 0, 'visitor'))} saw it since the start without a version. Check that <code>middleware.ts</code> is deployed at the site root with <code>${line}</code>.</p></div>`;
+    if (t.status === 'won' || t.status === 'stopped') return c.muted(`When the site no longer needs the split, remove middleware.ts (or ${p} from its matcher) in the next deploy, so page views stop paying for it.`);
+    return '';
+  }
+
   function testView(c, x) {
     const t = x.test, R = x.results || {}, st = t.status;
     const ran = R.days != null && st !== 'draft' ? `, ${O().plural(Number(R.days) || 0, 'day')} so far` : '';
@@ -136,9 +149,9 @@
     ].filter(Boolean).join('');
     const head = c.card({ title: t.name, icon: 'improve', right: pill(c, st), cls: 'pg-ab-head', body: `<p>Original page <code>${c.esc(t.controlPath)}</code>. ${when} Split: ${c.esc(split)}.</p>${acts ? `<div class="pg-ab-acts">${acts}</div>` : ''}` });
     const V = R.verdict || {}, win = st === 'won' || V.state === 'winner';
-    const verdict = `<div class="card hl pg-ab-verdict"><div><small>Verdict</small><p>${verdictHtml(c, t, R)}</p>${win ? '<p class="pg-ab-now"><strong>What to do now:</strong> make the winning page the control in your site\'s code, then stop the test.</p>' : ''}</div></div>`;
+    const verdict = `<div class="card hl pg-ab-verdict"><div><small>Verdict</small><p>${verdictHtml(c, t, R)}</p>${win ? `<p class="pg-ab-now"><strong>What to do now:</strong> make the winning page the control in your site's code and remove middleware.ts in the same deploy${st !== 'won' ? ', then declare the winner here' : ''}.</p>` : ''}</div></div>`;
     const table = c.card({ title: 'Results by variant', icon: 'rank', right: c.esc('Leads are the goal'), body: variantsTable(c, R) + c.muted('Chance to be best is how likely each page is to have the highest conversion rate, given the visitors and leads so far. Lift is the difference from the original, with the range it most likely falls in (90% likely).') });
-    return `<div class="pg-ab">${flashHtml(c)}<p class="pg-ab-back"><a href="#/optimize/ab">All tests</a></p>${head}${verdict}${table}${chartCard(c, t, R)}${c.muted(NOINDEX)}</div>`;
+    return `<div class="pg-ab">${flashHtml(c)}<p class="pg-ab-back"><a href="#/optimize/ab">All tests</a></p>${head}${setupCard(c, t, R)}${verdict}${table}${chartCard(c, t, R)}${c.muted(NOINDEX)}</div>`;
   }
 
   function abPage(ctx) {

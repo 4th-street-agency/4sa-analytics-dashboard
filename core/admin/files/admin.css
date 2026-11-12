@@ -159,6 +159,10 @@ a.livechip:focus-visible { outline: 2px solid var(--ring, #3F4651); outline-offs
 .pg-ab-verdict p + .pg-ab-now { margin-top: 8px; }
 .pg-ab-now { font-size: 14px !important; color: var(--ink-2); }
 .pg-ab-now strong { color: var(--ink); }
+.pg-ab-setup ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: 14px; line-height: 1.5; color: var(--ink-2); }
+.pg-ab-warn { background: var(--warn-soft); border-color: transparent; }
+.pg-ab-warn p { margin: 0; font-size: 14px; line-height: 1.5; color: var(--ink); }
+.pg-ab-warn b { color: var(--warn-ink); }
 .pg-ab-var { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .pg-ab-var code { color: var(--ink-3); background: none; padding: 0; }
 .pg-ab-pb { display: inline-grid; grid-template-columns: auto; gap: 4px; min-width: 64px; justify-items: end; }

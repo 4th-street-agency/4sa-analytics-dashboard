@@ -2,16 +2,25 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
-## [0.10.1] 2026-11-12: A/B middleware on the Edge runtime, no wait on refresh
+## [0.11.0] 2026-11-12: agents run A/B tests, the split only on the page under test
 
-### Fixed
+### Added
 
-- **The A/B middleware runs on the Edge runtime.** Its `config` now sets `runtime: 'edge'`. Without it Vercel built `middleware.ts` as a Node function, so every page view was a function invocation billed as active CPU, and a first install measured about 20 to 34 ms more time to first byte at the median.
+- **Agent tools for Optimize** (52 tools in all). `list_ab_tests`, `get_ab_test`, `create_ab_test`, `update_ab_test`, `start_ab_test`, `stop_ab_test`, `declare_ab_winner` and `delete_ab_draft` work A/B tests through the page's own code, and `get_heatmap` reads a page's clicks and scroll depth, so an agent that builds the variant page can run the whole test. Read only keys get the three readers.
+  - `start_ab_test` reads the original and each variant page from the live site first, and refuses with a list of problems when a page does not answer 200, redirects, or a variant is not noindex with a canonical link to the original.
+  - Each answer carries `setup`: the `middleware.ts` matcher for that page and what each variant page needs.
+- **The A/B test page shows the site setup.** A draft lists the steps before Start, with the exact matcher line. A running test warns when visitors to its page are not being split (at least 5 visitors since the start, and at least half of them, with no version), which means `middleware.ts` is not matching the page. `GET /admin/api/ab?id=` gains `results.split` (`assigned`, `unassigned`, `ok`) while a test runs.
+
+### Changed
+
+- **The A/B middleware is installed only while a test runs, and matches only the page under test.** On two live Previews the middleware added about 35 ms to first byte on every page it matched, with no test running, on the Edge runtime as on Node, so it no longer runs site wide. Its `config.matcher` is now a placeholder (`'/replace-with-the-test-page'`) that matches no page until the site sets the test's page; an unedited copy costs nothing and splits nothing. INSTALL step 11 and `core/edge/README.md` give the order: variant page and middleware in one deploy, start, check the split, and remove both in the deploy that ends the test.
+- **The middleware runs on the Edge runtime.** Its `config` sets `runtime: 'edge'`; without it Vercel built `middleware.ts` as a Node function, billed as active CPU on every call.
 - **A config refresh no longer holds up a page view.** After the 30 second memory cache, the cached tests keep being used while the fresh read runs in the background (through the platform's `waitUntil`), for up to 5 minutes. Only the first request a new instance handles waits for the read, still at most 75 ms. A failed refresh still serves the control, as before.
 
 **Action needed:**
 
-- Copy the new `analytics/edge/ab-middleware.ts` over `middleware.ts` at the site root again (or, on a site that chains it, add `runtime: 'edge'` to the merged `config` and pass the second argument through: `abSplit(request, context)`). No migration.
+- Do not install `middleware.ts` with this update. A site that already has the 0.10.0 copy at its root should remove it (or replace it with the new file and set the matcher, if a test is about to start). No migration beyond 0.10.0's.
+- Agents: reconnect, or refresh the tool list, to see the nine new tools.
 
 ## [0.10.0] 2026-11-12: Optimize (Heatmaps and A/B tests), every page polished
 

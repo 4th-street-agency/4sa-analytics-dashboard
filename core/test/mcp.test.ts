@@ -16,7 +16,8 @@ const TOOLS = ['get_client', 'get_client_modules', 'search_queries', 'sync_gsc',
   'get_content_pipeline', 'push_to_notion', 'inspect_notion_database', 'get_brief', 'research_keywords', 'get_keyword_data', 'list_keyword_targets', 'reject_keyword_target',
   'refresh_keyword_targets', 'get_topic_map', 'suggest_competitors', 'get_war_room', 'refresh_war_room', 'get_domain_authority', 'get_stored_authority',
   'refresh_domain_authority', 'get_site_health', 'run_site_audit', 'list_ai_citations', 'get_prompt_detail', 'add_target_prompts', 'update_target_prompt', 'delete_target_prompt', 'set_prompt_settings', 'run_ai_platform_prompts', 'find_platform_divergence',
-  'list_alerts', 'get_client_content', 'index_client_site', 'list_audits', 'get_audit', 'create_audit', 'suggest_audit_prompts'];
+  'list_alerts', 'get_client_content', 'index_client_site', 'list_audits', 'get_audit', 'create_audit', 'suggest_audit_prompts',
+  'list_ab_tests', 'get_ab_test', 'create_ab_test', 'update_ab_test', 'start_ab_test', 'stop_ab_test', 'declare_ab_winner', 'delete_ab_draft', 'get_heatmap'];
 // The tools that can spend money on the site's own accounts. Their descriptions say so.
 const PAID = ['research_keywords', 'get_keyword_data', 'refresh_keyword_targets', 'refresh_war_room', 'get_domain_authority', 'refresh_domain_authority', 'run_site_audit',
   'run_ai_platform_prompts', 'index_client_site', 'create_audit', 'suggest_audit_prompts', 'get_client_content', 'get_brief'];

@@ -4,19 +4,29 @@
 served, so there is no flicker: the original page is served as is, and another version is served from its own path by a
 rewrite while the address bar keeps the original address. A cookie keeps each visitor on the same version.
 
-It has no package dependency and no `node:` import, and its `config` sets `runtime: 'edge'`, so it runs on the Edge runtime of any framework Vercel deploys. Without that line Vercel may build it as a Node function, which is slower to answer and billed as active CPU on every page view. Keep `runtime: 'edge'` if you merge its `config` into your own.
+It has no package dependency and no `node:` import, and its `config` sets `runtime: 'edge'`, so it runs on the Edge runtime of any framework Vercel deploys. Without that line Vercel may build it as a Node function, billed as active CPU on every call. Keep `runtime: 'edge'` if you merge its `config` into your own.
 
-## Install
+## Install, only while a test runs
 
-1. Copy `core/edge/ab-middleware.ts` to `middleware.ts` at the root of the site (next to `package.json`). On a site with
-   a `src/` folder that already uses `src/middleware.ts`, see "A site that already has a middleware" below.
-2. Deploy. Nothing else is set up: the middleware reads the running tests from the dashboard's public
-   `/admin/api/ab/active` on the same site, cached for 30 seconds in memory and 60 seconds at the edge. After 30 seconds the
-   cached tests keep being used while a fresh read runs in the background, for up to 5 more minutes, so only the first
-   request a new instance handles waits for the read (at most 75 ms).
-   To check the edge cache on a deploy, look for `x-vercel-cache: HIT` with a rising `age` on repeat reads of
-   `/admin/api/ab/active`. Vercel strips `s-maxage` from the response, so a browser sees only `cache-control: public`.
-3. Start a test in the dashboard (Optimize, A/B tests). Within about a minute the page splits.
+Every request the middleware matches pays for one middleware call: about 35 ms more time to first byte, measured on a
+live Preview with no test running, on the Edge runtime as on Node. So it is never installed site wide.
+
+1. In the deploy that publishes the variant pages, copy `core/edge/ab-middleware.ts` (in a site, `analytics/edge/`) to
+   `middleware.ts` at the root of the site (next to `package.json`). On a site with a `src/` folder that already uses
+   `src/middleware.ts`, see "A site that already has a middleware" below.
+2. Set `config.matcher` to the test's original page, exactly as the site serves it: `['/pricing']`, or
+   `['/pricing', '/pricing/']` on a site with trailing slashes. List every page that has a running test. The copied
+   placeholder, `'/replace-with-the-test-page'`, matches no page, so a copy that was not edited costs nothing and splits
+   nothing. Keep `runtime: 'edge'`.
+3. Deploy, then start the test in the dashboard (Optimize, A/B tests) or with the `start_ab_test` agent tool. The
+   middleware reads the running tests from the dashboard's public `/admin/api/ab/active` on the same site, cached for 30
+   seconds in memory and 60 seconds at the edge. After 30 seconds the cached tests keep being used while a fresh read
+   runs in the background, for up to 5 more minutes, so only the first request a new instance handles waits for the read
+   (at most 75 ms). To check the edge cache on a deploy, look for `x-vercel-cache: HIT` with a rising `age` on repeat
+   reads of `/admin/api/ab/active`. Vercel strips `s-maxage` from the response, so a browser sees only
+   `cache-control: public`.
+4. When the test ends, remove `middleware.ts` (or the page from its matcher) in the deploy that makes the winner the
+   original page.
 
 When the dashboard is not on the same domain as the site, change the default export to point at it:
 
@@ -27,8 +37,8 @@ export default createMiddleware({ configUrl: 'https://dashboard.sample.test/admi
 ## What it does
 
 - Only GET and HEAD requests to a page that is a running test's original path. Never `/admin`, `/api`, paths that start
-  with `/_` (framework files), or a path with a dot in its last part (a file). The `config.matcher` skips those too, so
-  the middleware is not even called for them.
+  with `/_` (framework files), or a path with a dot in its last part (a file). With the matcher set to the test pages
+  only, the middleware is not even called for anything else.
 - A visitor whose cookie `_4sa_ab_<test id>` names a current version keeps it, and the cookie is left as it is.
   Anyone else gets a version at random by the test's shares and the cookie
   `_4sa_ab_<test id>=<key>; Path=/; Max-Age=7776000; SameSite=Lax; Secure` (90 days). A cookie naming a version that no
@@ -57,8 +67,9 @@ export default async function middleware(request: Request, context?: { waitUntil
 }
 ```
 
-If your existing middleware already has a `config.matcher`, keep yours and make sure it still excludes `/admin`, `/api`
-and files, as this one does.
+If your existing middleware already has a `config.matcher`, keep yours: those requests already pay for a middleware call,
+so the split adds only its own work. Make sure it still excludes `/admin` and `/api`, keep `runtime: 'edge'` if it is
+yours to set, and take the split out again when the test ends.
 
 On Next.js, the same file works as `middleware.ts` (or `proxy.ts` on Next.js 16 with the export renamed to `proxy`); the
 `x-middleware-next` and `x-middleware-rewrite` headers it returns are the ones `NextResponse.next()` and

@@ -1,5 +1,7 @@
-// A/B split at the edge: a framework-agnostic Vercel Routing Middleware. Copy this file to middleware.ts at the site's
-// root (see README.md in this folder). It has no package dependency and no node: import, so it runs on the Edge runtime.
+// A/B split at the edge: a framework-agnostic Vercel Routing Middleware. Install it only while a test runs: copy this
+// file to middleware.ts at the site's root in the deploy that adds the variant page, set config.matcher to the test's
+// original page, and remove it in the deploy that ends the test (see README.md in this folder). Every request it matches
+// pays for one middleware call (about 35 ms measured on a site with no test running), so it never matches the whole site. It has no package dependency and no node: import, so it runs on the Edge runtime.
 //
 // For a GET or HEAD to a page that is a running test's control path:
 //   - a visitor whose cookie _4sa_ab_<test id> names a current variant keeps it (the cookie is left as it is);
@@ -191,8 +193,11 @@ export function createMiddleware(opts: MiddlewareOptions = {}): (request: Reques
 
 export default createMiddleware();
 
-// Runs only on page paths: never the dashboard, APIs, framework folders, or a path with a dot (a file).
+// Set matcher to the original page of each running test, exactly as the site serves it (for example ['/pricing'], or
+// ['/pricing', '/pricing/'] on a site with trailing slashes). The placeholder below matches no page, so a copy that was
+// not edited costs nothing and splits nothing; the dashboard's test page warns when visitors are not being split.
+// Vercel reads this object when it builds, so it must stay a plain literal.
 export const config = {
   runtime: 'edge',
-  matcher: ['/((?!admin|api|_next|_astro|_vercel|.*\\..*).*)']
+  matcher: ['/replace-with-the-test-page']
 };
