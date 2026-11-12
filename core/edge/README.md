@@ -14,6 +14,8 @@ It has no package dependency and no `node:` import, and its `config` sets `runti
    `/admin/api/ab/active` on the same site, cached for 30 seconds in memory and 60 seconds at the edge. After 30 seconds the
    cached tests keep being used while a fresh read runs in the background, for up to 5 more minutes, so only the first
    request a new instance handles waits for the read (at most 75 ms).
+   To check the edge cache on a deploy, look for `x-vercel-cache: HIT` with a rising `age` on repeat reads of
+   `/admin/api/ab/active`. Vercel strips `s-maxage` from the response, so a browser sees only `cache-control: public`.
 3. Start a test in the dashboard (Optimize, A/B tests). Within about a minute the page splits.
 
 When the dashboard is not on the same domain as the site, change the default export to point at it:
