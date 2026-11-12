@@ -2,7 +2,7 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
-## [Unreleased]
+## [0.10.0] 2026-11-12: Optimize (Heatmaps and A/B tests), every page polished
 
 ### Added
 
@@ -18,6 +18,22 @@ All notable changes to this package are documented here. The format follows [Kee
   - Results per page: visitors, counted leads, conversion rate, the chance each page is best, the lift against the control with a 90% range, and a daily chart. A Bayesian model on leads per visitor says Keep running, with what is missing, until one page is at least 95% likely to be best, each has 100 visitors and the test has run 7 days. Never a p-value.
   - Create, edit while draft, Start, Stop, Declare winner and Delete draft, with confirms. At most 5 running tests, and one per page.
   - New table `a_ab_tests`. New routes `GET, POST, PUT, DELETE /admin/api/ab` (signed in) and the public, cached `GET /admin/api/ab/active` (running tests' paths and splits only, no names or results).
+
+### Changed
+
+- **Every page polished** (impeccable and Stageshow pass, UI only; no server, database, tracker or route changes).
+  - Summary: Leads by day splits by kind (Form submits, Phone clicks, Email clicks) with a legend, as on Leads, and falls back to one series when per-kind data is missing.
+  - Traffic: the Funnels status pill sits beside the rate, worded as on the Summary target card; the Sources Channel table is sorted by visitors, as its header says; Audience "More" reads "Show browsers".
+  - Content: the Visibility score card leads with today's score and its change; the Search Console Pages table hides its Change column when no row has an earlier position; tables use tabular numbers; "War room" is retitled "Competitor comparison"; Calendar status is a dot instead of a colored side border.
+  - AI search, Page map, Settings and the sign-in card: chart end labels apart, clamped long paths with the full text on hover, field styles instead of browser defaults, 44px sign-in controls, and hover and focus states throughout.
+  - Shared shell: palette selection, caret and scrollbars; a real disabled state on buttons; text cut short by an ellipsis or line clamp shows its full text on hover and focus; the page error card leads with the fact.
+- The Heatmaps page picker has its own padding and chevron instead of the browser's.
+
+### Fixed
+
+- **KPI sparklines show again on every tile.** Since 0.5.0 every tile was its own size container narrower than 720px, so a phone rule hid every sparkline at every width. In a tile narrower than 260px the sparkline now drops under the change.
+- The half funnel (Summary target card, Traffic pinned funnel) no longer overlaps its first two step names and counts at 1440 and 390.
+- A missing content brief shows the error card instead of "undefined".
 
 **Action needed:**
 
