@@ -12,6 +12,12 @@ const TYPES = new Set(['pageview', 'engage', 'lead']);
 const KINDS = new Set(['form', 'call', 'email']);
 const ID = /^[A-Za-z0-9_-]{8,64}$/;
 const MAX_ENGAGED_MS = 30 * 60 * 1000;
+export const MAX_HEAT_CLICKS = 10;
+const DEVICES = new Set(['desktop', 'tablet', 'mobile']);
+const SELECTOR = /^[A-Za-z0-9_\-#.:\[\]()=" >*]+$/;
+const AB_KEY = /^[a-z0-9]{6,16}$/, AB_VALUE = /^[a-z0-9-]{1,20}$/;
+const MAX_AB = 5;
+const MAX_PX = 1_000_000;
 
 export interface CleanEvent {
   type: string;
@@ -30,6 +36,24 @@ export interface CleanEvent {
   engaged_ms: number | null;
   is_test: boolean;
   /** The tracker's device tag: someone on the team or at the client marked this browser as internal. */
+  internal: boolean;
+  /** A/B assignments from the edge middleware's cookies, { "<test id>": "<variant key>" }. Pageview and lead only. */
+  ab: Record<string, string> | null;
+}
+
+export type HeatDevice = 'desktop' | 'tablet' | 'mobile';
+/** One click. rx and ry are null for a click in a form field. */
+export interface HeatClick { s: string; rx: number | null; ry: number | null; x: number; y: number; h: number }
+export interface CleanHeat {
+  visitor: string;
+  session: string;
+  path: string;
+  pv: string;
+  device: HeatDevice;
+  clicks: HeatClick[];
+  /** Deepest share of the document seen, 0 to 100, or null when this beacon carries no scroll depth. */
+  scroll: number | null;
+  is_test: boolean;
   internal: boolean;
 }
 
@@ -51,6 +75,62 @@ function cleanHost(v: unknown): string | null {
   if (!s) return null;
   const h = s.toLowerCase().replace(/^www\./, '');
   return /^[a-z0-9.-]+(:\d+)?$/.test(h) ? h : null;
+}
+
+/** A/B assignments, read leniently: bad entries are dropped, never refused. At most 5. */
+function cleanAb(v: unknown): Record<string, string> | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const out: Record<string, string> = {};
+  let n = 0;
+  for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+    if (n >= MAX_AB) break;
+    if (AB_KEY.test(k) && typeof val === 'string' && AB_VALUE.test(val)) { out[k] = val; n++; }
+  }
+  return n ? out : null;
+}
+
+const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+const share = (v: number) => Math.round(clamp(v, 0, 1) * 1000) / 1000;
+const px = (v: number) => Math.round(clamp(v, 0, MAX_PX));
+
+/** Validates one heat beacon (type heat). Returns the clean beacon, or a plain reason it was refused. */
+export function parseHeat(input: unknown): CleanHeat | string {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return 'Send one JSON object per request.';
+  const o = input as Record<string, unknown>;
+  if (o.type !== 'heat') return 'Unknown event type.';
+  if (typeof o.visitor !== 'string' || !ID.test(o.visitor)) return 'Missing or invalid visitor id.';
+  if (typeof o.session !== 'string' || !ID.test(o.session)) return 'Missing or invalid session id.';
+  if (typeof o.pv !== 'string' || !ID.test(o.pv)) return 'Missing or invalid pageview id.';
+  const path = cleanPath(o.path);
+  if (!path) return 'Missing or invalid path.';
+  if (typeof o.device !== 'string' || !DEVICES.has(o.device)) return 'A heat event needs device desktop, tablet or mobile.';
+  const clicks: HeatClick[] = [];
+  if (o.clicks !== undefined) {
+    if (!Array.isArray(o.clicks)) return 'clicks must be a list.';
+    if (o.clicks.length > MAX_HEAT_CLICKS) return `At most ${MAX_HEAT_CLICKS} clicks per event.`;
+    for (const c of o.clicks as unknown[]) {
+      if (!c || typeof c !== 'object' || Array.isArray(c)) return 'A click must be an object.';
+      const k = c as Record<string, unknown>;
+      if (typeof k.s !== 'string' || !k.s || k.s.length > 200 || !SELECTOR.test(k.s)) return 'A click has an invalid selector.';
+      const x = num(k.x), y = num(k.y), h = num(k.h);
+      if (x === null || y === null || h === null) return 'A click needs x, y and h.';
+      let rx: number | null = null, ry: number | null = null;
+      if (k.f !== 1) {
+        const a = num(k.rx), b = num(k.ry);
+        if (a === null || b === null) return 'A click needs rx and ry.';
+        rx = share(a); ry = share(b);
+      }
+      clicks.push({ s: k.s, rx, ry, x: share(x), y: px(y), h: px(h) });
+    }
+  }
+  const sc = num(o.scroll);
+  const scroll = sc === null ? null : Math.round(clamp(sc, 0, 100));
+  if (!clicks.length && scroll === null) return 'A heat event needs clicks or scroll.';
+  return {
+    visitor: o.visitor, session: o.session, path, pv: o.pv, device: o.device as HeatDevice, clicks, scroll,
+    is_test: o.test === true, internal: o.internal === true
+  };
 }
 
 /** Validates one beacon. Returns the clean event, or a plain reason it was refused. */
@@ -85,7 +165,9 @@ export function parseEvent(input: unknown): CleanEvent | string {
     utm_content: str(o.utm_content, 100),
     lead_kind, lead_target, engaged_ms,
     is_test: o.test === true,
-    internal: o.internal === true
+    internal: o.internal === true,
+    // Engage events never carry ab: a visit is assigned on its pageview, and converts on its lead.
+    ab: type === 'engage' ? null : cleanAb(o.ab)
   };
 }
 
@@ -112,17 +194,51 @@ const VALS = `$1::timestamptz, $2::text, $3::text, $4::text, $5::text, $6::text,
        $12::text, $13::text, $14::text, $15::text, $16::text, $17::text, $18::text, $19::text, $20::int, $21::bool`;
 // Postgres "undefined column": the site runs this code before the 0.6.0 migration added the internal columns.
 const missingColumn = (err: unknown) => (err as { code?: string })?.code === '42703' || /is_internal|internal_reason/.test(String((err as Error)?.message));
+// "undefined table" or "undefined column": the heat tables and a_events.ab arrive with the Optimize migration.
+const missingSchema = (err: unknown) => { const c = (err as { code?: string })?.code; return c === '42P01' || c === '42703'; };
 
 export async function insertEvent(q: Query, e: CleanEvent, extra: { ts: Date; env: string; channel: string; device: string; browser: string; country: string | null; internal?: InternalReason | null }): Promise<void> {
   const params = [extra.ts.toISOString(), extra.env, e.visitor, e.session, e.type, e.path, e.title, e.referrer_host, e.utm_source, e.utm_medium,
     e.utm_campaign, e.utm_term, e.utm_content, extra.channel, extra.device, extra.browser, extra.country, e.lead_kind, e.lead_target,
     e.engaged_ms, e.is_test];
+  const tagged = [...params, !!extra.internal, extra.internal || null];
+  if (e.ab) {
+    try {
+      await q(`INSERT INTO a_events (${COLS}, is_internal, internal_reason, ab) VALUES (${VALS}, $22::bool, $23::text, $24::jsonb)`, [...tagged, JSON.stringify(e.ab)]);
+      return;
+    } catch (err) {
+      // Before the Optimize migration there is no ab column: store the event as before, without it.
+      if (!missingSchema(err)) throw err;
+    }
+  }
   try {
-    await q(`INSERT INTO a_events (${COLS}, is_internal, internal_reason) VALUES (${VALS}, $22::bool, $23::text)`, [...params, !!extra.internal, extra.internal || null]);
+    await q(`INSERT INTO a_events (${COLS}, is_internal, internal_reason) VALUES (${VALS}, $22::bool, $23::text)`, tagged);
   } catch (err) {
     // Keep counting real visits until the migration runs: store the event without its internal tag.
     if (!missingColumn(err)) throw err;
     await q(`INSERT INTO a_events (${COLS}) VALUES (${VALS})`, params);
+  }
+}
+
+/** Stores a heat beacon: its clicks, and its scroll depth (the deepest per pageview wins). Before the Optimize
+ *  migration the tables are missing and the beacon is dropped without an error. */
+export async function insertHeat(q: Query, h: CleanHeat, extra: { ts: Date; env: string; internal?: InternalReason | null }): Promise<void> {
+  const ts = extra.ts.toISOString(), internal = !!extra.internal;
+  const quiet = (err: unknown) => { if (!missingSchema(err)) throw err; };
+  if (h.clicks.length) {
+    const params: unknown[] = [ts, extra.env, h.path, h.device, h.is_test, internal];
+    const rows = h.clicks.map(c => {
+      const at = params.length;
+      params.push(c.s, c.rx, c.ry, c.x, c.y, c.h);
+      return `($1::timestamptz, $2::text, $3::text, $4::text, $${at + 1}::text, $${at + 2}::real, $${at + 3}::real, $${at + 4}::real, $${at + 5}::int, $${at + 6}::int, $5::bool, $6::bool)`;
+    });
+    await q(`INSERT INTO a_heat_clicks (ts, env, path, device, selector, rx, ry, px, py, doc_h, is_test, is_internal) VALUES ${rows.join(', ')}`, params).catch(quiet);
+  }
+  if (h.scroll !== null) {
+    await q(`INSERT INTO a_heat_scroll (env, pv, ts, path, device, depth, is_test, is_internal)
+             VALUES ($1::text, $2::text, $3::timestamptz, $4::text, $5::text, $6::int, $7::bool, $8::bool)
+             ON CONFLICT (env, pv) DO UPDATE SET depth = GREATEST(a_heat_scroll.depth, EXCLUDED.depth)`,
+      [extra.env, h.pv, ts, h.path, h.device, h.scroll, h.is_test, internal]).catch(quiet);
   }
 }
 
@@ -139,7 +255,8 @@ export async function collect(request: Request, env: Env): Promise<Response> {
     const ua = request.headers.get('user-agent') || '';
     // Bots get the same empty 204 as a stored event and nothing is written.
     if (isBot(ua)) return empty(204);
-    const ev = parseEvent(parsed);
+    const isHeat = !!parsed && typeof parsed === 'object' && (parsed as { type?: unknown }).type === 'heat';
+    const ev = isHeat ? parseHeat(parsed) : parseEvent(parsed);
     if (typeof ev === 'string') return text(ev, 400);
 
     const q = db(env), now = nowOf(env);
@@ -148,8 +265,13 @@ export async function collect(request: Request, env: Env): Promise<Response> {
     // Old rate rows are cleared now and then, so the table stays small.
     if (Math.random() < 0.01) await q(`DELETE FROM a_rate WHERE window_start < $1::timestamptz`, [new Date(now.getTime() - 86_400_000).toISOString()]);
 
-    const cc = (request.headers.get('x-vercel-ip-country') || '').toUpperCase();
     const internal = internalReason(ev.internal, clientIp(request), env);
+    // Heat never goes to a_events, so it counts in no visit, lead or engagement figure.
+    if (!('type' in ev)) {
+      await insertHeat(q, ev, { ts: now, env: eventEnv(env), internal });
+      return empty(204);
+    }
+    const cc = (request.headers.get('x-vercel-ip-country') || '').toUpperCase();
     await insertEvent(q, ev, {
       ts: now,
       env: eventEnv(env),

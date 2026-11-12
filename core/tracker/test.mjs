@@ -24,10 +24,25 @@ const page_html = (title) => `<!doctype html><html><head><title>${title}</title>
 <script src="/a.js" defer data-endpoint="/api/a/collect"></script>
 </body></html>`;
 
+// A tall page for heatmaps. /heat-off and /heat-none load the tracker with heat off or sampled out.
+const heat_html = (attrs) => `<!doctype html><html><head><title>Heat</title>
+<style>body{margin:0;font:16px sans-serif}#hero{padding:40px}#hero button{width:200px;height:100px;border:0;padding:0}
+section{padding:20px}span{display:inline-block;width:100px;height:40px}.spacer{height:3000px}</style></head><body>
+<div id="hero"><button type="button">Book</button></div>
+<section data-block="cta"><p>Text <span>Go</span></p></section>
+<form><input id="name-field" type="text"><input type="password" class="pw"><textarea></textarea><div contenteditable="true">edit me</div></form>
+<a id="tel" href="tel:+16145550123">Call</a>
+<div class="spacer"></div>
+<script src="/a.js" defer data-endpoint="/api/a/collect" ${attrs}></script>
+</body></html>`;
+
 const server = createServer((req, res) => {
   const p = req.url.split('?')[0];
   if (p === '/a.js') { res.setHeader('content-type', 'text/javascript'); return res.end(js); }
   res.setHeader('content-type', 'text/html');
+  if (p === '/heat') return res.end(heat_html(''));
+  if (p === '/heat-off') return res.end(heat_html('data-heat="off"'));
+  if (p === '/heat-none') return res.end(heat_html('data-heat-sample="0"'));
   res.end(page_html(p === '/' ? 'Home' : p.replace(/\W+/g, ' ').trim()));
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -291,12 +306,197 @@ console.log('internal device tag');
   await ctx.close();
 }
 
+// 12. Heatmap clicks
+console.log('heat clicks');
+const heats = (events) => events.filter((e) => e.type === 'heat');
+const heatClicks = (events) => heats(events).flatMap((e) => e.clicks || []);
+{
+  const { ctx, page, events, errors } = await open();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(base + '/heat?utm_source=x');
+  await sleep(250);
+  await page.click('#hero button', { position: { x: 50, y: 25 } });
+  await page.click('section span', { position: { x: 10, y: 30 } });
+  await sleep(150);
+  ok(heats(events).length === 0, 'clicks wait in a buffer until 10 or the flush', heats(events));
+  await hide(page, true);
+  await sleep(200);
+  const hb = heats(events);
+  ok(hb.length === 1, 'one heat beacon at the flush', hb);
+  const h = hb[0] || {};
+  const pvEv = events.find((e) => e.type === 'pageview');
+  ok(/^[0-9a-f]{24}$/.test(h.pv) && h.path === '/heat' && h.device === 'desktop' && h.session === pvEv.session && h.visitor === pvEv.visitor,
+    'heat carries pv, path without query, device, visitor and session', h);
+  const [c1, c2] = h.clicks || [];
+  ok(c1 && c1.s === '#hero > button:nth-of-type(1)', 'an id stops the selector walk, then tag:nth-of-type', c1);
+  ok(c1 && c1.rx === 0.25 && c1.ry === 0.25, 'rx and ry are the place inside the element', c1);
+  ok(c1 && c1.x > 0 && c1.x < 1 && Number.isInteger(c1.y) && c1.y > 0 && Number.isInteger(c1.h) && c1.h > 3000, 'x is a share of the width, y and h are page px', c1);
+  ok(c2 && c2.s === 'section[data-block="cta"] > p:nth-of-type(1) > span:nth-of-type(1)', 'a short data attribute names an element', c2);
+  ok(c1 && Object.keys(c1).sort().join() === 'h,rx,ry,s,x,y', 'a click carries only s, rx, ry, x, y, h', c1);
+  ok(!JSON.stringify(h).includes('Book') && !JSON.stringify(h).includes('Go'), 'no text content in a heat beacon');
+  ok(!('ab' in h), 'heat never carries ab');
+  ok(errors.length === 0, 'no page errors', errors);
+  await ctx.close();
+}
+console.log('heat form fields');
+{
+  const { ctx, page, events } = await open();
+  await page.goto(base + '/heat');
+  await sleep(200);
+  await page.fill('.pw', 'hunter2secret');
+  await page.fill('#name-field', 'Jane Sample');
+  events.length = 0;
+  await page.click('#name-field');
+  await page.click('.pw');
+  await page.click('textarea');
+  await page.click('[contenteditable]');
+  await hide(page, true);
+  await sleep(200);
+  const cs = heatClicks(events);
+  ok(cs.length === 4 && cs.every((c) => c.f === 1 && !('rx' in c) && !('ry' in c)), 'form fields (password included) send f:1 and no rx/ry', cs);
+  ok(cs[0] && cs[0].s === '#name-field', 'a field is named by its selector only', cs[0]);
+  const raw = JSON.stringify(events);
+  ok(!raw.includes('hunter2secret') && !raw.includes('Jane Sample'), 'never a field value', raw.slice(0, 300));
+  await ctx.close();
+}
+console.log('heat cap and chunks');
+{
+  const { ctx, page, events } = await open();
+  await page.goto(base + '/heat');
+  await sleep(200);
+  for (let i = 0; i < 10; i++) await page.click('#hero button', { position: { x: 5 + i, y: 5 } });
+  await sleep(150);
+  ok(heats(events).length === 1 && heats(events)[0].clicks.length === 10, 'ten buffered clicks are sent at once', heats(events));
+  for (let i = 0; i < 50; i++) await page.click('#hero button', { position: { x: 5, y: 5 + (i % 50) } });
+  await hide(page, true);
+  await sleep(200);
+  ok(heatClicks(events).length === 50, 'at most 50 clicks per pageview', heatClicks(events).length);
+  ok(heats(events).every((e) => (e.clicks || []).length <= 10), 'never more than 10 clicks in one beacon');
+  await astroNav(page, '/heat2', 'Heat 2');
+  await sleep(300);
+  const pvs = events.filter((e) => e.type === 'pageview');
+  await page.click('#hero button');
+  await hide(page, false); await hide(page, true);
+  await sleep(200);
+  const last = heats(events).pop();
+  ok(last && last.path === '/heat2' && last.clicks && last.clicks.length === 1, 'the cap resets on each pageview', last);
+  ok(last && heats(events)[0].pv !== last.pv && pvs.length === 2, 'a new pv id on each pageview', heats(events).map((e) => e.pv));
+  await ctx.close();
+}
+console.log('heat scroll depth');
+{
+  const { ctx, page, events } = await open();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(base + '/heat');
+  await sleep(200);
+  await page.evaluate(() => window.scrollTo(0, 1000));
+  await sleep(150);
+  await page.evaluate(() => window.scrollTo(0, 200));
+  await sleep(150);
+  ok(heats(events).length === 0, 'scroll alone sends nothing before the flush');
+  await hide(page, true);
+  await sleep(200);
+  const docH = await page.evaluate(() => document.documentElement.scrollHeight);
+  const h = heats(events)[0] || {};
+  ok(h.scroll === Math.round((1000 + 800) / docH * 100), 'scroll is the deepest share seen, at the flush', { scroll: h.scroll, want: Math.round(1800 / docH * 100) });
+  ok(!('clicks' in h), 'no clicks key when there were none', h);
+  await hide(page, false);
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  await sleep(200);
+  ok(heats(events).length === 1, 'scroll is not sent again when it did not grow', heats(events));
+  await hide(page, false);
+  await page.evaluate(() => window.scrollTo(0, 2000));
+  await sleep(100);
+  await hide(page, true);
+  await sleep(200);
+  ok(heats(events).length === 2 && heats(events)[1].scroll > h.scroll, 'scroll is sent again when it grew', heats(events));
+  await ctx.close();
+}
+console.log('heat sampling and off');
+{
+  for (const p of ['/heat-off', '/heat-none']) {
+    const { ctx, page, events } = await open();
+    await page.goto(base + p);
+    await sleep(200);
+    await page.click('#hero button');
+    await page.evaluate(() => window.scrollTo(0, 1500));
+    await hide(page, true);
+    await sleep(200);
+    ok(events.some((e) => e.type === 'pageview') && heats(events).length === 0, `no heat on ${p}, other events still sent`, events.map((e) => e.type));
+    const s = await page.evaluate(() => JSON.parse(sessionStorage.getItem('_4sa_s')));
+    ok(s && s.h === 0, `the sampling decision is kept in the session on ${p}`, s);
+    await ctx.close();
+  }
+  const { ctx, page } = await open();
+  await page.goto(base + '/heat');
+  await sleep(200);
+  const s = await page.evaluate(() => JSON.parse(sessionStorage.getItem('_4sa_s')));
+  ok(s && s.h === 1, 'heat on by default, kept in the session', s);
+  await ctx.close();
+}
+
+// 13. No-track flag
+console.log('no-track flag');
+{
+  for (const how of ['query', 'window.name']) {
+    const { ctx, page, events, errors } = await open();
+    let hits = 0;
+    page.on('request', (r) => { if (r.url().includes('/api/a/collect')) hits++; });
+    if (how === 'window.name') await page.addInitScript(() => { window.name = '_4sa_nt'; });
+    await page.goto(base + (how === 'query' ? '/heat?_4sa_nt=1' : '/heat'));
+    await sleep(200);
+    await page.click('#hero button');
+    await page.click('#tel').catch(() => {});
+    await page.evaluate(() => { window.scrollTo(0, 1500); window.dispatchEvent(new CustomEvent('analytics:lead', { detail: { kind: 'form', target: 'x' } })); });
+    await astroNav(page, '/about', 'About');
+    await sleep(300);
+    await hide(page, true);
+    await sleep(200);
+    ok(hits === 0 && events.length === 0, `no-track by ${how}: zero requests`, events);
+    ok(await page.evaluate(() => typeof window.__4saAnalytics) === 'undefined', `no-track by ${how}: no global`);
+    ok(await page.evaluate(() => sessionStorage.getItem('_4sa_s') === null && localStorage.getItem('_4sa_v') === null), `no-track by ${how}: nothing stored`);
+    ok(errors.length === 0, 'no page errors', errors);
+    await ctx.close();
+  }
+}
+
+// 14. A/B assignment cookies
+console.log('ab cookies');
+{
+  const { ctx, page, events } = await open();
+  const url = base + '/';
+  await ctx.addCookies([
+    { name: '_4sa_ab_hero01test', value: 'b', url },
+    { name: '_4sa_ab_price2026', value: 'control', url },
+    { name: '_4sa_ab_BAD', value: 'x', url },
+    { name: '_4sa_ab_okid0001', value: 'Not Valid', url },
+    { name: 'other', value: 'y', url }
+  ]);
+  await page.goto(url);
+  await sleep(200);
+  await page.evaluate(() => document.querySelectorAll('a').forEach((a) => a.addEventListener('click', (e) => e.preventDefault())));
+  await page.click('#tel');
+  await hide(page, true);
+  await sleep(200);
+  const want = JSON.stringify({ hero01test: 'b', price2026: 'control' });
+  const pvEv = events.find((e) => e.type === 'pageview'), lead = events.find((e) => e.type === 'lead'), eng = events.find((e) => e.type === 'engage');
+  ok(pvEv && JSON.stringify(pvEv.ab) === want, 'pageview carries ab from valid cookies only', pvEv);
+  ok(lead && JSON.stringify(lead.ab) === want, 'lead carries ab', lead);
+  ok(eng && !('ab' in eng), 'engage never carries ab', eng);
+  await ctx.close();
+  const b = await open();
+  await b.page.goto(base + '/');
+  await sleep(200);
+  ok(b.events.length && b.events.every((e) => !('ab' in e)), 'no ab key without cookies', b.events);
+  await b.ctx.close();
+}
+
 // 11. Size
 console.log('size');
 {
   const gz = gzipSync(js, { level: 9 }).length;
   console.log(`  tracker.js: ${js.length} bytes raw, ${gz} bytes gzip`);
-  ok(gz < 3072, 'gzip size under 3 KB', gz);
+  ok(gz < 4400, 'gzip size under about 4.3 KB', gz);
   ok(!/[–—]/.test(js.toString()), 'no dashes in the script');
 }
 
