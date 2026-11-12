@@ -185,7 +185,9 @@
       const bw = 100 / (n + 0.8 * (n - 1)), g = bw * 0.8;
       const x = i => i * (bw + g), hp = v => Math.min(v / first, 1) * 100;
       const al = i => i === 0 ? 'a0' : i === n - 1 ? 'a1' : 'am';
-      const lw = bw + g * 0.9, lx = i => i === 0 ? 0 : i === n - 1 ? 100 - lw : x(i) + bw / 2 - lw / 2;
+      // Each count and name sits in its own cell, centered on its bar and split from its neighbors at the midpoint between
+      // bars, so neighboring words never overlap: the first and last cells start and end at the card's edges.
+      const mid = i => x(i) + bw / 2 + (bw + g) / 2, cols = steps.map((s, i) => ((i === n - 1 ? 100 : mid(i)) - (i ? mid(i - 1) : 0)).toFixed(2) + '%').join(' ');
       const rateOf = i => Math.round(steps[i][1] / (steps[i - 1][1] || 1) * 100);
       const sentence = steps.map((s, i) => `${s[0]} ${fmt(s[1])}` + (i ? ` (${rateOf(i)}% continued${s[2] ? `, target ${s[2]}%` : ''})` : '')).join(', then ');
       let slopes = '', bars = '';
@@ -201,9 +203,9 @@
         const r = rateOf(i), t = steps[i][2], under = t && r < t;
         return `<em class="hf-pill${under ? ' under' : ''}">${under ? '&#9660;' : ''}${r}%</em>${big && t ? `<small class="hf-tgt">target ${t}%</small>` : ''}`;
       };
-      const nums = steps.map((s, i) => `<span class="${al(i)}" style="left:${lx(i).toFixed(2)}%;width:${lw.toFixed(2)}%"><b>${esc(fmt(s[1]))}</b>${pillOf(i)}</span>`).join('');
-      const names = steps.map((s, i) => `<span class="${al(i)}" style="left:${lx(i).toFixed(2)}%;width:${lw.toFixed(2)}%">${esc(s[0])}</span>`).join('');
-      return `<div class="hf" role="img" aria-label="${esc(sentence)}"><div class="hf-row n" aria-hidden="true">${nums}</div><div class="hf-plot" style="--hfh:${h}px" aria-hidden="true"><svg viewBox="0 0 100 100" preserveAspectRatio="none">${slopes}</svg>${bars}</div><div class="hf-row l" aria-hidden="true">${names}</div></div>`;
+      const nums = steps.map((s, i) => `<span class="${al(i)}"><b>${esc(fmt(s[1]))}</b>${pillOf(i)}</span>`).join('');
+      const names = steps.map((s, i) => `<span class="${al(i)}">${esc(s[0])}</span>`).join('');
+      return `<div class="hf" role="img" aria-label="${esc(sentence)}" style="--hfc:${cols}"><div class="hf-row n" aria-hidden="true">${nums}</div><div class="hf-plot" style="--hfh:${h}px" aria-hidden="true"><svg viewBox="0 0 100 100" preserveAspectRatio="none">${slopes}</svg>${bars}</div><div class="hf-row l" aria-hidden="true">${names}</div></div>`;
     },
     // Score ring for a topic or a query: green from 40, amber 20 to 39, red under 20, "None" when there is no score.
     scoreRing: s => s == null || isNaN(s) ? '<span class="muted">None</span>' : `<span class="ring sm ${s >= 40 ? '' : s >= 20 ? 'warn' : 'bad'}" style="--s:${+s}" title="Score ${+s} of 100">${+s}</span>`,

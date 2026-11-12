@@ -402,7 +402,7 @@
   const sk = (cls, w) => `<span class="skbar ${cls || ''}"${w ? ` style="width:${w}"` : ''}></span>`;
   function skeletonHtml(failed) {
     // A failed load is one error for the whole page, not the same error on every card.
-    if (failed && !(!state.missing && siteOf(state.group))) return `<div class="card err page-err" role="alert"><div class="errmsg"><span>Could not load this page. Check the connection, then try again.</span><button type="button" class="btn" data-retry>Retry</button></div></div>`;
+    if (failed && !(!state.missing && siteOf(state.group))) return `<div class="card err page-err" role="alert"><div class="errmsg"><span><b>Could not load this page.</b> Check the connection, then try again.</span><button type="button" class="btn" data-retry>Retry</button></div></div>`;
     const wrapCard = (inner, extra) => failed
       ? `<div class="card err ${extra || ''}"><div class="errmsg"><span>Could not load this.</span><button type="button" class="btn" data-retry>Retry</button></div></div>`
       : `<div class="card skel ${extra || ''}" aria-hidden="true">${inner}</div>`;
@@ -757,6 +757,18 @@
   app.addEventListener('focusin', e => { const el = tipTarget(e.target); if (!el) { hideTip(); return; } const r = el.getBoundingClientRect(); showTip(el, r.left + r.width / 2, r.top); });
   app.addEventListener('focusout', hideTip);
   document.addEventListener('keydown', e => { if (e.key === 'Escape') hideTip(); });
+  // Text cut short with an ellipsis or a line clamp shows its full text on hover and focus, as a native title. Only the
+  // element under the pointer and its parent are measured, and only when they have no title of their own.
+  const fullText = e => {
+    for (let el = e.target, i = 0; el && el !== app && i < 2; el = el.parentElement, i++) {
+      if (el.nodeType !== 1 || el.hasAttribute('title') || el.dataset.tip) continue;
+      const cs = getComputedStyle(el);
+      const cut = (cs.textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth + 1) || (cs.webkitLineClamp !== 'none' && cs.webkitLineClamp && el.scrollHeight > el.clientHeight + 1);
+      if (cut) { const t = el.textContent.trim(); if (t) el.title = t; return; }
+    }
+  };
+  app.addEventListener('pointerover', fullText);
+  app.addEventListener('focusin', fullText);
 
   // Hydration helpers used by every page. Each one marks what it bound, so hydrating twice is harmless.
   const once = (el, k) => { if (el.dataset[k]) return false; el.dataset[k] = '1'; return true; };
