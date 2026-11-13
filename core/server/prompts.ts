@@ -3,7 +3,10 @@
 //   GET                              the prompts with their latest check per engine, trends, who is cited instead,
 //                                    the month's spend and the settings. 200 { ok: true, configured, ... } (see list())
 //   GET    ?id=ID                    one prompt and its checks, newest first, with the answer excerpt and its sources, the
-//                                    tracked competitors each answer names or cites, and the tone of each engine's latest answer
+//                                    tracked competitors each answer names or cites, and the tone of each engine's latest
+//                                    answer. Each engine's latest check also carries answer, the whole answer as the engine
+//                                    gave it (up to ANSWER_MAX characters, line breaks kept), or null when it was checked
+//                                    before 0.12.0 kept it.
 //   POST                             { text, topic?, engines? }   adds a prompt. 201 { ok: true, prompt }
 //   PUT    ?id=ID                    { text?, topic?, engines?, active? }   edits, pauses or resumes it. 200 { ok: true, prompt }
 //   DELETE ?id=ID                    deletes it. Its checks stay, so the month's spend does not drop. 200 { ok: true }
@@ -58,6 +61,8 @@ export const SWEEP_CHECKS = 12;
 const SWEEP_PARALLEL = 4;
 const RUN_MS = 150_000;
 const EXCERPT = 600;
+/** The whole answer is kept up to this many characters (a_prompt_runs.answer, from 0.12.0). */
+export const ANSWER_MAX = 20000;
 const HISTORY_DAYS = 120;
 
 /** Suggest prompts: how many to ask for, and how many key pages to read beside the home page. */
@@ -134,12 +139,18 @@ async function store(q: Query, env: Env, job: Job, c: Check, s: Settings): Promi
   const a = c.answer, pos = a ? citedAt(a.sources, s.domain) : null;
   const named = a ? namedIn(a.text, s.brands) : null;
   const excerpt = a ? a.text.replace(/\s+/g, ' ').trim().slice(0, EXCERPT) : null;
-  await q(
-    `INSERT INTO a_prompt_runs (prompt_id, engine, checked_at, ok, error, cited, named, position, sources, brands, excerpt, cost_micro, monid_run_id, attempts)
-     VALUES ($1::text, $2::text, $3::timestamptz, $4::bool, $5::text, $6::bool, $7::bool, $8::int, $9::jsonb, $10::jsonb, $11::text, $12::int, $13::text, $14::int)`,
-    [job.promptId, job.engine.id, nowOf(env).toISOString(), c.ok, c.error, a ? pos !== null : null, a ? named : null, pos,
-      a ? JSON.stringify(a.sources) : null, a ? JSON.stringify(a.brands) : null, excerpt, c.costMicro, c.runId, Math.max(1, c.attempts)]
-  );
+  const answer = a ? a.text.replace(/\r\n?/g, '\n').trim().slice(0, ANSWER_MAX) || null : null;
+  const cols = 'prompt_id, engine, checked_at, ok, error, cited, named, position, sources, brands, excerpt, cost_micro, monid_run_id, attempts';
+  const vals = '$1::text, $2::text, $3::timestamptz, $4::bool, $5::text, $6::bool, $7::bool, $8::int, $9::jsonb, $10::jsonb, $11::text, $12::int, $13::text, $14::int';
+  const params = [job.promptId, job.engine.id, nowOf(env).toISOString(), c.ok, c.error, a ? pos !== null : null, a ? named : null, pos,
+    a ? JSON.stringify(a.sources) : null, a ? JSON.stringify(a.brands) : null, excerpt, c.costMicro, c.runId, Math.max(1, c.attempts)];
+  try {
+    await q(`INSERT INTO a_prompt_runs (${cols}, answer) VALUES (${vals}, $15::text)`, [...params, answer]);
+  } catch (err) {
+    // Before the 0.12.0 migration there is no answer column: keep the check, without its whole answer.
+    if ((err as { code?: string })?.code !== '42703') throw err;
+    await q(`INSERT INTO a_prompt_runs (${cols}) VALUES (${vals})`, params);
+  }
   return { promptId: job.promptId, engine: job.engine.id, state: stateOf({ ok: c.ok, cited: pos !== null, named }), error: c.error };
 }
 
@@ -448,12 +459,17 @@ async function list(request: Request, env: Env, q: Query): Promise<Response> {
   });
 }
 
+/** For a select over a_prompt_runs r: answer, the whole stored answer of each engine's newest row only (null on the
+ *  others, and on every row before the 0.12.0 migration, since to_jsonb reads a column that may not exist yet). */
+export const LATEST_ANSWER = `CASE WHEN row_number() OVER (PARTITION BY r.engine ORDER BY r.checked_at DESC, r.id DESC) = 1
+         THEN to_jsonb(r) ->> 'answer' END AS answer`;
+
 async function detail(request: Request, env: Env, q: Query, id: string): Promise<Response> {
   const p = (await q(`SELECT id, text, topic, engines, active, created_by, created_at FROM a_prompts WHERE id = $1::text AND deleted_at IS NULL`, [id]))[0];
   if (!p) return refuse(404, 'That prompt no longer exists. Reload the page.');
   const [runs, tracked, s] = await Promise.all([
     q(`SELECT r.id, r.engine, r.checked_at, r.ok, r.error, r.cited, r.named, r.position, r.sources, r.brands, r.excerpt, r.cost_micro, r.attempts,
-         to_jsonb(r) ->> 'tone' AS tone
+         to_jsonb(r) ->> 'tone' AS tone, ${LATEST_ANSWER}
        FROM a_prompt_runs r WHERE r.prompt_id = $1::text ORDER BY r.checked_at DESC, r.id DESC LIMIT 60`, [id]),
     listCompetitors(q),
     readSettings(q, env, request)
@@ -466,7 +482,7 @@ async function detail(request: Request, env: Env, q: Query, id: string): Promise
     return {
       id: String(r.id), engine: String(r.engine), checkedAt: iso(r.checked_at), state: stateOf(r), ok: !!r.ok, error: r.ok ? null : String(r.error || 'No answer.'),
       cited: r.cited == null ? null : !!r.cited, named: r.named == null ? null : !!r.named, position: r.position == null ? null : Number(r.position),
-      sources: srcs, brands, excerpt: r.excerpt ? String(r.excerpt) : '',
+      sources: srcs, brands, excerpt: r.excerpt ? String(r.excerpt) : '', answer: r.answer ? String(r.answer) : null,
       competitors: r.ok ? competitorsIn(`${r.excerpt || ''} ${brands.join(' ')}`, srcs, tracked) : [],
       tone: knownTone(r, brand),
       cost: Number(r.cost_micro || 0) / 1e6, attempts: Number(r.attempts || 1)

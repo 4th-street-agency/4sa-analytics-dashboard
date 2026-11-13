@@ -28,7 +28,8 @@ live Preview with no test running, on the Edge runtime as on Node. So it is neve
 4. When the test ends, remove `middleware.ts` (or the page from its matcher) in the deploy that makes the winner the
    original page.
 
-When the dashboard is not on the same domain as the site, change the default export to point at it:
+When the dashboard is not on the same domain as the site, change the default export to point at it (add
+`consentCookie` beside `configUrl` on a site with consent mode):
 
 ```ts
 export default createMiddleware({ configUrl: 'https://dashboard.sample.test/admin/api/ab/active' });
@@ -44,6 +45,11 @@ export default createMiddleware({ configUrl: 'https://dashboard.sample.test/admi
   `_4sa_ab_<test id>=<key>; Path=/; Max-Age=7776000; SameSite=Lax; Secure` (90 days). A cookie naming a version that no
   longer exists is replaced the same way.
 - Bots and a request with `_4sa_nt` in its query (the dashboard's heatmap frame) get the original page and no cookie.
+- On a site whose tracker runs with `data-consent="required"` (INSTALL step 6), split only visitors who agreed:
+  `export default createMiddleware({ consentCookie: '_4sa_consent' });`. A visitor without that cookie set to `1` gets
+  the original page and no cookie, and an assignment cookie from before is removed. The first pageview a visitor sends
+  after agreeing on the test page itself is marked as served before consent, so the dashboard's split check leaves it
+  out instead of warning.
 - When the dashboard cannot be read (an error, a status other than 200, an answer that is not the expected JSON, or no
   answer within 75 ms) every visitor gets the original page and no cookie. A failed read is tried again after 5 seconds.
 - The tracker reads the cookies and sends the assignment with every pageview and lead, so the dashboard can count
@@ -51,7 +57,9 @@ export default createMiddleware({ configUrl: 'https://dashboard.sample.test/admi
 
 ## A site that already has a middleware
 
-Keep one `middleware.ts`. Put this file next to it as `ab-middleware.ts`, and call the split first:
+Vercel runs one root middleware. Keep the site's file (`middleware.ts` or `middleware.js`), put this file next to it as
+`ab-middleware.ts`, and call the split first. A `middleware.js` can import the `.ts` file, since Vercel bundles the
+middleware with its imports; check that the Preview build passes before the test starts.
 
 ```ts
 import abSplit from './ab-middleware';

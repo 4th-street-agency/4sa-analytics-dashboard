@@ -37,7 +37,7 @@ import { configured, moduleStatus, ready } from './keys.ts';
 import { keywordData, listTargets, refreshTargets, rejectTarget, research } from './keywords.ts';
 import { ENGINES, type Source } from './monid.ts';
 import { inspect, listDatabases, NotionError, push } from './notion.ts';
-import { capMicro, checkPrompt, checkSettings, configured as monidConfigured, createPrompt, deletePrompt, MAX_PROMPTS, PROMPT_ID, readSettings, savePromptSettings, siteName, updatePrompt } from './prompts.ts';
+import { capMicro, checkPrompt, checkSettings, configured as monidConfigured, createPrompt, deletePrompt, LATEST_ANSWER, MAX_PROMPTS, PROMPT_ID, readSettings, savePromptSettings, siteName, updatePrompt } from './prompts.ts';
 import { runJobNow } from './jobs.ts';
 import { clientIp, ConfigError, db, hit, keyedHash, nowOf, redactSecrets, empty, json, type Env, type Query, type Row } from './shared.ts';
 import { canSpend, dataforseoCap, spent } from './spend.ts';
@@ -505,16 +505,17 @@ tool('list_ai_citations', true, 'How AI answer engines treat the site\'s target 
   return done(base);
 });
 
-tool('get_prompt_detail', true, 'One target prompt in depth: each check newest first with its state (cited, named, absent, or none when the call failed and then its error), the sources, who is cited instead and which tracked competitors are named. Pass includeAnswers to read the stored answer excerpt, which shows why a rival is cited. Free.', schema({
+tool('get_prompt_detail', true, 'One target prompt in depth: each check newest first with its state (cited, named, absent, or none when the call failed and then its error), the sources, who is cited instead and which tracked competitors are named. Pass includeAnswers to read the stored answer excerpt, which shows why a rival is cited, and each engine\'s newest whole answer. Free.', schema({
   promptId: str('The prompt\'s id, from list_ai_citations by-prompt.'),
-  includeAnswers: bool('Include the stored answer excerpt for each check.'),
+  includeAnswers: bool('Include the stored answer excerpt for each check, and answer, the whole answer, on each engine\'s newest check (null when it was checked before the whole answer was kept).'),
   answerLimit: int('Most checks to return, default 20.', 1, 60)
 }, ['promptId']), async (c, a) => {
   const p = (await c.q(`SELECT id, text, topic, engines, active, created_at FROM a_prompts WHERE id = $1::text AND deleted_at IS NULL`, [a.promptId]))[0];
   if (!p) return fail('That prompt no longer exists. Reload the page.');
   const [runs, tracked, s] = await Promise.all([
-    c.q(`SELECT id, engine, checked_at, ok, error, cited, named, position, sources, brands, excerpt, cost_micro, attempts
-         FROM a_prompt_runs WHERE prompt_id = $1::text ORDER BY checked_at DESC, id DESC LIMIT $2::int`, [a.promptId, a.answerLimit ?? 20]),
+    c.q(`SELECT r.id, r.engine, r.checked_at, r.ok, r.error, r.cited, r.named, r.position, r.sources, r.brands, r.excerpt, r.cost_micro, r.attempts,
+         ${LATEST_ANSWER}
+         FROM a_prompt_runs r WHERE prompt_id = $1::text ORDER BY checked_at DESC, id DESC LIMIT $2::int`, [a.promptId, a.answerLimit ?? 20]),
     listCompetitors(c.q),
     readSettings(c.q, c.env, c.request)
   ]);
@@ -527,7 +528,7 @@ tool('get_prompt_detail', true, 'One target prompt in depth: each check newest f
       id: String(r.id), engine: String(r.engine), checkedAt: iso(r.checked_at), state: stateOf(r), ok: !!r.ok, error: r.ok ? null : String(r.error || 'No answer.'),
       cited: r.cited == null ? null : !!r.cited, named: r.named == null ? null : !!r.named, position: r.position == null ? null : Number(r.position),
       sources, brands, competitors: r.ok ? competitorsIn(`${r.excerpt || ''} ${brands.join(' ')}`, sources, tracked) : [],
-      cost: num(r.cost_micro) / 1e6, attempts: num(r.attempts) || 1, ...(a.includeAnswers ? { excerpt: r.excerpt ? String(r.excerpt) : '' } : {})
+      cost: num(r.cost_micro) / 1e6, attempts: num(r.attempts) || 1, ...(a.includeAnswers ? { excerpt: r.excerpt ? String(r.excerpt) : '', answer: r.answer ? String(r.answer) : null } : {})
     };
   });
   return done({

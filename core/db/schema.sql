@@ -382,6 +382,9 @@ INSERT INTO a_notion (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 
 -- The tone of an answer, read once on the site's own OpenAI or Gemini key and kept (answers.ts). Null is not read yet.
 ALTER TABLE a_prompt_runs ADD COLUMN IF NOT EXISTS tone text;
+-- 0.12.0: the whole answer as the engine gave it, up to 20,000 characters with its line breaks (excerpt stays the
+-- first 600 characters, on one line, for matching and tone). Null on checks from before.
+ALTER TABLE a_prompt_runs ADD COLUMN IF NOT EXISTS answer text;
 
 -- How far the Search Console sync has pulled for the property, kept after each batch, so a failed run carries on from
 -- there instead of starting the 16 month backfill again (gsc.ts). Null before the first batch and after a new property.

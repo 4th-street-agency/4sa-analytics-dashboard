@@ -59,6 +59,7 @@ Indexes on `a_events (env, ts)`, `(env, type, ts)`, `(env, session)`.
 - Respects `navigator.globalPrivacyControl` by not storing the visitor id (events still counted per session).
 - Internal device tag: `?internal=1` on any page stores `_4sa_i = 1` in localStorage and every later event carries `"internal": true`; `?internal=0` stores `0` and stops it. The dashboard sets `1` when someone signs in, unless the browser holds `0`. Nothing else is stored for it.
 - Never runs under `/admin`.
+- Consent mode (opt-in per site, `data-consent="required"` on the tag): nothing stored and nothing sent until the first-party cookie `_4sa_consent=1`; the site fires `4sa:consent` after setting or removing it. Withdrawal removes the stored ids.
 
 ## Data endpoint shape
 `/admin/api/data` returns exactly the shape of `Proto.data(p)` in `prototype/files/proto-data.js` for the MVP groups (`leads`, `traffic`, `ai` without crawlers and reads, `settings.site`), plus `meta: { live: true, env, from, to, prevFrom, prevTo, lastEventAt, unit, buckets, internal: { included, visitors, leads } }`. Every count is computed from `a_events` for the window; previous-period figures for deltas use the same window length just before. Delta pairs follow the prototype's form `[dir, text, 'small'?]` with the same small-sample rule (under 20 in either period). Fields the MVP cannot compute yet are omitted, and the UI hides what is missing.
