@@ -2,6 +2,11 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [0.12.1] 2026-11-13: page map dot grid follows pan and zoom
+
+### Changed
+- Page map: the dot grid behind the cards now sits on the map. It pans with the cards, and the dots spread apart as you zoom in (24px at 100%, 58px at 240%), so the gap shows the scale. Zoomed out, the grid steps to every second or fourth dot so it never gets denser than 12px.
+
 ## [0.12.0] 2026-11-13: consent mode, the whole AI answer, rewrite fix
 
 ### Added
