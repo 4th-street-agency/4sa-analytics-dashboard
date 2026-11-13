@@ -151,6 +151,29 @@ export async function run({ open: openAny, ok, BASE, OUT, AXE }) {
     await page.click('[data-pm-z="in"]');
     const zin = await page.locator('[data-pm-pct]').innerText();
     ok('page map: Zoom in zooms', parseInt(zin, 10) > parseInt(fit.pct, 10), `${fit.pct} -> ${zin}`);
+    // The dot grid is on the map: its gap is a 24, 48 or 96 map px step times the zoom, never under 12 screen px, and a
+    // dot sits on the map's origin, so the dots pan with the cards and their spacing shows the scale.
+    const gridAt = async () => page.evaluate(() => {
+      const st = document.querySelector('[data-pm-stage]'), cs = getComputedStyle(st), m = /translate\(([-\d.]+)px, ([-\d.]+)px\) scale\(([\d.]+)\)/.exec(document.querySelector('[data-pm-world]').style.transform);
+      const [tx, ty, k] = m.slice(1).map(Number), gs = parseFloat(cs.getPropertyValue('--pm-gs')), gx = parseFloat(cs.getPropertyValue('--pm-gx')), gy = parseFloat(cs.getPropertyValue('--pm-gy'));
+      const off = n => { const r = ((n % gs) + gs) % gs; return Math.min(r, gs - r); };
+      return { k, gs, step: +(gs / k).toFixed(2), offX: +off(gx + gs / 2 - tx).toFixed(2), offY: +off(gy + gs / 2 - ty).toFixed(2), r: cs.getPropertyValue('--pm-gr').trim(), size: cs.backgroundSize };
+    });
+    const gridOk = g => [24, 48, 96].includes(g.step) && g.gs >= 12 && g.gs <= 58 && g.offX < 0.1 && g.offY < 0.1 && g.size === `${g.gs}px ${g.gs}px`;
+    const gIn = await gridAt();
+    for (let i = 0; i < 12; i++) await page.click('[data-pm-z="out"]');
+    const gOut = await gridAt();
+    await page.screenshot({ path: path.join(OUT, 'page-map-grid-20.png') });
+    for (let i = 0; i < 16; i++) await page.click('[data-pm-z="in"]');
+    const gMax = await gridAt();
+    await page.screenshot({ path: path.join(OUT, 'page-map-grid-240.png') });
+    ok('page map: the dot grid follows the zoom, wider apart zoomed in (58px at 240%) and a coarser grid zoomed out, with a dot on the map origin',
+      gridOk(gIn) && gridOk(gOut) && gridOk(gMax) && gOut.k <= 0.21 && gOut.step === 96 && gMax.k >= 2.39 && gMax.step === 24 && gMax.gs > gIn.gs * 2 && parseFloat(gMax.r) > parseFloat(gOut.r), JSON.stringify({ gIn, gOut, gMax }));
+    const st2 = await page.locator('[data-pm-stage]').boundingBox();
+    await page.mouse.move(st2.x + st2.width - 30, st2.y + st2.height - 60); await page.mouse.down(); await page.mouse.move(st2.x + st2.width - 97, st2.y + st2.height - 101, { steps: 4 }); await page.mouse.up();
+    const gPan = await gridAt();
+    ok('page map: panning moves the dots with the cards', gridOk(gPan) && gPan.gs === gMax.gs, JSON.stringify({ gMax, gPan }));
+    await page.click('[data-pm-z="fit"]');
     await page.keyboard.press('Escape');
     // Reset layout asks first, then puts the card back in its column.
     await page.click('[data-pm-reset]');

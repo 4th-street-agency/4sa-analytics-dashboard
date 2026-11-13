@@ -25,7 +25,9 @@
     .pm-notes .warn b { color: var(--warn-ink); }
     .pm-notes a { color: var(--ink); font-weight: 600; }
     .pm-stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; background-color: var(--canvas); touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; overscroll-behavior: none;
-      background-image: radial-gradient(circle, color-mix(in oklch, var(--ink) 16%, transparent) 1px, transparent 1.2px); background-size: 22px 22px; }
+      --pm-gs: 24px; --pm-gx: 0px; --pm-gy: 0px; --pm-gr: 1px;
+      background-image: radial-gradient(circle, color-mix(in oklch, var(--ink) 16%, transparent) var(--pm-gr), transparent calc(var(--pm-gr) + .3px));
+      background-size: var(--pm-gs) var(--pm-gs); background-position: var(--pm-gx) var(--pm-gy); }
     .pm-stage.drag { cursor: grabbing; }
     .pm-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
     .pm-head, .pm-card { position: absolute; box-sizing: border-box; width: 240px; border: 1px solid var(--line); border-radius: 12px; transition: transform 160ms ease, box-shadow 160ms ease; }
@@ -81,7 +83,7 @@
     }
   </style>`;
 
-  const MIN = 0.2, MAX = 2.4, CARD_W = 240, GAP = 16, GROUP_GAP = 40, PER_COLUMN = 10, PAD = 24, LAYOUT = 'v1';
+  const MIN = 0.2, MAX = 2.4, GRID = 24, CARD_W = 240, GAP = 16, GROUP_GAP = 40, PER_COLUMN = 10, PAD = 24, LAYOUT = 'v1';
   const SOURCE = { sitemap: 'Sitemap', search: 'Search Console', visits: 'Visits', crawl: 'Site health crawl' };
   const fin = v => typeof v === 'number' && isFinite(v);
   const fmt = n => Number(n || 0).toLocaleString('en-US');
@@ -338,9 +340,21 @@
     if (saved.pos && typeof saved.pos === 'object') objs.forEach(n => { const v = saved.pos[idOf(n)]; if (Array.isArray(v) && fin(v[0]) && fin(v[1])) place(n, v[0], v[1]); });
     const savePositions = () => { const out = {}; objs.forEach(n => { const v = pos.get(n); if (v) out[idOf(n)] = [Math.round(v[0]), Math.round(v[1])]; }); writeStore(key, { pos: out }); };
 
+    // The dot grid sits on the map, not the screen: it pans with the cards, and its gap is the map step times the zoom,
+    // so the dots spread apart as you zoom in (24px at 100%, 58px at 240%) and the gap shows the scale. Zoomed out the
+    // step doubles (48, 96 map px) so the dots stay at least 12px apart, and the dots grow a little as you zoom in.
+    const grid = v => {
+      let step = GRID;
+      while (step * v.k < 12) step *= 2;
+      const gs = step * v.k, mod = n => ((n - gs / 2) % gs + gs) % gs;
+      stage.style.setProperty('--pm-gs', gs.toFixed(2) + 'px');
+      stage.style.setProperty('--pm-gx', mod(v.tx).toFixed(2) + 'px');
+      stage.style.setProperty('--pm-gy', mod(v.ty).toFixed(2) + 'px');
+      stage.style.setProperty('--pm-gr', Math.min(1.5, Math.max(0.8, v.k)).toFixed(2) + 'px');
+    };
     const pz = Proto.maps.panZoom(stage, {
       min: MIN, max: MAX, wheel: 'pan', signal: ac.signal,
-      apply: v => { world.style.transform = `translate(${v.tx.toFixed(1)}px, ${v.ty.toFixed(1)}px) scale(${v.k.toFixed(4)})`; pctEl.textContent = Math.round(v.k * 100) + '%'; },
+      apply: v => { world.style.transform = `translate(${v.tx.toFixed(1)}px, ${v.ty.toFixed(1)}px) scale(${v.k.toFixed(4)})`; pctEl.textContent = Math.round(v.k * 100) + '%'; grid(v); },
       onChange: v => writeStore(key, { view: { k: v.k, tx: v.tx, ty: v.ty } }),
       // A press on a card or a group header drags it; anywhere else pans.
       grab: e => {
