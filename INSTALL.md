@@ -111,7 +111,7 @@ These files pass plain `process.env`, so the site's name (what agents read from 
 
 On a site with plain Vercel functions instead of Astro, the same body goes in `api/admin/[...path].ts`, exporting `GET`, `POST`, `PUT` and `DELETE` that each return `handle(request, process.env)`, with a rule in `vercel.json` that sends every `/admin/api/` path to that one file:
 
-- With `rewrites`: `{ "source": "/admin/api/:path*", "destination": "/api/admin/[...path]" }`. Not yet tried on a live site; check that a new path answers 401, not the 404 page, on the Preview.
+- With `rewrites`: `{ "source": "/admin/api/:analyticsRoute*", "destination": "/api/admin/[...path]" }`. Vercel adds a named parameter the destination does not use to the query string, so the name must be one no route reads: `:path*` adds `?path=`, which the Heatmaps route reads as the page to show. Not yet proven on a live site; on the Preview check that a new path (`/admin/api/ab`) answers 401, not the 404 page, and that Heatmaps loads the home page.
 - With legacy `routes`: `{ "src": "/admin/api/(.*)", "dest": "/api/admin/[...path]" }`, placed after any explicit routes the site keeps for its older files. Proven on a live install.
 
 Name the file itself in the destination. A destination built from the captured path, such as `/api/admin/$1`, does not reach a bracketed file: Vercel serves the site's 404 page instead (seen on a live install, 2026-11-10). `handle` reads the original path after `/admin/api/` (or `/api/admin/`), so every route still lands in the right place. Give that function `maxDuration: 300` under `functions` in `vercel.json`.
@@ -191,6 +191,15 @@ Set `ANALYTICS_TIMEZONE` to the same zone in step 7. The two must match: the das
 
 3. Do not change how the form submits or where it posts. This is one added line.
 
+4. **Only if the site asks visitors for consent before analytics** (its privacy or cookie policy says analytics stay off until the visitor opts in): add `data-consent="required"` to the tag. The tracker then stores nothing and sends nothing until the first-party cookie `_4sa_consent=1` is set. The site's own consent banner does two things when the visitor allows analytics, and the reverse when they withdraw:
+
+   ```js
+   document.cookie = '_4sa_consent=1; Path=/; Max-Age=15552000; SameSite=Lax; Secure'; // withdraw: '_4sa_consent=; Path=/; Max-Age=0'
+   window.dispatchEvent(new Event('4sa:consent'));
+   ```
+
+   Tracking starts on the page where the visitor agreed, without a reload. On withdrawal the tracker removes its ids from the browser's storage and sends nothing more. Visitors who never agree are not counted at all, so the dashboard shows consenting visitors only. The cookie's lifetime is the site's call (6 months above). On such a site, set `consentCookie` in the A/B middleware too (step 11). Leave this out on a site that does not ask for consent: nothing changes there.
+
 ## 7. Settings (Owner, then Agent)
 
 **Owner** adds these in Vercel, project Settings, Environment Variables, for **Production and Preview**. Tell them how to make each value and never ask them to paste a value into chat:
@@ -257,12 +266,12 @@ Open a PR in the site repo and let Vercel build the Preview. Before checking any
 
 1. The site still builds and every existing page renders. The site's own checks (its gate or test script) pass.
 2. `GET /a.js` returns the script, and the site's pages load it once.
-3. In the Preview's browser console: `await window.__4saAnalytics.test()` returns `{ ok: true, status: 204 }`.
+3. In the Preview's browser console: `await window.__4saAnalytics.test()` returns `{ ok: true, status: 204 }`. With consent mode, accept the site's banner first; before that it returns `{ ok: false, status: 0 }`, and nothing is in `localStorage` or `sessionStorage` under `_4sa_`.
 4. `/admin/` shows the sign-in card. Request a link for an allowed address. On Preview, read the link from the function log for `/admin/api/login` (Vercel, Deployments, the Preview, Functions logs), open it, and land on Summary.
 5. Settings > Connections shows Tracking with a recent last event, Database connected, Email connected or "Not set up" on Preview, and Time zone "Set". The chip beside the title says "Preview data": a Preview deploy shows its own events, never production's.
 6. Click a phone or email link on the Preview, wait a minute, pick **Today** in the period control, and see one Call or Email lead in Leads > All leads. The 7D, 28D and 90D periods end yesterday, so today's events show only under Today. Production figures never include preview events, and the tracker's test event from check 3 never shows anywhere.
 7. An address not on the allowlist gets the same "If that address can sign in" message and no email.
-8. `/admin` is not indexed: `robots.txt` disallows it and the page sends `noindex`.
+8. `/admin` is not indexed: the page sends `noindex` (the `X-Robots-Tag` header from step 4 and the page's own meta), and `/admin` is not in the sitemap. A `Disallow: /admin` in `robots.txt` is optional.
 9. **Page map** lists the site's pages, and its notes line does not say the sitemap could not be read (or, with Your site still the preview address, says the sitemap was not read and why).
 
 If any check fails, fix it before asking to go live, or report it plainly.
@@ -282,7 +291,7 @@ Ask the Owner for an explicit yes to go live on the production domain. Then:
 Known limit: some email security scanners open links to check them, which can use up a single-use sign-in link before the person clicks it. If someone reports that a fresh link says it has expired, ask them to request a new one; a confirm-button step is planned.
 
 - Tell the client the dashboard address and who is on the allowlist.
-- The privacy policy may need a line about first-party analytics (no cookies, no third parties, a random visitor id in the browser's storage). That is the client's wording; raise it, do not write it yourself.
+- The privacy policy may need a line about first-party analytics (no cookies, no third parties, a random visitor id in the browser's storage). That is the client's wording; raise it, do not write it yourself. A policy that keeps analytics off until the visitor opts in needs consent mode (step 6, item 4).
 
 ## 11. Optimize: heatmaps and A/B tests (Agent)
 
@@ -313,10 +322,10 @@ The middleware is installed only while a test runs, and it matches only the page
    - send `<meta name="robots" content="noindex">` (or an `X-Robots-Tag: noindex` header) and `<link rel="canonical" href="https://<domain>/services">` (the control's address),
    - stay out of the sitemap and out of every menu and internal link,
    - fire the same lead events as the control (step 6), so leads count the same way.
-2. **Add the middleware in the same deploy.** Copy `analytics/edge/ab-middleware.ts` to `middleware.ts` at the root of the site repo (beside `package.json`, not in `src/`), and set its `config.matcher` to the control's path as the site serves it, for example `matcher: ['/services', '/services/']`. Keep `runtime: 'edge'`. The dashboard's test page and the `create_ab_test` tool show the exact line. A copy left with the placeholder matcher splits nothing. If the site already has a `middleware.ts`, call this one from it first; see `analytics/edge/README.md`. Do not add `middleware.ts` to step 2's update list: it is not part of a package update.
+2. **Add the middleware in the same deploy.** Copy `analytics/edge/ab-middleware.ts` to `middleware.ts` at the root of the site repo (beside `package.json`, not in `src/`), and set its `config.matcher` to the control's path as the site serves it, for example `matcher: ['/services', '/services/']`. Keep `runtime: 'edge'`. The dashboard's test page and the `create_ab_test` tool show the exact line. A copy left with the placeholder matcher splits nothing. If the site already has a root middleware (`middleware.ts` or `middleware.js`; Vercel runs only one), do not add a second file: call this one from it first, as "A site that already has a middleware" in `analytics/edge/README.md` shows, and take the call out again when the test ends. On a site with consent mode (step 6, item 4), change the default export to `createMiddleware({ consentCookie: '_4sa_consent' })`: a visitor without that cookie gets the control and no cookie, and an assignment from before is removed. Do not add `middleware.ts` to step 2's update list: it is not part of a package update.
 3. **Create the test** (Optimize, A/B tests, New test, or `create_ab_test`), then **Start** it once the variant page and the middleware are live on Production. `start_ab_test` reads the live pages first and refuses until they are right.
 4. **Check the split.** After the first visits, the test page warns, and `get_ab_test` answers `split.ok: false`, when most visitors to the control are getting no version. That means the middleware is not matching the page: check the matcher and that the deploy is live.
-5. **How it serves.** For a GET of the control's path, the middleware reads the visitor's cookie `_4sa_ab_<test id>` (90 days), or picks a variant by the split and sets it, then serves the control or rewrites to the variant's page at the same address. Crawlers and requests with `?_4sa_nt` always get the control. It reads the running tests from the public `GET /admin/api/ab/active` (paths and splits only, cached 60 seconds at the edge and 30 seconds in memory, then refreshed in the background while the cached copy is used) with a 75 ms timeout that only a new instance's first request waits on. On any error or timeout it serves the control and sets no cookie.
+5. **How it serves.** For a GET of the control's path, the middleware reads the visitor's cookie `_4sa_ab_<test id>` (90 days), or picks a variant by the split and sets it, then serves the control or rewrites to the variant's page at the same address. Crawlers and requests with `?_4sa_nt` always get the control, and so does a visitor without consent when `consentCookie` is set. It reads the running tests from the public `GET /admin/api/ab/active` (paths and splits only, cached 60 seconds at the edge and 30 seconds in memory, then refreshed in the background while the cached copy is used) with a 75 ms timeout that only a new instance's first request waits on. On any error or timeout it serves the control and sets no cookie.
 6. **When it ends.** The page says Keep running, with what is missing, until one page is at least 95% likely to be best, each page has 100 visitors or more, and the test has run 7 days. Then, in one deploy, make the winning page the control in the site's code (move its content to the control path), remove the variant pages, and remove `middleware.ts` (or this page from its matcher when another test still runs). Declare winner in the dashboard. A test stopped without a winner removes the middleware the same way.
 
 ### Privacy line for the client

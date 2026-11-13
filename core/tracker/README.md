@@ -1,6 +1,6 @@
 # Tracker
 
-`tracker.js` is the browser script for the analytics dashboard. Plain ES2019, no build step, no dependencies, no third parties. It sets no cookies; it only reads the A/B assignment cookies the edge middleware sets. About 4.2 KB gzip. Contract: `docs/mvp-contract.md`, "Tracker rules".
+`tracker.js` is the browser script for the analytics dashboard. Plain ES2019, no build step, no dependencies, no third parties. It sets no cookies; it only reads the A/B assignment cookies the edge middleware sets, and in consent mode the site's `_4sa_consent` cookie. About 4.6 KB gzip. Contract: `docs/mvp-contract.md`, "Tracker rules".
 
 The site serves it as `/a.js` (copy or route `core/tracker/tracker.js`).
 
@@ -13,6 +13,10 @@ Put one tag in the base layout, on every page. In Astro, use `is:inline` so the 
 ```
 
 `data-endpoint` is optional and defaults to `/api/a/collect`. The tracker does nothing under `/admin` and never throws.
+
+### Consent mode
+
+On a site that asks visitors before analytics, add `data-consent="required"` to the tag. Until the first-party cookie `_4sa_consent=1` is set, the tracker stores nothing (not even the internal device tag) and sends nothing, and `window.__4saAnalytics.test()` resolves `{ ok: false, status: 0 }`. The site's banner sets or removes the cookie and then fires `window.dispatchEvent(new Event('4sa:consent'))`: on consent, tracking starts on that page with a pageview; on withdrawal, the tracker removes `_4sa_v` and `_4sa_s` and sends nothing more. The tracker also checks the cookie before every send, so a withdrawal is honoured even if the event is not fired.
 
 ## 2. Call the form hook after a confirmed submit
 
@@ -47,7 +51,7 @@ A JSON object per request (`text/plain`, under 4 KB) by `navigator.sendBeacon`, 
 | `heat` | `type`, `visitor`, `session`, `path`, `pv` (an id per pageview), `device` (`mobile` under 768 px wide, `tablet` under 1024, else `desktop`), then `clicks` and or `scroll` (below). Never stored with the other events and never counted as a visit |
 | test | any of the above with `test: true` |
 
-Pageviews and leads also carry `ab: { "<test id>": "<variant key>" }` when the visitor has A/B assignment cookies (`_4sa_ab_<id>`, id `[a-z0-9]{6,16}`, key `[a-z0-9-]{1,20}`). Engage and heat never do.
+Pageviews and leads also carry `ab: { "<test id>": "<variant key>" }` when the visitor has A/B assignment cookies (`_4sa_ab_<id>`, id `[a-z0-9]{6,16}`, key `[a-z0-9-]{1,20}`). Engage and heat never do. In consent mode, the first pageview sent after consent on a page that was served before it carries `ab.consent = "late"`: the edge could not split that page, so the dashboard's split check leaves it out. Test ids are 10 characters, so `consent` is never one.
 
 A click in `clicks` is `{ s, rx, ry, x, y, h }`: `s` a short CSS selector for the clicked element, `rx` and `ry` the place inside it (0 to 1), `x` the page x as a share of the document width, `y` the page y in px, `h` the document height in px. A click in a form field (input, textarea, select, contenteditable, password fields included) is `{ s, f: 1, x, y, h }`, with no place inside the field. `scroll` is the deepest share of the document seen on this pageview, 0 to 100.
 

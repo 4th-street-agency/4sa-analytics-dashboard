@@ -9,6 +9,10 @@
     var el = d.currentScript || d.querySelector('script[data-endpoint]');
     var EP = (el && el.getAttribute('data-endpoint')) || '/api/a/collect';
     var IDLE = 18e5, CAP = 18e5, SK = '_4sa_s', VK = '_4sa_v';
+    // data-consent="required": nothing stored or sent until the cookie _4sa_consent=1. pre: page served before it.
+    var CM = !!el && el.getAttribute('data-consent') === 'required';
+    function consented() { return !CM || /(?:^|;\s*)_4sa_consent=1(?:;|$)/.test(d.cookie); }
+    var pre = !consented();
     var now = Date.now, st = null, vid = null, lastKey = null;
     var cur = { p: '', t: '' }, acc = 0, t0 = null, hasFocus = true, internal = false;
     // Heat: data-heat-sample (0 to 1, default 1) of sessions; data-heat="off" is 0.
@@ -21,7 +25,7 @@
     // The dashboard sets it when someone signs in. localStorage holds only '1' or '0' under _4sa_i.
     try {
       var iq = new URLSearchParams(w.location.search).get('internal');
-      if (iq === '1' || iq === '0') w.localStorage.setItem('_4sa_i', iq);
+      if ((iq === '1' || iq === '0') && consented()) w.localStorage.setItem('_4sa_i', iq);
       internal = w.localStorage.getItem('_4sa_i') === '1';
     } catch (e) {}
 
@@ -58,7 +62,15 @@
     }
 
     // Session: sessionStorage, new after 30 minutes idle. Holds the first pageview's UTMs and referrer.
-    function saveS() { try { w.sessionStorage.setItem(SK, JSON.stringify(st)); } catch (e) {} }
+    function saveS() { if (consented()) try { w.sessionStorage.setItem(SK, JSON.stringify(st)); } catch (e) {} }
+    // No consent: forget the ids.
+    function allow() {
+      if (consented()) return true;
+      st = vid = lastKey = null; cur.p = ''; hb = [];
+      try { w.localStorage.removeItem(VK); } catch (e) {}
+      try { w.sessionStorage.removeItem(SK); } catch (e) {}
+      return false;
+    }
     function newSession() {
       var q = new URLSearchParams(w.location.search), u = {}, k, r;
       ['source', 'medium', 'campaign', 'term', 'content'].forEach(function (n) {
@@ -78,6 +90,7 @@
     }
 
     function send(o, wait) {
+      if (!allow()) return Promise.resolve({ ok: false, status: 0 });
       o.visitor = visitor();
       o.session = st.id;
       if (internal) o.internal = true;
@@ -86,6 +99,8 @@
       // A/B assignment cookies, read only.
       if (o.type === 'pageview' || o.type === 'lead') {
         while ((m = re.exec(d.cookie))) (ab = ab || {})[m[1]] = m[2];
+        // Served unsplit before consent: left out of the split check. Test ids are 10 characters.
+        if (pre && o.type === 'pageview') { (ab = ab || {}).consent = 'late'; pre = false; }
         if (ab) o.ab = ab;
       }
       var body = JSON.stringify(o);
@@ -167,6 +182,7 @@
       var key = w.location.pathname + w.location.search;
       if (!force && key === lastKey) return;
       flush();
+      if (!allow()) return;
       lastKey = key;
       if (/^\/admin(\/|$)/.test(w.location.pathname)) { cur.p = ''; return; }
       if (missing() || now() - st.last > IDLE) newSession();
@@ -208,6 +224,8 @@
       d.addEventListener(n, safe(act), { capture: true, passive: true });
     });
     w.addEventListener('scroll', safe(depth), { passive: true });
+    // Fired by the site after setting or removing _4sa_consent.
+    w.addEventListener('4sa:consent', safe(function () { if (allow() && !lastKey) pv(true); }));
     w.addEventListener('analytics:lead', safe(function (e) {
       var x = e.detail || {};
       if (x.kind === 'form') lead('form', x.target);

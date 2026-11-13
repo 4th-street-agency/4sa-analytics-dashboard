@@ -59,14 +59,20 @@ export function liveAnswer() {
   });
 }
 
+// A whole answer as an engine gives it (markdown, line breaks), and the excerpt the server keeps from it.
+const ANSWER = '# Corporate film studios\n\nHere are some studios worth a look.\n\n1. **Sample Co** makes clear corporate films. [See their work](https://sample.test/work)\n2. **Rival Co** is known for launch videos.\n\n'
+  + 'Sample Co is known for clear corporate films with a calm, steady style and quick turnarounds. '.repeat(7) + 'The last line of the answer.';
+const EXCERPT = ANSWER.replace(/\s+/g, ' ').trim().slice(0, 600);
+const OLD_CUT = 'An answer checked before the whole answer was kept. '.repeat(14).trim().slice(0, 600);
+
 export function detailOf(id) {
   const p = liveAnswer().prompts.find(x => x.id === id) || liveAnswer().prompts[0];
   const src = (d, t) => ({ domain: d, url: `https://${d}/page`, title: t });
   const run = (engine, days, o) => ({ id: String(engine.length * 100 + days), engine, checkedAt: at(days), ok: true, error: null, cited: false, named: false, position: null,
     sources: [src('rival.example', 'Ten studios compared'), src('sample.test', 'Our corporate video work')], brands: ['Rival Co'], excerpt: 'Here are some studios worth a look. Sample Co is known for clear corporate films.', cost: 0.0056, attempts: 1, state: 'absent', tone: null, competitors: [], ...o });
   return { ok: true, prompt: { ...p, latest: undefined, trend: undefined, instead: undefined }, runs: [
-    run('chatgpt', 1, { cited: true, named: true, position: 2, state: 'cited', tone: 'positive', competitors: [{ domain: 'rival.example', named: true, cited: true }] }),
-    run('gemini', 1, { named: true, state: 'named', sources: [src('rival.example', 'Ten studios compared')], cost: 0.0048, tone: 'neutral', competitors: [{ domain: 'rival.example', named: false, cited: true }] }),
+    run('chatgpt', 1, { cited: true, named: true, position: 2, state: 'cited', tone: 'positive', competitors: [{ domain: 'rival.example', named: true, cited: true }], excerpt: EXCERPT, answer: ANSWER }),
+    run('gemini', 1, { named: true, state: 'named', sources: [src('rival.example', 'Ten studios compared')], cost: 0.0048, tone: 'neutral', competitors: [{ domain: 'rival.example', named: false, cited: true }], excerpt: OLD_CUT, answer: null }),
     { ...run('ai-mode', 1, {}), ok: false, error: 'Google AI Mode answered with an error (503).', state: 'none', sources: [], brands: [], excerpt: '', cited: null, named: null, cost: 0, attempts: 3 },
     run('chatgpt', 8, { state: 'absent' })
   ] };

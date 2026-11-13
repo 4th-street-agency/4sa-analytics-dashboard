@@ -14,14 +14,14 @@ const { chromium } = require('playwright');
 const here = dirname(fileURLToPath(import.meta.url));
 const js = readFileSync(join(here, 'tracker.js'));
 
-const page_html = (title) => `<!doctype html><html><head><title>${title}</title></head><body>
+const page_html = (title, attrs = '') => `<!doctype html><html><head><title>${title}</title></head><body>
 <h1>${title}</h1>
 <a id="tel" href="tel:+16145550123">Call</a>
 <a id="mail" href="mailto:hello@example.com?subject=Hi">Email</a>
 <a id="plain" href="/about">About</a>
 <a id="share" href="mailto:?subject=Video%20team&amp;body=Have%20a%20look">Send this page</a>
 <a id="share2" href="mailto:">Mail</a>
-<script src="/a.js" defer data-endpoint="/api/a/collect"></script>
+<script src="/a.js" defer data-endpoint="/api/a/collect" ${attrs}></script>
 </body></html>`;
 
 // A tall page for heatmaps. /heat-off and /heat-none load the tracker with heat off or sampled out.
@@ -43,6 +43,7 @@ const server = createServer((req, res) => {
   if (p === '/heat') return res.end(heat_html(''));
   if (p === '/heat-off') return res.end(heat_html('data-heat="off"'));
   if (p === '/heat-none') return res.end(heat_html('data-heat-sample="0"'));
+  if (p.startsWith('/consent')) return res.end(page_html('Consent', 'data-consent="required"'));
   res.end(page_html(p === '/' ? 'Home' : p.replace(/\W+/g, ' ').trim()));
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -491,12 +492,62 @@ console.log('ab cookies');
   await b.ctx.close();
 }
 
+// 10b. Consent mode: nothing stored or sent until _4sa_consent=1
+console.log('consent mode');
+{
+  const { ctx, page, events, errors } = await open();
+  const store = () => page.evaluate(() => [localStorage.getItem('_4sa_v'), sessionStorage.getItem('_4sa_s'), localStorage.getItem('_4sa_i')]);
+  await page.goto(base + '/consent?internal=1');
+  await sleep(300);
+  await page.evaluate(() => document.querySelectorAll('a').forEach((a) => a.addEventListener('click', (e) => e.preventDefault())));
+  await page.click('#tel');
+  await hide(page, true);
+  await hide(page, false);
+  await sleep(200);
+  ok(events.length === 0, 'no events before consent', events);
+  ok((await store()).every((v) => v === null), 'nothing stored before consent, not even the internal tag', await store());
+  ok(await page.evaluate(() => window.__4saAnalytics.test()).then((r) => r.ok === false), 'the setup test sends nothing before consent');
+  await page.evaluate(() => { document.cookie = '_4sa_consent=1; path=/'; window.dispatchEvent(new Event('4sa:consent')); });
+  await sleep(200);
+  let pv = events.filter((e) => e.type === 'pageview');
+  ok(pv.length === 1 && pv[0].path === '/consent', 'consent starts tracking on the same page', events);
+  ok(pv[0] && pv[0].ab && pv[0].ab.consent === 'late', 'that pageview is marked as served before consent', pv[0]);
+  const [v, sess] = await store();
+  ok(v && v === pv[0].visitor && sess, 'ids stored after consent');
+  await page.evaluate(() => window.dispatchEvent(new Event('4sa:consent')));
+  await sleep(100);
+  ok(events.filter((e) => e.type === 'pageview').length === 1, 'a second consent event sends nothing new');
+  await page.goto(base + '/consent/two');
+  await sleep(200);
+  pv = events.filter((e) => e.type === 'pageview');
+  ok(pv.length === 2 && !pv[1].ab, 'a page served with consent is not marked', pv[1]);
+  ok(pv[1] && pv[1].visitor === v, 'same visitor after consent', pv[1]);
+  await page.evaluate(() => { document.cookie = '_4sa_consent=; path=/; max-age=0'; window.dispatchEvent(new Event('4sa:consent')); });
+  await sleep(100);
+  ok((await store()).slice(0, 2).every((x) => x === null), 'withdrawing removes the ids', await store());
+  const before = events.length;
+  await page.evaluate(() => document.querySelectorAll('a').forEach((a) => a.addEventListener('click', (e) => e.preventDefault())));
+  await page.click('#tel');
+  await hide(page, true);
+  await sleep(200);
+  ok(events.length === before, 'nothing sent after withdrawal', events.slice(before));
+  ok(errors.length === 0, 'no page errors', errors);
+  await ctx.close();
+  const b = await open();
+  await b.ctx.addCookies([{ name: '_4sa_consent', value: '1', url: base + '/' }]);
+  await b.page.goto(base + '/consent');
+  await sleep(200);
+  const p2 = b.events.filter((e) => e.type === 'pageview');
+  ok(p2.length === 1 && !p2[0].ab, 'with the cookie already set, a normal pageview', p2);
+  await b.ctx.close();
+}
+
 // 11. Size
 console.log('size');
 {
   const gz = gzipSync(js, { level: 9 }).length;
   console.log(`  tracker.js: ${js.length} bytes raw, ${gz} bytes gzip`);
-  ok(gz < 4400, 'gzip size under about 4.3 KB', gz);
+  ok(gz < 4700, 'gzip size under about 4.6 KB', gz);
   ok(!/[–—]/.test(js.toString()), 'no dashes in the script');
 }
 

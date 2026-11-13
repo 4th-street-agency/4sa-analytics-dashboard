@@ -154,6 +154,28 @@ test('Run now: cited, named and not found per engine; a 503 inside COMPLETED is 
   assert.deepEqual(rows.map(r => [r.engine, r.ok, r.cited, r.named, r.attempts]), [['ai-mode', false, null, null, 3], ['chatgpt', true, true, true, 1], ['gemini', true, false, false, 2]]);
 });
 
+test('the whole answer is kept with its line breaks, returned on each engine\'s newest check only, and a check still saves before the migration', async () => {
+  const text = '# Shortlist\r\n\n1. **Sample Co** is a fine pick.\n2. Rival Co.\n' + 'More words. '.repeat(80);
+  const { q, call } = await setup({ '/chatgpt/ask': [done(cloro(text, ['https://sample.test/'])), done(cloro('Saved without its whole answer.', []))] });
+  const id = (await call('POST', '', { text: 'whole answer question', engines: ['chatgpt'] })).body.prompt.id;
+  await q(`INSERT INTO a_prompt_runs (prompt_id, engine, checked_at, ok, cited, named, sources, brands, excerpt) VALUES ($1, 'chatgpt', '2026-01-01T00:00:00Z', true, false, false, '[]'::jsonb, '[]'::jsonb, 'Older.')`, [id]);
+  assert.equal((await call('POST', `?id=${id}&action=run`)).status, 200);
+  const D = (await call('GET', `?id=${id}`)).body;
+  assert.equal(D.runs.length, 2);
+  assert.equal(D.runs[0].answer, text.replace(/\r\n?/g, '\n').trim(), 'whole, with line breaks, trimmed');
+  assert.equal(D.runs[0].excerpt.length, 600, 'the excerpt is still the first 600 characters on one line');
+  assert.ok(!D.runs[0].excerpt.includes('\n'));
+  assert.equal(D.runs[1].answer, null, 'older checks carry no answer');
+  // Before the 0.12.0 migration: no answer column. The check is stored as before and the page still loads.
+  await q(`ALTER TABLE a_prompt_runs DROP COLUMN answer`);
+  const id2 = (await call('POST', '', { text: 'before the migration', engines: ['chatgpt'] })).body.prompt.id;
+  const r2 = await call('POST', `?id=${id2}&action=run`);
+  assert.equal(r2.status, 200, JSON.stringify(r2.body));
+  assert.equal(r2.body.results[0].state, 'absent', 'the check is stored');
+  const D2 = (await call('GET', `?id=${id2}`)).body;
+  assert.deepEqual([D2.runs.length, D2.runs[0].excerpt, D2.runs[0].answer], [1, 'Saved without its whole answer.', null]);
+});
+
 test('an async run is polled until it completes', async () => {
   const { call, calls } = await setup({ '/chatgpt/ask': [{ ...done(cloro('From the poll.', ['https://sample.test/'])), async: true }] });
   const id = (await call('POST', '', { text: 'async question', engines: ['chatgpt'] })).body.prompt.id;

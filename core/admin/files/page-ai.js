@@ -50,6 +50,9 @@
     .pg-pr-eng h3 { font-size: 14px; font-weight: 650; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0; }
     .pg-pr-eng h3 .muted { font-weight: 500; }
     .pg-pr-eng blockquote { margin: 0; padding: 10px 12px; background: var(--raised); border-radius: 10px; font-size: 13px; line-height: 1.5; color: var(--ink-2); overflow-wrap: anywhere; }
+    .pg-pr-eng blockquote[data-pr-short].can-open { cursor: pointer; }
+    .pg-pr-eng blockquote.pg-pr-full { white-space: pre-line; }
+    .pg-pr-more { align-self: flex-start; background: none; border: 0; padding: 2px 0; font: inherit; font-size: 13px; font-weight: 600; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
     .pg-pr-src { margin: 0; padding-left: 22px; font-size: 13px; line-height: 1.45; display: flex; flex-direction: column; gap: 4px; }
     .pg-pr-src li { overflow-wrap: anywhere; }
     .pg-pr-src a { color: var(--ink); font-weight: 600; }
@@ -646,6 +649,22 @@
     if (focusSel) { const el = [...document.querySelectorAll(focusSel)].find(x => x.getClientRects().length); if (el) el.focus(); }
   }
 
+  // The answer: its start, and when the whole answer is kept, a button that shows all of it. Engine text is escaped
+  // first; only **bold**, # headings and [text](link) (shown as its text) are read as formatting.
+  function fmtAnswer(c, t) {
+    return c.esc(t).replace(/\[([^\]\n]+)\]\((?:https?:)?[^)\s]*\)/g, '$1')
+      .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>').replace(/^#{1,6}\s+(.+)$/gm, '<strong>$1</strong>');
+  }
+  function answerBlock(c, r) {
+    const cut = r.excerpt.length >= 600;
+    const more = !!r.answer && r.answer.replace(/\s+/g, ' ').trim().length > r.excerpt.length;
+    const short = `<blockquote data-pr-short${more ? ' class="can-open"' : ''}>${c.esc(r.excerpt)}${cut ? '...' : ''}</blockquote>`;
+    if (!more) return short + (cut && !r.answer ? '<p class="pg-pr-tone muted">Only the start of this answer was kept. The next check keeps all of it.</p>' : '');
+    const id = 'pr-ans-' + c.esc(r.id);
+    return `${short}<blockquote class="pg-pr-full" id="${id}" data-pr-full hidden>${fmtAnswer(c, r.answer)}</blockquote>
+      <button type="button" class="pg-pr-more" data-pr-ans aria-expanded="false" aria-controls="${id}">Show the full answer</button>`;
+  }
+
   function detailBody(P, D, runMsg) {
     const c = c0(), p = D.prompt, own = ((P && P.settings) || {}).domain || '';
     const isOwn = d => !!own && (d === own || d.endsWith('.' + own));
@@ -659,7 +678,7 @@
         r.named == null ? 'Brand names are not set, so mentions are not checked.' : r.named ? 'The answer names your brand.' : 'The answer does not name your brand.'];
       const src = r.sources.length ? `<ol class="pg-pr-src">${r.sources.map(x => `<li><a href="${c.esc(x.url)}" target="_blank" rel="noopener noreferrer">${c.esc(x.domain)}</a>${isOwn(x.domain) ? ' ' + c.pill('good', 'You') : ''}${x.title ? ` <span class="t">${c.esc(x.title)}</span>` : ''}</li>`).join('')}</ol>` : '<p class="muted">No sources were cited.</p>';
       return `<section class="pg-pr-eng">${head}<p class="muted">${c.esc(facts.join(' '))}${r.brands && r.brands.length ? ` Brands it names: ${c.esc(r.brands.join(', '))}.` : ''}</p>
-        ${r.excerpt ? `<blockquote>${c.esc(r.excerpt)}${r.excerpt.length >= 600 ? '...' : ''}</blockquote>` : ''}
+        ${r.excerpt ? answerBlock(c, r) : ''}
         <p class="pg-pr-tone" data-pr-tone>Tone: <strong>${r.tone ? c.esc(r.tone.charAt(0).toUpperCase() + r.tone.slice(1)) : 'Not checked'}</strong></p>
         ${Array.isArray(r.competitors) && r.competitors.length ? `<p class="pg-pr-tone" data-pr-rivals>Competitors in this answer: ${r.competitors.map(x => `${c.esc(x.domain)} (${how(x)})`).join(', ')}.</p>` : ''}${src}</section>`;
     }).join('');
@@ -690,6 +709,18 @@
     s.body.innerHTML = '<p class="muted" role="status">Loading</p>';
     load();
     s.body.addEventListener('click', async e => {
+      // Show the full answer: the button, or a click (not a text selection) on the shortened answer.
+      const q = e.target.closest('blockquote[data-pr-short].can-open');
+      const t = e.target.closest('[data-pr-ans]') || (q && (window.getSelection() || {}).isCollapsed !== false && q.parentElement.querySelector('[data-pr-ans]'));
+      if (t) {
+        const box = t.closest('.pg-pr-eng'), open = t.getAttribute('aria-expanded') !== 'true';
+        box.querySelector('[data-pr-full]').hidden = !open;
+        box.querySelector('[data-pr-short]').hidden = open;
+        t.setAttribute('aria-expanded', String(open));
+        t.textContent = open ? 'Show less' : 'Show the full answer';
+        if (q) t.focus();
+        return;
+      }
       const b = e.target.closest('button'); if (!b || !D || busy) return;
       if (b.matches('[data-pr-run]')) {
         if (b.getAttribute('aria-disabled') === 'true') return;

@@ -9,6 +9,8 @@
 //   - the control (variant a) is served as is (x-middleware-next: 1); another variant is served from its own path by a
 //     rewrite (x-middleware-rewrite), so the address bar keeps the control path and nothing flickers.
 // Bots and a request with _4sa_nt in its query (the dashboard's heatmap frame) get the control and no cookie.
+// With consentCookie set (sites whose tracker runs with data-consent="required"), a visitor without that cookie set to 1
+// gets the control and no cookie, and an assignment cookie from before is removed.
 // The running tests come from the dashboard's public /admin/api/ab/active, cached in memory for cacheMs. After that the
 // cached tests keep being used while a fresh read runs in the background (handed to the platform's waitUntil), so only
 // an instance's very first request waits for the read. Any problem reading it (an error, a status other than 200, bad
@@ -31,6 +33,8 @@ export interface MiddlewareOptions {
   cacheMs?: number;
   /** Where the config is read. Default /admin/api/ab/active on the request's own origin. */
   configUrl?: string;
+  /** Split only visitors whose cookie of this name is 1, for example '_4sa_consent'. Unset: everyone is split. */
+  consentCookie?: string;
 }
 
 const COOKIE_PREFIX = '_4sa_ab_';
@@ -178,6 +182,9 @@ export function createMiddleware(opts: MiddlewareOptions = {}): (request: Reques
 
     const name = COOKIE_PREFIX + test.id;
     const had = cookieValue(request, name);
+    if (opts.consentCookie && cookieValue(request, opts.consentCookie) !== '1') {
+      return next(had === null ? undefined : `${name}=; Path=/; Max-Age=0; SameSite=Lax; Secure`);
+    }
     let variant = test.variants.find(v => v.key === had);
     let cookie: string | undefined;
     if (!variant) {

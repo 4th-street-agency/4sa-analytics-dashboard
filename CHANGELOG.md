@@ -2,6 +2,27 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [0.12.0] 2026-11-13: consent mode, the whole AI answer, rewrite fix
+
+### Added
+
+- **Consent mode, for sites that ask visitors before analytics.** With `data-consent="required"` on the tracker tag, the tracker stores nothing and sends nothing until the first-party cookie `_4sa_consent=1` is set. The site's consent banner sets or removes that cookie and fires `4sa:consent`: tracking starts on the page where the visitor agreed, and a withdrawal removes the stored ids and stops sending. Sites without the attribute behave exactly as before. INSTALL step 6, item 4.
+  - The A/B middleware takes the same cookie: `createMiddleware({ consentCookie: '_4sa_consent' })` splits only visitors who agreed. Everyone else gets the original page and no cookie, and an assignment cookie from before is removed.
+  - The first pageview after a visitor agrees on a test page was served unsplit by design, so it is marked (`ab.consent = "late"`) and the test page's split check leaves it out instead of warning.
+- **The whole AI answer on a target prompt.** The prompt sheet shows the start of each engine's answer, as before, and now a Show the full answer button (or a click on the answer) opens all of it with its line breaks, bold and headings. Links show as their text only. Checks from before this release kept only the first 600 characters, and the sheet says so; the next check keeps the whole answer. New column `a_prompt_runs.answer` (up to 20,000 characters). `get_prompt_detail` with `includeAnswers` returns it as `answer` on each engine's newest check.
+
+### Fixed
+
+- **INSTALL's `rewrites` example broke Heatmaps.** Vercel adds a named source parameter the destination does not use to the query string, so `/admin/api/:path*` sent `?path=` to every route and Heatmaps read it as the page to show. The example now uses `:analyticsRoute*`.
+- **`GET /admin/api/ab/active` answered 500 on a site with no database set up yet.** It now answers `{ tests: [] }`, as it already did before the migration, so the middleware serves the original page without logging an error.
+- INSTALL now says, in step 11, that a site with its own root middleware (`.ts` or `.js`) calls the split from it rather than adding a second file, and links the example.
+
+**Action needed:**
+
+- Run the migration (INSTALL step 3) for the new `answer` column. Until it runs, checks are stored without their whole answer and the page shows only the start, as before.
+- A site whose `vercel.json` uses the `rewrites` form with `:path*` changes it to `:analyticsRoute*`.
+- A site that asks visitors for consent before analytics adds `data-consent="required"` and the banner lines from INSTALL step 6, item 4. Other sites change nothing.
+
 ## [0.11.0] 2026-11-12: agents run A/B tests, the split only on the page under test
 
 ### Added

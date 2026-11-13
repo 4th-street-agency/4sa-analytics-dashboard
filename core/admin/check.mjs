@@ -957,6 +957,30 @@ try {
     await page.screenshot({ path: path.join(OUT, 'prompts-sheet-1440.png') });
     v = await axeAll(page, '.fx');
     ok('axe on the prompt sheet: 0 violations', v.length === 0, v.join('; '));
+    // The whole answer: shown on demand, formatted safely, and folded again.
+    {
+      const more = dlg.getByRole('button', { name: 'Show the full answer' });
+      const a0 = await dlg.evaluate(el => ({ buttons: el.querySelectorAll('[data-pr-ans]').length, fullHidden: el.querySelector('[data-pr-full]').hidden,
+        oldNote: /Only the start of this answer was kept/.test(el.innerText), shortCut: /\.\.\.$/.test(el.querySelector('[data-pr-short]').textContent) }));
+      await more.click();
+      const a1 = await dlg.evaluate(el => { const f = el.querySelector('[data-pr-full]'), b = el.querySelector('[data-pr-ans]');
+        return { shown: !f.hidden && f.getClientRects().length > 0, shortHidden: el.querySelector('[data-pr-short]').hidden, exp: b.getAttribute('aria-expanded'), label: b.textContent,
+          ctl: b.getAttribute('aria-controls') === f.id, last: /The last line of the answer\./.test(f.textContent), bold: [...f.querySelectorAll('strong')].map(x => x.textContent),
+          noMd: !/\*\*|\]\(|^#/m.test(f.textContent), noLink: f.querySelectorAll('a').length === 0 && !/https:/.test(f.textContent), lines: getComputedStyle(f).whiteSpace,
+          focus: document.activeElement === b }; });
+      ok('Show the full answer opens the whole answer with its line breaks, bold and headings, links as plain text, and keeps focus on the button',
+        a0.buttons === 1 && a0.fullHidden && a0.oldNote && a0.shortCut && a1.shown && a1.shortHidden && a1.exp === 'true' && a1.label === 'Show less' && a1.ctl && a1.last
+          && a1.bold.join('|') === 'Corporate film studios|Sample Co|Rival Co' && a1.noMd && a1.noLink && a1.lines === 'pre-line' && a1.focus, JSON.stringify({ a0, a1 }));
+      await page.screenshot({ path: path.join(OUT, 'prompts-sheet-answer-1440.png') });
+      v = await axeAll(page, '.fx');
+      ok('axe on the prompt sheet with the whole answer open: 0 violations', v.length === 0, v.join('; '));
+      await dlg.getByRole('button', { name: 'Show less' }).click();
+      await dlg.locator('blockquote[data-pr-short]').first().click();
+      const a2 = await dlg.evaluate(el => ({ open: !el.querySelector('[data-pr-full]').hidden, focus: document.activeElement === el.querySelector('[data-pr-ans]') }));
+      await dlg.getByRole('button', { name: 'Show less' }).click();
+      const a3 = await dlg.evaluate(el => ({ hidden: el.querySelector('[data-pr-full]').hidden, short: !el.querySelector('[data-pr-short]').hidden, label: el.querySelector('[data-pr-ans]').textContent }));
+      ok('a click on the shortened answer opens it too, and Show less folds it back', a2.open && a2.focus && a3.hidden && a3.short && a3.label === 'Show the full answer', JSON.stringify({ a2, a3 }));
+    }
     await dlg.getByRole('button', { name: 'Run now' }).click();
     await page.waitForFunction(() => /Checked\./.test(document.querySelector('.fx .pg-pr-status').textContent));
     ok('Run now sends POST ?action=run, says it is running, then Checked, and keeps focus on Run now',

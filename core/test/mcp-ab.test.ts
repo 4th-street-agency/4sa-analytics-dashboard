@@ -116,6 +116,9 @@ test('get_ab_test: split.ok turns false when visitors to the original page are n
   await pageview(q, later, 'other', null, '/about');
   r = await tool(env, 'get_ab_test', { testId: id });
   assert.deepEqual(r.data.results.split, { assigned: 6, unassigned: 5, ok: true }, 'most visitors split, other pages ignored');
+  for (let i = 0; i < 10; i++) await pageview(q, later, 'late' + i, { consent: 'late' });
+  r = await tool(env, 'get_ab_test', { testId: id });
+  assert.deepEqual(r.data.results.split, { assigned: 6, unassigned: 5, ok: true }, 'pageviews served before consent are not counted either way');
   assert.deepEqual(r.data.setup.middleware.config.matcher, ['/pricing', '/pricing/']);
 });
 

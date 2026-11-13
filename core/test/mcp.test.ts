@@ -396,6 +396,10 @@ test('search, keyword, authority, health, citation and audit reads come from sto
   assert.deepEqual(d.data.runs.map((r: any) => [r.engine, r.state]), [['perplexity', 'absent'], ['chatgpt', 'cited'], ['perplexity', 'none']]);
   assert.equal(d.data.runs[2].error, 'Perplexity timed out (504).');
   assert.match(d.data.runs[0].excerpt, /Rival Garage Doors/);
+  assert.deepEqual(d.data.runs.map((r: any) => r.answer), [null, null, null], 'no whole answer on checks stored without one');
+  await q(`UPDATE a_prompt_runs SET answer = 'Line one.' || chr(10) || 'Line two.' WHERE engine = 'perplexity' AND ok`);
+  const d2 = await tool(env, 'get_prompt_detail', { promptId: 'p1', includeAnswers: true });
+  assert.equal(d2.data.runs[0].answer, 'Line one.\nLine two.', 'the newest check per engine carries the whole answer');
   assert.equal((await tool(env, 'get_prompt_detail', { promptId: 'p1' })).data.runs[0].excerpt, undefined, 'answers only when asked for');
   assert.equal((await tool(env, 'get_prompt_detail', { promptId: 'nope' })).data.error, 'That prompt no longer exists. Reload the page.');
   assert.deepEqual((await tool(env, 'find_platform_divergence', {})).data.divergence.map((x: any) => [x.promptId, x.cited, x.notCited]), [['p1', ['chatgpt'], ['perplexity']]]);

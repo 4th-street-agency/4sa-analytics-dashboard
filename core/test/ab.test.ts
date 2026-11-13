@@ -359,6 +359,10 @@ test('before the migration: 503 in plain words, and ab/active answers no tests w
   assert.equal(a.status, 200);
   assert.equal(a.headers.get('cache-control'), 'public, s-maxage=60, stale-while-revalidate=300');
   assert.deepEqual(await a.json(), { tests: [] });
+  // No database set up at all (a site installed before its accounts exist): still no tests, not a 500.
+  const bare = await abActive(new Request(`${SITE}/admin/api/ab/active`), { DATABASE_URL: '' } as any);
+  assert.equal(bare.status, 200);
+  assert.deepEqual(await bare.json(), { tests: [] });
 
   // The table is there but a_events.ab is not: results answer 503 too.
   const f2 = await newDb();
