@@ -238,3 +238,20 @@ test('a failed refresh ends the stale period: the next request gets the control'
   await new Promise(r => setTimeout(r, 5));
   assert.ok(isNext(await mw(req('/pricing'))));
 });
+
+test('consentCookie: no consent gives the control with no cookie and removes an old assignment; consent splits as usual', async () => {
+  const { f } = okFetch();
+  const mw = createMiddleware({ fetch: f, random: () => 0.75, consentCookie: '_4sa_consent' });
+  const none = await mw(req('/pricing'));
+  assert.ok(isNext(none));
+  assert.equal(cookieOf(none), null);
+  const withdrawn = await mw(req('/pricing', { cookie: '_4sa_ab_abc123def0=b; _4sa_consent=0' }));
+  assert.ok(isNext(withdrawn), 'an old assignment is not used without consent');
+  assert.equal(cookieOf(withdrawn), '_4sa_ab_abc123def0=; Path=/; Max-Age=0; SameSite=Lax; Secure');
+  const yes = await mw(req('/pricing', { cookie: '_4sa_consent=1' }));
+  assert.equal(yes.headers.get('x-middleware-rewrite'), `${SITE}/pricing-b`);
+  assert.equal(cookieOf(yes), '_4sa_ab_abc123def0=b; Path=/; Max-Age=7776000; SameSite=Lax; Secure');
+  const kept = await mw(req('/pricing', { cookie: '_4sa_consent=1; _4sa_ab_abc123def0=a' }));
+  assert.ok(isNext(kept));
+  assert.equal(cookieOf(kept), null);
+});

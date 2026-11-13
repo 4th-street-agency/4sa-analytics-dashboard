@@ -10,7 +10,8 @@
 //   DELETE /admin/api/ab?id=ID            a draft only. 200 { ok: true }
 //   GET    /admin/api/ab/active           public, no session: the running tests for the edge middleware, cached
 //          (cache-control public, s-maxage=60, stale-while-revalidate=300). { tests: [{ id, path, variants: [{ key, path, weight }] }] }.
-//          No names, labels or results. Before the migration it answers { tests: [] }, so the site serves its pages as is.
+//          No names, labels or results. Before the migration, or with no database set, it answers { tests: [] }, so the
+//          site serves its pages as is.
 // Writes are signed in, same origin and canEditAbTests. A refused request answers { ok: false, message, field? }.
 // Every other route answers 503 before the migration.
 //
@@ -22,7 +23,7 @@ import { randomBytes } from 'node:crypto';
 import { simulate, verdict, type Lift, type Verdict } from './ab-stats.ts';
 import { leadKinds, localDate, timezone, addDays } from './data.ts';
 import { canEditAbTests } from './permissions.ts';
-import { db, guard, json, nowOf, sameOrigin, sessionEmail, signedOut, text, type Env, type Query, type Row } from './shared.ts';
+import { ConfigError, db, guard, json, nowOf, sameOrigin, sessionEmail, signedOut, text, type Env, type Query, type Row } from './shared.ts';
 
 export const MAX_RUNNING = 5;
 export const NAME_MAX = 80;
@@ -158,12 +159,15 @@ export const UNSPLIT_MIN = 5;
 
 // $1 env, $2 test id, $3 run start, $4 run end, $5 the original path. Distinct visitors with a counted pageview of the
 // original page (with or without a trailing slash), split by whether that pageview carried this test's assignment.
+// A pageview the tracker marks { consent: 'late' } was served before the visitor consented, so the edge rightly left it
+// unsplit: it is not counted either way.
 const SPLIT_SQL = `
 SELECT (ab ->> $2::text IS NOT NULL) AS assigned, count(DISTINCT visitor)::int AS n
 FROM a_events
 WHERE env = $1::text AND NOT is_test AND NOT is_internal AND type = 'pageview'
   AND ts >= $3::timestamptz AND ts <= $4::timestamptz
   AND (path = $5::text OR path = $5::text || '/')
+  AND (ab ->> 'consent') IS NULL
 GROUP BY 1`;
 
 export function splitOk(assigned: number, unassigned: number): boolean {
@@ -453,7 +457,8 @@ export async function abActive(request: Request, env: Env): Promise<Response> {
     try {
       rows = await db(env)(`SELECT id, control_path, variants FROM a_ab_tests WHERE status = 'running' ORDER BY id`, []);
     } catch (err) {
-      if (NOT_MIGRATED(err)) return json({ tests: [] }, 200, headers);
+      // Before the migration, or with no database set up yet: no tests, so the site serves its pages as is.
+      if (NOT_MIGRATED(err) || err instanceof ConfigError) return json({ tests: [] }, 200, headers);
       throw err;
     }
     const tests = rows.map(r => ({
