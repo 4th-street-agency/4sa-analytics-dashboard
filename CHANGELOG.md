@@ -2,6 +2,14 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [0.12.2] 2026-11-19: map labels that fit, and dark mode on the maps
+
+### Fixed
+- **Topic map and Keyword map canvas: labels no longer pile on top of each other.** Each topic and place label now takes the largest form that fits inside its own slice and clears every other label: the name with its score and cited line, then the name alone, then the name along the radius (on two lines when that keeps it whole), and last a name cut with an ellipsis. A slice too thin for any of them shows no label, and hovering it names it, with the topic's score and cited count. Text is measured in the browser with the dashboard's font. A wide topic places its block where the ring runs flat, at the top or bottom, when the middle has no room.
+- **The picked prompt** is marked by a short dark arc outside its wedge, in place of the heavy outline around the wedge.
+- **Prompt labels outside the ring** show up to 44 characters on the Topic map (was 30) and 40 on the Keyword map, so prompts that start the same way can be told apart. The full text is in the tip and the side panel.
+- **Dark mode on the maps.** The ring segments used the light tone scale in both schemes, so labels were near white on near white. They now use new map tones (`--mp-0` to `--mp-4`) with dark steps under dark mode; the condensed half ring follows the same tones.
+
 ## [0.12.1] 2026-11-13: page map dot grid follows pan and zoom
 
 ### Changed

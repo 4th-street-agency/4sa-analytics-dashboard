@@ -18,7 +18,9 @@
    M = { key, base, title, panelTitle, cv: { R0, R1a, R1b, R2a, R2b, R3a, R3b, RL, GAP, subRadial, subR, cut },
          leaves() => [{ id, topic, sub, cls, label, tip }], topicScore(t), shortTopic(t), topicLine(t),
          center() => { num, sub, short, pct }, sentence(), summary() => html, legend() => html, detail() => html, sel }
-   leaf.tip is HTML (escaped by the model); labels are cut at cv.cut (38) characters with the full text in the tip. */
+   leaf.tip is HTML (escaped by the model); labels are cut at cv.cut (38) characters with the full text in the tip.
+   On the canvas each topic and place label takes the largest form that fits inside its own slice and clears every
+   label placed before it (topics first, wider slices first), or is left out; see "Canvas ring labels" below. */
 (function (G) {
   const P = G.Proto, c = P.c, esc = c.esc;
   const spansOf = (ordered, key) => { const out = []; ordered.forEach((p, i) => { const k = key(p), last = out[out.length - 1]; if (last && last.k === k) last.n++; else out.push({ k, i, n: 1 }); }); return out; };
@@ -117,26 +119,129 @@
   const card = M => c.card({ title: M.title, icon: 'map', cls: 'mp-card', right: `<a class="btn" href="#/${esc(M.base)}?view=canvas" data-canvas>${c.icon('expand', '')}Open canvas</a>`,
     body: `<div class="mp-cm"><div class="mp-hr">${halfRing(M)}</div><div class="mp-cms">${M.summary()}</div></div>` });
 
+  // Canvas ring labels, in world units (1 unit is 1px at 100%). Each label tries its candidates in order, largest first,
+  // and takes the first whose box lies inside its own segment (PAD clear of every edge) and clears every label already
+  // placed by GAP. A label with no candidate that fits is left out; its segment's tip still names it. Box widths are
+  // estimated (CH, width per character as a factor of the font size, by weight), on the wide side so a label that is
+  // placed also fits once the browser draws it.
+  const TAU = Math.PI * 2, LB = { PAD: 4, GAP: 3, LH: 1.32, CH: { 650: 0.62, 600: 0.6, 400: 0.56 }, MIN: 4 };
+  // Text width in world units: measured with the dashboard's font when a browser is there (plus 4% for rendering
+  // differences), else estimated from the character count.
+  let meter = null;
+  function textW(t, fs, wt) {
+    if (meter === null) {
+      try {
+        const ctx = document.createElement('canvas').getContext('2d'), font = getComputedStyle(document.documentElement).getPropertyValue('--font').trim() || 'system-ui, sans-serif';
+        meter = ctx ? (s, f, w) => { ctx.font = `${w} ${f}px ${font}`; return ctx.measureText(s).width * 1.04; } : false;
+      } catch (err) { meter = false; }
+    }
+    return meter ? meter(String(t), fs, wt) : String(t).length * fs * (LB.CH[wt] || 0.6);
+  }
+  // The corners, edge middles and center of a box { x, y, w, h, rot }: w by h centered at x, y, turned rot radians.
+  function boxPts(b) {
+    const co = Math.cos(b.rot || 0), si = Math.sin(b.rot || 0), out = [];
+    for (const u of [-0.5, 0, 0.5]) for (const v of [-0.5, 0, 0.5]) { const dx = u * b.w, dy = v * b.h; out.push([b.x + dx * co - dy * si, b.y + dx * si + dy * co]); }
+    return out;
+  }
+  // True when the box lies in the band r0..r1 between angles a0 and a1, PAD clear of the arcs and both radial edges.
+  // With edges false only the arcs bound it (a radial label that may lean over its neighbors' slices).
+  function inBand(b, r0, r1, a0, a1, edges = true) {
+    return boxPts(b).every(([x, y]) => {
+      const d = Math.hypot(x, y), t = ((Math.atan2(y, x) - a0) % TAU + TAU) % TAU;
+      return d >= r0 + LB.PAD && d <= r1 - LB.PAD && (!edges || (t * d >= LB.PAD && (a1 - a0 - t) * d >= LB.PAD));
+    });
+  }
+  // True when the two boxes come within GAP of each other (separating axis test on both boxes' axes).
+  function clash(a, b) {
+    for (const r of [a.rot || 0, (a.rot || 0) + Math.PI / 2, b.rot || 0, (b.rot || 0) + Math.PI / 2]) {
+      const ax = Math.cos(r), ay = Math.sin(r), pa = boxPts(a).map(([x, y]) => x * ax + y * ay), pb = boxPts(b).map(([x, y]) => x * ax + y * ay);
+      if (Math.max(...pa) + LB.GAP <= Math.min(...pb) || Math.max(...pb) + LB.GAP <= Math.min(...pa)) return false;
+    }
+    return true;
+  }
+  // A horizontal block of lines [{ t, cls, fs, wt }] centered at x, y.
+  function block(x, y, lines) {
+    const h = lines.reduce((s, l) => s + l.fs * LB.LH, 0), w = Math.max(...lines.map(l => textW(l.t, l.fs, l.wt)));
+    let at = y - h / 2, svg = '';
+    for (const l of lines) { svg += `<text class="cv-l ${l.cls}" x="${num(x)}" y="${num(at + l.fs * 0.98)}" text-anchor="middle">${esc(l.t)}</text>`; at += l.fs * LB.LH; }
+    return { box: { x, y, w, h, rot: 0 }, svg: `<g class="cv-lb">${svg}</g>` };
+  }
+  // A text cut with an ellipsis to the longest start that fits room, or null when under MIN characters would show.
+  function fitText(t, fs, wt, room) {
+    let s = String(t);
+    if (textW(s, fs, wt) <= room) return s;
+    for (let k = s.length - 1; k >= LB.MIN; k--) { const c = s.slice(0, k).trimEnd() + '…'; if (textW(c, fs, wt) <= room) return c; }
+    return null;
+  }
+  // Lines along the radius at r, angle m, read left to right on either side, stacked across the slice (one or two
+  // lines); each is cut with an ellipsis to fit room.
+  function radial(r, m, ts, cls, fs, wt, room, cut = true) {
+    const ls = ts.map(t => cut ? fitText(t, fs, wt, room) : textW(t, fs, wt) <= room ? String(t) : null);
+    if (ls.some(l => l == null)) return null;
+    const flip = Math.cos(m) < 0, rot = flip ? m + Math.PI : m, x = r * Math.cos(m), y = r * Math.sin(m), lh = fs * LB.LH, deg = num(rot * 180 / Math.PI);
+    const size = fs !== 12 ? ` style="font-size:${num(fs)}px"` : '';
+    const svg = ls.map((l, k) => `<text class="cv-l ${cls} rad" x="${num(x)}" y="${num(y + (k - (ls.length - 1) / 2) * lh)}" transform="rotate(${deg} ${num(x)} ${num(y)})" text-anchor="middle" dominant-baseline="central"${size}>${esc(l)}</text>`).join('');
+    return { box: { x, y, w: Math.max(...ls.map(l => textW(l, fs, wt))), h: lh * ls.length, rot }, svg: `<g class="cv-lb">${svg}</g>` };
+  }
+  const halves = t => { const w = String(t).split(' '); if (w.length < 2) return null; const k = Math.ceil(w.length / 2); return [w.slice(0, k).join(' '), w.slice(k).join(' ')]; };
+  // Angles to try a horizontal block at, inside a0..a1: the middle first, then points across the segment, those nearest
+  // 12 or 6 o'clock first, where the band runs horizontally and a wide block fits.
+  function spots(a0, a1) {
+    const m = (a0 + a1) / 2, more = [];
+    for (let f = 0.1; f < 0.95; f += 0.1) more.push(a0 + (a1 - a0) * f);
+    return [m, ...more.sort((p, q) => Math.abs(Math.cos(p)) - Math.abs(Math.cos(q)))];
+  }
+  // The topic label's candidates: name (one line, then two), score and cited line, at the middle or another spot in
+  // the segment; then the name alone at 15 and 13; then the name along the radius, one line then two, at 12 and 11,
+  // whole; then the same cut with an ellipsis.
+  function topicCands(CV, a0, a1, name, score, line) {
+    const m = (a0 + a1) / 2, r = (CV.R1a + CV.R1b) / 2, two = halves(name), out = [], at = a => [r * Math.cos(a), r * Math.sin(a)];
+    const nm = (ts, fs) => ts.map(t => ({ t, cls: fs === 15 ? 'lt1' : 'lt1 sm', fs, wt: 650 }));
+    const facts = [{ t: `Score ${score}`, cls: 'lt1s', fs: 12.5, wt: 650 }, { t: line, cls: 'lt1c', fs: 12, wt: 400 }];
+    const names = [[name], two].filter(Boolean), where = spots(a0, a1);
+    for (const ts of names) for (const a of where) out.push(() => block(...at(a), [...nm(ts, 15), ...facts]));
+    for (const fs of [15, 13]) for (const ts of names) for (const a of where) out.push(() => block(...at(a), nm(ts, fs)));
+    const room = CV.R1b - CV.R1a - 2 * LB.PAD;
+    for (const cut of [false, true]) for (const fs of [12, 11]) for (const ts of names) out.push(() => radial(r, m, ts, 'lt1r', fs, 650, room, cut));
+    return out;
+  }
+  function subCands(CV, a0, a1, name, j) {
+    const m = (a0 + a1) / 2, out = [];
+    if (CV.subRadial) {
+      // Long bands: along the radius at two alternating radii, so neighbors in thin slices can both show.
+      for (const r of [CV.subR[j % 2], CV.subR[(j + 1) % 2]]) out.push(() => radial(r, m, [name], 'lt2', 12, 600, 2 * Math.min(r - CV.R2a, CV.R2b - r) - 2 * LB.PAD));
+      return { out, edges: false };
+    }
+    const r = (CV.R2a + CV.R2b) / 2, x = r * Math.cos(m), y = r * Math.sin(m);
+    for (const fs of [13.5, 12]) out.push(() => block(x, y, [{ t: name, cls: fs === 13.5 ? 'lt2' : 'lt2 sm', fs, wt: 600 }]));
+    for (const cut of [false, true]) for (const fs of [12, 11]) out.push(() => radial(r, m, [name], 'lt2', fs, 600, CV.R2b - CV.R2a - 2 * LB.PAD, cut));
+    return { out, edges: true };
+  }
+
   // Full canvas. World coordinates are centered on 0,0; the view is translate(tx, ty) scale(k).
   function world(M) {
     const CV = M.cv, ordered = M.leaves(), n = Math.max(ordered.length, 1), step = Math.PI * 2 / n, start = -Math.PI / 2, ang = i => start + i * step;
     let g = '', lab = '', lines = '';
+    const want = [];
     spansOf(ordered, p => p.topic).forEach((s, j) => {
-      const a0 = ang(s.i), a1 = ang(s.i + s.n), m = (a0 + a1) / 2, rr = (CV.R1a + CV.R1b) / 2 + 4;
-      const x = rr * Math.cos(m), y = rr * Math.sin(m), short = M.shortTopic(s.k), words = short.split(' '), two = words.length > 1 && short.length > 12;
-      const name = two ? [words.slice(0, Math.ceil(words.length / 2)).join(' '), words.slice(Math.ceil(words.length / 2)).join(' ')] : [short];
-      const top = y - (name.length - 1) * 9 - 8;
-      g += `<path class="w t1${j % 2 ? ' b' : ''}" d="${arc(0, 0, CV.R1a, CV.R1b, a0, a1)}" data-tip="${esc(`<b>${esc(s.k)}</b>`)}"/>`;
-      lab += name.map((t, k) => `<text class="cv-l lt1" x="${num(x)}" y="${num(top + k * 18)}" text-anchor="middle">${esc(t)}</text>`).join('') +
-        `<text class="cv-l lt1s" x="${num(x)}" y="${num(top + (name.length - 1) * 18 + 17)}" text-anchor="middle">Score ${scoreWord(M.topicScore(s.k))}</text><text class="cv-l lt1c" x="${num(x)}" y="${num(top + (name.length - 1) * 18 + 33.5)}" text-anchor="middle">${esc(M.topicLine(s.k))}</text>`;
+      const a0 = ang(s.i), a1 = ang(s.i + s.n), short = M.shortTopic(s.k), score = scoreWord(M.topicScore(s.k)), line = M.topicLine(s.k);
+      g += `<path class="w t1${j % 2 ? ' b' : ''}" d="${arc(0, 0, CV.R1a, CV.R1b, a0, a1)}" data-tip="${esc(`<b>${esc(s.k)}</b><br>Score ${score}, ${esc(line)}`)}"/>`;
+      want.push({ rank: 0, n: s.n, a0, a1, r0: CV.R1a, r1: CV.R1b, edges: true, cands: topicCands(CV, a0, a1, short, score, line) });
     });
     spansOf(ordered, p => p.topic + '\u0000' + p.sub).forEach((s, j) => {
-      const a0 = ang(s.i), a1 = ang(s.i + s.n), m = (a0 + a1) / 2, name = s.k.split('\u0000')[1], rr = (CV.R2a + CV.R2b) / 2;
-      g += `<path class="w t2${j % 2 ? ' b' : ''}" d="${arc(0, 0, CV.R2a, CV.R2b, a0, a1)}" data-tip="${esc(`<b>${esc(name)}</b>`)}"/>`;
-      if (CV.subRadial) {
-        const r2 = CV.subR[j % 2], deg = m * 180 / Math.PI, flip = Math.cos(m) < 0, x = r2 * Math.cos(m), y = r2 * Math.sin(m);
-        lab += `<text class="cv-l lt2 rad" x="${num(x)}" y="${num(y)}" transform="rotate(${num(flip ? deg + 180 : deg)} ${num(x)} ${num(y)})" text-anchor="middle" dominant-baseline="middle">${esc(name)}</text>`;
-      } else lab += `<text class="cv-l lt2" x="${num(rr * Math.cos(m))}" y="${num(rr * Math.sin(m) + 5)}" text-anchor="middle">${esc(name)}</text>`;
+      const a0 = ang(s.i), a1 = ang(s.i + s.n), [topic, name] = s.k.split('\u0000');
+      g += `<path class="w t2${j % 2 ? ' b' : ''}" d="${arc(0, 0, CV.R2a, CV.R2b, a0, a1)}" data-tip="${esc(`<b>${esc(name)}</b><br>${esc(M.shortTopic(topic))}`)}"/>`;
+      const { out, edges } = subCands(CV, a0, a1, name, j);
+      want.push({ rank: 1, n: s.n, a0, a1, r0: CV.R2a, r1: CV.R2b, edges, cands: out });
+    });
+    // Topics first, then places; within each, the widest segment first, so a thin slice gives way to a wide one.
+    const kept = [];
+    want.sort((a, b) => a.rank - b.rank || b.n - a.n || a.a0 - b.a0).forEach(w => {
+      for (const make of w.cands) {
+        const c = make();
+        if (!c || !inBand(c.box, w.r0, w.r1, w.a0, w.a1, w.edges) || kept.some(k => clash(k, c.box))) continue;
+        kept.push(c.box); lab += c.svg; return;
+      }
     });
     // Leaf labels sit outside the ring, one column per side, at least GAP apart, joined to their wedge by a leader line.
     const items = ordered.map((p, i) => { const m = ang(i + 0.5); return { p, i, m, side: Math.cos(m) >= -1e-9 ? 1 : -1, y: CV.RL * Math.sin(m) }; });
@@ -149,6 +254,9 @@
     items.forEach(({ p, i, m, side, y }) => {
       const a0 = ang(i), a1 = ang(i + 1), sel = p.id === M.sel ? ' sel' : '';
       g += `<path class="w lf ${esc(p.cls)}${sel}" d="${arc(0, 0, CV.R3a, CV.R3b, a0, a1)}" data-pick="${esc(p.id)}" data-tip="${esc(p.tip)}"/>`;
+      // The picked prompt is marked by a short ink arc just outside its wedge, so the wedge keeps its fill and its edges.
+      const inset = Math.min(0.01, (a1 - a0) * 0.15);
+      lines += `<path class="mk${sel}" data-mk="${esc(p.id)}" d="${arc(0, 0, CV.R3b + 3, CV.R3b + 6, a0 + inset, a1 - inset)}"/>`;
       const x = side * (Math.sqrt(Math.max(CV.RL * CV.RL - y * y, 0)) + 8);
       const sx = (CV.R3b + 3) * Math.cos(m), sy = (CV.R3b + 3) * Math.sin(m), ex = (CV.R3b + 14) * Math.cos(m), ey = (CV.R3b + 14) * Math.sin(m);
       lines += `<polyline class="ld" points="${num(sx)},${num(sy)} ${num(ex)},${num(ey)} ${num(x - side * 4)},${num(y)}"/>`;
@@ -160,7 +268,7 @@
   }
   const MINUS = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14"/></svg>', PLUS = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>';
   const X = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg>';
-  const HATCH = '<defs><pattern id="mp-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="var(--t1)"/><rect width="1.5" height="6" fill="var(--t4)"/></pattern></defs>';
+  const HATCH = '<defs><pattern id="mp-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="var(--mp-0)"/><rect width="1.5" height="6" fill="var(--mp-3)"/></pattern></defs>';
   // The page header carries the title (h1), so the bar holds the way back and the legend.
   const canvas = M => `<div class="mp-cv" data-map="${esc(M.key)}">
     <div class="mp-cv-bar"><a class="crumb" href="#/${esc(M.base)}"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 6l-6 6 6 6"/></svg>Back to the ${esc(M.title.toLowerCase())}</a>${M.legend()}</div>
@@ -266,7 +374,7 @@
     const reset = () => { view.k = 1; view.tx = svg.clientWidth / 2; view.ty = svg.clientHeight / 2; apply(); };
     const pick = id => {
       M.sel = id;
-      cv.querySelectorAll('.lf, .cv-pl').forEach(el => el.classList.toggle('sel', el.dataset.pick === id));
+      cv.querySelectorAll('.lf, .cv-pl, .mk').forEach(el => el.classList.toggle('sel', (el.dataset.pick || el.dataset.mk) === id));
       panel.hidden = false;
       P.redraw(panel.querySelector('[data-det]'), M.detail());
       if (onPick) { try { onPick(id, panel); } catch (err) { console.error(err); } }
