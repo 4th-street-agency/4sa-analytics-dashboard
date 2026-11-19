@@ -202,7 +202,8 @@
     for (const ts of names) for (const a of where) out.push(() => block(...at(a), [...nm(ts, 15), ...facts]));
     for (const fs of [15, 13]) for (const ts of names) for (const a of where) out.push(() => block(...at(a), nm(ts, fs)));
     const room = CV.R1b - CV.R1a - 2 * LB.PAD;
-    for (const cut of [false, true]) for (const fs of [12, 11]) for (const ts of names) out.push(() => radial(r, m, ts, 'lt1r', fs, 650, room, cut));
+    // Along the radius, the label also tries sitting further out, where a thin slice is wider.
+    for (const cut of [false, true]) for (const fs of [12, 11]) for (const ts of names) for (const dr of [0, 14, 24]) out.push(() => radial(r + dr, m, ts, 'lt1r', fs, 650, room - 2 * dr, cut));
     return out;
   }
   function subCands(CV, a0, a1, name, j) {
