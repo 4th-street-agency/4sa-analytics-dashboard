@@ -2,28 +2,26 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Isaac's standing flow applies: this plan, his approval, then /multitask in the "Admin analytics dashboard" session.
 
-**Goal:** Every site on the package gets review comments (pins, quotes, attachments), page review status, a client sign-off switch and open-item ticks, stored in the site's own Neon and shown on the dashboard page map, with the SDGDS history imported.
+**Goal:** Every site on the package gets review comments (pins, quotes, attachments), page review status, a client sign-off switch and open-item ticks, stored in the site's own Neon and shown on the dashboard page map, with the first client's history imported.
 
 **Architecture:** One new server module `core/server/review.ts` behind one router key (`review`), four new tables in `core/db/schema.sql`, attachments stored as `bytea` in the site's own Neon (no new store or account), a plain JS overlay `core/admin/files/review.js` that a site loads only when a first-party marker cookie says the visitor is signed in, the dashboard page map reading the same route, two MCP tools, and an import script.
 
 **Tech Stack:** TypeScript on Node 22 / Workers (no new dependencies), Postgres (Neon; PGlite in tests), plain browser JS for the overlay and dashboard, Playwright through `core/admin/check.mjs`.
 
-**Spec:** `/Users/isaacwinters/sdgds-web/docs/superpowers/specs/2026-11-22-page-map-comments-spec.md` (reference code: `ReviewComments.astro`, `page-map/review-status.ts`, `signoff.ts`, `open-items.ts`; a local copy is in `~/Projects/sdgds-web-quote-bank-2026-11-12/src/components/`).
+**Spec:** the first client's spec, "Review comments in the 4SA analytics package" (22 Nov 2026), kept in that client's own repo with the reference implementation (an overlay component and three page map controls).
 
-**Phasing (22 Nov, SDGDS cuts over today):** PR 1, for today: Tasks 1, 2, 3 (file storage and serving; the upload route may follow in PR 2), 6, 7, 8 and 9. That covers the import, the dashboard page map (counts, comments with attachments, status, sign-off, open items, Resolve) and the MCP tools. PR 2, after: Tasks 4 and 5 (the marker cookie and the on-site overlay) and the upload route. Until PR 2, nobody can leave a new comment; the imported history is read and resolved from the dashboard.
-
-**SDGDS repo:** AdminSDGDS/SDGDS-WEB is the primary repo from 22 Nov. 4th-street-agency/sdgds-web-old is frozen, and is read only as the reference implementation.
+**Phasing (22 Nov, the first client cuts over today):** PR 1, for today: Tasks 1, 2, 3 (file storage and serving; the upload route may follow in PR 2), 6, 7, 8 and 9. That covers the import, the dashboard page map (counts, comments with attachments, status, sign-off, open items, Resolve) and the MCP tools. PR 2, after: Tasks 4 and 5 (the marker cookie and the on-site overlay) and the upload route. Until PR 2, nobody can leave a new comment; the imported history is read and resolved from the dashboard.
 
 **Release:** v0.13.0 (new feature, minor bump). Branch `feat/review-comments` from `origin/main`. Independent of PR 36 (v0.12.2); if 36 merges first, rebase.
 
 ## Decisions taken in this plan (Isaac can overturn any of them)
 
 1. **Sign in to comment** (the spec's recommendation). Reading and writing both need an `/admin` session. The shared review link is not built; it is a separate task if Isaac picks it (see the end).
-2. **Files live in the site's Neon** (`a_review_files.bytes bytea`), not Vercel Blob. SDGDS has 3 files, 2.8 MB in total (measured 22 Nov in `storage.objects`). This keeps one store per client, needs no new token, and works on the 4SA Cloudflare host. Cap: 500 MB of files per site.
+2. **Files live in the site's Neon** (`a_review_files.bytes bytea`), not Vercel Blob. The first client has 3 files, 2.8 MB in total (measured 22 Nov in `storage.objects`). This keeps one store per client, needs no new token, and works on the 4SA Cloudflare host. Cap: 500 MB of files per site.
 3. **Uploads go in parts of at most 3 MB**, because a Vercel function rejects request bodies over 4.5 MB. The 10 MB per file limit stays.
 4. **Delete is by the signed-in author's email**, not a token in localStorage. Same rule ("only the person who posted it"), works across browsers, and stores nothing in the browser. Imported comments have no author email, so they have no Delete (as the spec asks). Any signed-in person can Resolve.
 5. **The author is the session's email.** The card shows the name part before `@`, so there is no "your name" prompt.
-6. **Open items and the approver's name come from the site's `analytics/admin/config.js`** (`review: { approver: 'Trevor', openItems: [{ title, done }] }`), because the repo holds no client data. Default label: "Approved by client".
+6. **Open items and the approver's name come from the site's `analytics/admin/config.js`** (`review: { approver: 'Alex', openItems: [{ title, done }] }`), because the repo holds no client data. Default label: "Approved by client".
 
 ## Global Constraints
 
@@ -151,7 +149,7 @@
 
 **Interfaces:**
 - Consumes: `GET ?action=state`, `GET ?page=`, `POST` status, signoff, resolve.
-- Card: comment count badge and the status as a chip. Detail panel: status selector (Draft, In progress, Ready for review), the sign-off switch labelled `Approved by ${config.review.approver}` (default "Approved by client"), the open-items ticks from `config.review.openItems` (key `/open-item/<slug>`, slug from the title only: `title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')`, the same rule as the SDGDS reference, so imported ticks line up; a saved row beats `done`; test: "Hire Guide: FAQ (v2)" gives `/open-item/hire-guide-faq-v2`), and the page's open comments with Resolve and their attachments. A filter "Not yet approved" in the toolbar (reads page switches only, as today).
+- Card: comment count badge and the status as a chip. Detail panel: status selector (Draft, In progress, Ready for review), the sign-off switch labelled `Approved by ${config.review.approver}` (default "Approved by client"), the open-items ticks from `config.review.openItems` (key `/open-item/<slug>`, slug from the title only: `title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')`, the same rule as the first client's reference, so imported ticks line up; a saved row beats `done`; test: "Hire Guide: FAQ (v2)" gives `/open-item/hire-guide-faq-v2`), and the page's open comments with Resolve and their attachments. A filter "Not yet approved" in the toolbar (reads page switches only, as today).
 - Writes are optimistic with rollback and a short "Could not save" note; state polls every 30 s and on focus while the page map is open; if `review` answers 503 or fails, the review parts hide and the map works as before.
 
 - [ ] **Step 1:** Browser check at 1440 light and 1000 dark: counts on cards match the fixture; changing status survives reload; a failed save rolls back and says so; Resolve removes the comment and lowers the count; open-item ticks and the approver label follow config; with the route failing, no review UI and no console error.
@@ -194,7 +192,7 @@
 
 - [ ] **Step 1:** Run every gate with `ANALYTICS_TEST_MODULES=/Users/isaacwinters/Projects/ovw-web-analytics/node_modules`: `cd core && npm run -s typecheck && npm test`; `node core/admin/smoke.mjs`; `node core/tracker/test.mjs`; `node core/admin/check.mjs <outdir>` (in the background, output to a file). All pass, counts recorded.
 - [ ] **Step 2:** Open the PR with measured results. No merge or tag without Isaac's yes.
-- [ ] **Step 3:** After the tag, tell the SDGDS session the export format (Task 8) and the version.
+- [ ] **Step 3:** After the tag, tell the first client's session the export format (Task 8) and the version.
 
 ## Not built unless Isaac asks
 
