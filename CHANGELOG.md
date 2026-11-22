@@ -13,6 +13,7 @@ All notable changes to this package are documented here. The format follows [Kee
 **Action needed:**
 
 - Add the one-line loader from INSTALL step 12 to the site's layout, before `</body>`.
+
 ## [0.13.1] 2026-11-22: a Live review status
 
 ### Added
