@@ -1,0 +1,311 @@
+// Review: comments left on the site's own pages, each page's review status, the client's sign-off and open-item ticks,
+// and the files attached to comments, all stored in the site's own database. Signed in only: reading and writing both
+// need an /admin session. One route, /admin/api/review, through the catch-all (router.ts):
+//   GET ?page=/x             200 { ok, comments: ReviewComment[] }, the open comments of that page, oldest first. Pages
+//                            match by keyOf(pathOf(page)) on both sides, so /About/ and /about are one page. Without
+//                            page, every open comment.
+//   GET ?action=state        200 { ok, status, signoff, counts } (see reviewState below).
+//   GET ?file=<id>           the bytes of a complete file whose comment is open, served inline as its stored type, with
+//                            cache-control private, no-store and nosniff. 404 for an incomplete file, a file on no
+//                            comment, or one whose comment is resolved or deleted.
+//   POST ?action=comment     { page, anchor, body, viewportWidth, attachments?: string[] }. 201 { ok, comment }. 400 for
+//                            a missing or empty body, a body over BODY_MAX characters, an anchor that is not an object
+//                            or is over ANCHOR_BYTES as JSON, a page pathOf refuses, more than FILES_PER_COMMENT
+//                            attachments, or an attachment that is not a complete file on no comment yet. The author is
+//                            the name part of the session's email; the email is kept to decide Delete.
+//   POST ?action=delete      { id }. 200 { ok, id, deleted: true }. 403 unless the session's email posted it (imported
+//                            comments have none, so they are always 403); 404 when there is no such comment.
+//   POST ?action=resolve     { id }. 200 { ok, id, resolved: true }; anyone signed in. 404 when it is not open.
+//   POST ?action=status      { page, status: draft | in_progress | approved }. 201 { ok, row }.
+//   POST ?action=signoff     { page, approved: boolean }. 201 { ok, row }. page starts with "/": a page path, or
+//                            /open-item/<slug> for an open item's tick (kept as written).
+// Every request: signed out is 401 { ok: false, message: 'Sign in to review.' }; before the migration, 503 (42P01).
+// Every POST: same origin, else 403; more than WRITES_PER_MINUTE writes a minute for the site, 429.
+// The upload and part routes (POST ?action=upload and ?action=part, PART_BYTES each) arrive with the on-site overlay.
+// Resolved and deleted comments keep their row and are never returned. The latest status or sign-off row per key wins:
+// created_at, then id, so two changes in the same millisecond still give every reader the same answer.
+import { keyOf, pathOf } from './page-map.ts';
+import { FILE_TYPES, FILES_PER_COMMENT } from './review-files.ts';
+import { db, guard, hit, json, nowOf, sameOrigin, sessionEmail, type Env, type Query, type Row } from './shared.ts';
+
+export const BODY_MAX = 5_000;
+export const ANCHOR_BYTES = 8_192;
+export const WRITES_PER_MINUTE = 30;
+/** The most a write request may carry: a full comment and anchor fit well inside it. */
+const REQUEST_MAX = 64_000;
+const OPEN_ITEM = '/open-item/';
+const OPEN_ITEM_MAX = 300;
+export const STATUSES = ['draft', 'in_progress', 'approved'] as const;
+export type ReviewStatus = typeof STATUSES[number];
+
+export interface AttachmentMeta { id: string; filename: string; type: string; size: number; url: string }
+export interface ReviewComment {
+  id: string; page: string; anchor: Record<string, unknown>; body: string; author: string | null; mine: boolean; created_at: string;
+  /** Only when the comment has complete files. */
+  attachments?: AttachmentMeta[];
+}
+export interface StatusRow { page: string; status: ReviewStatus; author: string | null; created_at: string }
+export interface SignoffRow { page: string; approved: boolean; author: string | null; created_at: string }
+export interface ReviewState {
+  /** Keyed by keyOf(pathOf(page)). */
+  status: Record<string, StatusRow>;
+  /** Keyed like status, except /open-item/ keys, which are kept as stored. */
+  signoff: Record<string, SignoffRow>;
+  /** Open comments per page key. */
+  counts: Record<string, number>;
+}
+
+const refuse = (status: number, message: string, headers: Record<string, string> = {}) => json({ ok: false, message }, status, headers);
+const NOT_MIGRATED = (err: unknown) => !!err && typeof err === 'object' && (err as { code?: string }).code === '42P01';
+const MIGRATE = 'The review needs the database migration. Run it (INSTALL.md step 3), then reload.';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const idOf = (v: unknown): string | null => (typeof v === 'string' && UUID.test(v.trim()) ? v.trim().toLowerCase() : null);
+const str = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
+const iso = (v: unknown): string => {
+  const d = v instanceof Date ? v : new Date(String(v));
+  return Number.isNaN(d.getTime()) ? String(v) : d.toISOString();
+};
+/** The key a page is matched by. A stored page pathOf cannot read (old imported history) matches on its own text. */
+const pageKey = (raw: unknown): string => keyOf(pathOf(raw) ?? String(raw ?? '').trim());
+const signoffKey = (raw: unknown): string => (String(raw ?? '').startsWith(OPEN_ITEM) ? String(raw) : pageKey(raw));
+const fileUrl = (id: string) => `/admin/api/review?file=${id}`;
+// Sorts as created_at does, to the microsecond, whatever the driver makes of a timestamp.
+const SORT_KEY = `to_char(created_at AT TIME ZONE 'UTC', 'YYYYMMDDHH24MISSUS') AS sk`;
+const OPEN = 'NOT resolved AND deleted_at IS NULL';
+const COMMENT_COLS = 'id::text AS id, page, anchor, body, author, author_email, created_at';
+
+function attachmentOf(r: Row): AttachmentMeta {
+  const id = String(r.id);
+  return { id, filename: String(r.filename ?? ''), type: String(r.type ?? ''), size: Number(r.size) || 0, url: fileUrl(id) };
+}
+
+function commentOf(r: Row, email: string | null | undefined, files: AttachmentMeta[] = []): ReviewComment {
+  const anchor = r.anchor && typeof r.anchor === 'object' ? r.anchor as Record<string, unknown> : {};
+  const c: ReviewComment = {
+    id: String(r.id), page: String(r.page), anchor, body: String(r.body), author: str(r.author),
+    mine: !!email && r.author_email === email, created_at: iso(r.created_at)
+  };
+  if (files.length) c.attachments = files;
+  return c;
+}
+
+/** The open comments, oldest first: of one page (matched by keyOf(pathOf(page))) when page is given, else all. mine is
+ * true for the ones email posted. */
+export async function openComments(q: Query, page?: string, email?: string | null): Promise<ReviewComment[]> {
+  const rows = await q(`SELECT ${COMMENT_COLS} FROM a_review_comments WHERE ${OPEN} ORDER BY created_at, id`, []);
+  const key = page ? pageKey(page) : null;
+  const picked = key === null ? rows : rows.filter(r => pageKey(r.page) === key);
+  if (!picked.length) return [];
+  const files = await q(
+    `SELECT f.id::text AS id, f.comment_id::text AS comment_id, f.filename, f.type, f.size
+     FROM a_review_files f JOIN a_review_comments c ON c.id = f.comment_id
+     WHERE f.complete AND NOT c.resolved AND c.deleted_at IS NULL ORDER BY f.created_at, f.id`, []);
+  const byComment = new Map<string, AttachmentMeta[]>();
+  for (const f of files) {
+    const list = byComment.get(String(f.comment_id)) ?? [];
+    list.push(attachmentOf(f));
+    byComment.set(String(f.comment_id), list);
+  }
+  return picked.map(r => commentOf(r, email, byComment.get(String(r.id))));
+}
+
+/** Marks an open comment resolved by `by` (an email, or an agent's name). False when there is no such open comment. */
+export async function resolveComment(q: Query, id: string, by: string, now: Date): Promise<boolean> {
+  const key = idOf(id);
+  if (!key) return false;
+  const rows = await q(
+    `UPDATE a_review_comments SET resolved = true, resolved_at = $3::timestamptz, resolved_by = $2::text
+     WHERE id = $1::uuid AND ${OPEN} RETURNING id`, [key, by, now.toISOString()]);
+  return rows.length > 0;
+}
+
+/** The latest row per key, created_at then id deciding, across every spelling of a key. */
+function latest<T>(rows: Row[], keyFn: (page: unknown) => string, shape: (r: Row) => T): Record<string, T> {
+  const best = new Map<string, Row>();
+  for (const r of rows) {
+    const k = keyFn(r.page), b = best.get(k);
+    const sk = String(r.sk), id = String(r.id);
+    if (!b || sk > String(b.sk) || (sk === String(b.sk) && id > String(b.id))) best.set(k, r);
+  }
+  return Object.fromEntries([...best].map(([k, r]) => [k, shape(r)]));
+}
+
+/** The latest status and sign-off per key, and the open comments per page key. */
+export async function reviewState(q: Query): Promise<ReviewState> {
+  const [status, signoff, counts] = await Promise.all([
+    q(`SELECT DISTINCT ON (page) id::text AS id, page, status, author, created_at, ${SORT_KEY} FROM a_review_status ORDER BY page, created_at DESC, id DESC`, []),
+    q(`SELECT DISTINCT ON (page) id::text AS id, page, approved, author, created_at, ${SORT_KEY} FROM a_review_signoff ORDER BY page, created_at DESC, id DESC`, []),
+    q(`SELECT page, count(*)::int AS n FROM a_review_comments WHERE ${OPEN} GROUP BY page`, [])
+  ]);
+  const n = new Map<string, number>();
+  for (const r of counts) { const k = pageKey(r.page); n.set(k, (n.get(k) ?? 0) + Number(r.n)); }
+  return {
+    status: latest(status, pageKey, r => ({ page: String(r.page), status: r.status as ReviewStatus, author: str(r.author), created_at: iso(r.created_at) })),
+    signoff: latest(signoff, signoffKey, r => ({ page: String(r.page), approved: r.approved === true, author: str(r.author), created_at: iso(r.created_at) })),
+    counts: Object.fromEntries(n)
+  };
+}
+
+// ---------- Files ----------
+
+const safeName = (v: unknown): string =>
+  String(v ?? '').replace(/[^A-Za-z0-9._ -]+/g, '_').replace(/^[ .]+/, '').trim().slice(0, 120) || 'file';
+
+async function serveFile(q: Query, raw: string): Promise<Response> {
+  const id = idOf(raw);
+  if (!id) return refuse(404, 'No such file.');
+  const rows = await q(
+    `SELECT f.filename, f.type, f.bytes FROM a_review_files f JOIN a_review_comments c ON c.id = f.comment_id
+     WHERE f.id = $1::uuid AND f.complete AND f.bytes IS NOT NULL AND NOT c.resolved AND c.deleted_at IS NULL`, [id]);
+  const r = rows[0];
+  if (!r) return refuse(404, 'No such file.');
+  const type = FILE_TYPES.includes(String(r.type)) ? String(r.type) : 'application/octet-stream';
+  return new Response(new Uint8Array(r.bytes as Uint8Array), {
+    status: 200,
+    headers: {
+      'content-type': type,
+      'content-disposition': `inline; filename="${safeName(r.filename)}"`,
+      'cache-control': 'private, no-store',
+      'x-content-type-options': 'nosniff'
+    }
+  });
+}
+
+// ---------- Writes ----------
+
+type Body = Record<string, unknown>;
+async function readBody(request: Request): Promise<Body | string> {
+  const raw = await request.text();
+  if (raw.length > REQUEST_MAX) return 'That request is too large.';
+  try {
+    const v: unknown = JSON.parse(raw);
+    if (v && typeof v === 'object' && !Array.isArray(v)) return v as Body;
+  } catch { /* said below */ }
+  return 'Send the change as JSON.';
+}
+
+async function postComment(q: Query, email: string, now: Date, b: Body): Promise<Response> {
+  const body = typeof b.body === 'string' ? b.body.trim() : '';
+  if (!body) return refuse(400, 'Write the comment first.');
+  if (body.length > BODY_MAX) return refuse(400, `A comment can be at most ${BODY_MAX} characters.`);
+  const anchor = b.anchor;
+  if (!anchor || typeof anchor !== 'object' || Array.isArray(anchor)) return refuse(400, 'The comment needs an anchor: where on the page it points.');
+  const anchorJson = JSON.stringify(anchor);
+  if (new TextEncoder().encode(anchorJson).length > ANCHOR_BYTES) return refuse(400, 'The anchor is too large.');
+  const page = typeof b.page === 'string' ? pathOf(b.page) : null;
+  if (!page) return refuse(400, 'That is not a page of the site.');
+  const vw = b.viewportWidth;
+  const viewport = typeof vw === 'number' && Number.isInteger(vw) && vw > 0 && vw <= 100_000 ? vw : null;
+  let ids: string[] = [];
+  if (b.attachments !== undefined && b.attachments !== null) {
+    if (!Array.isArray(b.attachments)) return refuse(400, 'attachments must be a list of file ids.');
+    if (b.attachments.length > FILES_PER_COMMENT) return refuse(400, `A comment can carry at most ${FILES_PER_COMMENT} files.`);
+    for (const a of b.attachments) {
+      const id = idOf(a);
+      if (!id) return refuse(400, 'An attachment is not a file id.');
+      if (!ids.includes(id)) ids.push(id);
+    }
+  }
+  const author = email.split('@')[0] || email;
+  const params: unknown[] = [page, anchorJson, body, author, email, viewport, now.toISOString()];
+  const cols = 'page, anchor, body, author, author_email, viewport_width, created_at';
+  const vals = '$1::text, $2::jsonb, $3::text, $4::text, $5::text, $6::int, $7::timestamptz';
+  let rows: Row[];
+  if (!ids.length) {
+    rows = await q(`INSERT INTO a_review_comments (${cols}) VALUES (${vals}) RETURNING ${COMMENT_COLS}`, params);
+  } else {
+    // One statement: the comment is stored only when every named file is complete and on no comment, and those files
+    // then point at it.
+    const list = ids.map((_, i) => `$${params.length + 1 + i}::uuid`).join(', ');
+    rows = await q(
+      `WITH ok AS (SELECT count(*)::int AS n FROM a_review_files WHERE id IN (${list}) AND complete AND comment_id IS NULL),
+       c AS (INSERT INTO a_review_comments (${cols}) SELECT ${vals} WHERE (SELECT n FROM ok) = ${ids.length} RETURNING ${COMMENT_COLS}),
+       f AS (UPDATE a_review_files SET comment_id = c.id::uuid FROM c
+             WHERE a_review_files.id IN (${list}) AND a_review_files.complete AND a_review_files.comment_id IS NULL RETURNING a_review_files.id)
+       SELECT c.*, (SELECT count(*)::int FROM f) AS attached FROM c`, [...params, ...ids]);
+    if (!rows.length) return refuse(400, 'An attachment is not a finished upload, or is already on another comment.');
+  }
+  const row = rows[0]!;
+  const files = ids.length
+    ? (await q(`SELECT id::text AS id, filename, type, size FROM a_review_files WHERE comment_id = $1::uuid AND complete ORDER BY created_at, id`, [row.id])).map(attachmentOf)
+    : [];
+  return json({ ok: true, comment: commentOf(row, email, files) }, 201);
+}
+
+async function deleteComment(q: Query, email: string, now: Date, b: Body): Promise<Response> {
+  const id = idOf(b.id);
+  if (!id) return refuse(404, 'No such comment.');
+  const done = await q(
+    `UPDATE a_review_comments SET deleted_at = $3::timestamptz WHERE id = $1::uuid AND author_email = $2::text AND deleted_at IS NULL RETURNING id`,
+    [id, email, now.toISOString()]);
+  if (done.length) return json({ ok: true, id, deleted: true });
+  const there = await q(`SELECT 1 FROM a_review_comments WHERE id = $1::uuid AND deleted_at IS NULL`, [id]);
+  return there.length ? refuse(403, 'Only the person who posted a comment can delete it.') : refuse(404, 'No such comment.');
+}
+
+async function postStatus(q: Query, email: string, now: Date, b: Body): Promise<Response> {
+  const page = typeof b.page === 'string' ? pathOf(b.page) : null;
+  if (!page) return refuse(400, 'That is not a page of the site.');
+  const status = b.status;
+  if (typeof status !== 'string' || !(STATUSES as readonly string[]).includes(status)) return refuse(400, 'status must be draft, in_progress or approved.');
+  const r = (await q(
+    `INSERT INTO a_review_status (page, status, author, created_at) VALUES ($1::text, $2::text, $3::text, $4::timestamptz)
+     RETURNING id::text AS id, page, status, author, created_at`, [page, status, email.split('@')[0] || email, now.toISOString()]))[0]!;
+  return json({ ok: true, row: { id: String(r.id), page: String(r.page), status: r.status, author: str(r.author), created_at: iso(r.created_at) } }, 201);
+}
+
+async function postSignoff(q: Query, email: string, now: Date, b: Body): Promise<Response> {
+  const raw = typeof b.page === 'string' ? b.page.trim() : '';
+  if (!raw.startsWith('/')) return refuse(400, 'page must be a path that starts with /.');
+  if (typeof b.approved !== 'boolean') return refuse(400, 'approved must be true or false.');
+  const page = raw.startsWith(OPEN_ITEM) ? (raw.length > OPEN_ITEM.length && raw.length <= OPEN_ITEM_MAX ? raw : null) : pathOf(raw);
+  if (!page) return refuse(400, 'That is not a page of the site or an open item.');
+  const r = (await q(
+    `INSERT INTO a_review_signoff (page, approved, author, created_at) VALUES ($1::text, $2::bool, $3::text, $4::timestamptz)
+     RETURNING id::text AS id, page, approved, author, created_at`, [page, b.approved, email.split('@')[0] || email, now.toISOString()]))[0]!;
+  return json({ ok: true, row: { id: String(r.id), page: String(r.page), approved: r.approved === true, author: str(r.author), created_at: iso(r.created_at) } }, 201);
+}
+
+async function route(request: Request, env: Env): Promise<Response> {
+  const method = request.method, params = new URL(request.url).searchParams, action = params.get('action') || '';
+  if (method !== 'GET' && method !== 'POST') return refuse(405, 'Use GET or POST.', { allow: 'GET, POST' });
+  if (method === 'POST' && !sameOrigin(request)) return refuse(403, 'Review from the site itself.');
+  const email = await sessionEmail(request, env);
+  if (!email) return refuse(401, 'Sign in to review.');
+  const q = db(env);
+  if (method === 'GET') {
+    const file = params.get('file');
+    if (file !== null) return serveFile(q, file);
+    if (action === 'state') return json({ ok: true, ...(await reviewState(q)) });
+    return json({ ok: true, comments: await openComments(q, params.get('page') || undefined, email) });
+  }
+  const now = nowOf(env);
+  if (await hit(q, 'review', 60_000, now) > WRITES_PER_MINUTE) return refuse(429, `More than ${WRITES_PER_MINUTE} review changes in a minute. Wait a moment and try again.`);
+  const b = await readBody(request);
+  if (typeof b === 'string') return refuse(400, b);
+  switch (action) {
+    case 'comment': return postComment(q, email, now, b);
+    case 'delete': return deleteComment(q, email, now, b);
+    case 'resolve': {
+      const id = idOf(b.id);
+      if (!id || !(await resolveComment(q, id, email, now))) return refuse(404, 'That comment is not open.');
+      return json({ ok: true, id, resolved: true });
+    }
+    case 'status': return postStatus(q, email, now, b);
+    case 'signoff': return postSignoff(q, email, now, b);
+    default: return refuse(400, 'That is not a review request.');
+  }
+}
+
+export async function reviewRoute(request: Request, env: Env): Promise<Response> {
+  return guard(async () => {
+    try {
+      return await route(request, env);
+    } catch (err) {
+      if (NOT_MIGRATED(err)) return refuse(503, MIGRATE);
+      throw err;
+    }
+  });
+}
+
+export default reviewRoute;

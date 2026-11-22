@@ -510,3 +510,70 @@ CREATE TABLE IF NOT EXISTS a_ab_tests (
 
 -- No two running tests on one page.
 CREATE UNIQUE INDEX IF NOT EXISTS a_ab_tests_running_path ON a_ab_tests (control_path) WHERE status = 'running';
+
+-- ---------- Review comments ----------
+
+-- Review comments left on the site's own pages by people signed in to /admin (core/server/review.ts). page is the path
+-- as the site means it (no query, no fragment, no trailing slash); pages match case-insensitively when read. anchor is
+-- where the comment points: { type: 'pin', path, xPct, yPct, text, ctx } or { type: 'text', quote, path, ctx }, at most
+-- 8 KB as JSON. author is the name part of the email, author_email the email (null for imported history, which so has
+-- no Delete). Resolved and deleted comments keep their row and are never returned.
+CREATE TABLE IF NOT EXISTS a_review_comments (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  page text NOT NULL,
+  anchor jsonb NOT NULL,
+  body text NOT NULL,
+  author text,
+  author_email text,
+  viewport_width int,
+  resolved boolean NOT NULL DEFAULT false,
+  resolved_at timestamptz,
+  resolved_by text,
+  deleted_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS a_review_comments_open ON a_review_comments (page, created_at) WHERE NOT resolved AND deleted_at IS NULL;
+
+-- Review attachments, stored in this database: images (png, jpeg, gif, webp, heic) or PDF, checked by their first bytes
+-- (core/server/review-files.ts), at most 10 MB each and 4 per comment. An upload arrives in parts of at most 3 MB;
+-- parts_received counts them, and complete is set only when the last one is in and its bytes are a known type. A file
+-- is served only when it is complete and its comment is open. comment_id stays null until a comment names the file.
+CREATE TABLE IF NOT EXISTS a_review_files (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  comment_id uuid REFERENCES a_review_comments (id),
+  filename text,
+  type text,
+  size int,
+  parts int NOT NULL,
+  parts_received int NOT NULL DEFAULT 0,
+  bytes bytea,
+  complete boolean NOT NULL DEFAULT false,
+  uploaded_by text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS a_review_files_comment ON a_review_files (comment_id);
+
+-- Page review status, one row per change. The latest row per page wins (created_at, then id).
+CREATE TABLE IF NOT EXISTS a_review_status (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  page text NOT NULL,
+  status text NOT NULL CHECK (status IN ('draft', 'in_progress', 'approved')),
+  author text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS a_review_status_page ON a_review_status (page, created_at DESC);
+
+-- Client sign-off, one row per change. page is a page path, or /open-item/<slug> for an open item's tick. The latest
+-- row per key wins (created_at, then id).
+CREATE TABLE IF NOT EXISTS a_review_signoff (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  page text NOT NULL,
+  approved boolean NOT NULL,
+  author text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS a_review_signoff_page ON a_review_signoff (page, created_at DESC);

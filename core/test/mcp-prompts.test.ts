@@ -34,10 +34,10 @@ async function agentKey(env: Env, label: string, scope: 'full' | 'read') {
   return ((await res.json()) as any).secret as string;
 }
 
-test('tools/list has 52 tools; the four prompt writes are not read only, and the two deletes are marked destructive', async () => {
+test('tools/list has 54 tools; the four prompt writes are not read only, and the two deletes are marked destructive', async () => {
   const { env } = await setup();
   const tools = (await rpc(env, MASTER, 'tools/list')).result.tools as any[];
-  assert.equal(tools.length, 52);
+  assert.equal(tools.length, 54);
   for (const name of WRITE_TOOLS) {
     const t = tools.find(x => x.name === name);
     assert.ok(t, name);

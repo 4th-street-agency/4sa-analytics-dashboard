@@ -2,6 +2,20 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [0.13.0] 2026-11-22: review comments on the page map
+
+### Added
+
+- **Review on the page map.** Each page card shows its open comment count and its review status (Draft, In progress, Ready for review). A page's detail adds a status selector, an "Approved by" switch, and the page's open comments: who left each one, when, the section it was left in, any quoted text and any attachments, with a Resolve button. A toolbar filter shows the pages not yet approved, and a list of open items can be ticked off. Changes from other people arrive within 30 seconds. Everything is stored in the site's own database, files included, and only people signed in to `/admin` can see or change it. INSTALL step 12.
+- **Import of review history** from another tool: `analytics/db/import-review.mjs`, safe to run again. INSTALL step 12.
+- **Agent tools** `list_review_comments` (read only) and `resolve_review_comment`.
+
+**Action needed:**
+
+- Run the migration (INSTALL step 3) for the review tables.
+- Optional: name the approver and the open items in `analytics/admin/config.js` (INSTALL step 12, item 2).
+- Leaving new comments on the site's own pages arrives in the next release.
+
 ## [0.12.2] 2026-11-19: map labels that fit, and dark mode on the maps
 
 ### Fixed

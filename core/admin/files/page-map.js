@@ -6,7 +6,13 @@
    with nothing under it, then one group per first path segment, title-cased, then Redirects for old URLs the URL map
    retires or redirects. A card opens a sheet with its numbers, top queries, open issues, the URL map's row and the live
    page. The toolbar has search (path, title, decision and note), zoom, 100%, Fit, Reset layout, and Import URL map
-   (Replace and Remove once one is imported). Only dashboard CSS variables, so dark mode follows. */
+   (Replace and Remove once one is imported). Only dashboard CSS variables, so dark mode follows.
+   Review (GET and POST /admin/api/review, core/server/review.ts): when that route answers, a card also shows its open
+   comment count and its review status, the sheet gets a Review section (status, the sign-off switch, the page's open
+   comments with Resolve), and the toolbar gets "Not yet approved" and "Open items". The open items and the approver's
+   name come from AdminConfig.review. When the route answers 401, 503 or anything but a good 200, none of this shows
+   and the map is exactly as it was. The state is read again every 30 seconds and when the window takes focus, only
+   while this page is open. */
 (function () {
   const STYLE = `<style>
     .pm { position: relative; }
@@ -97,6 +103,102 @@
   };
   let notice = '', focusAfter = '';
 
+  // ---------- Review state ----------
+  // What /admin/api/review?action=state last answered. on is false until it answers well, and again after any failure.
+  const POLL_MS = 30000, SAVE_FAILED = 'Could not save';
+  const REVIEW_LABEL = { draft: 'Draft', in_progress: 'In progress', approved: 'Ready for review' };
+  const REVIEW_KIND = { draft: 'neutral', in_progress: 'warn', approved: 'good' };
+  const RV = { on: false, status: new Map(), signoff: new Map(), counts: new Map(), comments: new Map(), busy: 0 };
+  let onlyUnapproved = false;
+  // The page key the server uses: lower case, no query, no fragment, no trailing slash, "/" stays "/".
+  const keyOf = path => { const k = String(path == null ? '' : path).split('#')[0].split('?')[0].toLowerCase().replace(/\/+$/, ''); return k || '/'; };
+  const rows = o => o && typeof o === 'object' && !Array.isArray(o) ? Object.entries(o).filter(([, v]) => v && typeof v === 'object') : [];
+  function ingest(b) {
+    if (!b || typeof b !== 'object' || b.ok === false || !b.status || typeof b.status !== 'object') return false;
+    RV.status = new Map(rows(b.status).filter(([, v]) => REVIEW_LABEL[v.status]));
+    RV.signoff = new Map(rows(b.signoff));
+    RV.counts = new Map(Object.entries(b.counts && typeof b.counts === 'object' ? b.counts : {}).filter(([, n]) => fin(n) && n > 0));
+    return true;
+  }
+  const readState = () => Proto.get('review?action=state', { force: true });
+  // Read with the page: never rejects. Any failure leaves the review parts off.
+  const reviewLoad = () => readState().then(b => { RV.on = ingest(b); }, () => { RV.on = false; });
+  const pageApproved = key => { const r = RV.signoff.get(key); return !!(r && r.approved); };
+  const rvCfg = () => { const r = (globalThis.AdminConfig || {}).review; return r && typeof r === 'object' ? r : {}; };
+  const approver = () => { const a = rvCfg().approver; return typeof a === 'string' && a.trim() ? a.trim().slice(0, 60) : 'client'; };
+  const slugOf = t => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  const itemKey = i => '/open-item/' + i.slug;
+  function openItems() {
+    const list = rvCfg().openItems, seen = new Set();
+    return (Array.isArray(list) ? list : []).filter(i => i && typeof i.title === 'string' && slugOf(i.title))
+      .map(i => ({ title: i.title.trim(), slug: slugOf(i.title), done: !!i.done })).filter(i => !seen.has(i.slug) && seen.add(i.slug));
+  }
+  // A saved row beats the config's own done flag.
+  const itemOn = i => { const r = RV.signoff.get(itemKey(i)); return r ? !!r.approved : i.done; };
+  const itemsLabel = () => { const all = openItems(), left = all.filter(i => !itemOn(i)).length; return left ? `Open items (${left} left)` : 'Open items (all done)'; };
+  const stamp = iso => { try { return new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: tz() }); } catch (err) { return ''; } };
+  const safeUrl = u => typeof u === 'string' && /^(\/(?!\/)|https?:\/\/)/.test(u) ? u : '';
+
+  // The status chip and the comment count on a card. Nothing when there is neither.
+  function marksOf(c, key) {
+    const st = RV.status.get(key), n = RV.counts.get(key) || 0, out = [];
+    if (st && REVIEW_LABEL[st.status]) out.push(`<span class="pill ${REVIEW_KIND[st.status]} pm-chip" data-pm-chip>${c.esc(REVIEW_LABEL[st.status])}</span>`);
+    if (n > 0) out.push(`<span class="pill acc pm-badge" data-pm-badge>${c.esc(plural(n, 'comment'))}</span>`);
+    return out.length ? `<span class="pm-rv" data-pm-rv>${out.join('')}</span>` : '';
+  }
+  function paintCards(root, c) {
+    root.querySelectorAll('.pm-card').forEach(card => {
+      const html = marksOf(c, card.dataset.pmKey), cur = card.querySelector('[data-pm-rv]');
+      if (!html) { if (cur) cur.remove(); return; }
+      if (cur) cur.outerHTML = html; else (card.querySelector('.pm-title') || card.querySelector('.pm-path')).insertAdjacentHTML('afterend', html);
+    });
+  }
+  function reviewTools() {
+    return `<span class="pm-sep" aria-hidden="true"></span><button type="button" class="btn" data-pm-unapproved aria-pressed="${onlyUnapproved}">Not yet approved</button>${openItems().length ? `<button type="button" class="btn" data-pm-items>${itemsLabel()}</button>` : ''}`;
+  }
+  // An optimistic write: apply() first, then the POST. A failure calls revert() and says so through say().
+  async function write(action, body, apply, revert, say) {
+    RV.busy++; say(''); apply();
+    let r;
+    try { r = await Proto.write('POST', 'review?action=' + action, body); } catch (err) { r = { ok: false }; }
+    RV.busy--;
+    if (!r.ok) { revert(); say(SAVE_FAILED); }
+    return !!r.ok;
+  }
+  const setSignoff = (key, approved) => RV.signoff.set(key, { page: key, approved, author: '', created_at: new Date().toISOString() });
+  const restore = (map, key, prev) => { if (prev) map.set(key, prev); else map.delete(key); };
+
+  // ---------- The Review section of the sheet ----------
+  function commentHtml(c, m) {
+    const a = m.anchor && typeof m.anchor === 'object' ? m.anchor : {}, cx = a.ctx && typeof a.ctx === 'object' ? a.ctx : {};
+    const quote = a.type === 'text' && a.quote ? `<blockquote class="pm-rcq">${c.esc(a.quote)}</blockquote>` : '';
+    const att = (Array.isArray(m.attachments) ? m.attachments : []).map(f => {
+      const url = safeUrl(f && f.url), name = String((f && f.filename) || 'File'), type = String((f && f.type) || '');
+      if (!url) return '';
+      const open = `<span class="sr-only"> (opens in a new tab)</span>`;
+      if (/^image\//.test(type)) return `<a class="pm-rca pm-rci" href="${c.esc(url)}" target="_blank" rel="noopener"><img src="${c.esc(url)}" alt="${c.esc(name)}" loading="lazy">${open}</a>`;
+      return `<a class="pm-rca pm-rcf" href="${c.esc(url)}" target="_blank" rel="noopener">${/pdf/i.test(type) ? '<span class="pill neutral">PDF</span>' : ''}<span class="pm-rcn">${c.esc(name)}</span>${open}</a>`;
+    }).join('');
+    const who = m.author ? String(m.author) : 'Someone';
+    return `<li class="pm-rc" data-rc="${c.esc(m.id)}"><div class="pm-rch"><b>${c.esc(who)}</b><span>${c.esc(stamp(m.created_at))}</span></div>`
+      + `${cx.heading ? `<p class="pm-rcw">In: ${c.esc(cx.heading)}</p>` : ''}${quote}<p class="pm-rcb">${c.esc(m.body == null ? '' : m.body)}</p>${att ? `<div class="pm-rcat">${att}</div>` : ''}`
+      + `<button type="button" class="btn" data-rv-resolve="${c.esc(m.id)}" aria-label="Resolve comment from ${c.esc(who)}">Resolve</button></li>`;
+  }
+  const commentsHtml = (c, list) => list === 'error' ? '<p class="muted">Could not load the comments.</p>' : !list ? '<p class="muted">Loading comments.</p>'
+    : list.length ? `<ul class="pm-rcl">${list.map(m => commentHtml(c, m)).join('')}</ul>` : '<p class="muted">No open comments.</p>';
+  function reviewSection(c, p) {
+    if (!RV.on) return '';
+    const key = keyOf(p.path), st = RV.status.get(key), cur = st ? st.status : '';
+    const opts = (cur ? '' : '<option value="" selected disabled>Not set</option>') + Object.keys(REVIEW_LABEL).map(v => `<option value="${v}"${v === cur ? ' selected' : ''}>${REVIEW_LABEL[v]}</option>`).join('');
+    return `<div class="pm-rvs" data-rv="${c.esc(key)}"><h3>Review</h3>
+      <div class="pm-rvf"><label class="fl" for="pm-rv-st">Status</label><select id="pm-rv-st" data-rv-status>${opts}</select></div>
+      <p class="pm-rve" role="status" aria-live="polite" data-rv-note="status"></p>
+      <div class="switch"><span id="pm-rv-apl">Approved by ${c.esc(approver())}</span><button type="button" class="tog" role="switch" aria-checked="${pageApproved(key)}" aria-labelledby="pm-rv-apl" data-rv-approve></button></div>
+      <p class="pm-rve" role="status" aria-live="polite" data-rv-note="approve"></p>
+      <h3 tabindex="-1" data-rv-head>Open comments</h3><div data-rv-comments>${commentsHtml(c, RV.comments.get(key))}</div>
+      <p class="pm-rve" role="status" aria-live="polite" data-rv-note="comments"></p></div>`;
+  }
+
   // ---------- Groups ----------
   const titleCase = s => { let t = s; try { t = decodeURIComponent(s); } catch (err) { /* as is */ } return t.split(/[-_\s]+/).filter(Boolean).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ') || s; };
   // Search Console figures cover the same window as Content > Search Console, which ends on its newest day (about 3 days
@@ -169,8 +271,9 @@
   function cardHtml(c, x, p) {
     const nums = `<span class="pm-nums"><span><b>${fmt(p.views)}</b>${p.views === 1 ? 'view' : 'views'}</span><span><b>${fmt(p.leads)}</b>${p.leads === 1 ? 'lead' : 'leads'}</span><span><b>${fmt(p.clicks)}</b>search ${p.clicks === 1 ? 'click' : 'clicks'}</span></span>`;
     const search = [p.path, p.title || '', p.migration ? [p.migration.decision, p.migration.label, p.migration.reason, p.migration.notes, p.migration.target].join(' ') : '', (p.incoming || []).map(i => i.from).join(' ')].join(' ').toLowerCase();
-    return `<button type="button" class="pm-card${p.live ? '' : ' off'}" data-pm-card="${c.esc(p.path)}" data-search="${c.esc(search)}">
-      <span class="pm-path">${c.esc(p.path)}</span>${p.title ? `<span class="pm-title">${c.esc(p.title)}</span>` : ''}${nums}${flags(c, x, p)}${migLine(c, p)}</button>`;
+    const key = keyOf(p.path);
+    return `<button type="button" class="pm-card${p.live ? '' : ' off'}" data-pm-card="${c.esc(p.path)}" data-pm-key="${c.esc(key)}" data-search="${c.esc(search)}">
+      <span class="pm-path">${c.esc(p.path)}</span>${p.title ? `<span class="pm-title">${c.esc(p.title)}</span>` : ''}${RV.on ? marksOf(c, key) : ''}${nums}${flags(c, x, p)}${migLine(c, p)}</button>`;
   }
 
   // ---------- The page ----------
@@ -210,7 +313,7 @@
     const empty = !x.pages.length;
     const tools = `<div class="pm-tools" role="group" aria-label="Page map view">
       <button type="button" class="btn" data-pm-z="out" aria-label="Zoom out">${ICON.out}</button><span class="pm-pct" data-pm-pct aria-live="polite">100%</span><button type="button" class="btn" data-pm-z="in" aria-label="Zoom in">${ICON.in}</button>
-      <button type="button" class="btn" data-pm-z="100">100%</button><button type="button" class="btn" data-pm-z="fit">Fit</button><button type="button" class="btn" data-pm-reset>Reset layout</button>
+      <button type="button" class="btn" data-pm-z="100">100%</button><button type="button" class="btn" data-pm-z="fit">Fit</button><button type="button" class="btn" data-pm-reset>Reset layout</button>${RV.on ? reviewTools() : ''}
       <span class="pm-sep" aria-hidden="true"></span>
       <button type="button" class="btn" data-pm-import>${x.map ? 'Replace URL map' : 'Import URL map'}</button>${x.map ? '<button type="button" class="btn danger" data-pm-remove>Remove URL map</button>' : ''}</div>`;
     const said = notice, status = said || summaryLine(x);
@@ -235,6 +338,7 @@
       ['AI answers citing it', fmt(p.cited ? p.cited.answers : 0)]].map(([k, v]) => `<div><dt>${k}</dt><dd>${c.esc(v)}</dd></div>`).join('');
     const parts = [`${p.title ? `<p>${c.esc(p.title)}</p>` : ''}${live}`,
       `<div><dl>${nums}</dl><p class="muted">The ${fmt(w.days || 28)} days from ${c.esc(day(w.from))} to ${c.esc(day(w.to))}.${searchLine(c, x, w)}</p></div>`];
+    if (RV.on) parts.push(reviewSection(c, p));
     const found = p.sources.map(s => SOURCE[s] || s);
     parts.push(`<div><h3>Found in</h3><p>${found.length ? c.esc(found.join(', ')) + '.' : 'None of the lists: this row is only in the URL map, so the page is not live.'}${p.notInSitemap ? ' Not in the sitemap, so search engines may not find it.' : ''}</p></div>`);
     parts.push(`<div><h3>Top Search Console queries</h3>${p.queries && p.queries.length
@@ -395,22 +499,115 @@
     const cards = objs.filter(n => n.classList.contains('pm-card'));
     const filter = () => {
       const q = search.value.trim().toLowerCase();
-      cards.forEach(n => { n.hidden = !!q && !(n.dataset.search || '').includes(q); });
+      const unapproved = RV.on && onlyUnapproved;
+      cards.forEach(n => { n.hidden = (!!q && !(n.dataset.search || '').includes(q)) || (unapproved && pageApproved(n.dataset.pmKey)); });
       world.querySelectorAll('.pm-head').forEach(h => {
         const n = cards.filter(cd => cd.dataset.pmIn === h.dataset.pmGroup && !cd.hidden).length;
         h.querySelector('[data-pm-n]').textContent = fmt(n); h.querySelector('[data-pm-noun]').textContent = n === 1 ? 'page' : 'pages';
       });
       const shown = cards.filter(n => !n.hidden).length;
-      statusEl.textContent = q ? `${plural(shown, 'page')} of ${fmt(cards.length)} match.` : summaryLine(x);
+      statusEl.textContent = q || unapproved ? `${plural(shown, 'page')} of ${fmt(cards.length)} match.` : summaryLine(x);
     };
     search.addEventListener('input', filter, on);
-    if (search.value) filter();
+    if (search.value || (RV.on && onlyUnapproved)) filter();
+
+    // Review: the toolbar's two buttons, the sheet's Review section, and the state read again every 30 seconds.
+    const sheetOpen = () => !!document.querySelector('.fx-host:not(.fx-closing)');
+    // A card's marks can change its height. While no place is saved the tidy layout runs again, so cards never overlap.
+    const repaint = () => { paintCards(el, c); if (!readStore(key).pos && !search.value && !(RV.on && onlyUnapproved)) layout(); };
+    const itemsBtn = () => el.querySelector('[data-pm-items]');
+    const itemsRefresh = () => { const b = itemsBtn(); if (b) b.textContent = itemsLabel(); };
+    function rvOff() {
+      RV.on = false; RV.comments.clear();
+      el.querySelectorAll('[data-pm-rv]').forEach(n => n.remove());
+      const first = el.querySelector('[data-pm-unapproved]');
+      if (first && first.previousElementSibling && first.previousElementSibling.matches('.pm-sep')) first.previousElementSibling.remove();
+      el.querySelectorAll('[data-pm-unapproved], [data-pm-items]').forEach(n => n.remove());
+      document.querySelectorAll('.fx-host [data-rv]').forEach(n => n.remove());
+      filter();
+    }
+    if (RV.on) {
+      el.addEventListener('click', e => {
+        const f = e.target.closest('[data-pm-unapproved]');
+        if (f) { onlyUnapproved = !onlyUnapproved; f.setAttribute('aria-pressed', String(onlyUnapproved)); filter(); return; }
+        const i = e.target.closest('[data-pm-items]');
+        if (i) openItemsSheet(i);
+      }, on);
+      let polling = false;
+      const poll = async () => {
+        if (!RV.on || polling) return;
+        polling = true;
+        try {
+          const b = await readState();
+          if (!RV.busy && ingest(b)) { repaint(); itemsRefresh(); if (onlyUnapproved && !sheetOpen()) filter(); }
+        } catch (err) { if (err && [401, 403, 404, 503].includes(err.status)) rvOff(); }
+        polling = false;
+      };
+      const timer = setInterval(poll, POLL_MS);
+      window.addEventListener('focus', poll, on);
+      ac.signal.addEventListener('abort', () => clearInterval(timer));
+    }
+    function openItemsSheet(opener) {
+      const items = openItems(), s = Proto.sheet({ opener, title: 'Open items', saveLabel: 'Done', done: true, rerender: false });
+      const li = (i, n) => `<li><label class="pm-oit${itemOn(i) ? ' done' : ''}"><input type="checkbox" data-oi="${n}"${itemOn(i) ? ' checked' : ''}><span>${c.esc(i.title)}</span></label></li>`;
+      s.body.innerHTML = `<div class="pm-oi"><p class="muted">Tick an item when it is done. Everyone with this dashboard sees the ticks.</p><ul class="pm-oil">${items.map(li).join('')}</ul><p class="pm-rve" role="status" aria-live="polite" data-oi-note></p></div>`;
+      const note = s.body.querySelector('[data-oi-note]');
+      s.body.addEventListener('change', e => {
+        const box = e.target.closest('input[data-oi]'), item = box && items[+box.dataset.oi];
+        if (!item) return;
+        const k = itemKey(item), prev = RV.signoff.get(k), want = box.checked, row = box.closest('.pm-oit');
+        write('signoff', { page: k, approved: want }, () => { setSignoff(k, want); row.classList.toggle('done', want); itemsRefresh(); },
+          () => { restore(RV.signoff, k, prev); box.checked = !want; row.classList.toggle('done', !want); itemsRefresh(); }, t => { note.textContent = t; });
+      });
+    }
+    // Binds the Review section of the sheet that just showed a page.
+    function bindReview(body, p) {
+      const sec = body.querySelector('[data-rv]');
+      if (!sec) return;
+      const pk = sec.dataset.rv, sel = sec.querySelector('[data-rv-status]'), sw = sec.querySelector('[data-rv-approve]'), box = sec.querySelector('[data-rv-comments]'), head = sec.querySelector('[data-rv-head]');
+      const say = name => t => { const n = sec.querySelector(`[data-rv-note="${name}"]`); if (n) n.textContent = t; };
+      const draw = () => {
+        if (!sec.isConnected) return;
+        const l = RV.comments.get(pk);
+        box.innerHTML = commentsHtml(c, l);
+        head.textContent = Array.isArray(l) ? `Open comments (${fmt(l.length)})` : 'Open comments';
+      };
+      draw();
+      Proto.get('review?page=' + encodeURIComponent(p.path), { force: true }).then(r => {
+        if (!r || r.ok === false || !Array.isArray(r.comments)) throw new Error('bad answer');
+        const list = r.comments.filter(m => m && typeof m === 'object' && m.id != null);
+        if (!RV.busy) { RV.comments.set(pk, list); if ((RV.counts.get(pk) || 0) !== list.length) { if (list.length) RV.counts.set(pk, list.length); else RV.counts.delete(pk); repaint(); } }
+      }, () => { if (!Array.isArray(RV.comments.get(pk))) RV.comments.set(pk, 'error'); }).then(draw);
+      sel.addEventListener('change', () => {
+        const prev = RV.status.get(pk), v = sel.value;
+        write('status', { page: p.path, status: v }, () => { RV.status.set(pk, { page: pk, status: v, author: '', created_at: new Date().toISOString() }); repaint(); },
+          () => { restore(RV.status, pk, prev); repaint(); sel.value = prev ? prev.status : ''; }, say('status'));
+      });
+      sw.addEventListener('click', () => {
+        const prev = RV.signoff.get(pk), want = !pageApproved(pk);
+        write('signoff', { page: p.path, approved: want }, () => { setSignoff(pk, want); sw.setAttribute('aria-checked', String(want)); },
+          () => { restore(RV.signoff, pk, prev); sw.setAttribute('aria-checked', String(!want)); }, say('approve'));
+      });
+      sec.addEventListener('click', e => {
+        const b = e.target.closest('[data-rv-resolve]');
+        if (!b) return;
+        const id = b.dataset.rvResolve, before = RV.comments.get(pk), n0 = RV.counts.get(pk) || 0;
+        if (!Array.isArray(before)) return;
+        const at = before.findIndex(m => String(m.id) === id), after = before.filter(m => String(m.id) !== id);
+        write('resolve', { id }, () => {
+          RV.comments.set(pk, after); const n = Math.max(0, n0 - 1); if (n) RV.counts.set(pk, n); else RV.counts.delete(pk);
+          repaint(); draw();
+          const next = sec.querySelectorAll('[data-rv-resolve]')[Math.min(at, after.length - 1)];
+          (next || head).focus({ preventScroll: true });
+        }, () => { RV.comments.set(pk, before); if (n0) RV.counts.set(pk, n0); repaint(); draw(); }, say('comments'));
+      });
+    }
 
     // The sheet: Previous and Next walk the cards that are showing, in map order.
     function open(card) {
       const list = cards.filter(n => !n.hidden), items = list.map(n => byPath.get(n.dataset.pmCard)).filter(Boolean);
       const i = Math.max(0, items.findIndex(p => p.path === card.dataset.pmCard));
-      Proto.detailSheet({ opener: card, title: p => p.path, items, index: i, render: p => detail(c, x, p) });
+      Proto.detailSheet({ opener: card, title: p => p.path, items, index: i, render: p => detail(c, x, p), onShow: (body, p) => { if (RV.on) bindReview(body, p); } });
     }
     // Enter or Space on a focused card (a click with no pointer).
     world.addEventListener('click', e => { const card = e.target.closest('.pm-card'); if (card && e.detail === 0) open(card); }, on);
@@ -448,6 +645,7 @@
     }, on);
   }
 
-  Proto.addPages('page-map', { summary: page, hydrate, load: () => Proto.get('page-map') });
+  // The review state is read with the map, so the first draw already has the counts and chips; a review failure never fails the map.
+  Proto.addPages('page-map', { summary: page, hydrate, load: () => Promise.all([Proto.get('page-map'), reviewLoad()]).then(r => r[0]) });
   Proto.pageMapGroups = groupsOf;
 })();
