@@ -8,7 +8,9 @@
 // Tokens and sessions are stored only as keyed hashes (HMAC with ANALYTICS_SECRET).
 // The review marker: sign-in also sets a_review=1 on Path=/ for as long as the session cookie lasts. It is not HttpOnly,
 // because the site's inline loader reads it to decide whether to load the review overlay (review.ts). It holds no
-// secret and signs nobody in. Logout clears it, and so does me whenever it answers 401.
+// secret and signs nobody in. A 200 from me sets it again, for the session's max age, when the request lacks a_review=1
+// or the session was renewed, so it lasts as long as the session. Logout clears it, and so does me whenever it answers
+// 401.
 import {
   allowed, clientIp, cookieValue, db, eventEnv, guard, hit, isProduction, json, keyedHash, normalEmail, nowOf, randomToken,
   sameOrigin, sessionDays, sessionEmail, SESSION_COOKIE, signedOut, text, type Env
@@ -204,6 +206,12 @@ export async function me(request: Request, env: Env): Promise<Response> {
     if (request.method !== 'GET') return text('Use GET.', 405, { allow: 'GET' });
     const email = await sessionEmail(request, env);
     if (!email) return withCookies(signedOut(), MARKER_CLEAR);
-    return json({ signedIn: true, email, env: eventEnv(env), canEditFunnels: canEditFunnels(email), people: await people(env), sessionDays: sessionDays(env) }, 200, await renew(request, env));
+    const body = { signedIn: true, email, env: eventEnv(env), canEditFunnels: canEditFunnels(email), people: await people(env), sessionDays: sessionDays(env) };
+    const renewed = await renew(request, env);
+    const res = json(body, 200, renewed);
+    // The marker follows the session: set when this browser lacks it (signed in before the marker existed, or it was
+    // cleared), and set again with each renewal, so it never ends before the session does.
+    const hasMarker = cookieValue(request, REVIEW_MARKER) === '1';
+    return renewed['set-cookie'] || !hasMarker ? withCookies(res, markerCookie(sessionDays(env) * 86400)) : res;
   });
 }

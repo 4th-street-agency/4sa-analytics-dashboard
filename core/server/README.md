@@ -119,7 +119,7 @@ Comments on the site's own pages, each page's review status, the client's sign-o
 
 Resolved and deleted comments keep their row and are never returned. `openComments`, `resolveComment` and `reviewState` are exported for the page map and agent tools. `review-files.ts` holds the attachment limits (10 MB a file, 4 a comment, 3 MB an upload part, 500 MB a site) and `sniffType`, the type check by first bytes; it has no imports, so a plain `.mjs` script can use it.
 
-The overlay's loader reads a sign-in marker, `a_review=1` on `Path=/` (not HttpOnly, no secret), that `verify` sets beside the session cookie for the same max age. `logout` and a `401` from `me` clear it. See `auth.ts`.
+The overlay's loader reads a sign-in marker, `a_review=1` on `Path=/` (not HttpOnly, no secret), that `verify` sets beside the session cookie for the same max age. A `200` from `me` sets it again when the request lacks it or the session was renewed, so it lasts as long as the session. `logout` and a `401` from `me` clear it. See `auth.ts`.
 
 ## Database
 
