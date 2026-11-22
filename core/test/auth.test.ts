@@ -202,14 +202,14 @@ test('a signed-in browser stays signed in for 30 days, renewed while it is used'
   assert.match(header, /Path=\/admin/);
 
   clock.now = new Date(NOW.getTime() + 12 * 3_600_000);
-  const early = await me(get('/admin/api/me', cookie), env);
+  const early = await me(get('/admin/api/me', `${cookie}; a_review=1`), env);
   assert.equal(early.status, 200);
   assert.equal(early.headers.get('set-cookie'), null, 'a session under a day old is not rewritten');
 
   clock.now = new Date(NOW.getTime() + 10 * DAY);
-  const renewed = await me(get('/admin/api/me', cookie), env);
+  const renewed = await me(get('/admin/api/me', `${cookie}; a_review=1`), env);
   assert.equal(renewed.status, 200);
-  assert.match(renewed.headers.get('set-cookie') || '', new RegExp(`^${cookie.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}; Path=/admin; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000$`), 'the same session, renewed for 30 days');
+  assert.match(renewed.headers.getSetCookie()[0] || '', new RegExp(`^${cookie.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}; Path=/admin; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000$`), 'the same session, renewed for 30 days');
 
   clock.now = new Date(NOW.getTime() + 35 * DAY);
   assert.equal((await me(get('/admin/api/me', cookie), env)).status, 200, 'still signed in past 30 days because it was used on day 10');
@@ -242,4 +242,114 @@ test('Sign out of every browser ends all of that person\'s sessions and no one e
   assert.equal((await me(get('/admin/api/me', b.cookie), env)).status, 401, 'the other browser is signed out too');
   assert.equal((await me(get('/admin/api/me', other.cookie), env)).status, 200, 'someone else stays signed in');
   assert.equal((await all('')).status, 401, 'signing out everywhere needs a session');
+});
+
+// ---------- The review marker ----------
+// a_review=1 tells the site's inline loader that this browser has signed in, so it may load the review overlay. It holds
+// no secret and is not HttpOnly; the session cookie beside it is unchanged.
+
+const SESSION_SET = /^a_session=[A-Za-z0-9_-]+; Path=\/admin; HttpOnly; Secure; SameSite=Lax; Max-Age=(\d+)$/;
+const SESSION_CLEAR = 'a_session=; Path=/admin; HttpOnly; Secure; SameSite=Lax; Max-Age=0';
+const MARKER_CLEAR = 'a_review=; Path=/; Max-Age=0; Secure; SameSite=Lax';
+
+test('verify sets a_review on Path=/ with the session\'s max age and no HttpOnly; the session cookie is unchanged', async () => {
+  for (const [value, days] of [['', 30], ['7', 7]] as Array<[string, number]>) {
+    const { q } = await newDb();
+    const { env, sent } = withMail(makeEnv(q, { ANALYTICS_SESSION_DAYS: value }));
+    await login(loginReq('person@sample.test'), env);
+    const v = await verify(new Request(linkIn(sent[0]!.body.text)), env);
+    assert.equal(v.status, 303);
+    const cookies = v.headers.getSetCookie();
+    assert.equal(cookies.length, 2, JSON.stringify(cookies));
+    const m = SESSION_SET.exec(cookies[0]!);
+    assert.ok(m, `the session cookie is byte for byte as before: ${cookies[0]}`);
+    assert.equal(Number(m![1]), days * 86400);
+    assert.equal(cookies[1], `a_review=1; Path=/; Secure; SameSite=Lax; Max-Age=${days * 86400}`);
+    assert.ok(!/HttpOnly/i.test(cookies[1]!), 'the marker is readable by the page');
+    const session = cookies[0]!.split(';')[0]!;
+    assert.equal((await me(get('/admin/api/me', session), env)).status, 200);
+    assert.equal((await me(get('/admin/api/me', 'a_review=1'), env)).status, 401, 'the marker alone signs nobody in');
+  }
+});
+
+test('a failed verify sets neither cookie', async () => {
+  const { q } = await newDb();
+  const v = await verify(get('/admin/api/verify?token=not-a-real-token'), makeEnv(q));
+  assert.equal(v.headers.get('location'), '/admin/?signin=expired');
+  assert.deepEqual(v.headers.getSetCookie(), []);
+});
+
+test('logout clears a_review beside the session cookie, for this browser and for every browser', async () => {
+  const { q } = await newDb();
+  const { env, sent } = withMail(makeEnv(q));
+  const a = await signedIn(env, sent);
+  const one = await logout(new Request(`${SITE}/admin/api/logout`, { method: 'POST', headers: { cookie: a.cookie, origin: SITE } }), env);
+  assert.equal(one.status, 200);
+  assert.deepEqual(one.headers.getSetCookie(), [SESSION_CLEAR, MARKER_CLEAR]);
+  const b = await signedIn(env, sent);
+  const all = await logout(new Request(`${SITE}/admin/api/logout?all=1`, { method: 'POST', headers: { cookie: b.cookie, origin: SITE } }), env);
+  assert.equal(all.status, 200);
+  assert.deepEqual(all.headers.getSetCookie(), [SESSION_CLEAR, MARKER_CLEAR]);
+  const cross = await logout(new Request(`${SITE}/admin/api/logout`, { method: 'POST', headers: { cookie: a.cookie, origin: 'https://evil.example' } }), env);
+  assert.equal(cross.status, 403);
+  assert.deepEqual(cross.headers.getSetCookie(), [], 'a refused logout changes no cookie');
+});
+
+test('me clears a_review when it answers 401', async () => {
+  const { q } = await newDb();
+  const clock: Clock = { now: new Date(NOW) };
+  const { env, sent } = withMail(makeEnv(q, {}, clock));
+  for (const cookie of [undefined, 'a_review=1', 'a_session=forged-token-value; a_review=1']) {
+    const res = await me(get('/admin/api/me', cookie), env);
+    assert.equal(res.status, 401);
+    assert.deepEqual(res.headers.getSetCookie(), [MARKER_CLEAR], String(cookie));
+    assert.equal((await res.json()).signedIn, false, 'the body is unchanged');
+  }
+  const { cookie } = await signedIn(env, sent);
+  clock.now = new Date(NOW.getTime() + 31 * DAY);
+  const ended = await me(get('/admin/api/me', `${cookie}; a_review=1`), env);
+  assert.equal(ended.status, 401);
+  assert.deepEqual(ended.headers.getSetCookie(), [MARKER_CLEAR], 'an ended session clears the marker');
+});
+
+test('a 200 from me without the marker sets it, with the session\'s max age', async () => {
+  for (const [value, days] of [['', 30], ['7', 7]] as Array<[string, number]>) {
+    const { q } = await newDb();
+    const clock: Clock = { now: new Date(NOW) };
+    const { env, sent } = withMail(makeEnv(q, { ANALYTICS_SESSION_DAYS: value }, clock));
+    const { cookie } = await signedIn(env, sent);
+    for (const sentCookie of [cookie, `${cookie}; a_review=`, `${cookie}; a_review=0`]) {
+      const res = await me(get('/admin/api/me', sentCookie), env);
+      assert.equal(res.status, 200);
+      assert.deepEqual(res.headers.getSetCookie(), [`a_review=1; Path=/; Secure; SameSite=Lax; Max-Age=${days * 86400}`], sentCookie);
+      assert.equal((await res.json()).signedIn, true, 'the body is unchanged');
+    }
+  }
+});
+
+test('a renewal sets the marker again beside the renewed session cookie', async () => {
+  const { q } = await newDb();
+  const clock: Clock = { now: new Date(NOW) };
+  const { env, sent } = withMail(makeEnv(q, {}, clock));
+  const { cookie } = await signedIn(env, sent);
+  clock.now = new Date(NOW.getTime() + 10 * DAY);
+  const renewed = await me(get('/admin/api/me', `${cookie}; a_review=1`), env);
+  assert.equal(renewed.status, 200);
+  const cookies = renewed.headers.getSetCookie();
+  assert.equal(cookies.length, 2, JSON.stringify(cookies));
+  assert.equal(cookies[0], `${cookie}; Path=/admin; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000`, 'the session cookie, unchanged in form');
+  assert.equal(cookies[1], 'a_review=1; Path=/; Secure; SameSite=Lax; Max-Age=2592000');
+});
+
+test('a 200 from me with the marker and no renewal writes no cookie', async () => {
+  const { q } = await newDb();
+  const clock: Clock = { now: new Date(NOW) };
+  const { env, sent } = withMail(makeEnv(q, {}, clock));
+  const { cookie } = await signedIn(env, sent);
+  for (const sentCookie of [`${cookie}; a_review=1`, `a_review=1; ${cookie}`]) {
+    clock.now = new Date(NOW.getTime() + 12 * 3_600_000);
+    const res = await me(get('/admin/api/me', sentCookie), env);
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.headers.getSetCookie(), [], sentCookie);
+  }
 });

@@ -19,13 +19,24 @@
 //   POST ?action=status      { page, status: draft | in_progress | approved }. 201 { ok, row }.
 //   POST ?action=signoff     { page, approved: boolean }. 201 { ok, row }. page starts with "/": a page path, or
 //                            /open-item/<slug> for an open item's tick (kept as written).
+//   POST ?action=upload&filename=<name>&size=<bytes>, no body. Starts a file: 201 { ok, id, parts, partBytes }, parts
+//                            being ceil(size / PART_BYTES). 400 for a missing, empty or over FILENAME_MAX filename, or a
+//                            size that is not a whole number of 1 or more; 413 for a size over FILE_BYTES, or when the
+//                            site's stored bytes plus size would pass SITE_FILE_BYTES. First removes uploads on no
+//                            comment that are over a day old, so abandoned ones do not pile up.
+//   POST ?action=part&id=<id>&n=<0-based>, the raw bytes as the body. 200 { ok, id, received }. Not counted as a write
+//                            (its upload was). 404 unless the upload is this person's and not yet complete; 409
+//                            { ok, message, received } when n is not the next part; 413 for a body over PART_BYTES (by
+//                            content-length before reading, then by its bytes) or one that passes the declared size.
+//                            The last part checks the whole: a total other than the declared size is 400, bytes that
+//                            are not an image or PDF we accept are 415, and both remove the row. Otherwise the file is
+//                            complete: 200 { ok, id, received, complete: true, type, size }, type from the first bytes.
 // Every request: signed out is 401 { ok: false, message: 'Sign in to review.' }; before the migration, 503 (42P01).
-// Every POST: same origin, else 403; more than WRITES_PER_MINUTE writes a minute for the site, 429.
-// The upload and part routes (POST ?action=upload and ?action=part, PART_BYTES each) arrive with the on-site overlay.
+// Every POST: same origin, else 403. Every POST except part: more than WRITES_PER_MINUTE writes a minute for the site, 429.
 // Resolved and deleted comments keep their row and are never returned. The latest status or sign-off row per key wins:
 // created_at, then id, so two changes in the same millisecond still give every reader the same answer.
 import { keyOf, pathOf } from './page-map.ts';
-import { FILE_TYPES, FILES_PER_COMMENT } from './review-files.ts';
+import { FILE_BYTES, FILE_TYPES, FILES_PER_COMMENT, PART_BYTES, SITE_FILE_BYTES, sniffType } from './review-files.ts';
 import { db, guard, hit, json, nowOf, sameOrigin, sessionEmail, type Env, type Query, type Row } from './shared.ts';
 
 export const BODY_MAX = 5_000;
@@ -171,6 +182,82 @@ async function serveFile(q: Query, raw: string): Promise<Response> {
   });
 }
 
+// ---------- Uploads ----------
+
+export const FILENAME_MAX = 200;
+/** An upload on no comment this old is abandoned; the next upload removes it. */
+const ABANDONED_MS = 86_400_000;
+const NOT_ACCEPTED = 'Only images (png, jpeg, gif, webp, heic) or PDF.';
+const mb = (n: number) => `${Math.round(n / 1_000_000)} MB`;
+const PART_TOO_BIG = `A part can be at most ${mb(PART_BYTES)}.`;
+const hexBytes = (hex: unknown): Uint8Array => {
+  const s = String(hex ?? '');
+  const out = new Uint8Array(s.length >> 1);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(s.slice(i * 2, i * 2 + 2), 16);
+  return out;
+};
+
+async function startUpload(q: Query, email: string, now: Date, params: URLSearchParams): Promise<Response> {
+  await q(`DELETE FROM a_review_files WHERE comment_id IS NULL AND created_at < $1::timestamptz`, [new Date(now.getTime() - ABANDONED_MS).toISOString()]);
+  const filename = (params.get('filename') ?? '').trim();
+  if (!filename) return refuse(400, 'Name the file.');
+  if (filename.length > FILENAME_MAX) return refuse(400, `A file name can be at most ${FILENAME_MAX} characters.`);
+  const rawSize = params.get('size') ?? '';
+  const size = /^[0-9]{1,15}$/.test(rawSize) ? Number(rawSize) : 0;
+  if (!Number.isSafeInteger(size) || size < 1) return refuse(400, 'size must be the file size in bytes, a whole number of 1 or more.');
+  if (size > FILE_BYTES) return refuse(413, `A file can be at most ${mb(FILE_BYTES)}.`);
+  const stored = Number((await q(`SELECT coalesce(sum(octet_length(bytes)), 0)::bigint AS n FROM a_review_files`, []))[0]?.n ?? 0);
+  if (stored + size > SITE_FILE_BYTES) return refuse(413, `This file does not fit: the site's review files may hold ${mb(SITE_FILE_BYTES)} together.`);
+  const parts = Math.ceil(size / PART_BYTES);
+  const r = (await q(
+    `INSERT INTO a_review_files (filename, size, parts, parts_received, complete, uploaded_by, created_at)
+     VALUES ($1::text, $2::int, $3::int, 0, false, $4::text, $5::timestamptz) RETURNING id::text AS id`,
+    [filename, size, parts, email, now.toISOString()]))[0]!;
+  return json({ ok: true, id: String(r.id), parts, partBytes: PART_BYTES }, 201);
+}
+
+async function receivePart(q: Query, email: string, request: Request, params: URLSearchParams): Promise<Response> {
+  const gone = () => refuse(404, 'No such upload, or it is already complete.');
+  const id = idOf(params.get('id'));
+  if (!id) return gone();
+  const rawN = params.get('n') ?? '';
+  if (!/^[0-9]{1,6}$/.test(rawN)) return refuse(400, 'n must be the part number, counting from 0.');
+  const n = Number(rawN);
+  const declared = request.headers.get('content-length');
+  if (declared !== null && Number(declared) > PART_BYTES) return refuse(413, PART_TOO_BIG);
+  const mine = `id = $1::uuid AND uploaded_by = $2::text AND NOT complete`;
+  const row = (await q(`SELECT size, parts, parts_received, coalesce(octet_length(bytes), 0)::int AS have FROM a_review_files WHERE ${mine}`, [id, email]))[0];
+  if (!row) return gone();
+  const outOfOrder = (received: number) => json({ ok: false, message: `Send part ${received} next.`, received }, 409);
+  if (n !== Number(row.parts_received)) return outOfOrder(Number(row.parts_received));
+  const body = Buffer.from(await request.arrayBuffer());
+  if (body.length > PART_BYTES) return refuse(413, PART_TOO_BIG);
+  if (Number(row.have) + body.length > Number(row.size)) return refuse(413, 'That part goes past the size the upload declared.');
+  // parts_received = n in the same statement, so two requests for one part cannot both append.
+  const done = (await q(
+    `UPDATE a_review_files SET bytes = coalesce(bytes, ''::bytea) || $3::bytea, parts_received = parts_received + 1
+     WHERE ${mine} AND parts_received = $4::int
+     RETURNING parts_received, parts, size, octet_length(bytes)::int AS have, encode(substring(bytes from 1 for 16), 'hex') AS head`,
+    [id, email, body, n]))[0];
+  if (!done) {
+    const now = (await q(`SELECT parts_received FROM a_review_files WHERE ${mine}`, [id, email]))[0];
+    return now ? outOfOrder(Number(now.parts_received)) : gone();
+  }
+  const received = Number(done.parts_received), size = Number(done.size);
+  if (received < Number(done.parts)) return json({ ok: true, id, received });
+  if (Number(done.have) !== size) {
+    await q(`DELETE FROM a_review_files WHERE id = $1::uuid`, [id]);
+    return refuse(400, `The file arrived with ${Number(done.have)} bytes, not the ${size} its upload declared. Send it again.`);
+  }
+  const type = sniffType(hexBytes(done.head));
+  if (!type) {
+    await q(`DELETE FROM a_review_files WHERE id = $1::uuid`, [id]);
+    return refuse(415, NOT_ACCEPTED);
+  }
+  await q(`UPDATE a_review_files SET complete = true, type = $2::text WHERE id = $1::uuid`, [id, type]);
+  return json({ ok: true, id, received, complete: true, type, size });
+}
+
 // ---------- Writes ----------
 
 type Body = Record<string, unknown>;
@@ -279,8 +366,11 @@ async function route(request: Request, env: Env): Promise<Response> {
     if (action === 'state') return json({ ok: true, ...(await reviewState(q)) });
     return json({ ok: true, comments: await openComments(q, params.get('page') || undefined, email) });
   }
+  // A part is not a write of its own: its upload was counted, and a 10 MB file takes four parts.
+  if (action === 'part') return receivePart(q, email, request, params);
   const now = nowOf(env);
   if (await hit(q, 'review', 60_000, now) > WRITES_PER_MINUTE) return refuse(429, `More than ${WRITES_PER_MINUTE} review changes in a minute. Wait a moment and try again.`);
+  if (action === 'upload') return startUpload(q, email, now, params);
   const b = await readBody(request);
   if (typeof b === 'string') return refuse(400, b);
   switch (action) {
