@@ -336,7 +336,7 @@ A line the client can paste into their privacy policy, if they want one:
 
 ## 12. Review comments (Agent)
 
-The page map keeps the site's review in one place. For every page it shows the open comments, a review status (Draft, In progress, Ready for review) and a client sign-off switch. Above the map sits a list of open items to tick off. Everything is stored in the site's own database, attachment files included. Only people who can sign in to `/admin` see it or change it.
+The page map keeps the site's review in one place. For every page it shows the open comments, a review status (Draft, In progress, Ready for review) and a client sign-off switch. The toolbar adds a filter for pages not yet approved, and an Open items button with a list to tick off. Everything is stored in the site's own database, attachment files included. Only people who can sign in to `/admin` see it or change it.
 
 1. **Run the migration** (step 3). It adds the review tables. Until it runs, the page map shows no review parts and works as before.
 2. **Name the approver and the open items (optional)** in `analytics/admin/config.js`:
