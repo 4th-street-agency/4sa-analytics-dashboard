@@ -13,6 +13,15 @@ All notable changes to this package are documented here. The format follows [Kee
 **Action needed:**
 
 - Add the one-line loader from INSTALL step 12 to the site's layout, before `</body>`.
+## [0.13.1] 2026-11-22: a Live review status
+
+### Added
+
+- **Live**, a fourth review status on the page map, after Ready for review, for pages that are published. It shows as its own chip on the card. A Live page counts as past review: it leaves the Not yet approved filter even when its sign-off switch is off. The import accepts it too.
+
+**Action needed:**
+
+- Run the migration (INSTALL step 3). It lets an already-migrated database store Live. Until it runs, choosing Live fails to save and rolls back, and every other status works as before.
 
 ## [0.13.0] 2026-11-22: review comments on the page map
 

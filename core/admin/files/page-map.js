@@ -106,8 +106,8 @@
   // ---------- Review state ----------
   // What /admin/api/review?action=state last answered. on is false until it answers well, and again after any failure.
   const POLL_MS = 30000, SAVE_FAILED = 'Could not save';
-  const REVIEW_LABEL = { draft: 'Draft', in_progress: 'In progress', approved: 'Ready for review' };
-  const REVIEW_KIND = { draft: 'neutral', in_progress: 'warn', approved: 'good' };
+  const REVIEW_LABEL = { draft: 'Draft', in_progress: 'In progress', approved: 'Ready for review', live: 'Live' };
+  const REVIEW_KIND = { draft: 'neutral', in_progress: 'warn', approved: 'good', live: 'acc' };
   const RV = { on: false, status: new Map(), signoff: new Map(), counts: new Map(), comments: new Map(), busy: 0 };
   let onlyUnapproved = false;
   // The page key the server uses: lower case, no query, no fragment, no trailing slash, "/" stays "/".
@@ -124,6 +124,8 @@
   // Read with the page: never rejects. Any failure leaves the review parts off.
   const reviewLoad = () => readState().then(b => { RV.on = ingest(b); }, () => { RV.on = false; });
   const pageApproved = key => { const r = RV.signoff.get(key); return !!(r && r.approved); };
+  // A live page is past review, whatever its sign-off switch says.
+  const pagePast = key => { const st = RV.status.get(key); return pageApproved(key) || !!(st && st.status === 'live'); };
   const rvCfg = () => { const r = (globalThis.AdminConfig || {}).review; return r && typeof r === 'object' ? r : {}; };
   const approver = () => { const a = rvCfg().approver; return typeof a === 'string' && a.trim() ? a.trim().slice(0, 60) : 'client'; };
   const slugOf = t => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
@@ -505,7 +507,7 @@
     const filter = () => {
       const q = search.value.trim().toLowerCase();
       const unapproved = RV.on && onlyUnapproved;
-      cards.forEach(n => { n.hidden = (!!q && !(n.dataset.search || '').includes(q)) || (unapproved && pageApproved(n.dataset.pmKey)); });
+      cards.forEach(n => { n.hidden = (!!q && !(n.dataset.search || '').includes(q)) || (unapproved && pagePast(n.dataset.pmKey)); });
       world.querySelectorAll('.pm-head').forEach(h => {
         const n = cards.filter(cd => cd.dataset.pmIn === h.dataset.pmGroup && !cd.hidden).length;
         h.querySelector('[data-pm-n]').textContent = fmt(n); h.querySelector('[data-pm-noun]').textContent = n === 1 ? 'page' : 'pages';

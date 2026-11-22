@@ -559,12 +559,15 @@ CREATE INDEX IF NOT EXISTS a_review_files_comment ON a_review_files (comment_id)
 CREATE TABLE IF NOT EXISTS a_review_status (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   page text NOT NULL,
-  status text NOT NULL CHECK (status IN ('draft', 'in_progress', 'approved')),
+  status text NOT NULL CHECK (status IN ('draft', 'in_progress', 'approved', 'live')),
   author text,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE INDEX IF NOT EXISTS a_review_status_page ON a_review_status (page, created_at DESC);
+
+-- Review part 2: a page can be marked live. A site migrated before this has the older check (the default name for an inline column check), so it is replaced; running it twice is safe.
+ALTER TABLE a_review_status DROP CONSTRAINT IF EXISTS a_review_status_status_check, ADD CONSTRAINT a_review_status_status_check CHECK (status IN ('draft', 'in_progress', 'approved', 'live'));
 
 -- Client sign-off, one row per change. page is a page path, or /open-item/<slug> for an open item's tick. The latest
 -- row per key wins (created_at, then id).

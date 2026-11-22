@@ -16,7 +16,7 @@
 //   POST ?action=delete      { id }. 200 { ok, id, deleted: true }. 403 unless the session's email posted it (imported
 //                            comments have none, so they are always 403); 404 when there is no such comment.
 //   POST ?action=resolve     { id }. 200 { ok, id, resolved: true }; anyone signed in. 404 when it is not open.
-//   POST ?action=status      { page, status: draft | in_progress | approved }. 201 { ok, row }.
+//   POST ?action=status      { page, status: draft | in_progress | approved | live }. 201 { ok, row }.
 //   POST ?action=signoff     { page, approved: boolean }. 201 { ok, row }. page starts with "/": a page path, or
 //                            /open-item/<slug> for an open item's tick (kept as written).
 //   POST ?action=upload&filename=<name>&size=<bytes>, no body. Starts a file: 201 { ok, id, parts, partBytes }, parts
@@ -46,7 +46,7 @@ export const WRITES_PER_MINUTE = 30;
 const REQUEST_MAX = 64_000;
 const OPEN_ITEM = '/open-item/';
 const OPEN_ITEM_MAX = 300;
-export const STATUSES = ['draft', 'in_progress', 'approved'] as const;
+export const STATUSES = ['draft', 'in_progress', 'approved', 'live'] as const;
 export type ReviewStatus = typeof STATUSES[number];
 
 export interface AttachmentMeta { id: string; filename: string; type: string; size: number; url: string }
@@ -334,7 +334,7 @@ async function postStatus(q: Query, email: string, now: Date, b: Body): Promise<
   const page = typeof b.page === 'string' ? pathOf(b.page) : null;
   if (!page) return refuse(400, 'That is not a page of the site.');
   const status = b.status;
-  if (typeof status !== 'string' || !(STATUSES as readonly string[]).includes(status)) return refuse(400, 'status must be draft, in_progress or approved.');
+  if (typeof status !== 'string' || !(STATUSES as readonly string[]).includes(status)) return refuse(400, 'status must be draft, in_progress, approved or live.');
   const r = (await q(
     `INSERT INTO a_review_status (page, status, author, created_at) VALUES ($1::text, $2::text, $3::text, $4::timestamptz)
      RETURNING id::text AS id, page, status, author, created_at`, [page, status, email.split('@')[0] || email, now.toISOString()]))[0]!;
