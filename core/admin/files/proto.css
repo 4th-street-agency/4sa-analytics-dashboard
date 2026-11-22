@@ -715,3 +715,40 @@ tr.flash td { animation: flashbg 1.4s var(--ease); }
 /* Sparklines stay on every KPI tile (each tile is its own container, so a frame query must not hide them); in a narrow
    tile the sparkline drops under the change at full width. */
 @container (max-width: 260px) { .tfoot > .spark { flex: 1 1 100%; width: 100%; } }
+/* Page map review (page-map.js): the status chip and comment count on a card, the Review section of the sheet, the
+   open items sheet. The chip and the count are .pill, so their colors are the pill tokens in both schemes. */
+.pm-rv { display: flex; flex-wrap: wrap; gap: 4px; }
+.pm-rv .pill { font-size: 11px; padding: 2px 7px; }
+.pm-tools .btn[aria-pressed="true"] { background: var(--ink); color: var(--card); }
+.pm-tools .btn[aria-pressed="true"]:hover { background: var(--ink-2); }
+.pm-det .pm-rvs { display: flex; flex-direction: column; gap: 8px; }
+.pm-det .pm-rvs h3 { margin: 6px 0 0; }
+.pm-det .pm-rvs h3:first-child { margin-top: 0; }
+.pm-det .pm-rvs h3:focus-visible, .pm-rc .btn:focus-visible, .pm-rca:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.pm-rvf select { max-width: 100%; }
+.pm-det .pm-rvs .switch { margin: 0; }
+.pm-det .pm-rvs .tog:focus-visible, .pm-oit input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.pm-det .pm-rve, .pm-oi .pm-rve { margin: 0; font-size: 12.5px; line-height: 1.4; color: oklch(48% 0.17 28); }
+.dark .pm-det .pm-rve, .dark .pm-oi .pm-rve { color: var(--bad); }
+.pm-det .pm-rcl { display: flex; flex-direction: column; gap: 10px; }
+.pm-det .pm-rc { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); }
+.pm-det .pm-rc:first-child { padding-top: 10px; border-top: 1px solid var(--line); }
+.pm-rch { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; font-size: 12.5px; color: var(--ink-2); }
+.pm-rch b { color: var(--ink); font-weight: 650; }
+.pm-det .pm-rcw { font-size: 12.5px; color: var(--ink-2); }
+.pm-rcq { margin: 0; padding: 2px 0 2px 10px; border-left: 3px solid var(--line-2); font-size: 13px; line-height: 1.45; color: var(--ink-2); overflow-wrap: anywhere; max-width: 100%; }
+.pm-det .pm-rcb { white-space: pre-wrap; color: var(--ink); }
+.pm-rcat { display: flex; flex-wrap: wrap; gap: 6px; max-width: 100%; }
+.pm-rca { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); text-decoration: none; border-radius: 8px; max-width: 100%; }
+.pm-rci img { display: block; width: 64px; height: 64px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line-2); background: var(--card); }
+.pm-rcf { padding: 4px 8px 4px 4px; border: 1px solid var(--line-2); background: var(--card); font-size: 12.5px; }
+.pm-rcf:hover, .pm-rci:hover img { border-color: var(--ink-3); }
+.pm-rcn { min-width: 0; overflow-wrap: anywhere; }
+.pm-rc .btn { min-height: 32px; background: var(--card); border: 1px solid var(--line-2); }
+.pm-rc .btn:hover { background: var(--line); }
+.pm-oi { display: flex; flex-direction: column; gap: 10px; }
+.pm-oil { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.pm-oit { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 4px 8px; border-radius: 10px; font-size: 14px; line-height: 1.4; cursor: pointer; overflow-wrap: anywhere; }
+.pm-oit:hover { background: var(--raised); }
+.pm-oit input { flex: none; width: 24px; height: 24px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.pm-oit.done span { text-decoration: line-through; }
