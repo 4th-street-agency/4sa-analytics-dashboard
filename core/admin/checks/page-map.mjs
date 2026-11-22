@@ -99,7 +99,7 @@ export async function run({ open: openAny, ok, BASE, OUT, AXE }) {
       return { title: h.querySelector('h2').textContent, text: h.querySelector('.fx-body').innerText, href: a && a.getAttribute('href'), rel: a && a.getAttribute('rel'), target: a && a.getAttribute('target'), health: !!h.querySelector('a[href="#/content/health"]') };
     });
     ok('page map: clicking a card opens a sheet with its numbers, the page sent to it, and the live page in a new tab',
-      sh.title === '/services' && /Views\s+900/.test(sh.text) && /Sent here by the URL map[\s\S]*\/old-services/.test(sh.text) && sh.href === 'https://sample.test/services' && sh.rel === 'noopener' && sh.target === '_blank', JSON.stringify(sh));
+      sh.title === '/services' && /Views\s+900/.test(sh.text) && /Sent here by the URL map[\s\S]*\/old-services/.test(sh.text) && sh.href === 'https://sample.test/services?_4sa_review=1&_4sa_nt=1' && sh.rel === 'noopener' && sh.target === '_blank', JSON.stringify(sh));
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.querySelector('.fx-host'));
     ok('page map: Escape closes the sheet and focus goes back to the card', await page.evaluate(() => document.activeElement && document.activeElement.dataset.pmCard) === '/services');
