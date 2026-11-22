@@ -111,6 +111,24 @@ export function promptsRing() {
   });
   return { ...base, prompts, topics, center: { cited: 3, of: 22 }, losing: [], wins: {} };
 }
+// A crowded Topic map: 26 prompts over 13 topics, most with one to three prompts, each topic split by place. Thin topic
+// and place slices, long prompt texts, and two prompts that share their first words.
+export const DENSE_TOPICS = [['P0 Corporate', 3], ['P1 Commercial', 3], ['P2 Hire', 2], ['P0 Events', 2], ['P1 Studio', 2], ['P0 Cost', 2], ['P1 Brand films', 2],
+  ['P0 Nonprofit', 2], ['P2 Hire guide', 2], ['P1 Testimonials', 2], ['', 2], ['P0 Brand', 1], ['P2 Corporate', 1]];
+export function promptsDense() {
+  const base = liveAnswer(); let i = 0;
+  const bests = ['cited', 'cited', 'named', 'cited', 'absent', 'none'];
+  const prompts = DENSE_TOPICS.flatMap(([topic, n]) => Array.from({ length: n }, (_, k) => {
+    const j = i++, best = bests[j % bests.length];
+    return { ...base.prompts[0], id: `pd${String(j).padStart(8, '0')}`, text: `${j % 7 === 0 ? 'Who should I hire for video production' : 'How much does a commercial video shoot cost'} for ${topic || 'a small team'} near Columbus, option ${k + 1}?`,
+      topic, sub: k % 2 ? 'Anywhere' : 'Columbus', best, score: best === 'cited' ? 100 : best === 'named' ? 50 : best === 'absent' ? 0 : null, bestPosition: best === 'cited' ? 1 + (j % 4) : null, latest: {}, trend: [], instead: [], competitors: [] };
+  }));
+  const topics = DENSE_TOPICS.map(([topic, n], t) => {
+    const l = prompts.filter(p => p.topic === topic), c = k => l.filter(p => p.best === k).length;
+    return { topic, score: Math.max(0, 83 - t * 7), prompts: n, cited: c('cited'), named: c('named'), absent: c('absent'), none: c('none') };
+  });
+  return { ...base, prompts, topics, center: { cited: prompts.filter(p => p.best === 'cited').length, of: prompts.length }, losing: [], wins: {} };
+}
 export function mapEmpty() { return { ok: true, configured: true, connected: true, property: 'sc-domain:sample.test', ...win, center: { top10: 0, scored: 0 }, topics: [], queries: [], sources: {}, checks: {} }; }
 export function mapOff() { return { ok: true, configured: false, connected: false, property: '', ...win, center: { top10: 0, scored: 0 }, topics: [], queries: [], sources: {}, checks: {} }; }
 
