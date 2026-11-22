@@ -1100,6 +1100,8 @@
             if (res.status === 415) { p.up = null; return fail(name + ' is not a real photo or PDF. Remove it and press Post again.'); }
             if (res.status === 413) { p.up = null; return fail(name + ' is over the 10 MB limit. Remove it and press Post again.'); }
             if (res.status === 429) return fail(BUSY);
+            // The server dropped this upload (a size mismatch, or it is gone): the next Post starts it again.
+            if (res.status === 400 || res.status === 404) { p.up = null; return fail(name + ' did not upload. Press Post to try again. Your text is still here.'); }
             if ((res.status === 0 || res.status >= 500) && !retried) { retried = true; return next(); }
             return fail(name + ' did not upload. Press Post to try again. Your text is still here.');
           });
