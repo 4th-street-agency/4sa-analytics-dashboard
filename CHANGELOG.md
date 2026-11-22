@@ -2,6 +2,19 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [0.14.0] 2026-11-22: leave review comments on the site's own pages
+
+### Added
+
+- **Comment on the page itself.** From a page's detail on the page map, "Open the page to comment" opens the live page with the review tool: click a spot or select text to leave a comment, attach up to 4 images or PDFs (10 MB each) by picking, pasting or dropping, and see everyone's comments as pins where they were left. A comment whose spot is gone from the page is listed as not found on this version, never pinned in the wrong place. Resolve from the page or the page map; Delete is there for your own comments. INSTALL step 12.
+- **Only for signed-in people, only from the page map.** The tool loads only in a tab opened from the page map by someone signed in to `/admin`. Visitors, and signed-in people browsing the site directly, get no script and nothing stored. Staff review visits are not counted in analytics.
+- **Uploads** go to the site's own database in parts of up to 3 MB, so they work within the hosting's request size limit. Each file's type is checked from its bytes.
+
+**Action needed:**
+
+- Add the one-line loader from INSTALL step 12 to the site's layout, before `</body>`.
+- Sign out and in again once, so the browser gets the review marker.
+
 ## [0.13.0] 2026-11-22: review comments on the page map
 
 ### Added
