@@ -334,6 +334,40 @@ A line the client can paste into their privacy policy, if they want one:
 
 > This site measures its own use with first-party analytics: pages viewed, where on a page people click, how far down a page they scroll, and, during a page test, which version of a page was shown, kept by a cookie for up to 90 days. It records no text you type, no form values, and no IP addresses, and shares nothing with third parties.
 
+## 12. Review comments (Agent)
+
+The page map keeps the site's review in one place. For every page it shows the open comments, a review status (Draft, In progress, Ready for review) and a client sign-off switch. Above the map sits a list of open items to tick off. Everything is stored in the site's own database, attachment files included. Only people who can sign in to `/admin` see it or change it.
+
+1. **Run the migration** (step 3). It adds the review tables. Until it runs, the page map shows no review parts and works as before.
+2. **Name the approver and the open items (optional)** in `analytics/admin/config.js`:
+
+   ```js
+   review: {
+     approver: 'Alex',                                    // the switch reads "Approved by Alex"; without it, "Approved by client"
+     openItems: [{ title: 'Confirm opening hours', done: false }]
+   }
+   ```
+
+   An item's tick is saved against its title. Renaming an item starts it unticked.
+3. **Leaving comments on the site's own pages** arrives in the next release, as a script that loads only for people signed in to `/admin`. Until then, the page map shows and resolves comments brought over with the import below.
+
+### Bringing review history from another tool
+
+`analytics/db/import-review.mjs` reads one JSON file and adds what is not there yet. It is safe to run again. It prints how many rows of each kind it added and how many were already there, and never prints the database address:
+
+```bash
+DATABASE_URL=... node analytics/db/import-review.mjs export.json --site <name>
+```
+
+The file holds four lists. `--site` keeps only rows whose `site` field matches, for an export that holds several sites:
+
+- `comments`: `{ id, page, anchor, body, author, viewport_width, resolved, resolved_at, deleted_at, created_at, attachments?: [{ id, filename, type, size }] }`
+- `status`: `{ id, page, status, author, created_at }`, where `status` is `draft`, `in_progress` or `approved`
+- `signoff`: `{ id, page, approved, author, created_at }`, where `page` is a page path or `/open-item/<slug>`
+- `files`: `{ id, comment_id, filename, type, base64 }`, each an image (png, jpeg, gif, webp, heic) or a PDF, 10 MB at most
+
+Include resolved and deleted comments: they keep the history and are never shown. Imported comments cannot be deleted from the dashboard, only resolved.
+
 ## Updating an installed site
 
 When asked to "pull the latest version of the analytics dashboard":
