@@ -14,14 +14,14 @@
 //   - A file's bytes are decoded and checked by their first bytes (the same check as an upload); its type and size are
 //     what the bytes say, not what the export says. A file that is not an image or PDF we accept, one over the size
 //     limit, or one whose comment is not in the database is skipped and reported, never stored.
-//   - A status outside draft, in_progress and approved is skipped and reported.
+//   - A status outside draft, in_progress, approved and live is skipped and reported.
 // The whole import is one transaction: either everything is added, or nothing is.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { connectionString, redact } from './migrate.mjs';
 import { FILE_BYTES, sniffType } from '../server/review-files.ts';
 
-const STATUSES = ['draft', 'in_progress', 'approved'];
+const STATUSES = ['draft', 'in_progress', 'approved', 'live'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LISTS = ['comments', 'files', 'status', 'signoff'];
 
@@ -87,7 +87,7 @@ export async function importReview(query, data, { site = null } = {}) {
       const created = when(s.created_at);
       if (typeof s.id !== 'string' || !UUID.test(s.id)) { skip('status', s, 'the id is not a uuid'); continue; }
       if (typeof s.page !== 'string' || !s.page.trim()) { skip('status', s, 'there is no page'); continue; }
-      if (!STATUSES.includes(s.status)) { skip('status', s, `"${String(s.status).slice(0, 40)}" is not draft, in_progress or approved`); continue; }
+      if (!STATUSES.includes(s.status)) { skip('status', s, `"${String(s.status).slice(0, 40)}" is not draft, in_progress, approved or live`); continue; }
       if (created === undefined) { skip('status', s, 'the date is not a date'); continue; }
       tally('status', await query(
         `INSERT INTO a_review_status (id, page, status, author, created_at) VALUES ($1::uuid, $2::text, $3::text, $4::text, COALESCE($5::timestamptz, now()))
