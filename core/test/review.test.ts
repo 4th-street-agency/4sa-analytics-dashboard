@@ -4,7 +4,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-ignore: plain JS module without types
 import { migrate } from '../db/migrate.mjs';
-import { newDb } from './helpers.ts';
+import { openComments, resolveComment, reviewRoute, reviewState } from '../server/review.ts';
+import { handle } from '../server/router.ts';
+import type { Query } from '../server/shared.ts';
+import { makeEnv, newDb, NOW, signIn, SITE } from './helpers.ts';
 
 const REVIEW_TABLES = ['a_review_comments', 'a_review_files', 'a_review_status', 'a_review_signoff'];
 
@@ -26,4 +29,267 @@ test('migrate twice creates the review tables once', async () => {
   assert.deepEqual([file.parts_received, file.complete], [0, false]);
   const idx = (await q(`SELECT indexname FROM pg_indexes WHERE tablename LIKE 'a_review_%'`)).map(r => String(r.indexname));
   for (const i of ['a_review_comments_open', 'a_review_files_comment', 'a_review_status_page', 'a_review_signoff_page']) assert.ok(idx.includes(i), i);
+});
+
+// ---------- The route ----------
+
+const ANCHOR = { type: 'pin', path: 'main > h1', xPct: 12.5, yPct: 40, text: 'Repair', ctx: 'Repair' };
+const OTHER = 'other@team.sample.test';
+
+async function setup() {
+  const { q } = await newDb();
+  const clock = { now: new Date(NOW) };
+  const env = makeEnv(q, {}, clock);
+  const cookie = await signIn(env);
+  const otherCookie = await signIn(env, OTHER);
+  const call = async (method: string, query = '', body?: unknown, h: Record<string, string> = {}) => {
+    const headers: Record<string, string> = { origin: SITE, cookie, ...h };
+    let payload: string | undefined;
+    if (body !== undefined) { headers['content-type'] = 'application/json'; payload = typeof body === 'string' ? body : JSON.stringify(body); }
+    const res = await reviewRoute(new Request(`${SITE}/admin/api/review${query}`, { method, headers, body: payload }), env);
+    return { status: res.status, body: await res.json() as any };
+  };
+  const get = (query = '', h: Record<string, string> = {}) => call('GET', query, undefined, h);
+  const post = (action: string, body: unknown, h: Record<string, string> = {}) => call('POST', `?action=${action}`, body, h);
+  const tick = (ms = 1000) => { clock.now = new Date(clock.now.getTime() + ms); };
+  const count = async (t: string) => Number((await q(`SELECT count(*)::int AS n FROM ${t}`))[0]!.n);
+  return { q, env, clock, cookie, otherCookie, call, get, post, tick, count };
+}
+const say = (page: string, body: unknown, over: Record<string, unknown> = {}) => ({ page, anchor: ANCHOR, body, viewportWidth: 1440, ...over });
+async function imported(q: Query, page: string, body = 'Imported note', over: { resolved?: boolean; deleted?: boolean } = {}): Promise<string> {
+  const r = await q(`INSERT INTO a_review_comments (page, anchor, body, author, resolved, deleted_at, created_at) VALUES ($1::text, $2::jsonb, $3::text, 'Sam', $4::bool, $5::timestamptz, '2026-10-01T10:00:00Z') RETURNING id::text AS id`,
+    [page, JSON.stringify(ANCHOR), body, !!over.resolved, over.deleted ? NOW.toISOString() : null]);
+  return String(r[0]!.id);
+}
+
+test('anonymous GET is 401 and writes nothing', async () => {
+  const { env, count } = await setup();
+  const cases: Array<[string, string, unknown]> = [['GET', '', undefined], ['GET', '?page=/services/repair', undefined], ['GET', '?action=state', undefined],
+    ['POST', '?action=comment', say('/services/repair', 'Hi')], ['POST', '?action=status', { page: '/services/repair', status: 'draft' }],
+    ['POST', '?action=signoff', { page: '/services/repair', approved: true }], ['POST', '?action=resolve', { id: '00000000-0000-4000-8000-000000000000' }]];
+  for (const [method, query, body] of cases) {
+    const res = await reviewRoute(new Request(`${SITE}/admin/api/review${query}`, { method, headers: { origin: SITE, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }), env);
+    assert.deepEqual([res.status, await res.json()], [401, { ok: false, message: 'Sign in to review.' }], `${method} ${query}`);
+  }
+  for (const t of REVIEW_TABLES) assert.equal(await count(t), 0, t);
+  assert.equal(Number((await env.db!(`SELECT count(*)::int AS n FROM a_rate WHERE key = 'review'`))[0]!.n), 0, 'a signed out write is not counted');
+});
+
+test('POST comment stores it and answers 201 with the comment; GET lists the open comments of a page, mine per person', async () => {
+  const { get, post, tick, otherCookie } = await setup();
+  const r = await post('comment', say('/services/repair/', '  Make the heading bigger  '));
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(r.body.ok, true);
+  const c = r.body.comment;
+  assert.match(c.id, /^[0-9a-f-]{36}$/);
+  assert.deepEqual({ ...c, id: 'x' }, { id: 'x', page: '/services/repair', anchor: ANCHOR, body: 'Make the heading bigger', author: 'person', mine: true, created_at: NOW.toISOString() });
+  tick();
+  await post('comment', say('/services/repair', 'Second'));
+  tick();
+  await post('comment', say('/about', 'Elsewhere'));
+  const list = await get('?page=/services/repair');
+  assert.equal(list.status, 200);
+  assert.equal(list.body.ok, true);
+  assert.deepEqual(list.body.comments.map((x: any) => x.body), ['Make the heading bigger', 'Second'], 'that page only, oldest first');
+  const theirs = await get('?page=/services/repair', { cookie: otherCookie });
+  assert.deepEqual(theirs.body.comments.map((x: any) => x.mine), [false, false], 'mine is per signed-in person');
+  const all = await get();
+  assert.deepEqual(all.body.comments.map((x: any) => x.body), ['Make the heading bigger', 'Second', 'Elsewhere'], 'without page, every open comment');
+  assert.ok(!('author_email' in c), 'the email is not returned');
+  const stored = await post('comment', say('/services/repair', 'Mine?'), { cookie: otherCookie });
+  assert.equal(stored.body.comment.author, 'other');
+});
+
+test('POST comment refuses a bad body, anchor, page or attachment list with a plain 400', async () => {
+  const { post, count } = await setup();
+  const cases: Array<[string, unknown]> = [
+    ['missing body', { page: '/services/repair', anchor: ANCHOR }],
+    ['empty body', say('/services/repair', '   ')],
+    ['body not text', say('/services/repair', 5)],
+    ['body over 5000', say('/services/repair', 'x'.repeat(5001))],
+    ['anchor missing', { page: '/services/repair', body: 'Hi' }],
+    ['anchor an array', say('/services/repair', 'Hi', { anchor: [1] })],
+    ['anchor text', say('/services/repair', 'Hi', { anchor: 'h1' })],
+    ['anchor null', say('/services/repair', 'Hi', { anchor: null })],
+    ['anchor over 8 KB', say('/services/repair', 'Hi', { anchor: { type: 'text', quote: 'q'.repeat(8200) } })],
+    ['page missing', { anchor: ANCHOR, body: 'Hi' }],
+    ['page not a page', say('mailto:someone@sample.test', 'Hi')],
+    ['page a file', say('/brochure.pdf', 'Hi')],
+    ['attachments not a list', say('/services/repair', 'Hi', { attachments: 'abc' })],
+    ['five attachments', say('/services/repair', 'Hi', { attachments: ['a', 'b', 'c', 'd', 'e'] })],
+    ['unknown attachment', say('/services/repair', 'Hi', { attachments: ['00000000-0000-4000-8000-000000000000'] })],
+    ['malformed attachment', say('/services/repair', 'Hi', { attachments: ['not-a-uuid'] })],
+    ['not JSON', 'page=/x']
+  ];
+  for (const [label, body] of cases) {
+    const r = await post('comment', body);
+    assert.equal(r.status, 400, label);
+    assert.equal(r.body.ok, false, label);
+    assert.ok(typeof r.body.message === 'string' && r.body.message.length > 5, label);
+  }
+  assert.equal((await post('comment', say('/services/repair', 'x'.repeat(5000)))).status, 201, '5000 characters is allowed');
+  assert.equal(await count('a_review_comments'), 1);
+});
+
+test('POST delete: the author deletes, anyone else and imported comments are 403, a missing one is 404', async () => {
+  const { q, get, post, otherCookie } = await setup();
+  const mine = (await post('comment', say('/services/repair', 'Mine'))).body.comment.id;
+  const theirs = (await post('comment', say('/services/repair', 'Theirs'), { cookie: otherCookie })).body.comment.id;
+  const old = await imported(q, '/services/repair');
+  assert.deepEqual(await post('delete', { id: mine }), { status: 200, body: { ok: true, id: mine, deleted: true } });
+  assert.equal((await post('delete', { id: theirs })).status, 403, 'not the author');
+  assert.equal((await post('delete', { id: old })).status, 403, 'imported comments have no author email');
+  assert.equal((await post('delete', { id: mine })).status, 404, 'already deleted');
+  assert.equal((await post('delete', { id: '00000000-0000-4000-8000-000000000000' })).status, 404);
+  assert.equal((await post('delete', { id: 'nope' })).status, 404);
+  assert.deepEqual((await get('?page=/services/repair')).body.comments.map((c: any) => c.body).sort(), ['Imported note', 'Theirs']);
+  const row = (await q(`SELECT deleted_at FROM a_review_comments WHERE id = $1::uuid`, [mine]))[0]!;
+  assert.ok(row.deleted_at, 'the row is kept with deleted_at');
+});
+
+test('POST resolve: anyone signed in resolves an open comment; it records who and when; a second resolve is 404', async () => {
+  const { q, env, get, post, tick, otherCookie } = await setup();
+  const id = (await post('comment', say('/services/repair', 'Fix'))).body.comment.id;
+  tick(5000);
+  assert.deepEqual(await post('resolve', { id }, { cookie: otherCookie }), { status: 200, body: { ok: true, id, resolved: true } });
+  const row = (await q(`SELECT resolved, resolved_by, resolved_at FROM a_review_comments WHERE id = $1::uuid`, [id]))[0]!;
+  assert.deepEqual([row.resolved, row.resolved_by, new Date(row.resolved_at as string).toISOString()], [true, OTHER, new Date(NOW.getTime() + 5000).toISOString()]);
+  assert.equal((await post('resolve', { id })).status, 404, 'not open any more');
+  assert.equal((await post('resolve', { id: '00000000-0000-4000-8000-000000000000' })).status, 404);
+  assert.equal((await post('resolve', {})).status, 404);
+  assert.deepEqual((await get('?page=/services/repair')).body.comments, []);
+  const old = await imported(q, '/services/repair');
+  assert.equal(await resolveComment(env.db!, old, 'agent:master', NOW), true, 'resolveComment answers true for an open comment');
+  assert.equal(await resolveComment(env.db!, old, 'agent:master', NOW), false, 'and false when it is not open');
+  assert.equal(await resolveComment(env.db!, 'not-a-uuid', 'agent:master', NOW), false);
+});
+
+test('POST status and signoff store a row and answer 201; bad values are 400', async () => {
+  const { post, get, tick } = await setup();
+  const s = await post('status', { page: '/Services/Repair/', status: 'in_progress' });
+  assert.equal(s.status, 201, JSON.stringify(s.body));
+  assert.deepEqual({ ...s.body.row, id: 'x' }, { id: 'x', page: '/Services/Repair', status: 'in_progress', author: 'person', created_at: NOW.toISOString() });
+  for (const body of [{ page: '/services/repair', status: 'done' }, { page: '/services/repair' }, { page: 'mailto:x@y.test', status: 'draft' }, { status: 'draft' }]) {
+    assert.equal((await post('status', body)).status, 400, JSON.stringify(body));
+  }
+  tick();
+  const so = await post('signoff', { page: '/open-item/Hire-Guide-FAQ-v2', approved: true });
+  assert.equal(so.status, 201);
+  assert.deepEqual({ ...so.body.row, id: 'x' }, { id: 'x', page: '/open-item/Hire-Guide-FAQ-v2', approved: true, author: 'person', created_at: new Date(NOW.getTime() + 1000).toISOString() });
+  for (const body of [{ page: 'services', approved: true }, { page: '/services/repair', approved: 'yes' }, { page: '/services/repair' }, { approved: true }]) {
+    assert.equal((await post('signoff', body)).status, 400, JSON.stringify(body));
+  }
+  await post('signoff', { page: '/About/', approved: false });
+  const st = await get('?action=state');
+  assert.equal(st.status, 200);
+  assert.equal(st.body.ok, true);
+  assert.deepEqual(st.body.status['/services/repair'], { page: '/Services/Repair', status: 'in_progress', author: 'person', created_at: NOW.toISOString() });
+  assert.deepEqual(Object.keys(st.body.signoff).sort(), ['/about', '/open-item/Hire-Guide-FAQ-v2'], 'open-item keys kept as stored, page keys normalized');
+  assert.equal(st.body.signoff['/about'].approved, false);
+});
+
+test('state: the latest status and sign-off per key, and open comment counts per page key', async () => {
+  const { q, get, post, tick } = await setup();
+  await post('status', { page: '/services/repair', status: 'draft' }); tick();
+  await post('status', { page: '/services/repair', status: 'approved' }); tick();
+  await post('status', { page: '/about', status: 'in_progress' }); tick();
+  await post('signoff', { page: '/services/repair', approved: true }); tick();
+  await post('signoff', { page: '/services/repair', approved: false }); tick();
+  await post('comment', say('/services/repair', 'One')); tick();
+  await post('comment', say('/services/repair', 'Two')); tick();
+  await imported(q, '/services/repair', 'Gone', { resolved: true });
+  const st = await get('?action=state');
+  assert.deepEqual(Object.fromEntries(Object.entries(st.body.status).map(([k, v]: [string, any]) => [k, v.status])), { '/services/repair': 'approved', '/about': 'in_progress' });
+  assert.equal(st.body.signoff['/services/repair'].approved, false);
+  assert.deepEqual(st.body.counts, { '/services/repair': 2 }, 'open comments only');
+  const direct = await reviewState(q);
+  assert.deepEqual(JSON.parse(JSON.stringify(direct)), { status: st.body.status, signoff: st.body.signoff, counts: st.body.counts }, 'reviewState is what the route answers');
+});
+
+test('a comment on /About/ counts on the /about card', async () => {
+  const { q, get, post } = await setup();
+  await imported(q, '/About/', 'Imported on the old spelling');
+  await post('comment', say('/About/', 'New on the old spelling'));
+  await post('comment', say('/about', 'New on the card spelling'));
+  const st = await get('?action=state');
+  assert.deepEqual(st.body.counts, { '/about': 3 });
+  for (const page of ['/about', '/About/', '/ABOUT']) {
+    assert.equal((await get(`?page=${encodeURIComponent(page)}`)).body.comments.length, 3, page);
+  }
+  assert.equal((await openComments(q, '/about')).length, 3);
+});
+
+test('resolved and deleted comments are not returned', async () => {
+  const { q, get, post } = await setup();
+  await imported(q, '/services/repair', 'Resolved', { resolved: true });
+  await imported(q, '/services/repair', 'Deleted', { deleted: true });
+  const keep = await imported(q, '/services/repair', 'Open');
+  const mine = (await post('comment', say('/services/repair', 'Mine, then deleted'))).body.comment.id;
+  await post('delete', { id: mine });
+  const done = (await post('comment', say('/services/repair', 'Resolved later'))).body.comment.id;
+  await post('resolve', { id: done });
+  assert.deepEqual((await get('?page=/services/repair')).body.comments.map((c: any) => c.id), [keep]);
+  assert.deepEqual((await get()).body.comments.map((c: any) => c.id), [keep]);
+  assert.deepEqual((await get('?action=state')).body.counts, { '/services/repair': 1 });
+  assert.deepEqual((await openComments(q)).map(c => c.id), [keep]);
+  assert.equal((await openComments(q, '/services/repair', 'person@sample.test'))[0]!.mine, false, 'an imported comment is never mine');
+});
+
+test('the 31st write in a minute is 429, and the next minute writes again', async () => {
+  const { post, tick } = await setup();
+  for (let i = 1; i <= 30; i++) assert.equal((await post('status', { page: '/services/repair', status: 'draft' })).status, 201, `write ${i}`);
+  const r = await post('comment', say('/services/repair', 'One too many'));
+  assert.deepEqual([r.status, r.body.ok], [429, false]);
+  assert.equal((await post('status', { page: '/services/repair', status: 'draft' })).status, 429);
+  tick(60_000);
+  assert.equal((await post('comment', say('/services/repair', 'Next minute'))).status, 201);
+});
+
+test('latest status wins, ties broken by id, and both readers agree', async () => {
+  const { q, get } = await setup();
+  const at = '2026-10-21T16:00:00.123Z';
+  const low = '00000000-0000-4000-8000-000000000001', high = '00000000-0000-4000-8000-000000000002';
+  // The higher id is inserted first, so insertion order cannot be what decides.
+  await q(`INSERT INTO a_review_status (id, page, status, author, created_at) VALUES ($1::uuid, '/services/repair', 'approved', 'sam', $2::timestamptz)`, [high, at]);
+  await q(`INSERT INTO a_review_status (id, page, status, author, created_at) VALUES ($1::uuid, '/Services/Repair/', 'draft', 'sam', $2::timestamptz)`, [low, at]);
+  await q(`INSERT INTO a_review_signoff (id, page, approved, author, created_at) VALUES ($1::uuid, '/services/repair', true, 'sam', $2::timestamptz)`, [high, at]);
+  await q(`INSERT INTO a_review_signoff (id, page, approved, author, created_at) VALUES ($1::uuid, '/services/repair', false, 'sam', $2::timestamptz)`, [low, at]);
+  const route = (await get('?action=state')).body;
+  const direct = await reviewState(q);
+  assert.equal(route.status['/services/repair'].status, 'approved', 'the higher id wins the tie');
+  assert.equal(direct.status['/services/repair']!.status, 'approved');
+  assert.equal(route.signoff['/services/repair'].approved, true);
+  assert.equal(direct.signoff['/services/repair']!.approved, true);
+  // A later row beats a higher id.
+  await q(`INSERT INTO a_review_status (id, page, status, author, created_at) VALUES ($1::uuid, '/services/repair', 'in_progress', 'sam', '2026-10-21T16:00:00.124Z')`, ['00000000-0000-4000-8000-000000000000']);
+  assert.equal((await reviewState(q)).status['/services/repair']!.status, 'in_progress');
+});
+
+test('a write from another site is 403 and writes nothing; other methods are 405', async () => {
+  const { post, call, count } = await setup();
+  assert.equal((await post('comment', say('/services/repair', 'Hi'), { origin: 'https://evil.test' })).status, 403);
+  assert.equal((await post('status', { page: '/services/repair', status: 'draft' }, { 'sec-fetch-site': 'cross-site' })).status, 403);
+  assert.equal((await post('signoff', { page: '/services/repair', approved: true }, { origin: 'null' })).status, 403);
+  for (const t of REVIEW_TABLES) assert.equal(await count(t), 0, t);
+  assert.equal((await call('PUT', '?action=comment', say('/services/repair', 'Hi'))).status, 405);
+  assert.equal((await post('nope', {})).status, 400, 'an unknown action is 400');
+});
+
+test('before the migration the route answers 503, never a 500', async () => {
+  const { q, get, post } = await setup();
+  for (const t of ['a_review_files', 'a_review_comments', 'a_review_status', 'a_review_signoff']) await q(`DROP TABLE ${t}`);
+  for (const r of [await get(), await get('?page=/services/repair'), await get('?action=state'), await get('?file=00000000-0000-4000-8000-000000000000'),
+    await post('comment', say('/services/repair', 'Hi')), await post('resolve', { id: '00000000-0000-4000-8000-000000000000' }),
+    await post('delete', { id: '00000000-0000-4000-8000-000000000000' }),
+    await post('status', { page: '/services/repair', status: 'draft' }), await post('signoff', { page: '/services/repair', approved: true })]) {
+    assert.deepEqual([r.status, r.body.ok], [503, false]);
+    assert.match(r.body.message, /needs the database migration/);
+  }
+});
+
+test('the catch-all reaches the review route', async () => {
+  const { env, cookie } = await setup();
+  const res = await handle(new Request(`${SITE}/admin/api/review?page=/services/repair`, { headers: { cookie } }), env);
+  assert.deepEqual([res.status, await res.json()], [200, { ok: true, comments: [] }]);
+  assert.equal((await handle(new Request(`${SITE}/admin/api/review`), env)).status, 401);
 });
