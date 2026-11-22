@@ -17,6 +17,16 @@ const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0'
 const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...Array.from({ length: 56 }, (_, i) => (i * 37) % 256)]);
 const anchor = { type: 'pin', path: 'main > h1', xPct: 12, yPct: 30, text: 'Repairs', ctx: { heading: 'Repairs' } };
 
+test('a live status imports', async () => {
+  const { q } = await newDb();
+  const d = exportData();
+  d.status.push({ id: uid(23), page: '/about', status: 'live', author: 'pat', created_at: '2026-10-06T10:00:00Z' });
+  const r = await importReview(q, d);
+  assert.deepEqual(counts(r).status, [3, 0]);
+  assert.deepEqual(r.skips, []);
+  assert.equal(String((await q(`SELECT status FROM a_review_status WHERE id = $1::uuid`, [uid(23)]))[0]!.status), 'live');
+});
+
 const C = { open: uid(1), resolved: uid(2), deleted: uid(3), file: uid(10) };
 function exportData(): any {
   return {
@@ -116,7 +126,7 @@ test('a bad status is skipped and reported, the rest still go in', async () => {
   d.status.push({ id: uid(22), page: '/about', status: 'done', author: 'pat', created_at: '2026-10-05T10:00:00Z' });
   const r = await importReview(q, d);
   assert.deepEqual(counts(r).status, [2, 0]);
-  assert.deepEqual(r.skips, [`status ${uid(22)} skipped: "done" is not draft, in_progress or approved`]);
+  assert.deepEqual(r.skips, [`status ${uid(22)} skipped: "done" is not draft, in_progress, approved or live`]);
   assert.equal(await table(q, 'a_review_status'), 2);
 });
 

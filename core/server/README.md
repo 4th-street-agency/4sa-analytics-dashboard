@@ -113,7 +113,7 @@ Comments on the site's own pages, each page's review status, the client's sign-o
 - `POST ?action=comment` `{ page, anchor, body, viewportWidth, attachments? }`: `201 { ok, comment }`. `400` with the reason for a missing or empty body, a body over 5,000 characters, an anchor that is not an object or is over 8 KB as JSON, a page that is not a page, more than 4 attachments, or an attachment that is not a complete file on no comment yet. The comment and its files are stored in one statement.
 - `POST ?action=delete` `{ id }`: `200 { ok, id, deleted: true }`. Only the person who posted it (`author_email`); imported comments have none, so they are always `403`. `404` when there is no such comment.
 - `POST ?action=resolve` `{ id }`: `200 { ok, id, resolved: true }`, anyone signed in, recording `resolved_by` and `resolved_at`. `404` when it is not open.
-- `POST ?action=status` `{ page, status }` (`draft`, `in_progress` or `approved`) and `POST ?action=signoff` `{ page, approved }` (a page path or `/open-item/<slug>`): `201 { ok, row }`.
+- `POST ?action=status` `{ page, status }` (`draft`, `in_progress`, `approved` or `live`) and `POST ?action=signoff` `{ page, approved }` (a page path or `/open-item/<slug>`): `201 { ok, row }`.
 
 Resolved and deleted comments keep their row and are never returned. `openComments`, `resolveComment` and `reviewState` are exported for the page map and agent tools. `review-files.ts` holds the attachment limits (10 MB a file, 4 a comment, 3 MB an upload part, 500 MB a site) and `sniffType`, the type check by first bytes; it has no imports, so a plain `.mjs` script can use it. The upload and part routes arrive with the on-site overlay.
 

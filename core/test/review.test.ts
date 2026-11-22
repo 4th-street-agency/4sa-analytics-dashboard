@@ -2,6 +2,7 @@
 // Pages here are invented. Attachments and file serving are in review-files.test.ts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { PGlite } from '@electric-sql/pglite';
 // @ts-ignore: plain JS module without types
 import { migrate } from '../db/migrate.mjs';
 import { openComments, resolveComment, reviewRoute, reviewState } from '../server/review.ts';
@@ -29,6 +30,23 @@ test('migrate twice creates the review tables once', async () => {
   assert.deepEqual([file.parts_received, file.complete], [0, false]);
   const idx = (await q(`SELECT indexname FROM pg_indexes WHERE tablename LIKE 'a_review_%'`)).map(r => String(r.indexname));
   for (const i of ['a_review_comments_open', 'a_review_files_comment', 'a_review_status_page', 'a_review_signoff_page']) assert.ok(idx.includes(i), i);
+});
+
+test('a database migrated with the old status check takes live, and migrating again is clean', async () => {
+  const pg = new PGlite();
+  const q: Query = async (text, params = []) => (await pg.query(text, params)).rows as Record<string, unknown>[];
+  await q(`CREATE TABLE a_review_status (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), page text NOT NULL,
+    status text NOT NULL CHECK (status IN ('draft', 'in_progress', 'approved')), author text, created_at timestamptz NOT NULL DEFAULT now())`);
+  await q(`INSERT INTO a_review_status (page, status) VALUES ('/old', 'approved')`);
+  await assert.rejects(q(`INSERT INTO a_review_status (page, status) VALUES ('/x', 'live')`), 'the old check rejects live');
+  const names = async () => (await q(`SELECT conname FROM pg_constraint WHERE conrelid = 'a_review_status'::regclass AND contype = 'c' ORDER BY conname`)).map(r => String(r.conname));
+  assert.deepEqual(await names(), ['a_review_status_status_check'], 'the inline check has the default name');
+  await migrate(q);
+  await migrate(q);
+  assert.deepEqual(await names(), ['a_review_status_status_check'], 'one check remains after two migrations');
+  await q(`INSERT INTO a_review_status (page, status) VALUES ('/x', 'live')`);
+  await assert.rejects(q(`INSERT INTO a_review_status (page, status) VALUES ('/x', 'done')`), 'other values are still rejected');
+  assert.equal((await q(`SELECT status FROM a_review_status WHERE page = '/old'`))[0]!.status, 'approved', 'existing rows keep their value');
 });
 
 // ---------- The route ----------
@@ -172,6 +190,10 @@ test('POST status and signoff store a row and answer 201; bad values are 400', a
   for (const body of [{ page: '/services/repair', status: 'done' }, { page: '/services/repair' }, { page: 'mailto:x@y.test', status: 'draft' }, { status: 'draft' }]) {
     assert.equal((await post('status', body)).status, 400, JSON.stringify(body));
   }
+  const lv = await post('status', { page: '/Launch/', status: 'live' });
+  assert.equal(lv.status, 201, JSON.stringify(lv.body));
+  assert.equal(lv.body.row.status, 'live');
+  assert.equal((await get('?action=state')).body.status['/launch'].status, 'live', 'state returns live');
   tick();
   const so = await post('signoff', { page: '/open-item/Hire-Guide-FAQ-v2', approved: true });
   assert.equal(so.status, 201);

@@ -135,8 +135,8 @@ export async function run({ open: openAny, ok, BASE, OUT, AXE, errors }) {
         pre: getComputedStyle(cs[1].querySelector('.pm-rcb')).whiteSpace, btns: cs.map(c => c.querySelector('[data-rv-resolve]').textContent + '|' + c.querySelector('[data-rv-resolve]').getAttribute('aria-label')).join(' ; ')
       };
     });
-    ok('page map review: the sheet has a status selector (Draft, In progress, Ready for review) on the saved status, and the switch is "Approved by Alex" and off',
-      sh.sel === 'draft' && sh.opts === 'Draft,In progress,Ready for review' && sh.label === 'Approved by Alex' && sh.sw === 'false' && sh.swName === 'pm-rv-apl', JSON.stringify(sh));
+    ok('page map review: the sheet has a status selector (Draft, In progress, Ready for review, Live) on the saved status, and the switch is "Approved by Alex" and off',
+      sh.sel === 'draft' && sh.opts === 'Draft,In progress,Ready for review,Live' && sh.label === 'Approved by Alex' && sh.sw === 'false' && sh.swName === 'pm-rv-apl', JSON.stringify(sh));
     ok('page map review: the open comments show author, time, "In: <heading>", the quote of a text anchor, the body, and a Resolve button',
       sh.head === 'Open comments (2)' && sh.n === 2 && sh.who === 'jo,riley' && /Nov \d+, \d+:\d\d/.test(sh.when) && sh.in1 === 'In: Our services' && sh.in2 === 'In: Pricing' && !sh.quote1 && sh.quote2 === 'Same day quotes for every job'
       && sh.pre === 'pre-wrap' && /^Resolve\|Resolve comment from jo ; Resolve\|Resolve comment from riley$/.test(sh.btns), JSON.stringify(sh));
@@ -293,6 +293,37 @@ export async function run({ open: openAny, ok, BASE, OUT, AXE, errors }) {
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await page.waitForTimeout(300);
     ok('page map review: leaving the page clears the timer and a focus no longer reads the state', (await page.evaluate(i => window.__cleared.includes(i), id)) && s.rvStateGets === before, `${before} ${s.rvStateGets}`);
+    await ctx.close();
+  }
+
+  // ---- Live: the fourth status ----
+  for (const scheme of ['light', 'dark']) {
+    const s = stat();
+    // /contact is live with no sign-off row at all; /about is live with its sign-off switch off.
+    s.rv.status['/contact'] = { page: '/contact', status: 'live', author: 'sam', created_at: '2026-11-20T15:30:00.000Z' };
+    s.rv.status['/about'] = { page: '/about', status: 'live', author: 'sam', created_at: '2026-11-20T15:30:00.000Z' };
+    const { ctx, page } = await open(1440, 900, s, { scheme, url: BASE + '#/page-map' });
+    await ready(page);
+    const live = await marks(page, '/contact');
+    const cc = await contrast(page, '.pm-card[data-pm-card="/contact"] [data-pm-chip]');
+    ok(`page map review: Live shows as a chip (${scheme}) with 4.5:1 text contrast`, live.chip === 'Live' && /\bacc\b/.test(live.cls) && cc.n === 1 && cc.min >= 4.5, JSON.stringify({ live, cc }));
+    await page.screenshot({ path: path.join(OUT, `page-map-review-live-chip-${scheme}.png`) });
+    await page.click('[data-pm-unapproved]');
+    const un = await shown(page);
+    ok(`page map review: a live page with no sign-off, and a live page with its switch off, are hidden by "Not yet approved" (${scheme})`, !un.includes('/contact') && !un.includes('/about') && !un.includes('/') && un.length === 8, JSON.stringify(un));
+    await page.click('[data-pm-unapproved]');
+    if (scheme === 'light') {
+      await openSheet(page, '/services');
+      const opts = await page.$$eval('[data-rv-status] option', o => o.map(x => x.textContent).join(','));
+      ok('page map review: the status select has Live after Ready for review', opts === 'Draft,In progress,Ready for review,Live', opts);
+      await page.focus('[data-rv-status]');
+      await page.waitForTimeout(700);
+      await page.screenshot({ path: path.join(OUT, 'page-map-review-live-select-open.png') });
+      const n0 = writes(s).length;
+      await page.selectOption('[data-rv-status]', 'live');
+      await page.waitForFunction(() => document.querySelector('.pm-card[data-pm-card="/services"] [data-pm-chip]').textContent === 'Live');
+      ok('page map review: selecting Live sends { page, status: "live" } and the chip updates', writes(s).length === n0 + 1 && writes(s).pop() === 'status:{"page":"/services","status":"live"}', writes(s).pop());
+    }
     await ctx.close();
   }
 
