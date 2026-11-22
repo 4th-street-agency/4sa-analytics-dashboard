@@ -13,7 +13,6 @@ All notable changes to this package are documented here. The format follows [Kee
 **Action needed:**
 
 - Add the one-line loader from INSTALL step 12 to the site's layout, before `</body>`.
-- Sign out and in again once, so the browser gets the review marker.
 
 ## [0.13.0] 2026-11-22: review comments on the page map
 
