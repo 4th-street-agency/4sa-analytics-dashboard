@@ -1,0 +1,62 @@
+<!doctype html>
+<!-- A host page for checks/review-overlay.mjs: an invented site with headings, sections, a paragraph to select, a field
+     and a text box to type in, and an element the check removes (between the tip markers). The check serves it at any
+     path outside /admin and puts the loader from files/review.js before the closing body tag. Its own CSS styles
+     buttons, divs and fonts on purpose, to show that none of it reaches the overlay. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kitchen garden guide</title>
+<style>
+  * { letter-spacing: 0.02em; }
+  html { background: #f7f5ef; }
+  body { margin: 0; font-family: Georgia, "Times New Roman", serif; color: #222; background: #f7f5ef; line-height: 1.6; }
+  header, main, footer { max-width: 720px; margin: 0 auto; padding: 16px 20px; }
+  nav a { margin-right: 16px; color: #1d4d2b; font-weight: bold; display: inline-block; padding: 10px 0; }
+  section { margin: 28px 0; }
+  div { border-radius: 0; }
+  button { background: #7a0040; color: #fff; border: 0; border-radius: 0; padding: 12px 18px; font: bold 16px Georgia, serif; }
+  input, [contenteditable] { font: 16px Georgia, serif; padding: 10px; border: 1px solid #555; background: #fff; color: #222; min-height: 44px; }
+  [contenteditable] { margin-top: 8px; }
+  .tip { background: #e6efe3; padding: 16px; }
+  footer { color: #444; font-size: 14px; }
+</style>
+</head>
+<body>
+<header>
+  <nav aria-label="Guide">
+    <a href="/garden">Home</a>
+    <a href="/garden/tools">Tools</a>
+    <a href="/garden/seasons">Seasons</a>
+  </nav>
+</header>
+<main>
+  <section id="intro">
+    <h1>Plant a small kitchen garden</h1>
+    <p>A few pots by the back door can keep a kitchen in herbs from spring to the first frost.</p>
+    <button type="button">Start the planner</button>
+  </section>
+  <section data-part="spot">
+    <h2>Choosing a spot</h2>
+    <p id="sun">Most herbs want six hours of sun a day, so pick the brightest corner you have.</p>
+    <p>Shelter from strong wind matters more than the size of the pot.</p>
+  </section>
+  <!-- tip -->
+  <div class="tip" data-tip="water">
+    <h3>Water in the morning</h3>
+    <p>Leaves dry out before evening, which keeps mildew away.</p>
+  </div>
+  <!-- /tip -->
+  <section data-part="notes">
+    <h2>Your notes</h2>
+    <label for="find">Search the guide</label><br>
+    <input id="find" type="search" autocomplete="off">
+    <div contenteditable="true" role="textbox" aria-label="Notes" aria-multiline="true">Jot ideas here.</div>
+  </section>
+</main>
+<footer>
+  <p>Kitchen garden guide, an invented page for checks.</p>
+</footer>
+</body>
+</html>
