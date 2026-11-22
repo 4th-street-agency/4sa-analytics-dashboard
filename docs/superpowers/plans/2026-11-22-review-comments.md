@@ -190,7 +190,7 @@
 
 **Files:** `CHANGELOG.md` (`## [0.13.0] <date>: review comments in the dashboard`), `package.json` 0.13.0, `docs/mvp-contract.md` (the review route and tables), `core/server/README.md`.
 
-- [ ] **Step 1:** Run every gate with `ANALYTICS_TEST_MODULES=/Users/isaacwinters/Projects/ovw-web-analytics/node_modules`: `cd core && npm run -s typecheck && npm test`; `node core/admin/smoke.mjs`; `node core/tracker/test.mjs`; `node core/admin/check.mjs <outdir>` (in the background, output to a file). All pass, counts recorded.
+- [ ] **Step 1:** Run every gate with `ANALYTICS_TEST_MODULES` set to a node_modules folder with playwright and axe-core: `cd core && npm run -s typecheck && npm test`; `node core/admin/smoke.mjs`; `node core/tracker/test.mjs`; `node core/admin/check.mjs <outdir>` (in the background, output to a file). All pass, counts recorded.
 - [ ] **Step 2:** Open the PR with measured results. No merge or tag without Isaac's yes.
 - [ ] **Step 3:** After the tag, tell the first client's session the export format (Task 8) and the version.
 
