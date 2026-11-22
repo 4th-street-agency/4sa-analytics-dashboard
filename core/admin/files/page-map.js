@@ -333,7 +333,12 @@
   // ---------- The sheet ----------
   function detail(c, x, p) {
     const domain = (x.site && x.site.domain) || (globalThis.AdminConfig || {}).domain || '';
-    const live = p.live && domain ? `<a class="btn pm-open" href="https://${c.esc(domain)}${c.esc(p.path)}" target="_blank" rel="noopener">Open the live page</a>` : '';
+    // The page opens with the review marker (the comment overlay loads only from here) and the no-track flag. Served
+    // from the site's own domain, it stays on this host, the one whose sign-in set the a_review cookie.
+    const bare = s => String(s).toLowerCase().replace(/^www\./, '');
+    const here = globalThis.location || {};
+    const origin = domain && here.hostname && bare(here.hostname) === bare(domain) ? here.origin : `https://${domain}`;
+    const live = p.live && domain ? `<a class="btn pm-open" href="${c.esc(origin + p.path + (p.path.includes('?') ? '&' : '?') + '_4sa_review=1&_4sa_nt=1')}" target="_blank" rel="noopener">Open the page to comment</a>` : '';
     const w = x.window || {};
     const nums = [['Views', fmt(p.views)], ['Leads', fmt(p.leads)], ['Search clicks', fmt(p.clicks)], ['Impressions', fmt(p.impressions)],
       ['Average position', fin(p.position) ? p.position.toFixed(1) : 'None'], ['Last status', p.status != null ? String(p.status) : 'Not crawled'],
