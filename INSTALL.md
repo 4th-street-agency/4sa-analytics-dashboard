@@ -349,7 +349,15 @@ The page map keeps the site's review in one place. For every page it shows the o
    ```
 
    An item's tick is saved against its title. Renaming an item starts it unticked.
-3. **Leaving comments on the site's own pages** arrives in the next release, as a script that loads only for people signed in to `/admin`. Until then, the page map shows and resolves comments brought over with the import below.
+3. **Commenting on the site's own pages.** Add this loader to the site's layout, on every page, just before `</body>` (in Astro, write `<script is:inline>` so it stays inline):
+
+   ```html
+   <script>(function(w,d){if(!/(?:^|;\s*)a_review=1(?:;|$)/.test(d.cookie)||w.name==='_4sa_nt')return;var q=w.location.search,k='_4sa_review',m=/[?&]_4sa_review=1(?:&|$)/.test(q),s;if(!m&&/[?&]_4sa_nt=1(?:&|$)/.test(q))return;try{s=w.sessionStorage;if(m)s.setItem(k,'1');else m=s.getItem(k)==='1'}catch(e){}if(m){s=d.createElement('script');s.src='/admin/files/review.js';s.defer=true;d.head.appendChild(s)}})(window,document)</script>
+   ```
+
+   It loads the review tool (`/admin/files/review.js`) only in a tab opened from the page map's "Open the page to comment" link by someone signed in to `/admin`. Visitors, and signed-in people browsing the site directly, get nothing: the loader reads one cookie, stores nothing and requests nothing. In that tab, click a spot or select text to comment, press C as a shortcut, and attach up to 4 images or PDFs of 10 MB each.
+   - Sign in at the site's own `/admin` (on its own domain) before opening pages to comment: the sign-in marks that domain's browser, so a dashboard opened on a preview or another address cannot open the review tool on the live site.
+   - A site that sends a Content-Security-Policy with `script-src` needs the loader's hash (or the site's nonce) added to it, as for any inline script.
 
 ### Bringing review history from another tool
 
