@@ -6,6 +6,9 @@
 //   GET  /admin/api/me           { signedIn: true, email, env, canEditFunnels, people: [{ email, lastSignIn }] } or 401 { signedIn: false }
 //                                env is this deploy (production, preview or development), so the dashboard reads its events
 // Tokens and sessions are stored only as keyed hashes (HMAC with ANALYTICS_SECRET).
+// The review marker: sign-in also sets a_review=1 on Path=/ for as long as the session cookie lasts. It is not HttpOnly,
+// because the site's inline loader reads it to decide whether to load the review overlay (review.ts). It holds no
+// secret and signs nobody in. Logout clears it, and so does me whenever it answers 401.
 import {
   allowed, clientIp, cookieValue, db, eventEnv, guard, hit, isProduction, json, keyedHash, normalEmail, nowOf, randomToken,
   sameOrigin, sessionDays, sessionEmail, SESSION_COOKIE, signedOut, text, type Env
@@ -22,6 +25,16 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const DAY_MS = 86_400_000;
 function sessionCookie(value: string, maxAge: number): string {
   return `${SESSION_COOKIE}=${value}; Path=/admin; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+}
+export const REVIEW_MARKER = 'a_review';
+const markerCookie = (maxAge: number) => `${REVIEW_MARKER}=1; Path=/; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+const MARKER_CLEAR = `${REVIEW_MARKER}=; Path=/; Max-Age=0; Secure; SameSite=Lax`;
+
+/** The same response with more set-cookie headers. Appended to a fresh Headers, so every cookie is its own header. */
+function withCookies(res: Response, ...cookies: string[]): Response {
+  const headers = new Headers(res.headers);
+  for (const c of cookies) headers.append('set-cookie', c);
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
 async function readEmail(request: Request): Promise<unknown> {
@@ -127,7 +140,8 @@ export async function verify(request: Request, env: Env): Promise<Response> {
        ON CONFLICT (email) DO UPDATE SET last_sign_in = EXCLUDED.last_sign_in`,
       [email, now.toISOString()]
     );
-    return redirect('/admin/', { 'set-cookie': sessionCookie(session, sessionDays(env) * 86400) });
+    const maxAge = sessionDays(env) * 86400;
+    return withCookies(redirect('/admin/', { 'set-cookie': sessionCookie(session, maxAge) }), markerCookie(maxAge));
   });
 }
 
@@ -157,13 +171,13 @@ export async function logout(request: Request, env: Env): Promise<Response> {
     const q = db(env);
     if (new URL(request.url).searchParams.get('all') === '1') {
       const email = await sessionEmail(request, env);
-      if (!email) return signedOut();
+      if (!email) return withCookies(signedOut(), MARKER_CLEAR);
       await q(`DELETE FROM a_sessions WHERE email = $1::text`, [email]);
-      return json({ ok: true }, 200, { 'set-cookie': sessionCookie('', 0) });
+      return withCookies(json({ ok: true }, 200, { 'set-cookie': sessionCookie('', 0) }), MARKER_CLEAR);
     }
     const token = cookieValue(request, SESSION_COOKIE);
     if (token && token.length <= 100) await q(`DELETE FROM a_sessions WHERE hash = $1::text`, [keyedHash(env, 'session', token)]);
-    return json({ ok: true }, 200, { 'set-cookie': sessionCookie('', 0) });
+    return withCookies(json({ ok: true }, 200, { 'set-cookie': sessionCookie('', 0) }), MARKER_CLEAR);
   });
 }
 
@@ -189,7 +203,7 @@ export async function me(request: Request, env: Env): Promise<Response> {
   return guard(async () => {
     if (request.method !== 'GET') return text('Use GET.', 405, { allow: 'GET' });
     const email = await sessionEmail(request, env);
-    if (!email) return signedOut();
+    if (!email) return withCookies(signedOut(), MARKER_CLEAR);
     return json({ signedIn: true, email, env: eventEnv(env), canEditFunnels: canEditFunnels(email), people: await people(env), sessionDays: sessionDays(env) }, 200, await renew(request, env));
   });
 }
