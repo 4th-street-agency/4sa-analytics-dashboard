@@ -44,6 +44,9 @@ import { agentKeys } from './agent-keys.ts';
 // Page map imports.
 import { pageMapRoute } from './page-map.ts';
 
+// Review imports.
+import { reviewRoute } from './review.ts';
+
 // Optimize imports (heatmaps; the heat-retention job registers on import).
 import { heatmaps } from './heat.ts';
 import { ab, abActive } from './ab.ts';
@@ -84,6 +87,9 @@ export const ROUTES: Record<string, Handler> = {
 
   // Page map
   'page-map': pageMapRoute,
+
+  // Review
+  review: reviewRoute,
 
   // Optimize
   heatmaps,
