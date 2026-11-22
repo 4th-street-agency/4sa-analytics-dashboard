@@ -138,7 +138,7 @@
     return {
       key: 'content', base: 'content/map', title: 'Keyword map', panelTitle: 'Query',
       get sel() { return state.sel; }, set sel(v) { state.sel = v; },
-      cv: { R0: 62, R1a: 66, R1b: 150, R2a: 154, R2b: 320, R3a: 326, R3b: 346, RL: 372, GAP: 21, subRadial: true, subR: [205, 280], cut: 30 },
+      cv: { R0: 62, R1a: 66, R1b: 150, R2a: 154, R2b: 320, R3a: 326, R3b: 346, RL: 372, GAP: 21, subRadial: true, subR: [205, 280], cut: 40 },
       leaves: () => Proto.maps.orderLeaves(qs.map(q => ({ ...q, topic: q.topic || '', sub: q.sub || 'Other' })), () => topics.map(t => t.topic), topicScore, q => fin(q.score) && !q.bot ? q.score : null, tie)
         .map(q => ({ id: q.id, topic: q.topic, sub: q.sub, cls: bandOf(q), label: q.query, tip: `${c.esc(q.query)}<br><b>${q.bot ? 'Likely rank checker' : 'Position ' + pos1(q.position)}</b>, ${c.fmt(n0(q.impressions))} impressions` })),
       topicScore, shortTopic: t => topicName(t),

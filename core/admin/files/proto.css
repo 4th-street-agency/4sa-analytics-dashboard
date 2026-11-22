@@ -8,6 +8,8 @@
   --t9: oklch(22.0% 0.020 var(--h)); --t10: oklch(17.0% 0.016 var(--h)); --t11: oklch(13.0% 0.012 var(--h));
   --canvas: var(--t1); --card: var(--t0); --raised: var(--t2); --line: var(--t3); --line-2: var(--t4);
   --ink: var(--t10); --ink-2: oklch(42% 0.026 var(--h)); --ink-3: oklch(46% 0.026 var(--h));
+  /* Map ring tones (Topic map, Keyword map), lightest first: the light steps here, dark steps under .dark. */
+  --mp-0: var(--t1); --mp-1: var(--t2); --mp-2: var(--t3); --mp-3: var(--t4); --mp-4: var(--t5);
   --glass: color-mix(in oklch, var(--t0) 64%, transparent); --glass-edge: rgba(255,255,255,.75);
   --pill: var(--t0); --pill-shadow: 0 1px 2px rgba(0,0,0,.06), 0 2px 8px -2px rgba(0,0,0,.10);
   --thumb-shadow: 0 1px 2px rgba(0,0,0,.08), 0 0 0 .5px rgba(0,0,0,.06);
@@ -24,6 +26,7 @@
 .scope.dark {
   --canvas: var(--t11); --card: var(--t10); --raised: var(--t9); --line: var(--t9); --line-2: var(--t8);
   --ink: var(--t1); --ink-2: oklch(80% 0.02 var(--h)); --ink-3: oklch(70% 0.022 var(--h));
+  --mp-0: var(--t9); --mp-1: oklch(25.5% 0.022 var(--h)); --mp-2: var(--t8); --mp-3: oklch(34% 0.026 var(--h)); --mp-4: var(--t6);
   --glass: color-mix(in oklch, var(--t10) 58%, transparent); --glass-edge: rgba(255,255,255,.10);
   --pill: var(--t8); --pill-shadow: 0 1px 2px rgba(0,0,0,.3);
   --thumb-shadow: 0 1px 1px rgba(0,0,0,.3);
@@ -599,16 +602,16 @@ tr.flash td { animation: flashbg 1.4s var(--ease); }
 .mp-cm > * { min-width: 0; }
 .mp-hr svg { width: 100%; max-width: 560px; height: auto; display: block; margin: 0 auto; }
 .mp-hr .w { stroke: var(--card); stroke-width: 2; }
-.mp-hr .t1 { fill: var(--t3); } .mp-hr .t1.b { fill: var(--t4); }
+.mp-hr .t1 { fill: var(--mp-2); } .mp-hr .t1.b { fill: var(--mp-3); }
 .mp-hr .tick { cursor: pointer; transition: filter .15s; } .mp-hr .tick:hover { filter: brightness(.9); }
-.mp-hr .tick.cited { fill: var(--good); } .mp-hr .tick.named { fill: color-mix(in srgb, var(--good) 45%, var(--card)); } .mp-hr .tick.absent { fill: var(--t5); }
+.mp-hr .tick.cited { fill: var(--good); } .mp-hr .tick.named { fill: color-mix(in srgb, var(--good) 45%, var(--card)); } .mp-hr .tick.absent { fill: var(--mp-4); }
 .mp-hr .tick.none, .mp-hr .tick.unchecked { fill: var(--warn-soft); stroke: var(--warn-ink); stroke-width: 1; }
 .mp-hr text { font-family: var(--font); fill: var(--ink); pointer-events: none; }
-.mp-hr .hl1 { font-size: 12.5px; font-weight: 650; dominant-baseline: central; fill: var(--t10); } /* the topic segments are light in both schemes, so the label is dark in both */ .mp-hr .hl1.off { display: none; }
+.mp-hr .hl1 { font-size: 12.5px; font-weight: 650; dominant-baseline: central; fill: var(--ink); } .mp-hr .hl1.off { display: none; }
 .mp-hr .ctr { fill: var(--card); stroke: var(--line); }
 .mp-hr .cn { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; } .mp-hr .cs { font-size: 11.5px; fill: var(--ink-3); }
 /* The score arc and its track are one path, drawn with one width: the arc fills the track from its left end, clockwise. */
-.mp-hr .trk, .mp-hr .prog { fill: none; stroke-width: 6; } .mp-hr .trk { stroke: var(--t4); } .mp-hr .prog { stroke: oklch(72% 0.14 150); stroke-linecap: butt; }
+.mp-hr .trk, .mp-hr .prog { fill: none; stroke-width: 6; } .mp-hr .trk { stroke: var(--mp-3); } .mp-hr .prog { stroke: oklch(72% 0.14 150); stroke-linecap: butt; }
 /* The per topic summary under the half ring */
 .mp-ms { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
 .mp-ms th, .mp-ms td { padding: 9px 6px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
@@ -630,18 +633,19 @@ tr.flash td { animation: flashbg 1.4s var(--ease); }
 /* The ring itself, condensed or full: topics, subtopics, leaves colored by result or by position band. */
 .mp-sun .w { stroke: var(--card); stroke-width: 2; cursor: pointer; transition: filter .15s; }
 .mp-sun .w:hover { filter: brightness(.96); }
-.mp-sun .w.sel { stroke: var(--ink); stroke-width: 2.5; }
-.mp-sun .t1 { fill: var(--t3); } .mp-sun .t1.b { fill: var(--t4); }
-.mp-sun .t2 { fill: var(--t2); } .mp-sun .t2.b { fill: var(--t3); }
-.mp-sun .lf.cited { fill: var(--good-soft); } .mp-sun .lf.named { fill: color-mix(in srgb, var(--good-soft) 45%, var(--card)); } .mp-sun .lf.absent { fill: var(--t1); }
+.mp-sun .mk { fill: var(--ink); opacity: 0; pointer-events: none; transition: opacity .15s; } .mp-sun .mk.sel { opacity: 1; }
+.mp-sun .t1 { fill: var(--mp-2); } .mp-sun .t1.b { fill: var(--mp-3); }
+.mp-sun .t2 { fill: var(--mp-1); } .mp-sun .t2.b { fill: var(--mp-2); }
+.mp-sun .lf.cited { fill: var(--good-soft); } .mp-sun .lf.named { fill: color-mix(in srgb, var(--good-soft) 45%, var(--card)); } .mp-sun .lf.absent { fill: var(--mp-0); }
 .mp-sun .lf.none, .mp-sun .lf.unchecked { fill: url(#mp-hatch); }
 .mp-sun text { font-family: var(--font); fill: var(--ink); pointer-events: none; }
 .mp-sun .lt1 { font-size: 15px; font-weight: 650; } .mp-sun .lt1c { font-size: 12px; fill: var(--ink-2); } .mp-sun .lt1s { font-size: 12.5px; font-weight: 650; fill: var(--ink-2); }
-.mp-sun .lt2 { font-size: 13.5px; font-weight: 600; } .mp-sun .lt2.rad { font-size: 12px; }
+.mp-sun .lt1.sm { font-size: 13px; } .mp-sun .lt1r { font-size: 12px; font-weight: 650; }
+.mp-sun .lt2 { font-size: 13.5px; font-weight: 600; } .mp-sun .lt2.sm, .mp-sun .lt2.rad { font-size: 12px; }
 .mp-sun .lt3 { font-size: 13px; }
 .mp-sun .ctr { fill: var(--card); stroke: var(--line); }
 .mp-sun .cn { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; } .mp-sun .cs { font-size: 12.5px; fill: var(--ink-3); }
-.mp-sun .trk, .mp-sun .prog { fill: none; stroke-width: 10; } .mp-sun .trk { stroke: var(--t3, var(--line-2)); } .mp-sun .prog { stroke: oklch(72% 0.14 150); stroke-linecap: round; }
+.mp-sun .trk, .mp-sun .prog { fill: none; stroke-width: 10; } .mp-sun .trk { stroke: var(--mp-2, var(--line-2)); } .mp-sun .prog { stroke: oklch(72% 0.14 150); stroke-linecap: round; }
 .mp-sun .cv-pl { cursor: pointer; } .mp-sun .cv-pl text { pointer-events: auto; } .mp-sun .cv-pl:hover text { text-decoration: underline; }
 .mp-sun .cv-pl.sel text { font-weight: 650; }
 .mp-sun .dot { stroke: var(--canvas); stroke-width: 1.5; }
@@ -651,15 +655,15 @@ tr.flash td { animation: flashbg 1.4s var(--ease); }
 /* Position bands (Keyword map): top 3, 4 to 10, 11 to 20, 21 and beyond, no data, likely rank checker */
 .mp-sun .lf.p1, .mp-hr .tick.p1, .mp-sun .dot.p1 { fill: oklch(48% 0.13 150); } .mp-sun .lf.p2, .mp-hr .tick.p2, .mp-sun .dot.p2 { fill: oklch(80% 0.11 150); }
 .mp-sun .lf.p3, .mp-hr .tick.p3 { fill: oklch(84% 0.1 75); } .mp-sun .dot.p3 { fill: oklch(78% 0.12 75); }
-.mp-sun .lf.p4, .mp-hr .tick.p4 { fill: var(--t4); } .mp-sun .dot.p4 { fill: var(--t5); }
-.mp-sun .lf.p0, .mp-hr .tick.p0 { fill: var(--card); stroke: var(--t5); stroke-width: 1.5; }
+.mp-sun .lf.p4, .mp-hr .tick.p4 { fill: var(--mp-3); } .mp-sun .dot.p4 { fill: var(--mp-4); }
+.mp-sun .lf.p0, .mp-hr .tick.p0 { fill: var(--card); stroke: var(--mp-4); stroke-width: 1.5; }
 .mp-sun .lf.bot { fill: url(#mp-hatch); }
-.mp-hr .tick.bot { fill: var(--card); stroke: var(--t5); stroke-dasharray: 3 3; }
-.mp-sun .dot.p0, .mp-sun .dot.bot { fill: var(--card); stroke: var(--t5); stroke-width: 1.5; }
+.mp-hr .tick.bot { fill: var(--card); stroke: var(--mp-4); stroke-dasharray: 3 3; }
+.mp-sun .dot.p0, .mp-sun .dot.bot { fill: var(--card); stroke: var(--mp-4); stroke-width: 1.5; }
 .mp-bd, .mp-band i { display: inline-block; width: 9px; height: 9px; border-radius: 3px; flex: none; }
 .mp-bd.p1, .mp-band.p1 i { background: oklch(48% 0.13 150); } .mp-bd.p2, .mp-band.p2 i { background: oklch(80% 0.11 150); }
-.mp-bd.p3, .mp-band.p3 i { background: oklch(84% 0.1 75); } .mp-bd.p4, .mp-band.p4 i { background: var(--t4); }
-.mp-bd.p0, .mp-band.p0 i, .mp-band.bot i { background: none; box-shadow: inset 0 0 0 1.5px var(--t5); }
+.mp-bd.p3, .mp-band.p3 i { background: oklch(84% 0.1 75); } .mp-bd.p4, .mp-band.p4 i { background: var(--mp-3); }
+.mp-bd.p0, .mp-band.p0 i, .mp-band.bot i { background: none; box-shadow: inset 0 0 0 1.5px var(--mp-4); }
 .mp-band { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
 /* The full canvas fills the page under the header (app.fullpage.canvas). */
 .app.canvas #content > .mp-cv { flex: 1 1 auto; min-height: 0; margin: 0 30px 30px 0; }

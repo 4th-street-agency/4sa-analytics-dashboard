@@ -53,7 +53,7 @@
     return {
       key: 'ai', base: 'ai/map', title: 'Topic map', panelTitle: 'Prompt',
       get sel() { return state.sel; }, set sel(v) { state.sel = v; },
-      cv: { R0: 62, R1a: 66, R1b: 150, R2a: 154, R2b: 232, R3a: 238, R3b: 262, RL: 288, GAP: 22, cut: 30 },
+      cv: { R0: 62, R1a: 66, R1b: 150, R2a: 154, R2b: 232, R3a: 238, R3b: 262, RL: 288, GAP: 22, cut: 44 },
       leaves: () => Proto.maps.orderLeaves(list.map(p => ({ ...p, topic: p.topic || '', sub: p.sub || 'Anywhere' })), () => topics.map(t => t.topic), topicScore, p => fin(p.score) ? p.score : null, tie)
         .map(p => ({ id: p.id, topic: p.topic, sub: p.sub, cls: p.best || 'unchecked', label: p.text, tip: `${c.esc(p.text)}<br><b>${WORD[p.best || 'unchecked']}</b>` })),
       topicScore, shortTopic: topicName,
