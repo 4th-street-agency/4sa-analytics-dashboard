@@ -15,6 +15,7 @@ All notable changes to this package are documented here. The format follows [Kee
 - Run the migration (INSTALL step 3) for the review tables.
 - Optional: name the approver and the open items in `analytics/admin/config.js` (INSTALL step 12, item 2).
 - Leaving new comments on the site's own pages arrives in the next release.
+
 ## [0.12.2] 2026-11-19: map labels that fit, and dark mode on the maps
 
 ### Fixed
