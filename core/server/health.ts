@@ -22,7 +22,7 @@
 //
 // Crawled text is untrusted: it is stored as text, cut short (titles 200 characters, URLs 2,000), and every page that
 // shows it escapes it.
-import { crawl, CRAWL_TIMEOUT_MS, type FcPage } from './firecrawl.ts';
+import { crawl, CRAWL_TIMEOUT_MS, isHtmlPage, type FcPage } from './firecrawl.ts';
 import { registerJob, runJobNow, type Job, type JobContext } from './jobs.ts';
 import { configured } from './keys.ts';
 import { PAGESPEED_TIMEOUT_MS, run as pagespeed, type Strategy } from './pagespeed.ts';
@@ -125,13 +125,15 @@ function canonicalOf(p: FcPage): string | null {
 /**
  * One entry per page, as the site means it: a query string or a fragment is not a different page (/contact?size=176 is
  * /contact), and a page whose rel=canonical names another address on this site is a copy of that one and is left out.
- * An address that came back an error is kept, so a broken page is still found.
+ * A sitemap, robots.txt or a file is not a page and is left out too. An address that came back an error is kept, whatever
+ * it is, so a broken page is still found.
  */
 export function pagesOf(pages: FcPage[]): FcPage[] {
   const groups = new Map<string, FcPage[]>();
   for (const p of pages) {
     const url = bareUrl(p.url), key = pageKey(url);
     if (p.status === null || p.status < 400) {
+      if (!isHtmlPage(p)) continue;
       const canon = canonicalOf(p);
       if (canon && pageKey(canon) !== key) continue;
     }
@@ -280,11 +282,12 @@ async function runHealth({ q, env, request, deadline }: JobContext): Promise<{ m
     if (!r.done) return { more: true, note: `Crawl ${r.id} started. ${r.completed.toLocaleString('en-US')} of ${r.total.toLocaleString('en-US')} pages read so far.` };
     const read = r.pages.filter(p => p.status !== null || p.html);
     // An empty crawl would resolve every open issue at once, so it is a failed run instead.
-    if (!read.length) throw new Error('The crawl found no pages. The site may be blocking Firecrawl, or the domain may be wrong.');
+    const list = pagesOf(read);
+    if (!list.length) throw new Error('The crawl found no pages. The site may be blocking Firecrawl, or the domain may be wrong.');
     const findings = findIssues(read, await trafficByPage(q, env));
     const { resolved } = await reconcile(q, env, findings);
-    await storeCrawl(q, env, pagesOf(read));
-    checked = `Checked ${read.length.toLocaleString('en-US')} pages: ${findings.length.toLocaleString('en-US')} ${findings.length === 1 ? 'finding' : 'findings'}, ${resolved.toLocaleString('en-US')} resolved.`;
+    await storeCrawl(q, env, list);
+    checked = `Checked ${list.length.toLocaleString('en-US')} pages: ${findings.length.toLocaleString('en-US')} ${findings.length === 1 ? 'finding' : 'findings'}, ${resolved.toLocaleString('en-US')} resolved.`;
   }
   const ps = await pagespeedBatch(q, env, s.domain, deadline);
   return { more: ps.left > 0, note: `${checked} PageSpeed ${ps.measured} of ${ps.total} pages measured.` };

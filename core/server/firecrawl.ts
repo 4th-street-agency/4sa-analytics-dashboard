@@ -31,6 +31,8 @@ export interface FcPage {
   title: string;
   meta: { description: string; robots: string };
   links: string[];
+  /** The content type the page was served with, lowercase and without parameters, when Firecrawl gives one. */
+  contentType?: string;
 }
 export type Fail = { ok: false; error: string; status?: number };
 
@@ -105,6 +107,20 @@ const robotsIn = (html: string): string => [...html.matchAll(/<meta\b[^>]*>/gi)]
   .map(t => { const c = /\scontent\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i.exec(t); return c?.[1] ?? c?.[2] ?? c?.[3] ?? ''; })
   .filter(Boolean).join(', ');
 
+/** The address of a file rather than a page, by its extension. */
+const FILE_PATH = /\.(xml|txt|json|csv|md|rss|atom|webmanifest|pdf|docx?|xlsx?|pptx?|zip|css|js|jpe?g|png|gif|svg|webp|avif|ico|woff2?|mp4|mp3)$/i;
+export function isFileUrl(url: string): boolean {
+  try { return FILE_PATH.test(new URL(url).pathname); } catch { return FILE_PATH.test(url.replace(/[?#].*$/, '')); }
+}
+/**
+ * Whether a page is an HTML page. A crawl also returns the sitemap, robots.txt and files it found, which hold no title
+ * or description to check. The content type decides when there is one, else the address and an XML declaration.
+ */
+export function isHtmlPage(p: FcPage): boolean {
+  if (p.contentType) return /^(text\/html|application\/xhtml\+xml)$/.test(p.contentType);
+  return !isFileUrl(p.url) && !(/^\s*<\?xml\b/i.test(p.html) && !/<html\b/i.test(p.html));
+}
+
 /** A page from a scrape or a crawl, or null when Firecrawl sent nothing usable for it. */
 export function pageOf(d: unknown, fallbackUrl = ''): FcPage | null {
   if (!d || typeof d !== 'object') return null;
@@ -114,6 +130,7 @@ export function pageOf(d: unknown, fallbackUrl = ''): FcPage | null {
   const status = Number(m.statusCode);
   // With a frame in the page, its merged robots value is not the page's: the page's own tags are read instead.
   const raw = str(o.rawHtml) || str(o.html), html = withoutFrames(raw);
+  const contentType = str(m.contentType).split(';')[0]!.trim().toLowerCase();
   return {
     url: url.slice(0, 2000),
     status: Number.isFinite(status) && status > 0 ? status : null,
@@ -121,7 +138,8 @@ export function pageOf(d: unknown, fallbackUrl = ''): FcPage | null {
     markdown: str(o.markdown).slice(0, TEXT_MAX),
     title: str(m.title).replace(/\s+/g, ' ').trim(),
     meta: { description: str(m.description).replace(/\s+/g, ' ').trim(), robots: html === raw ? all(m.robots) : robotsIn(html) },
-    links: Array.isArray(o.links) ? (o.links as unknown[]).filter((x): x is string => typeof x === 'string').slice(0, 500) : []
+    links: Array.isArray(o.links) ? (o.links as unknown[]).filter((x): x is string => typeof x === 'string').slice(0, 500) : [],
+    ...(contentType ? { contentType } : {})
   };
 }
 
