@@ -2,6 +2,16 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [0.14.1] 2026-11-24: false noindex findings and embeddings through Monid
+
+### Fixed
+
+- **Site health no longer calls a page noindex because of a frame in it.** The crawler writes the document of each frame into the page's HTML and merges the frame's meta tags with the page's, so a page with a Turnstile form was reported as noindex. Frame documents are now taken out before a page is read, and on a page with a frame the robots value comes from the page's own tags. The AI audit's robots check had the same fault and is fixed with it. A real noindex is still found.
+- **The end of a page with a large frame is read again.** A frame document of several hundred KB could push the rest of the page past the size limit, so links, images and schema below it were not seen.
+- **Embeddings through Monid work.** The reader did not know the shape Octen answers in (`data.results`), so each call was paid for and then failed with "answered 0 vectors". A site with no `OPENAI_API_KEY` or `GEMINI_API_KEY` had no content index.
+
+**Action needed:** none beyond the update. No migration. The first content index run after it embeds every page, at Octen's listed $0.04 per million tokens, within the Monid cap. The false noindex findings close on the next Site health crawl.
+
 ## [0.14.0] 2026-11-22: leave review comments on the site's own pages
 
 ### Added

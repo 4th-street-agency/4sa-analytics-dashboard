@@ -87,16 +87,15 @@ const nums = (v: unknown): number[] => (Array.isArray(v) && v.every(x => typeof 
 const vectorOf = (v: unknown): number[] => { const o = obj(v); return o ? nums(o.embedding ?? o.values ?? o.vector) : nums(v); };
 
 /**
- * The vectors in Monid's output for one Octen batch, in input order. UNVERIFIED until a real paid run: Monid publishes
- * no output schema. Octen's raw answer is read when the output looks like it ({ data: [{ index, embedding }] }, sorted
- * by index), and also { embeddings: [...] }, a bare list of vectors, or a list of { embedding } objects.
+ * The vectors in Monid's output for one Octen batch, in input order. A real run answers Octen's own body, as its API
+ * reference publishes it: { code, data: { results: [{ index, embedding }], model }, meta }, sorted by index here. The
+ * unwrapped forms are read too: { data: [...] }, { embeddings: [...] }, a bare list of vectors or of { embedding }.
  */
 export function monidVectors(output: unknown): number[][] {
-  let o: unknown = output;
-  const d = obj(o)?.data;
-  if (obj(d) && (Array.isArray(obj(d)!.data) || Array.isArray(obj(d)!.embeddings))) o = d;
-  const list = Array.isArray(o) ? o : obj(o) ? (Array.isArray(obj(o)!.data) ? obj(o)!.data : obj(o)!.embeddings) : null;
-  if (!Array.isArray(list)) return [];
+  const lists = (o: Record<string, unknown>) => [o.results, o.data, o.embeddings].find(Array.isArray) as unknown[] | undefined;
+  const o = obj(output), d = obj(o?.data);
+  const list = Array.isArray(output) ? output : (d && lists(d)) || (o && lists(o));
+  if (!list) return [];
   const indexed = list.every(x => obj(x) && typeof obj(x)!.index === 'number');
   const ordered = indexed ? list.slice().sort((a, b) => Number(obj(a)!.index) - Number(obj(b)!.index)) : list;
   return ordered.map(vectorOf);

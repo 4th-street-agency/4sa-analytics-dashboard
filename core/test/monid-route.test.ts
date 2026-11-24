@@ -254,7 +254,9 @@ test('a crawl through Monid: the run id comes back as monid:<id>, is picked up l
 test('embeddings: OpenAI wins, then Gemini, else Octen through Monid at 1536 dimensions, raw and unwrapped answers', async () => {
   const direct = await world({ monid: () => { throw new Error('Monid must not be called'); }, other: () => ({ body: { data: [{ index: 0, embedding: vec(2) }] } }) }, { ...MONID_ONLY, OPENAI_API_KEY: 'sk-test' });
   assert.equal((await embed(direct.env, ['x']))!.model, 'text-embedding-3-small');
-  for (const output of [{ data: [{ index: 1, embedding: vec(4) }, { index: 0, embedding: vec(3) }], meta: { usage: { input_tokens: 9 } } }, [vec(3), vec(4)], { embeddings: [vec(3), vec(4)] }, [{ embedding: vec(3) }, { embedding: vec(4) }]]) {
+  // The first is what a real Octen run answers through Monid, and what Octen's API reference publishes.
+  for (const output of [{ code: 0, msg: 'success', request_id: 'r', data: { results: [{ index: 1, embedding: vec(4) }, { index: 0, embedding: vec(3) }], model: OCTEN_MODEL }, meta: { usage: { input_tokens: 9 }, latency: 1, warning: '' } },
+    { data: [{ index: 1, embedding: vec(4) }, { index: 0, embedding: vec(3) }], meta: { usage: { input_tokens: 9 } } }, [vec(3), vec(4)], { embeddings: [vec(3), vec(4)] }, [{ embedding: vec(3) }, { embedding: vec(4) }]]) {
     const m = await world({ monid: () => done(output) }, MONID_ONLY);
     const e = (await embed(m.env, ['first page text', 'second page text']))!;
     assert.equal(e.model, OCTEN_MODEL, 'stored under the Octen model, so a switch re-embeds');
