@@ -70,6 +70,41 @@ async function call(env: Env, method: 'GET' | 'POST', path: string, body: unknow
   } finally { clearTimeout(t); }
 }
 
+// Firecrawl writes each frame's document into rawHtml at the frame's place, under a div that says what it was:
+// <div ... data-original-tag="iframe"><!DOCTYPE html><html>...</html></div> (seen on real runs, direct and through Monid).
+// It merges the frame's meta tags into metadata too, so a Turnstile frame's "noindex, nofollow" reads as the page's own.
+const FRAME_DOC = /data-original-tag=["']?i?frame["']?[^>]*>\s*(?:<!doctype[^>]*>\s*)?(?=<html\b)/gi;
+/** Comments and text-only elements are stepped over whole, so an "</html>" inside a script does not end a document. */
+const DOC_EDGE = /<!--[\s\S]*?-->|<(script|style|textarea|title)\b[^>]*>[\s\S]*?<\/\1\s*>|<(\/?)html\b[^>]*>/gi;
+/** Where the document that starts at `from` ends (after its own </html>), or -1 when it never closes. */
+function docEnd(html: string, from: number): number {
+  let depth = 0;
+  DOC_EDGE.lastIndex = from;
+  for (let m = DOC_EDGE.exec(html); m; m = DOC_EDGE.exec(html)) {
+    if (m[2] === undefined) continue;
+    depth += m[2] ? -1 : 1;
+    if (depth === 0) return DOC_EDGE.lastIndex;
+  }
+  return -1;
+}
+/** The page's HTML without the documents of its frames. A frame document that never closes is left as it came. */
+export function withoutFrames(html: string): string {
+  let out = '', at = 0;
+  FRAME_DOC.lastIndex = 0;
+  for (let m = FRAME_DOC.exec(html); m; m = FRAME_DOC.exec(html)) {
+    const start = FRAME_DOC.lastIndex, end = docEnd(html, start);
+    if (end < 0) continue;
+    out += html.slice(at, start);
+    at = FRAME_DOC.lastIndex = end;
+  }
+  return at ? out + html.slice(at) : html;
+}
+/** The content of every robots meta tag in some HTML, joined by commas. */
+const robotsIn = (html: string): string => [...html.matchAll(/<meta\b[^>]*>/gi)].map(m => m[0])
+  .filter(t => /\sname\s*=\s*["']?robots(?=["'\s/>])/i.test(t))
+  .map(t => { const c = /\scontent\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i.exec(t); return c?.[1] ?? c?.[2] ?? c?.[3] ?? ''; })
+  .filter(Boolean).join(', ');
+
 /** A page from a scrape or a crawl, or null when Firecrawl sent nothing usable for it. */
 export function pageOf(d: unknown, fallbackUrl = ''): FcPage | null {
   if (!d || typeof d !== 'object') return null;
@@ -77,13 +112,15 @@ export function pageOf(d: unknown, fallbackUrl = ''): FcPage | null {
   const url = str(m.sourceURL) || str(m.url) || fallbackUrl;
   if (!/^https?:\/\//i.test(url)) return null;
   const status = Number(m.statusCode);
+  // With a frame in the page, its merged robots value is not the page's: the page's own tags are read instead.
+  const raw = str(o.rawHtml) || str(o.html), html = withoutFrames(raw);
   return {
     url: url.slice(0, 2000),
     status: Number.isFinite(status) && status > 0 ? status : null,
-    html: (str(o.rawHtml) || str(o.html)).slice(0, HTML_MAX),
+    html: html.slice(0, HTML_MAX),
     markdown: str(o.markdown).slice(0, TEXT_MAX),
     title: str(m.title).replace(/\s+/g, ' ').trim(),
-    meta: { description: str(m.description).replace(/\s+/g, ' ').trim(), robots: all(m.robots) },
+    meta: { description: str(m.description).replace(/\s+/g, ' ').trim(), robots: html === raw ? all(m.robots) : robotsIn(html) },
     links: Array.isArray(o.links) ? (o.links as unknown[]).filter((x): x is string => typeof x === 'string').slice(0, 500) : []
   };
 }
