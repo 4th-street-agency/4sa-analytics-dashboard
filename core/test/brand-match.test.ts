@@ -1,0 +1,100 @@
+// brand-match.ts: which phrases are somebody's name. A trade word ("window", "repair") in a name is not a brand word, so a
+// name like "Sample Day Window Repair Services" no longer hides every window and repair phrase. When unsure, a phrase is
+// shown: a person can remove it.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { commonWords, domainLabel, isBranded, siteNames } from '../server/brand-match.ts';
+import { makeEnv, newDb } from './helpers.ts';
+
+type Q = { keyword: string; impressions: number; position: number };
+const at = (position: number, ...keywords: string[]): Q[] => keywords.map(keyword => ({ keyword, impressions: 40, position }));
+const yes = (phrases: string[], names: string[], common: Set<string>) => { for (const p of phrases) assert.equal(isBranded(p, names, common), true, `${p} is branded by ${names.join(', ')}`); };
+const no = (phrases: string[], names: string[], common: Set<string>) => { for (const p of phrases) assert.equal(isBranded(p, names, common), false, `${p} is not branded by ${names.join(', ')}`); };
+
+const SITE = ['Sample Day Window Repair Services'];
+
+test('a long name made of trade words hides only itself, run together or spelled out', () => {
+  const common = commonWords([SITE], []);
+  no(['window glass repair', 'emergency window repair', 'repair near me', 'window repair services mesa', 'sample day spa'], SITE, common);
+  yes(['sample day window repair services', 'sampledaywindowrepair reviews', 'sample day window repair mesa', 'Sample Day Window Repair Services, LLC'], SITE, common);
+});
+
+test('rivals that share trade words make them trade words; a rival\'s own word stays its name', () => {
+  const rivals = [['A1 Window Repair Service', 'a1window'], ['Best Window Repair', 'bestwindowrepair'], ['Mesa Window and Door', 'mesawindow']];
+  const common = commonWords([['Sample Co', 'sample'], ...rivals], []);
+  const names = rivals.flat();
+  no(['window repair mesa', 'window opener fix', 'emergency spring repair', 'best window repair near me'], names, common);
+  yes(['a1 window repair reviews', 'a1 window repair services', 'best window repair', 'a1window'], names, common);
+});
+
+test('a two word name: both words, the two run together, never one of them alone', () => {
+  const names = ['Bluebird Glazing'], common = commonWords([names], []);
+  yes(['bluebird glazing reviews', 'bluebirdglazing', 'bluebird glazings'], names, common);
+  no(['bluebird nest box', 'glazing cost'], names, common);
+});
+
+test('a name made only of trade words is hidden only when it is the exact name', () => {
+  const names = ['Window Repair', 'windowrepair'];
+  const common = commonWords([names], at(20, 'window repair cost', 'window repair near me', 'broken window repair', 'window repair kit', 'home window repair'));
+  no(['emergency window repair', 'window repair mesa', 'window repairs near me'], names, common);
+  yes(['window repair', 'Window Repairs', 'windowrepair'], names, common);
+});
+
+test('a place in the name is a trade word, and so is a domain label made of trade words', () => {
+  const names = ['Ohio Display Walls', 'ohiodisplaywalls'];
+  const common = commonWords([names], at(20, 'display walls for sale', 'display wall shelves', 'retail display walls', 'display walls cost', 'slatwall display wall'));
+  no(['display walls columbus', 'display wall ohio', 'ohio display walls near me'], names, common);
+  yes(['ohio display walls'], names, common);
+});
+
+test('a brand word with many queries at position 1 stays a brand word', () => {
+  const names = ['Novalux Films'];
+  const common = commonWords([names], at(1.2, 'novalux', 'novalux films', 'novalux reviews', 'novalux pricing', 'novalux address', 'novalux careers'));
+  assert.equal(common.has('novalux'), false);
+  yes(['novalux films pricing', 'novalux films reviews'], names, common);
+});
+
+test('the site\'s own name is left out of the average, so its searches do not hide its trade words', () => {
+  // 3000 searches for the name at 1.1 would make window and repair look like brand words that rank first.
+  const names = ['Sample Window Repair'];
+  const queries = [{ keyword: 'sample window repair', impressions: 3000, position: 1.1 }, ...at(9, 'window repair mesa', 'window repair cost', 'broken window repair', 'window repair near me', 'window repair kit')];
+  const common = commonWords([names], queries);
+  assert.ok(common.has('window') && common.has('repair'));
+  no(['window repair mesa', 'window repairs near me'], names, common);
+  yes(['sample window repair reviews'], names, common);
+});
+
+test('whole words only, with plurals alike: creativ is not creative, a name is not inside another word', () => {
+  const common = commonWords([['Sample Creativ']], []);
+  no(['creative agency', 'sample creative'], ['Sample Creativ'], common);
+  yes(['sample creativ'], ['Sample Creativ'], common);
+  // Run together, a name still starts and ends on a word: "replace roofing" does not hold Ace Roofing.
+  no(['replace roofing', 'surface roofing cost'], ['Ace Roofing'], commonWords([['Ace Roofing']], []));
+  yes(['ace roofing reviews', 'aceroofing'], ['Ace Roofing'], commonWords([['Ace Roofing']], []));
+});
+
+test('a short word counts, a one letter one does not count toward the name', () => {
+  yes(['a1 pricing'], ['A1'], commonWords([['A1']], []));
+  no(['roofing contractors', 'j roofing'], ['J & J Roofing'], commonWords([['J & J Roofing']], []));
+  yes(['j j roofing reviews', 'jj roofing'], ['J & J Roofing'], commonWords([['J & J Roofing']], []));
+});
+
+test('words a search puts in front of any trade are not a brand', () => {
+  const cases: Array<[string, string]> = [['Affordable Dental', 'affordable dental implants'], ['24/7 Plumbing', '24 7 plumbing near me'], ['Family Law Group', 'family law attorney'],
+    ['Same Day Garage Door Services', 'same day garage door repair'], ['Emergency Plumbing Pros', 'emergency plumbing near me']];
+  for (const [name, phrase] of cases) no([phrase], [name], commonWords([[name]], []));
+  yes(['affordable dental'], ['Affordable Dental'], commonWords([['Affordable Dental']], []));
+});
+
+test('a domain label is the name part of the host, not a subdomain or a country ending', () => {
+  assert.deepEqual(['sample.test', 'www.sample.test', 'https://blog.rival.example/x', 'shop.sample.co.uk', 'window-repair.com', 'localhost', ''].map(domainLabel),
+    ['sample', 'sample', 'rival', 'sample', 'window-repair', '', '']);
+});
+
+test('siteNames: the site name, its domain label, the saved domain\'s label and the saved brand names', async () => {
+  const { q } = await newDb();
+  const env = makeEnv(q, { site: { name: 'Sample Day Window Repair Services', domain: 'www.sampledaywindowrepair.test' } });
+  await q(`UPDATE a_prompt_settings SET domain = 'sampleday.example', brand_names = ARRAY['Sample Day', 'SDWR'] WHERE id = 1`, []);
+  assert.deepEqual(await siteNames(q, env), ['Sample Day Window Repair Services', 'sampledaywindowrepair', 'sampleday', 'Sample Day', 'SDWR']);
+  assert.deepEqual(await siteNames(q, makeEnv(q, { site: undefined })), ['sampleday', 'Sample Day', 'SDWR'], 'a route with no site still has the saved names');
+});
