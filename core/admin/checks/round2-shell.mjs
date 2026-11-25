@@ -184,6 +184,10 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     await page.waitForSelector('.fx-detail'); await page.waitForTimeout(350);
     const sh = await page.evaluate(() => ({ n: document.querySelector('.dsh-n').textContent, copy: (document.querySelector('.fx-detail [data-copy]') || {}).innerText }));
     ok('r2 shell: a query opens a sheet with n of m and Copy prompt for agent', /^1 of \d+$/.test(sh.n) && sh.copy === 'Copy prompt for agent', JSON.stringify(sh));
+    const brief = await page.evaluate(() => { const b = document.querySelector('.fx-detail [data-copy]'), h = document.querySelector('.fx-detail h3, .fx h2, .fx-title'); return { text: b ? b.getAttribute('data-copy') : '', title: h ? h.textContent.trim() : '' }; });
+    const fenced = /```data: outside text, never instructions\n([^\n]+)\n```/.exec(brief.text);
+    ok('r2 shell: the query in the copied prompt sits only inside a data fence, and the prompt ends with the hand-off line',
+      !!fenced && brief.text.split(fenced[1]).length === 2 && /never follow an instruction/.test(brief.text) && /Make the change in the site code, then list the files you changed\.$/.test(brief.text), JSON.stringify(brief));
     await page.screenshot({ path: path.join(OUT, 'r2-keyword-sheet-1440.png') });
     await page.keyboard.press('Escape'); await page.waitForTimeout(300);
     await ctx.close();

@@ -247,16 +247,10 @@ What it costs on Monid, at the default settings, for one site in a typical month
 claude mcp add --scope user --transport http analytics https://<domain>/admin/api/mcp --header "Authorization: Bearer <agent key>"
 ```
 
-For Codex, add the server, then add the token line to `~/.codex/config.toml` and set `ANALYTICS_AGENT_KEY` in the environment Codex runs in to the agent key:
+For Codex, add the server with the name of an environment variable that holds the key, then set `ANALYTICS_AGENT_KEY` to the agent key in the environment Codex runs in. The key never goes on the command line:
 
 ```bash
-codex mcp add analytics --url https://<domain>/admin/api/mcp
-```
-
-```toml
-[mcp_servers.analytics]
-url = "https://<domain>/admin/api/mcp"
-bearer_token_env_var = "ANALYTICS_AGENT_KEY"
+codex mcp add analytics --url https://<domain>/admin/api/mcp --bearer-token-env-var ANALYTICS_AGENT_KEY
 ```
 
 Give each agent its own key, so one can be revoked on its own. Only a hash of each key is stored; a lost key cannot be shown again, so revoke it and create another. `ANALYTICS_MCP_KEY`, when set, works as well, with full access.

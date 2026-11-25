@@ -381,8 +381,7 @@
     let parts = [
       ['URL', 'Copy URL', url],
       ['Claude Code command', 'Copy command', `claude mcp add --scope user --transport http analytics ${url} --header "Authorization: Bearer ${secret}"`],
-      ['Codex command', 'Copy Codex command', `codex mcp add analytics --url ${url}`],
-      ['Codex config.toml, then set ANALYTICS_AGENT_KEY to the key', 'Copy Codex config', `[mcp_servers.analytics]\nurl = "${url}"\nbearer_token_env_var = "ANALYTICS_AGENT_KEY"`],
+      ['Codex command, then set ANALYTICS_AGENT_KEY to the key where Codex runs', 'Copy Codex command', `codex mcp add analytics --url ${url} --bearer-token-env-var ANALYTICS_AGENT_KEY`],
       ['JSON for other MCP clients', 'Copy JSON', JSON.stringify({ mcpServers: { analytics: { type: 'http', url, headers: { Authorization: `Bearer ${secret}` } } } })],
       ['Key', 'Copy key', secret]
     ];
