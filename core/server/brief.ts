@@ -14,6 +14,7 @@ import { similar } from './content-index.ts';
 import { localDate, timezone } from './data.ts';
 import { guardedFetch } from './guarded-fetch.ts';
 import { engineLabel } from './monid.ts';
+import { kept, OPERATOR, removedKeywords } from './removed.ts';
 import { nowOf, type Env, type Query, type Row } from './shared.ts';
 
 export class GapNotFound extends Error { constructor() { super('That suggestion no longer exists. Reload the page.'); } }
@@ -135,12 +136,12 @@ async function pagesForQuery(q: Query, query: string, latest: string): Promise<R
     [query, latest]
   );
 }
-/** A page's top searches over the same 28 days. */
+/** A page's top searches over the same 28 days, without removed keywords and queries with a search operator (removed.ts). */
 async function queriesForPage(q: Query, path: string, latest: string): Promise<Row[]> {
   return q(
     `SELECT query, sum(impressions)::int AS impressions, sum(clicks)::int AS clicks, (sum(position * impressions) / nullif(sum(impressions), 0))::float8 AS position
-     FROM a_gsc_rows WHERE ${PAGE_IS} AND query <> '' AND day > $2::date - 28 AND day <= $2::date GROUP BY query ORDER BY impressions DESC, query LIMIT 10`,
-    [path, latest]
+     FROM a_gsc_rows WHERE ${PAGE_IS} AND query <> '' AND day > $2::date - 28 AND day <= $2::date GROUP BY query HAVING ${kept('query', 3, 4)} ORDER BY impressions DESC, query LIMIT 10`,
+    [path, latest, await removedKeywords(q), OPERATOR]
   );
 }
 /** The latest answer that came back, per engine, for a prompt. */

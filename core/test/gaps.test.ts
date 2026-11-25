@@ -6,6 +6,7 @@ import { detectAll, detectJob, raise, MIN_IMPRESSIONS, MIN_POSITION_DROP, RANK_C
 import { briefFor, slugOf } from '../server/brief.ts';
 import { calendar, createGap, suggestions } from '../server/gaps.ts';
 import { MATERIAL_CHANGE, MATERIAL_POSITION, MEASURE_DELAY_DAYS, MIN_IMPRESSIONS as MEASURE_MIN_IMPRESSIONS, measureAfterOf, measureJob, WINDOW_DAYS } from '../server/measure.ts';
+import { putBack, removeKeywords } from '../server/removed.ts';
 import type { Env, Query } from '../server/shared.ts';
 import { makeEnv, newDb, NOW, signIn, SITE, type Clock } from './helpers.ts';
 
@@ -521,4 +522,79 @@ test('GET ?id=&brief=1 answers the brief as Markdown with its file name', async 
   assert.match(r.body.markdown, /\/repair-or-replace/);
   assert.equal((await call('GET', 'content/suggestions?id=999&brief=1')).status, 404);
   assert.equal(slugOf('  ', 7), 'suggestion-7');
+});
+
+// ---------- Removed and operator queries ----------
+
+test('a removed or operator query raises no ranking drop and no low click rate finding, and others are found as before', async () => {
+  const { q } = await newDb(), env = makeEnv(q);
+  for (const query of ['fell one', 'Fell  Two', 'site:other.test']) {
+    await gscDays(q, query, 'https://sample.test/services', ...PRIOR, 60, 5, 3);
+    await gscDays(q, query, 'https://sample.test/services', ...WEEK, 60, 9, 3);
+  }
+  const from = '2026-09-22', to = '2026-10-19';
+  await gscDays(q, 'healthy one', 'https://sample.test/a', from, to, 400, 2, 60);
+  for (const query of ['low one', 'low two', 'cache:sample.test']) await gscDays(q, query, 'https://sample.test/c', from, to, 200, 2, 1);
+  const before = await detectAll(q, env);
+  assert.deepEqual(kinds(before), ['gsc-hilo:low one', 'gsc-hilo:low two', 'ranking-drop:Fell  Two', 'ranking-drop:fell one'], 'never an operator query');
+  const { raised } = await raise(q, env, before);
+  assert.equal(raised, 4);
+  assert.deepEqual(await removeKeywords(q, env, ['fell two', 'low two']), ['fell two', 'low two']);
+  const after = await detectAll(q, env);
+  assert.deepEqual(kinds(after), ['gsc-hilo:low one', 'ranking-drop:fell one'], 'only the removed ones leave');
+  const of = (found: typeof before, identity: string) => found.find(f => f.identity === identity);
+  assert.deepEqual(of(after, 'gsc-hilo:low one'), of(before, 'gsc-hilo:low one'), 'the baseline is over every query, so nothing else changes');
+  assert.ok((of(after, 'gsc-hilo:low one')!.evidence as any).baselineCtr > 0.05);
+  assert.deepEqual(of(after, 'ranking-drop:fell one'), of(before, 'ranking-drop:fell one'));
+  await putBack(q, ['fell two', 'low two']);
+  assert.deepEqual(kinds(await detectAll(q, env)), kinds(before));
+});
+
+test('a removed query leaves its place among the low click rate findings to the next one', async () => {
+  const { q } = await newDb(), env = makeEnv(q);
+  await gscDays(q, 'healthy', 'https://sample.test/a', '2026-10-01', '2026-10-01', 90_000, 2, 30_000);
+  for (let i = 0; i < 16; i++) await gscDays(q, `low ${String(i).padStart(2, '0')}`, 'https://sample.test/c', '2026-10-01', '2026-10-01', 300 - i, 2, 0);
+  assert.equal((await detectAll(q, env)).length, 15);
+  await removeKeywords(q, env, ['low 00']);
+  const found = kinds(await detectAll(q, env));
+  assert.deepEqual([found.length, found.includes('gsc-hilo:low 15'), found.includes('gsc-hilo:low 00')], [15, true, false]);
+});
+
+test('an existing suggestion stays when its keyword is removed', async () => {
+  const { q } = await newDb(), env = makeEnv(q);
+  await gscDays(q, 'fell one', 'https://sample.test/services', ...PRIOR, 60, 5);
+  await gscDays(q, 'fell one', 'https://sample.test/services', ...WEEK, 60, 9);
+  await raise(q, env, await detectAll(q, env));
+  const gaps = () => q(`SELECT id, title, status, evidence FROM a_gaps`, []);
+  const was = await gaps();
+  assert.equal(was.length, 1);
+  await removeKeywords(q, env, ['fell one']);
+  assert.deepEqual(await raise(q, env, await detectAll(q, env)), { raised: 0, held: 0 });
+  assert.deepEqual(await gaps(), was);
+});
+
+test('an operator target left from before raises no suggestion', async () => {
+  const { q } = await newDb();
+  await q(`INSERT INTO a_keyword_targets (keyword, action) VALUES ('site:a.test walls', 'write'), ('wall cost', 'write')`, []);
+  assert.deepEqual(kinds(await detectAll(q, makeEnv(q))), ['keyword-target:wall cost']);
+});
+
+test('a page brief does not list a removed query', async () => {
+  const { q } = await newDb();
+  const env = makeEnv(q, { fetch: sitemapFetch([]) });
+  await gscDays(q, 'widget repair', 'https://sample.test/services', ...PRIOR, 60, 5, 6);
+  await gscDays(q, 'widget repair', 'https://sample.test/services', ...WEEK, 60, 9, 2);
+  for (let i = 0; i < 12; i++) await gscDays(q, `widget search ${i}`, 'https://sample.test/services', ...WEEK, 40 - i, 7, 1);
+  await gscDays(q, 'site:other.test', 'https://sample.test/services', ...WEEK, 49, 7, 1);
+  await raise(q, env, await detectAll(q, env));
+  const id = Number((await q(`SELECT id FROM a_gaps`))[0]!.id);
+  const before = await briefFor(q, env, id, 'https://sample.test');
+  assert.match(before, /"widget search 0"/);
+  assert.doesNotMatch(before, /site:other/);
+  assert.doesNotMatch(before, /"widget search 9"/, 'ten of them, with widget repair first');
+  await removeKeywords(q, env, ['widget search 0', 'widget search 1']);
+  const md = await briefFor(q, env, id, 'https://sample.test');
+  assert.doesNotMatch(md, /"widget search 0"|"widget search 1"/);
+  assert.match(md, /"widget search 10"/, 'the next ones fill the ten');
+  assert.match(md, /"widget repair"/, 'and the suggestion keeps its own search');
 });

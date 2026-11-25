@@ -360,7 +360,7 @@ test('search, keyword, authority, health, citation and audit reads come from sto
   assert.deepEqual([rej.isError, rej.data.status], [false, 'rejected']);
   assert.equal((await tool(env, 'list_keyword_targets', {})).data.targets.length, 2);
   assert.equal((await tool(env, 'list_keyword_targets', { status: 'rejected' })).data.targets.length, 1);
-  assert.equal((await tool(env, 'reject_keyword_target', { keyword: 'not a target' })).data.error, 'That keyword is not a target. Reload the page.');
+  assert.equal((await tool(env, 'reject_keyword_target', { keyword: 'not a target' })).data.error, 'That keyword is not in this site\'s search data. Reload the page.');
 
   // Authority and the war room: stored data only.
   await q(`INSERT INTO a_competitors (domain, name, added_by) VALUES ('rival.test', 'Rival', 'person@sample.test')`);
@@ -412,6 +412,37 @@ test('search, keyword, authority, health, citation and audit reads come from sto
   const au = await tool(env, 'list_audits', {});
   assert.deepEqual([au.isError, au.data.audits], [false, []]);
   assert.equal((await tool(env, 'get_audit', { auditId: 5 })).data.error, 'That audit no longer exists.');
+});
+
+test('reject_keyword_target removes a query that is not a target, and puts it back', async () => {
+  const { q, env } = await setup();
+  const long = 'wall recipes '.repeat(12).trim();
+  for (const query of ['wall recipes', long]) await q(`INSERT INTO a_gsc_rows (day, query, page, device, clicks, impressions, ctr, position) VALUES ('2026-10-18', $1::text, 'https://sample.test/', 'mobile', 0, 20, 0, 12)`, [query]);
+  const status = async () => (await q(`SELECT keyword, status FROM a_keyword_targets ORDER BY keyword`)).map(r => [r.keyword, r.status]);
+  assert.deepEqual((await tool(env, 'reject_keyword_target', { keyword: 'Wall  Recipes' })).data, { ok: true, keyword: 'wall recipes', status: 'rejected' });
+  assert.deepEqual((await tool(env, 'reject_keyword_target', { keyword: long, status: 'rejected' })).data.keyword, long, 'never cut');
+  assert.deepEqual(await status(), [['wall recipes', 'rejected'], [long, 'rejected']]);
+  assert.deepEqual((await tool(env, 'list_keyword_targets', {})).data.targets, []);
+  assert.deepEqual((await tool(env, 'reject_keyword_target', { keyword: 'wall recipes', status: 'open' })).data, { ok: true, keyword: 'wall recipes', status: 'open' });
+  assert.deepEqual(await status(), [[long, 'rejected']]);
+  const again = await tool(env, 'reject_keyword_target', { keyword: 'wall recipes', status: 'open' });
+  assert.deepEqual([again.isError, again.data.error], [true, 'That keyword is not in this site\'s search data. Reload the page.']);
+  assert.equal(TOOLS.length, 54);
+  const tools = (await rpc(env, 'tools/list')).body.result.tools as Array<{ name: string; description: string; inputSchema: any }>;
+  const t = tools.find(x => x.name === 'reject_keyword_target')!;
+  for (const word of [/keyword map/i, /targets/i, /suggestions/i, /paid refresh/i, /open/i, /puts? it back/i, /Free\./]) assert.match(t.description, word);
+  assert.deepEqual(Object.keys(t.inputSchema.properties), ['keyword', 'status'], 'the same inputs');
+});
+
+test('search_queries reads Search Console as it is: removing a keyword does not change it', async () => {
+  const { q, env } = await setup();
+  const row = (query: string, clicks: number, impressions: number) => q(`INSERT INTO a_gsc_rows (day, query, page, device, clicks, impressions, ctr, position) VALUES ('2026-10-18', $1::text, 'https://sample.test/', 'mobile', $2::int, $3::int, 0, 2)`, [query, clicks, impressions]);
+  await row('healthy', 90, 400); await row('low one', 0, 200); await row('site:other.test', 0, 190);
+  const read = async () => Promise.all(['queries', 'totals', 'pages', 'low-ctr'].map(async view => (await tool(env, 'search_queries', { view })).data));
+  const before = await read();
+  assert.deepEqual(before[3].queries.map((x: any) => x.query), ['low one', 'site:other.test']);
+  assert.equal((await tool(env, 'reject_keyword_target', { keyword: 'low one' })).isError, false);
+  assert.deepEqual(await read(), before);
 });
 
 test('a Firecrawl audit is queued and read back through the tools', async () => {

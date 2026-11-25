@@ -377,8 +377,8 @@ tool('list_keyword_targets', true, 'The keyword targets: "write" (the site does 
   return done({ targets: rows.slice(0, a.limit ?? 40), total: rows.length });
 });
 
-tool('reject_keyword_target', false, 'Mark a keyword target as not worth pursuing. It leaves the list and stays out after a refresh. Free.', schema({
-  keyword: str('The keyword.'), status: oneOf('rejected (default), or open to put it back.', ['rejected', 'open'])
+tool('reject_keyword_target', false, 'Remove a keyword that is not worth pursuing: any target, and any search stored from Search Console. It leaves the Keyword map, the targets, new suggestions, prompt ideas and the paid refresh, and stays out. Search Console totals, search_queries and suggestions already made do not change. status open puts it back. Free.', schema({
+  keyword: str('The keyword, whole.'), status: oneOf('rejected (default), or open to put it back.', ['rejected', 'open'])
 }, ['keyword']), async (c, a) => {
   const status = a.status ?? 'rejected', changed = status === 'open' ? await putBack(c.q, [a.keyword]) : await removeKeywords(c.q, c.env, [a.keyword]);
   return changed.length ? done({ keyword: changed[0], status }) : fail(NOT_FOUND);

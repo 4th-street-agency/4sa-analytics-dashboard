@@ -19,6 +19,7 @@ import { createHash } from 'node:crypto';
 import { addDays, localDate, timezone } from './data.ts';
 import { route } from './keys.ts';
 import { citedAt, ENGINES, namedIn, type Source } from './monid.ts';
+import { kept, OPERATOR, removedKeywords } from './removed.ts';
 import { paidRun, textOf } from './via-monid.ts';
 import { db, guard, json, nowOf, sessionEmail, signedOut, text as plain, type Env, type Query, type Row } from './shared.ts';
 
@@ -151,14 +152,15 @@ export function naturalQuestion(keyword: string): string {
 
 /**
  * Questions worth tracking, with no AI call: the Search Console queries people typed as questions, most impressions
- * first, then the open keyword targets. Anything already tracked, naming the brand, or too long is left out.
+ * first, then the open keyword targets. Anything already tracked, naming the brand, or too long is left out, and so are
+ * removed keywords and queries with a search operator (removed.ts).
  */
 export async function promptIdeas(q: Query, env: Env): Promise<string[]> {
-  const since = addDays(localDate(nowOf(env), timezone(env)), -IDEA_DAYS);
+  const since = addDays(localDate(nowOf(env), timezone(env)), -IDEA_DAYS), removed = await removedKeywords(q);
   const [queries, targets, tracked, settings] = await Promise.all([
     orEmpty(() => q(`SELECT query, sum(impressions)::int AS impressions FROM a_gsc_rows WHERE day >= $1::date
-                     GROUP BY query HAVING sum(impressions) > 0 ORDER BY 2 DESC, query LIMIT 500`, [since]), [] as Row[]),
-    orEmpty(() => q(`SELECT keyword FROM a_keyword_targets WHERE status = 'open' ORDER BY impressions DESC NULLS LAST, keyword LIMIT 100`, []), [] as Row[]),
+                     GROUP BY query HAVING sum(impressions) > 0 AND ${kept('query', 2, 3)} ORDER BY 2 DESC, query LIMIT 500`, [since, removed, OPERATOR]), [] as Row[]),
+    orEmpty(() => q(`SELECT keyword FROM a_keyword_targets WHERE status = 'open' AND keyword !~* $1::text ORDER BY impressions DESC NULLS LAST, keyword LIMIT 100`, [OPERATOR]), [] as Row[]),
     orEmpty(() => q(`SELECT text FROM a_prompts WHERE deleted_at IS NULL`, []), [] as Row[]),
     orEmpty(() => q(`SELECT brand_names FROM a_prompt_settings WHERE id = 1`, []), [] as Row[])
   ]);
