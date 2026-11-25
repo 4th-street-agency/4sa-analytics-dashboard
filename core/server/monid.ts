@@ -129,14 +129,23 @@ export function citedAt(sources: Source[], domain: string): number | null {
 /**
  * A name of two or more words run into the word before or after it, as an answer whose blocks lost their spaces writes it
  * ("GoogleSample Creative", "Sample CreativeBest for brands"): the exact spelling and case, and an edge joined only where a
- * lowercase letter or digit meets an uppercase letter. A one word name is never read this way, so "Fold" is not in "LidFold".
+ * lowercase letter or digit meets an uppercase letter. The edge before it also needs the word it is joined to to start
+ * with a capital, as a label does, or to be a number: "Phone Repair" is not in "iPhone Repair". A one word name is never
+ * read this way, so "Fold" is not in "LidFold".
  */
 function joinedIn(text: string, name: string): boolean {
   const parts = name.normalize('NFC').trim().split(/\s+/);
   if (parts.filter(p => /[\p{L}\p{N}]/u.test(p)).length < 2) return false;
   const exact = parts.map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+');
-  const edge = String.raw`(?<=[\p{Ll}\p{N}])(?=\p{Lu})`;
-  return new RegExp(String.raw`(?:(?<![\p{L}\p{N}\p{M}])|${edge})${exact}(?:(?![\p{L}\p{N}\p{M}])|${edge})`, 'u').test(text.normalize('NFC'));
+  const edge = String.raw`(?<=[\p{Ll}\p{N}])(?=\p{Lu})`, t = text.normalize('NFC');
+  for (const m of t.matchAll(new RegExp(String.raw`(?:(?<![\p{L}\p{N}\p{M}])|${edge})${exact}(?:(?![\p{L}\p{N}\p{M}])|${edge})`, 'gu')))
+    if (labelBefore(t, m.index)) return true;
+  return false;
+}
+/** The word that ends at `at`: none, one that starts with a capital ("Google"), or a number. At most 80 characters back. */
+function labelBefore(text: string, at: number): boolean {
+  const word = /[\p{L}\p{N}\p{M}]*$/u.exec(text.slice(Math.max(0, at - 80), at))![0];
+  return !word || /^\p{Lu}/u.test(word) || /^\p{N}+$/u.test(word);
 }
 
 /** Named: one of the brand names appears in the answer text as whole words, or run into its neighbor (joinedIn). Null when no names are set. */

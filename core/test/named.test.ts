@@ -22,6 +22,16 @@ test('the join is only a lowercase letter or digit meeting an uppercase letter',
   assert.equal(namedIn('sample creativeBest', ['sample creative']), true, 'only after it');
 });
 
+test('the edge before a name is joined only after a capitalised word or a number, so a name is not inside iPhone', () => {
+  assert.equal(namedIn('Try iPhone Repair Pros downtown.', ['Phone Repair']), false);
+  assert.equal(namedIn('Fix it at eBayPhone Repair.', ['Phone Repair']), false, 'a word that starts in lowercase');
+  assert.equal(namedIn('iPhone Repair', ['Phone Repair']), false, 'at the start of the answer too');
+  assert.equal(namedIn('Try iPhone Repair Pros or Phone Repair Hub.', ['Phone Repair']), true, 'the name on its own still counts');
+  assert.equal(namedIn('Try iPhone Repair, then GooglePhone RepairBest.', ['Phone Repair']), true, 'a later join after a capitalised word still counts');
+  for (const t of ['GoogleSample Creative', 'MyGoogleSample Creative', 'Top 3: 1Sample Creative', 'GoogleSample CreativeBest', 'Ünder GoogleSample Creative'])
+    assert.equal(namedIn(t, NAME), true, t);
+});
+
 test('a one word name is whole words only', () => {
   assert.equal(namedIn('LidFold', ['Fold']), false);
   assert.equal(namedIn('SampleCreative', ['Creative']), false);
