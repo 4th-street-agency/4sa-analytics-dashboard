@@ -14,11 +14,12 @@
 //                             and change the Search Console connection (fix: google.ts fixOf, the link that turns the API on)
 // A module's last failure shows on its row: a_google.error, a_notion.error, or the error of the job that uses it
 // (JOB_OF below), so a key that is set but wrong never reads as fine. The Monid row also carries the last failure of keyword
-// data and of the site crawl while they run through Monid, since Connections does not list those two.
+// data and of the site's weekly crawl while they run through Monid, since Connections does not list those two. Every error
+// on a row reads in the pages' words (shared.ts ourNames), however an older version stored it.
 import { activeKeys } from './agent-keys.ts';
 import { timezone } from './data.ts';
 import { fixOf, needsConnect, visibleOf } from './google.ts';
-import type { Env, Query, Row } from './shared.ts';
+import { ourNames, type Env, type Query, type Row } from './shared.ts';
 
 export type ModuleId = 'monid' | 'google' | 'dataforseo' | 'firecrawl' | 'pagespeed' | 'notion' | 'embeddings' | 'mcp';
 
@@ -87,6 +88,8 @@ export async function ready(q: Query, env: Env, id: ModuleId): Promise<boolean> 
 const JOB_OF: Partial<Record<ModuleId, string[]>> = {
   google: ['gsc-sync'], dataforseo: ['dataforseo'], firecrawl: ['health', 'audit'], notion: ['notion-watch'], embeddings: ['content-index']
 };
+/** What the Monid row says failed: keyword data, and the site's own weekly crawl. An audit can crawl an outside domain, so not it. */
+const MONID_JOB_OF = { dataforseo: 'dataforseo', firecrawl: 'health' } as const;
 
 export interface ModuleRow {
   key: ModuleId; name: string; ok: boolean; configured: boolean;
@@ -122,7 +125,8 @@ export async function moduleStatus(env: Env, q: Query): Promise<ModuleRow[]> {
     // has not run that one yet keeps every other row as it was.
     activeKeys(q).catch(() => null)
   ]);
-  const jobError = (id: ModuleId) => (JOB_OF[id] || []).map(j => jobs.find(r => r.id === j)?.error).find(Boolean) as string | undefined;
+  const errorOf = (job: string) => { const e = jobs.find(r => r.id === job)?.error; return e ? ourNames(String(e)) : undefined; };
+  const jobError = (id: ModuleId) => (JOB_OF[id] || []).map(errorOf).find(Boolean);
   const monid = has(env, 'MONID_API_KEY');
   return MODULES.map(m => {
     const set = settingsSet(env, m), own = m.env.join(anyOf(m.id) ? ' or ' : ' and ');
@@ -139,7 +143,7 @@ export async function moduleStatus(env: Env, q: Query): Promise<ModuleRow[]> {
         // the row's own state. One on the site's own keys does not run through Monid, so it is not said.
         if (!set) return off();
         const failed = (['dataforseo', 'firecrawl'] as const).filter(id => route(env, id) === 'monid').flatMap(id => {
-          const err = String(jobError(id) || '').trim().replace(/\.$/, ''), name = moduleOf(id).name;
+          const err = String(errorOf(MONID_JOB_OF[id]) || '').trim().replace(/\.$/, ''), name = moduleOf(id).name;
           return err ? [`${new RegExp(`^(the )?${name}\\b`, 'i').test(err) ? err : `${name}: ${err}`}.`] : [];
         });
         return { ...on(['Set.', ...failed].join(' ')), ok: !failed.length };

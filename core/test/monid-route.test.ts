@@ -441,6 +441,12 @@ test('Keywords and Competitors through Monid: the spend and the estimates are in
 
 // ---------- A run Monid refused before it existed ----------
 
+test('a keyword data failure stored by an older version reads in the new words', async () => {
+  const { q } = await newDb();
+  await q(`INSERT INTO a_jobs (id, error) VALUES ('dataforseo', 'DataForSEO answered with an error (40501): Invalid Field.')`);
+  assert.equal(await lastFailure(q), 'Keyword data answered with an error (40501): Invalid Field.');
+});
+
 test('a refused run says why', async () => {
   let reply: Reply = { body: {} };
   const m = await world({ monid: () => reply }, MONID_ONLY);
@@ -466,6 +472,8 @@ test('a refused run says why', async () => {
     assert.equal(await ask(422, body), 'Monid refused the request: Invalid input: keywords.3 is too long.', JSON.stringify(body));
   for (const body of [{}, null, [], 5, { error: {} }, { message: '' }, { error: { code: 5 } }]) assert.equal(await ask(422, body), 'Monid refused the request (422).', JSON.stringify(body));
   assert.equal(await ask(400, { message: '  Two\n lines.  ' }), 'Monid refused the request: Two lines.', 'one line, one full stop');
+  // The provider's own name reads as the pages say it.
+  assert.equal(await ask(422, { message: 'DataForSEO rejected it', errors: [{ message: 'dataforseo_labs keywords.3 is too long' }] }), 'Monid refused the request: Keyword data rejected it: Keyword data keywords.3 is too long.');
   // Redacted before it is cut, and cut to 160 characters.
   const secret = await ask(400, { message: `no such key monid_test_key for ${'x'.repeat(400)}` });
   assert.match(secret!, /^Monid refused the request: no such key \[redacted\] for x+\.$/);

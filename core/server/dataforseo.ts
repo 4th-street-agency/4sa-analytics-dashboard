@@ -10,7 +10,7 @@
 //   keywordData(q, env, keywords)       volume, cost per click and difficulty per keyword, from a_keywords when it is under
 //                                       KEYWORD_TTL_DAYS old, else one bulk call for the rest
 //   keywordSuggestions / rankedKeywords / domainOverview / bulkAuthority   the Labs and Backlinks calls the features use
-//   lastFailure(q)                      the last failure, which the Connections row shows
+//   lastFailure(q)                      the last failure, which the Connections row and Keywords show, in the pages' words
 //   usage(q, env)                       { calls, cap, via } for the pages; through Monid also { month, monthCap }: this
 //                                       month's Monid spend and the shared cap, in dollars, since the call count is not used
 //   listedMicro(path, results)          Monid's listed price for one call, so a page can say what an action costs first
@@ -20,7 +20,7 @@
 import { route } from './keys.ts';
 import { capMicro } from './prompts.ts';
 import { dataforseoCap, reserve, spent } from './spend.ts';
-import { nowOf, type Env, type Query } from './shared.ts';
+import { nowOf, ourNames, type Env, type Query } from './shared.ts';
 import { paidRun } from './via-monid.ts';
 
 export const BASE = 'https://api.dataforseo.com/v3';
@@ -61,7 +61,7 @@ async function setFailure(q: Query, env: Env, message: string | null): Promise<v
 
 export async function lastFailure(q: Query): Promise<string | null> {
   const r = (await q(`SELECT error FROM a_jobs WHERE id = $1::text`, [JOB_ID]))[0];
-  return r?.error ? String(r.error) : null;
+  return r?.error ? ourNames(String(r.error)) : null;
 }
 
 const MSG_MAX = 200;

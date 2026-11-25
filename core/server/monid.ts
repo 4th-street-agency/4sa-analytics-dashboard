@@ -7,7 +7,7 @@
 // A run can finish COMPLETED with the provider's own error inside (a 503 from Google AI Mode, a 504 from Perplexity),
 // so success means a final COMPLETED status AND a 2xx providerResponse.httpStatus AND an answer with text or sources.
 // Anything else is "no answer": it is stored as a failed check and never read as "not found".
-import { redactSecrets, type Env } from './shared.ts';
+import { ourNames, redactSecrets, type Env } from './shared.ts';
 
 export const MONID = 'https://api.monid.ai/v1';
 
@@ -202,8 +202,8 @@ const NOT_IN_TIME = 'Monid did not answer in time.';
 const TOO_LONG = 'The answer took too long.';
 const headersOf = (key: string) => ({ authorization: `Bearer ${key}`, 'content-type': 'application/json', accept: 'application/json' });
 
-/** A provider's own words, with every secret taken out before they are stored, shown or logged, then cut to length. */
-const own = (env: Env, s: unknown, max: number) => redactSecrets(String(s), { ...process.env, ...env }).replace(/\s+/g, ' ').slice(0, max);
+/** A provider's own words, with every secret taken out before they are stored, shown or logged, a provider named as the pages name it, then cut to length. */
+const own = (env: Env, s: unknown, max: number) => ourNames(redactSecrets(String(s), { ...process.env, ...env })).replace(/\s+/g, ' ').slice(0, max);
 
 /**
  * The words in the body of a refused request. Monid does not publish its shape, so the usual ones are read: message, detail,

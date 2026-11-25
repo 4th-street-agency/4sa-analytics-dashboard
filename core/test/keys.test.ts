@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { configured, MODULES, moduleStatus, ready, type ModuleId } from '../server/keys.ts';
 import { seal, unseal } from '../server/seal.ts';
+import { ourNames } from '../server/shared.ts';
 import { canSpend, monthOf, record, spent } from '../server/spend.ts';
 import { status } from '../server/status.ts';
 import { makeEnv, newDb, signIn, SITE, type Clock } from './helpers.ts';
@@ -165,16 +166,42 @@ test('the Monid row carries the last failure of what runs through Monid, and is 
   await fail('dataforseo', null);
   assert.deepEqual(await monid(), [true, false, 'Set. Site crawl: The crawl found no pages.'], 'a failed crawl');
   await fail('health', null);
+  // An audit can crawl an outside domain, so its failure is not the site's crawl failing.
   await fail('audit', 'Site crawl answered with an error (502): Bad Gateway.');
-  assert.deepEqual(await monid(), [true, false, 'Set. Site crawl answered with an error (502): Bad Gateway.'], 'a failed audit crawl');
+  assert.deepEqual(await monid(), [true, true, 'Set.'], 'a failed audit crawl is not on the Monid row');
+  // Errors stored by an older version name the provider; they read in the new words.
+  await fail('dataforseo', 'DataForSEO answered with an error (40501): Invalid Field.');
+  await fail('health', 'firecrawl: https://api.firecrawl.dev/v1/map timed out');
+  assert.deepEqual(await monid(), [true, false, 'Set. Keyword data answered with an error (40501): Invalid Field. Site crawl: Site crawl timed out.'], 'older errors');
+  await fail('health', 'Bad Gateway');
+  assert.deepEqual(await monid(), [true, false, 'Set. Keyword data answered with an error (40501): Invalid Field. Site crawl: Bad Gateway.']);
   // A module on the site's own key does not run through Monid, so its failure is its own.
   await fail('dataforseo', 'Keyword data did not accept the login. Check its settings in your hosting.');
   const own = { MONID_API_KEY: 'x', DATAFORSEO_LOGIN: 'l', DATAFORSEO_PASSWORD: 'p', FIRECRAWL_API_KEY: 'f' };
   assert.deepEqual(await monid(own), [true, true, 'Set.']);
-  assert.deepEqual(await monid({ ...own, FIRECRAWL_API_KEY: '' }), [true, false, 'Set. Site crawl answered with an error (502): Bad Gateway.']);
+  assert.deepEqual(await monid({ ...own, FIRECRAWL_API_KEY: '' }), [true, false, 'Set. Site crawl: Bad Gateway.']);
   const off = await monid({});
   assert.deepEqual(off.slice(0, 2), [false, false]);
   assert.match(String(off[2]), /^Off\. /, 'off stays off, whatever failed before');
   const rows = Object.fromEntries((await moduleStatus(makeEnv(q, { MONID_API_KEY: 'x' }), q)).map(r => [r.key, r]));
   assert.equal(rows.dataforseo!.ok, false, 'and the modules keep their own rows');
+  await fail('dataforseo', 'DataForSEO did not accept the login.');
+  const named = Object.fromEntries((await moduleStatus(makeEnv(q, { MONID_API_KEY: 'x' }), q)).map(r => [r.key, r.detail]));
+  assert.equal(named.dataforseo, 'Keyword data did not accept the login.', 'in their words too');
+});
+
+test('a provider\'s name in a message reads as the pages say it: Keyword data, Site crawl', () => {
+  const cases: Array<[string, string]> = [
+    ['DataForSEO did not accept the login.', 'Keyword data did not accept the login.'],
+    ['dataforseo: 40501 Invalid Field', 'Keyword data: 40501 Invalid Field'],
+    ['The DATAFORSEO login and DataForSeo\'s password', 'The Keyword data login and Keyword data\'s password'],
+    ['Firecrawl answered with an error (502).', 'Site crawl answered with an error (502).'],
+    ['firecrawl timed out. FIRECRAWL again.', 'Site crawl timed out. Site crawl again.'],
+    ['POST https://api.dataforseo.com/v3/dataforseo_labs/google/keyword_overview/live failed', 'POST Keyword data failed'],
+    ['/dataforseo_labs/google/x: 404', 'Keyword data: 404'],
+    ['api.firecrawl.dev refused it', 'Site crawl refused it'],
+    ['Monid could not run it.', 'Monid could not run it.'],
+    ['', '']
+  ];
+  for (const [said, reads] of cases) assert.equal(ourNames(said), reads, said);
 });

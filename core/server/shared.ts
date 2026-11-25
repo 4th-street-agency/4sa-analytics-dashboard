@@ -141,6 +141,21 @@ export function redactSecrets(text: string, env: Env | Record<string, unknown> =
     .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/g, '$1 [redacted]');
 }
 
+// A word, a host or a path, never with a full stop at its end: "api.dataforseo.com/v3/x" is one, "Firecrawl." is the name.
+const TOKEN = String.raw`[\w/@?=&%#+~-]`;
+const providerIn = (name: string) => new RegExp(String.raw`(?:https?://)?(?:${TOKEN}+\.)*${TOKEN}*?${name}${TOKEN}*(?:\.${TOKEN}+)*`, 'gi');
+const PROVIDERS: Array<[RegExp, string]> = [[providerIn(String.raw`data[\s-]?for[\s-]?seo`), 'Keyword data'], [providerIn(String.raw`fire[\s-]?crawl`), 'Site crawl']];
+const ANY_PROVIDER = /data[\s-]?for[\s-]?seo|fire[\s-]?crawl/i;
+/**
+ * A message in the words the pages use: a provider named in it, in any case, as a slug, a host or a path, reads as
+ * Keyword data or Site crawl, so an error stored by an older version reads like a new one. Every error the pages show
+ * from keyword data or the crawls passes through here.
+ */
+export function ourNames(text: string): string {
+  const s = String(text ?? '');
+  return ANY_PROVIDER.test(s) ? PROVIDERS.reduce((t, [re, name]) => t.replace(re, name), s) : s;
+}
+
 const clients = new Map<string, Query>();
 export function db(env: Env): Query {
   if (env.db) return env.db;
