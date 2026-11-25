@@ -25,6 +25,7 @@
 // A refresh whose lookups are refused (a wrong login, the monthly limit) still keeps the Search Console targets, says why,
 // and never shows the missing volumes as zero.
 
+import { commonWords, isBranded, nameGroups, WINNING_AT } from './brand-match.ts';
 import { addDays } from './data.ts';
 import { guardedFollow } from './guarded-fetch.ts';
 import { canLookUp, cleanKeyword, keywordData, keywordSuggestions, lastFailure, listedMicro, NOT_SET as TURN_ON, remaining, spentBetween, toLookUp, usage, type KeywordRow } from './dataforseo.ts';
@@ -42,8 +43,9 @@ export const WINDOW_DAYS = 28;
 export const SEED_COUNT = 3;
 /** A Search Console query needs this many impressions in the window to become a target; fewer is noise. */
 export const MIN_IMPRESSIONS = 3;
-/** Already this high, the job is to hold the ranking, not to chase it. */
-export const WINNING_AT = 3;
+// Already this high, the job is to hold the ranking, not to chase it. It lives in brand-match.ts, which also reads a word
+// whose queries average worse as a trade word; it is exported from here too, so imports of it from this module keep working.
+export { WINNING_AT };
 export const MAX_IMPROVE = 300;
 export const MAX_WRITE = 150;
 export const SEED_MIN = 3;
@@ -95,21 +97,11 @@ export async function gscQueries(q: Query, env: Env): Promise<Gsc[]> {
   return rows.map(r => ({ keyword: String(r.keyword), impressions: Number(r.impressions), position: Number(r.position), page: String(r.page) }));
 }
 
-/** The site's own names, so a brand term is never a seed or an idea: it expands into other people's brands. */
-export async function brandTerms(q: Query, env: Env): Promise<string[]> {
-  const names: string[] = [String(env.site?.name || ''), String(env.site?.domain || '').replace(/\.[a-z.]{2,}$/i, '').replace(/^www\./, '')];
-  try {
-    const r = (await q(`SELECT domain, brand_names FROM a_prompt_settings WHERE id = 1`, []))[0];
-    if (r) { names.push(String(r.domain || '').replace(/\.[a-z.]{2,}$/i, '')); if (Array.isArray(r.brand_names)) names.push(...(r.brand_names as string[])); }
-  } catch (err) { if (!missingTable(err)) throw err; }
-  const out = new Set<string>();
-  for (const n of names.map(x => x.toLowerCase().trim()).filter(Boolean)) {
-    if (n.length >= 4) out.add(n);
-    for (const t of n.split(/[^a-z0-9]+/)) if (t.length >= 5) out.add(t);
-  }
-  return [...out];
-}
-const isBrand = (keyword: string, brands: string[]) => brands.some(b => keyword.includes(b));
+/**
+ * The site's own names and the words that are a trade, not a name (brand-match.ts), so the site's name is never a seed or
+ * an idea (it expands into other people's brands) while its trade words are. From the Search Console queries already read.
+ */
+const brandOf = (groups: string[][], all: Gsc[]) => ({ names: groups[0]!, common: commonWords(groups, all) });
 
 /** Turns a keyword into an instruction, or nothing when the site already ranks near the top for it. */
 export function classify(keyword: string, gsc: Map<string, Gsc>): Pick | null {
@@ -124,12 +116,12 @@ export function classify(keyword: string, gsc: Map<string, Gsc>): Pick | null {
 const STOP_HEAD = new Set(['a', 'an', 'and', 'the', 'for', 'of', 'in', 'on', 'to', 'best', 'top', 'near', 'me', 'how', 'what', 'my', 'your']);
 const headOf = (k: string) => k.split(/[^a-z0-9]+/).find(t => t.length > 2 && !STOP_HEAD.has(t)) || k;
 
-/** Seeds spread across subjects: the top queries by impressions, one per first content word, never a brand term. */
-export function pickSeeds(candidates: Gsc[], brands: string[], count = SEED_COUNT): string[] {
+/** Seeds spread across subjects: the top queries by impressions, one per first content word, never one of the site's names. */
+export function pickSeeds(candidates: Gsc[], names: string[], common: Set<string> = new Set(), count = SEED_COUNT): string[] {
   const seeds: string[] = [], heads = new Set<string>();
   for (const c of candidates) {
     if (seeds.length >= count) break;
-    if (c.keyword.length < 6 || !canLookUp(c.keyword) || isBrand(c.keyword, brands)) continue;
+    if (c.keyword.length < 6 || !canLookUp(c.keyword) || isBranded(c.keyword, names, common)) continue;
     const h = headOf(c.keyword);
     if (heads.has(h)) continue;
     heads.add(h); seeds.push(c.keyword);
@@ -149,9 +141,9 @@ const IDEAS = 50;
 
 /** What a refresh would do and the most it would cost, in keyword lookups and at Monid's listed prices. Free: nothing is sent. */
 export async function refreshPlan(q: Query, env: Env): Promise<{ seeds: string[]; lookups: number; calls: number; micro: number }> {
-  const [all, brands, removed] = await Promise.all([gscQueries(q, env), brandTerms(q, env), removedSet(q)]);
-  const candidates = candidatesOf(all, removed);
-  const seeds = pickSeeds(candidates, brands);
+  const [all, groups, removed] = await Promise.all([gscQueries(q, env), nameGroups(q, env), removedSet(q)]);
+  const candidates = candidatesOf(all, removed), { names, common } = brandOf(groups, all);
+  const seeds = pickSeeds(candidates, names, common);
   const unknown = (await toLookUp(q, env, candidates.map(c => c.keyword))).missing.length, lookups = unknown ? 1 : 0;
   return { seeds, lookups, calls: seeds.length + lookups, micro: seeds.length * listedMicro(SUGGESTIONS, IDEAS) + lookups * listedMicro(VOLUME, unknown) };
 }
@@ -234,13 +226,13 @@ export interface Refreshed { added: number; updated: number; calls: number; erro
  * Search Console targets are kept either way.
  */
 export async function refreshTargets(q: Query, env: Env): Promise<Refreshed> {
-  const [all, brands, before, removed] = await Promise.all([gscQueries(q, env), brandTerms(q, env), usage(q, env), removedSet(q)]);
+  const [all, groups, before, removed] = await Promise.all([gscQueries(q, env), nameGroups(q, env), usage(q, env), removedSet(q)]);
   const gsc = new Map(all.map(g => [g.keyword, g]));
-  const candidates = candidatesOf(all, removed);
+  const candidates = candidatesOf(all, removed), { names, common } = brandOf(groups, all);
   let error: string | null = null, capped = false;
   const ideas = new Map<string, number>();
   if (configured(env, 'dataforseo')) {
-    for (const seed of pickSeeds(candidates, brands)) {
+    for (const seed of pickSeeds(candidates, names, common)) {
       const r = await keywordSuggestions(q, env, seed, IDEAS);
       if (!r.ok) { error = r.error; capped = /monthly limit/.test(r.error); break; }
       for (const i of r.ideas) ideas.set(i.keyword, i.volume ?? 0);
@@ -254,7 +246,7 @@ export async function refreshTargets(q: Query, env: Env): Promise<Refreshed> {
   const picks: Pick[] = [];
   for (const g of candidates) { const p = classify(g.keyword, gsc); if (p) picks.push(p); }
   if (!error) await servedPages(env, picks);
-  const writes = [...ideas.entries()].filter(([k]) => !gsc.has(k) && !isBrand(k, brands) && !isLeftOut(k, removed)).sort((a, b) => b[1] - a[1]).slice(0, MAX_WRITE);
+  const writes = [...ideas.entries()].filter(([k]) => !gsc.has(k) && !isBranded(k, names, common) && !isLeftOut(k, removed)).sort((a, b) => b[1] - a[1]).slice(0, MAX_WRITE);
   for (const [k] of writes) picks.push({ keyword: k, action: 'write', page: null, position: null, impressions: null });
   const res = await upsert(q, env, picks);
   // An improve target the site no longer ranks for is stale advice. Write targets and rejected ones are kept.
@@ -272,14 +264,14 @@ export async function research(q: Query, env: Env, seedRaw: string): Promise<{ i
   if (seed.length < SEED_MIN) return none(`Write a phrase of at least ${SEED_MIN} characters.`);
   if (seed.length > SEED_MAX) return none(`Keep the phrase to ${SEED_MAX} characters or fewer.`);
   if (!configured(env, 'dataforseo')) return none(TURN_ON);
-  const [gscAll, brands, before, removed] = await Promise.all([gscQueries(q, env), brandTerms(q, env), usage(q, env), removedSet(q)]);
-  const gsc = new Map(gscAll.map(g => [g.keyword, g]));
+  const [gscAll, groups, before, removed] = await Promise.all([gscQueries(q, env), nameGroups(q, env), usage(q, env), removedSet(q)]);
+  const gsc = new Map(gscAll.map(g => [g.keyword, g])), { names, common } = brandOf(groups, gscAll);
   const r = await keywordSuggestions(q, env, seed, IDEAS);
   const calls = (await usage(q, env)).calls - before.calls;
   if (!r.ok) return { ideas: [], calls, error: r.error, capped: /monthly limit/.test(r.error) };
   const ideas: Idea[] = [];
   for (const i of r.ideas) {
-    if (isBrand(i.keyword, brands) || isLeftOut(i.keyword, removed)) continue;
+    if (isBranded(i.keyword, names, common) || isLeftOut(i.keyword, removed)) continue;
     const p = classify(i.keyword, gsc);
     if (p) ideas.push({ ...p, volume: i.volume, difficulty: i.difficulty, cpc: i.cpc });
   }

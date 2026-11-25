@@ -586,3 +586,40 @@ test('a target names its page without the query string or the hash', async () =>
   await refreshTargets(q, env);
   assert.equal((await listTargets(q, env)).find(t => t.keyword === 'garage door repair')!.page, 'https://sample.test/');
 });
+
+// ---------- A brand name that holds its trade (brand-match.ts) ----------
+// The site is named for its trade, as many are: its trade words are seeds and ideas, its name is neither.
+const TRADE_SITE: Partial<Env> = { site: { name: 'Sample Day Window Repair Services', domain: 'sampledaywindowrepair.test' } };
+const TRADE_ROWS: Array<[number, string, string, number, number]> = [
+  [3, 'window glass repair', 'https://sampledaywindowrepair.test/glass', 90, 9],
+  [3, 'emergency window repair', 'https://sampledaywindowrepair.test/', 80, 7],
+  [3, 'sample day window repair services', 'https://sampledaywindowrepair.test/', 70, 4],
+  [3, 'off track slider', 'https://sampledaywindowrepair.test/sliders', 60, 12],
+  [3, 'opener installation', 'https://sampledaywindowrepair.test/openers', 50, 11]
+];
+const TRADE_IDEAS = labs([idea('window glass repair cost', 500), idea('sampledaywindowrepair reviews', 400), idea('sample day window repair services phone number', 300), idea('emergency window repair near me', 200)]);
+
+test('a seed may hold the trade words of the site\'s name, never the name itself', async () => {
+  const { q, env } = await setup(SCRIPT, TRADE_SITE);
+  await gsc(q, TRADE_ROWS);
+  assert.deepEqual((await refreshPlan(q, env)).seeds, ['window glass repair', 'emergency window repair', 'off track slider']);
+  const c = (keyword: string) => ({ keyword, impressions: 50, position: 9, page: 'https://sample.test/' });
+  const four = ['window glass repair', 'emergency window repair', 'off track slider', 'opener installation'];
+  assert.deepEqual(pickSeeds(four.map(c), ['Sample Day Window Repair Services'], new Set(), 4), four);
+});
+
+test('a refresh keeps the trade ideas as write targets and leaves out the site\'s name', async () => {
+  const { q, env } = await setup({ ...SCRIPT, [SUGGEST]: TRADE_IDEAS }, TRADE_SITE);
+  await gsc(q, TRADE_ROWS);
+  assert.equal((await refreshTargets(q, env)).error, null);
+  const writes = (await listTargets(q, env)).filter(t => t.action === 'write').map(t => t.keyword).sort();
+  assert.deepEqual(writes, ['emergency window repair near me', 'window glass repair cost']);
+});
+
+test('research keeps the trade ideas and leaves out the site\'s name', async () => {
+  const { q, env } = await setup({ ...SCRIPT, [SUGGEST]: TRADE_IDEAS }, TRADE_SITE);
+  await gsc(q, TRADE_ROWS);
+  const r = await research(q, env, 'window repair');
+  assert.equal(r.error, null);
+  assert.deepEqual(r.ideas.map(i => i.keyword).sort(), ['emergency window repair near me', 'window glass repair cost']);
+});
