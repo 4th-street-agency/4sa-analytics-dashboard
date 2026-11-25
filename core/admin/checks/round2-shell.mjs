@@ -251,7 +251,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
       await axeHere();
       if (r2 === 'all') {
         const t = await page.locator('.pg-kmap').innerText();
-        ok(`r2 shell: with every query removed the map says so and still lists them (${scheme})`, /Every query is removed\./.test(t) && !/No Search Console queries/.test(t) && await page.locator('[data-kw-restore]').count() === 2 && /1 search operator query is left out/.test(t), t);
+        ok(`r2 shell: with every query removed the map says so and still lists them (${scheme})`, /No queries to show\. The ones you removed are listed below\./.test(t) && !/No Search Console queries/.test(t) && await page.locator('[data-kw-restore]').count() === 2 && /1 search operator query is left out/.test(t), t);
         await page.screenshot({ path: path.join(OUT, `r2-keyword-map-all-removed-${scheme}.png`) });
         await page.getByRole('button', { name: 'Put back screen saver' }).click();
         await page.waitForFunction(() => /Put "screen saver" back/.test((document.querySelector('#kw-said') || {}).textContent || ''));

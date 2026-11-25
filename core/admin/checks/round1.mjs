@@ -134,7 +134,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     const { ctx, page } = await open(1440, 900, { signedIn: true, r1: { keywords: keywordsAnswer(month) } }, { url: BASE + '#/content/keywords' });
     await page.waitForSelector('[data-kw-refresh]');
     const t = await page.locator('.pg-kw').innerText();
-    ok(`r1 C: through Monid (month ${month}) the tile is Monid spend, never DataForSEO calls`, /Monid spend/.test(t) && !/DataForSEO calls/.test(t), t.slice(0, 300));
+    ok(`r1 C: through Monid (month ${month}) the tile is Monid spend, never the lookup count`, /Monid spend/.test(t) && !/Keyword lookups/.test(t), t.slice(0, 300));
     await ctx.close();
   }
 

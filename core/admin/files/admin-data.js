@@ -167,7 +167,9 @@
       const num = v => typeof v === 'number' && isFinite(v) ? v : null;
       const monidMod = Array.isArray(b.modules) ? b.modules.find(m => m && m.key === 'monid') : null;
       if (b.monid && typeof b.monid === 'object') rows.push({ key: 'monid', name: 'Monid', ok: okOf(b.monid), detail: detailOf(b.monid), configured: !!b.monid.configured,
-        spent: num(b.monid.spentMonth), cap: num(b.monid.cap), balance: num(b.monid.balance), uses: monidMod && typeof monidMod.uses === 'string' ? monidMod.uses : '' });
+        spent: num(b.monid.spentMonth), cap: num(b.monid.cap), balance: num(b.monid.balance), uses: monidMod && typeof monidMod.uses === 'string' ? monidMod.uses : '',
+        // Keyword data and site crawls run through Monid and have no row of their own: their last failure is on this one.
+        problem: monidMod && monidMod.ok === false && typeof monidMod.detail === 'string' ? monidMod.detail.replace(/^Set\.\s*/, '') : '' });
       // One row per optional module (core/server/keys.ts). A module that already has its own row (Monid) keeps that one.
       if (Array.isArray(b.modules)) b.modules.forEach(m => {
         if (!m || typeof m !== 'object' || typeof m.key !== 'string' || rows.some(r => r.key === m.key)) return;

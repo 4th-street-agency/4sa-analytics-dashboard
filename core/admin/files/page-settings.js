@@ -439,7 +439,8 @@
     // An older server sends no numbers: its detail sentence says the same.
     const sub = r.spent == null ? `<span>${c.esc(r.detail)}</span>` : `<span>${usd(spent)} of the ${usd(cap)} monthly cap spent this month. ${c.esc(wallet)}</span>`;
     const meter = r.spent == null ? '' : `<div class="pgs-spend" aria-hidden="true"><span class="pgs-bar${capped ? ' full' : ''}"><i style="width:${pct}%"></i></span></div>`;
-    return row(c, r, { name: 'Monid', kind: r.ok ? 'on' : 'attention', word: r.ok ? 'Connected' : 'Needs attention', sub: sub + '<span>Uses <code>MONID_API_KEY</code></span>',
+    const fine = r.ok && !r.problem, said = r.problem ? `<span>${c.esc(r.problem)}</span>` : '';
+    return row(c, r, { name: 'Monid', kind: fine ? 'on' : 'attention', word: fine ? 'Connected' : 'Needs attention', sub: sub + said + '<span>Uses <code>MONID_API_KEY</code></span>',
       extra: fix + meter + `<p class="pgs-step">One cap for every Monid feature: target prompts, the AI audit, keyword data, crawls and embeddings. Change it with ${codes(c, 'ANALYTICS_MONID_MONTHLY_CAP')}.</p>` });
   }
 

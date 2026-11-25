@@ -207,7 +207,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     const { ctx, page } = await open(1440, 900, { signedIn: true, b2: { keywords: kw } }, { url: BASE + '#/content/keywords' });
     await page.waitForSelector('[data-kw-refresh]');
     const t = await page.locator('.pg-kw').innerText();
-    ok('b2 F: through Monid the tile is the month\'s Monid spend against the cap, not DataForSEO calls', /Monid spend\s*\$0\.42\s*of \$5\.00 this month/.test(t) && !/DataForSEO calls/.test(t), t.slice(0, 300));
+    ok('b2 F: through Monid the tile is the month\'s Monid spend against the cap, not the lookup count', /Monid spend\s*\$0\.42\s*of \$5\.00 this month/.test(t) && !/Keyword lookups/.test(t), t.slice(0, 300));
     await page.locator('[data-kw-refresh]').click();
     await page.getByRole('dialog', { name: 'Refresh keyword targets?' }).waitFor(); await page.waitForTimeout(450);
     const d = await page.locator('.fx-host:last-child .fx').innerText();

@@ -193,7 +193,7 @@
     if (stop) return `${STYLE}<div class="pg-kmap">${stop}</div>`;
     const left = removedCard(c, x), said = `<p class="kw-said" id="kw-said" role="status" aria-live="polite" tabindex="-1">${c.esc(notice)}</p>`;
     notice = '';
-    if (!queriesOf(x).length) return `${STYLE}<div class="pg-kmap">${c.card({ title: 'Keyword map', icon: 'map', body: c.empty((x.removed || []).length ? 'Every query is removed.' : 'Every query is left out.') })}${left}${said}</div>`;
+    if (!queriesOf(x).length) return `${STYLE}<div class="pg-kmap">${c.card({ title: 'Keyword map', icon: 'map', body: c.empty((x.removed || []).length ? 'No queries to show. The ones you removed are listed below.' : 'No queries to show. Search operator queries are left out.') })}${left}${said}</div>`;
     const M = model(x);
     if (ctx.query && ctx.query.view === 'canvas') return STYLE + Proto.maps.canvas(M);
     const n = queriesOf(x).length;

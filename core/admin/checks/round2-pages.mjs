@@ -123,7 +123,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     const l = await open(1440, 900, { signedIn: true, u2: { platforms: one } }, { url: BASE + '#/settings/platforms' });
     await l.page.waitForSelector('.pgs-plat');
     await l.page.locator('[data-eng="chatgpt"]').click();
-    await l.page.waitForFunction(() => /Keep at least one platform on/.test(document.querySelector('.pg-settings').innerText));
+    await l.page.waitForFunction(() => /Keep at least one platform on/.test((document.querySelector('.pg-settings') || {}).innerText || ''));
     ok('r2 pages: turning off the last platform says why and leaves it on', await l.page.locator('[data-eng="chatgpt"]').getAttribute('aria-checked') === 'true');
     await l.ctx.close();
     for (const [w, scheme] of [[390, 'light'], [320, 'light'], [1440, 'dark']]) {

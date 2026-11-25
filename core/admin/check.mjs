@@ -875,6 +875,8 @@ try {
     ok('axe on All leads with a removed lead: 0 violations', v.length === 0, v.join('; '));
     await page.getByRole('button', { name: /^Restore the / }).click();
     await page.waitForFunction(() => !document.querySelector('.pg-leads-removed'));
+    // The closed Remove sheet stays in the page for its closing animation; wait for it to go before opening another.
+    await page.waitForFunction(() => !document.querySelector('.fx-host'));
     ok('Restore sends PUT { removed: false } and the lead is counted again', s.leadWrites[1] && s.leadWrites[1].removed === false && s.leadWrites[1].id === '1' && await page.evaluate(() => document.querySelector('.pg-leads .card.hl strong').textContent) === total0, JSON.stringify(s.leadWrites));
     await first.click(); await dlg.waitFor(); await page.waitForTimeout(450);
     await page.keyboard.press('Escape'); await page.waitForTimeout(300);

@@ -187,6 +187,14 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
       && await lo.page.locator('[data-conn="google"] [data-gsc-sync]').count() === 1 && await lo.page.locator('[data-conn="google"] [data-gsc-off].quiet').count() === 1, on.text);
     await lo.ctx.close();
 
+    // Keyword data and site crawls have no row: a failure of theirs through Monid shows on the Monid row.
+    const failMods = modules(G_OK).map(m => m.key === 'monid' ? { ...m, ok: false, detail: 'Set. Keyword data: Monid refused the request (422).' } : m);
+    const pf = await open(1440, 1000, { signedIn: true, conn: { monid: MONID.on, modules: failMods } }, { url: CONN });
+    await pf.page.waitForSelector('[data-conn="monid"]');
+    const pm = await rowOf(pf.page, 'monid');
+    ok('connections B: a keyword data failure through Monid shows on the Monid row and needs attention', pm.pill === 'Needs attention' && /Keyword data: Monid refused the request \(422\)\./.test(pm.text) && !/^Set\./.test(pm.text), pm.text);
+    await pf.ctx.close();
+
     const off = await open(1440, 1000, { signedIn: true, conn: { monid: MONID.off } }, { url: CONN });
     await off.page.waitForSelector('[data-conn="monid"]');
     const mo = await rowOf(off.page, 'monid');
