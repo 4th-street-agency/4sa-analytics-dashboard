@@ -4,14 +4,16 @@
      { ok, configured, connected, property, from, to, center: { top10, scored },
        topics: [{ topic, score, queries, clicks, impressions, position, prev: { clicks, impressions, position } }],
        queries: [{ id, query, topic, sub, page, clicks, impressions, ctr, position, prev, weeks, bot, score }],
-       sources: { path: { google, bing, ai, direct, other } }, checks: { path: { gscClicks, trackedGoogle } } }
+       sources: { path: { google, bing, ai, direct, other } }, checks: { path: { gscClicks, trackedGoogle } },
+       removed: [keyword], operators }   left out of everything above; operators is a count
    A query's score and its topic's score come from the server (a rank checker has none). Position is lower is better.
-   No outside call is made from this page. */
+   Remove, Remove topic and Put back write PUT content/keywords, the list Keywords shows too. No outside call is made
+   from this page. */
 (function () {
   const STYLE = `<style>
 .pg-kmap { display: flex; flex-direction: column; gap: 12px; }
 .pg-kmap .kw-q { font-weight: 600; color: var(--ink); line-height: 1.35; }
-.pg-kmap .kw-open { all: unset; cursor: pointer; font-weight: 600; color: var(--ink); line-height: 1.35; overflow-wrap: anywhere; }
+.pg-kmap .kw-open { all: unset; box-sizing: border-box; display: inline-block; min-height: 24px; padding: 3px 0; margin: -3px 0; cursor: pointer; font-weight: 600; color: var(--ink); line-height: 1.35; overflow-wrap: anywhere; }
 .pg-kmap .kw-open:hover { text-decoration: underline; text-underline-offset: 2px; }
 .pg-kmap .kw-open:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 3px; }
 .pg-kmap .kw-tag { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 6px; background: var(--raised); color: var(--ink-2); font-size: 11.5px; font-weight: 550; line-height: 1.5; vertical-align: 1px; white-space: nowrap; }
@@ -22,6 +24,10 @@
 .pg-kmap .gt td.pos, .pg-kmap .gt td.src { white-space: normal; }
 .pg-kmap .gt th.src { text-align: left; }
 .pg-kmap .gt .delta { font-size: 11px; margin-left: 2px; }
+.pg-kmap .gt .rm, .pg-kmap .gt tr.grp td.rm { padding-right: 8px; text-align: right; }
+.pg-kmap .gt td.rm .btn { min-height: 28px; padding: 5px 8px; white-space: nowrap; }
+.pg-kmap .gt tr:not(.grp) td.rm .btn { margin: -5px 0; }
+.pg-kmap .gt tr.grp td.rm .btn:hover { background: var(--line); }
 .pg-kmap .lab .r { white-space: normal; flex-wrap: wrap; justify-content: flex-end; gap: 4px 0; }
 .kw-src { display: inline-flex; align-items: center; flex-wrap: wrap; row-gap: 4px; gap: 8px; }
 .kw-sbar { display: inline-flex; width: 84px; height: 8px; border-radius: 4px; overflow: hidden; gap: 2px; background: var(--card); flex: none; }
@@ -51,6 +57,10 @@
   .pg-kmap .gt td.src { grid-column: 1 / -1; grid-row: 2; }
   .pg-kmap .gt tr:not(.grp) td.src::before { display: none; }
   .pg-kmap .gt tr.grp td.gcc.src { grid-column: 1 / -1; }
+  .pg-kmap .gt tr:not(.grp) td.rm { grid-column: 3; align-self: end; text-align: right; }
+  .pg-kmap .gt tr.grp td.gq { grid-row: 1; padding-right: 112px; }
+  .pg-kmap .gt tr.grp .gh { white-space: normal; }
+  .pg-kmap .gt tr.grp td.rm { grid-column: 1 / -1; grid-row: 1; justify-self: end; padding: 0; }
   .pg-kmap .kw-legend { display: none; }
 }
 </style>`;
@@ -65,6 +75,8 @@
   const siteUrl = page => `https://${domain()}${page && page.startsWith('/') ? page : '/' + (page || '')}`;
   const bandOf = q => q.bot ? 'bot' : !fin(q.position) ? 'p0' : q.position <= 3 ? 'p1' : q.position <= 10 ? 'p2' : q.position <= 20 ? 'p3' : 'p4';
   const topicName = t => t ? t : 'No topic';
+  // Other holds the queries under no topic, so it is not one, and there is nothing to remove as a topic.
+  const isTopic = t => !!t && t !== 'Other';
   // A path cut in the middle when long, so both ends stay readable; the full path is on hover.
   const midCut = (path, n = 26) => { path = String(path || ''); return path.length <= n ? path : path.slice(0, Math.ceil((n - 1) / 2)) + '…' + path.slice(path.length - Math.floor((n - 1) / 2)); };
 
@@ -176,16 +188,20 @@
   function table(x) {
     const c = c0(), topics = topicsOf(x);
     const cols = [{ key: 'q', label: 'Query' }, { key: 'clicks', label: 'Clicks', num: true, sortKey: 'clicks' }, { key: 'impressions', label: 'Impressions', num: true, sortKey: 'impressions' },
-      { key: 'ctr', label: 'CTR', num: true, sortKey: 'ctr' }, { key: 'position', label: 'Position', num: true, sortKey: 'position', cls: 'pos' }, { key: 'sources', label: 'Sources', sortKey: 'sources', cls: 'src' }];
+      { key: 'ctr', label: 'CTR', num: true, sortKey: 'ctr' }, { key: 'position', label: 'Position', num: true, sortKey: 'position', cls: 'pos' }, { key: 'sources', label: 'Sources', sortKey: 'sources', cls: 'src' },
+      { key: 'remove', label: 'Remove', srOnly: true, cls: 'rm' }];
+    const removeBtn = (text, attr, name) => c.btn(text, { kind: 'quiet', attrs: `type="button" ${attr} aria-label="${c.esc(name)}"` });
     const groups = topics.map(t => {
       const all = queriesOf(x).filter(q => (q.topic || '') === t.topic), real = all.filter(q => !q.bot);
       return { id: t.topic || 'none', ring: fin(t.score) ? t.score : null, title: topicName(t.topic), sub: plural(real.length, 'query', 'queries'),
-        cells: { clicks: c.fmt(n0(t.clicks)), impressions: c.fmt(n0(t.impressions)), position: fin(t.position) ? t.position.toFixed(1) : '', sources: srcBar(srcSum(x, all.map(q => q.page))) },
+        cells: { clicks: c.fmt(n0(t.clicks)), impressions: c.fmt(n0(t.impressions)), position: fin(t.position) ? t.position.toFixed(1) : '', sources: srcBar(srcSum(x, all.map(q => q.page))),
+          remove: isTopic(t.topic) ? removeBtn('Remove topic', `data-kw-remove-topic="${c.esc(t.topic)}"`, `Remove topic ${t.topic}`) : '' },
         rows: rowsFor(x, t.topic).map(q => ({ id: q.id, attrs: `data-kw="${c.esc(q.id)}" id="kw-${c.esc(q.id)}"${q.bot ? ' class="bot"' : ''}`, cells: {
           q: `<div class="kw-q"><button type="button" class="kw-open" data-kw-open="${c.esc(q.id)}">${c.esc(q.query)}</button>${q.sub ? `<span class="kw-tag">${c.esc(q.sub)}</span>` : ''}${q.bot ? '<span class="kw-tag bot">Likely rank checker</span>' : ''}<a class="kw-path" href="${c.esc(siteUrl(q.page))}" target="_blank" rel="noopener" title="${c.esc(q.page || '/')}">${c.esc(midCut(q.page || '/'))}</a></div>`,
           clicks: c.fmt(n0(q.clicks)), impressions: c.fmt(n0(q.impressions)), ctr: (n0(q.ctr) * 100).toFixed(1) + '%',
           position: `<span class="mp-band ${bandOf(q)}"><i></i>${pos1(q.position)}</span>${q.bot ? '' : ' ' + c.posDelta(fin(q.position) ? q.position : null, q.prev && fin(q.prev.position) ? q.prev.position : null)}`,
-          sources: srcBar(srcOf(x, q.page), { check: checkOf(x, q.page) })
+          sources: srcBar(srcOf(x, q.page), { check: checkOf(x, q.page) }),
+          remove: removeBtn('Remove', `data-kw-remove="${c.esc(q.id)}"`, `Remove ${q.query}`)
         } }))
       };
     });
@@ -200,27 +216,66 @@
       return `<div class="card err"><div class="errmsg"><span>Could not load the keyword map.</span><button type="button" class="btn" data-retry>Retry</button></div></div>`;
     }
     if (!x.configured || !x.connected) return c.card({ body: c.locked({ title: 'Connect Search Console', level: 2, body: 'The keyword map draws the queries Google search sends to this site, from its own Search Console.', action: c.setup('google', 'Set up Search Console') }) });
-    if (!queriesOf(x).length) return c.card({ title: 'Keyword map', icon: 'map', body: c.empty('No Search Console queries in the last 28 days yet.') });
+    if (!queriesOf(x).length && !c.removedList(x)) return c.card({ title: 'Keyword map', icon: 'map', body: c.empty('No Search Console queries in the last 28 days yet.') });
     return '';
   }
 
   function page(ctx) {
     const c = ctx.c, x = ctx.x, stop = blocked(c, x);
     if (stop) return `${STYLE}<div class="pg-kmap">${stop}</div>`;
+    const left = removedCard(c, x), said = `<p class="kw-said" id="kw-said" role="status" aria-live="polite" tabindex="-1">${c.esc(notice)}</p>`;
+    notice = '';
+    if (!queriesOf(x).length) return `${STYLE}<div class="pg-kmap">${c.card({ title: 'Keyword map', icon: 'map', body: c.empty((x.removed || []).length ? 'Every query is removed.' : 'Every query is left out.') })}${left}${said}</div>`;
     const M = model(x);
     if (ctx.query && ctx.query.view === 'canvas') return STYLE + Proto.maps.canvas(M);
     const n = queriesOf(x).length;
     const right = `${srcLegend()}<span>${plural(n, 'query', 'queries')}${x.property ? ', ' + c.esc(c.propLabel(x.property)) : ''}</span>`;
-    return `${STYLE}<div class="pg-kmap">${Proto.maps.card(M)}${c.card({ title: 'Queries', icon: 'search', right, cls: 'kw-card', body: `<div data-kw-table>${table(x)}</div>` })}</div>`;
+    return `${STYLE}<div class="pg-kmap">${Proto.maps.card(M)}${c.card({ title: 'Queries', icon: 'search', right, cls: 'kw-card', body: `<div data-kw-table>${table(x)}</div>` })}${left}${said}</div>`;
+  }
+  function removedCard(c, x) {
+    const body = c.removedList(x), count = (x.removed || []).length;
+    return body ? c.card({ title: 'Removed', icon: 'lock', right: count ? c.fmt(count) : '', body: (count ? c.muted('Removed keywords stay off Keywords and the Keyword map, even after a sync or a refresh.') : '') + body }) : '';
+  }
+  // What the last action said, shown on the next draw.
+  let notice = '';
+  // Remove or put back keywords. The map reads again before it redraws, so there is no skeleton and the place stays; the
+  // status line has focus first, so the redraw gives it back to the new one.
+  async function change(btn, keywords, status, said) {
+    btn.setAttribute('aria-disabled', 'true');
+    const r = await Proto.write('PUT', 'content/keywords', { status, keywords });
+    Proto.dropGets('content/search');
+    await Proto.get('content/search?view=map').catch(() => null);
+    notice = r.ok ? said : (r.message || 'Could not change that. Try again.');
+    const line = document.getElementById('kw-said');
+    if (line) { line.textContent = notice; line.focus({ preventScroll: true }); }
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+  }
+  function removeTopic(btn, x, topic) {
+    const c = c0(), list = queriesOf(x).filter(q => q.topic === topic).map(q => q.query), many = plural(list.length, 'keyword', 'keywords');
+    if (!list.length) return;
+    Proto.confirm({ opener: btn, title: `Remove ${many}?`, confirmLabel: `Remove ${many}`,
+      text: `Every query on the topic <strong>${c.esc(topic)}</strong> leaves the Keyword map and Keywords, even after a sync or a refresh. New searches on this topic can still appear. You can put each one back.`,
+      onConfirm: () => change(btn, list, 'rejected', `Removed ${many} on "${topic}". They stay out, even after a refresh.`) });
   }
 
   function hydrate(root, ctx) {
     if (ctx.page !== 'map') return;
     const x = ctx.x;
     if (blocked(ctx.c, x)) return;
-    if (ctx.query && ctx.query.view === 'canvas') { Proto.maps.mount(root, model(x)); return; }
-    Proto.maps.fitRings(root);
+    if (ctx.query && ctx.query.view === 'canvas' && queriesOf(x).length) { Proto.maps.mount(root, model(x)); return; }
+    const pg = root.querySelector('.pg-kmap'); if (!pg) return;
+    pg.addEventListener('click', e => {
+      const b = e.target.closest('[data-kw-remove], [data-kw-remove-topic], [data-kw-restore]');
+      if (!b) return;
+      e.stopPropagation();
+      if (b.getAttribute('aria-disabled') === 'true') return;
+      if (b.matches('[data-kw-restore]')) { change(b, [b.dataset.kwRestore], 'open', `Put "${b.dataset.kwRestore}" back.`); return; }
+      if (b.matches('[data-kw-remove-topic]')) { removeTopic(b, x, b.dataset.kwRemoveTopic); return; }
+      const q = queriesOf(x).find(r => r.id === b.dataset.kwRemove);
+      if (q) change(b, [q.query], 'rejected', `Removed "${q.query}". It stays out, even after a refresh.`);
+    });
     const cardEl = root.querySelector('.kw-card'); if (!cardEl) return;
+    Proto.maps.fitRings(root);
     cardEl.addEventListener('click', e => {
       const s = e.target.closest('[data-sort]');
       if (s) {

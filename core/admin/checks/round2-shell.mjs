@@ -1,12 +1,23 @@
 // Round 2 shell checks (Lane U1): the Settings group and the two map routes, the popover, the detail sheet, the
 // tooltip, the gear icon, and no sideways scroll on the shell's own pages. The Keyword map checks are below them.
 import path from 'node:path';
-import { mapAnswer, mapMany } from '../fixtures/round2.mjs';
+import { mapAllRemoved, mapAnswer, mapMany, mapRemoved } from '../fixtures/round2.mjs';
 
-// The Keyword map read answers from the round 2 fixtures when the state sets r2 ('one' or 'many').
+// The Keyword map read answers from the round 2 fixtures when the state sets r2 ('one', 'many', 'removed' or 'all'), and
+// Remove and Put back change that answer, as the server's would.
 export function mock(ep, req, url, s, answer) {
-  if (!s.r2 || req.method() !== 'GET' || ep !== 'content/search' || url.searchParams.get('view') !== 'map') return undefined;
-  return answer(200, s.r2 === 'many' ? mapMany(50) : mapAnswer());
+  if (!s.r2) return undefined;
+  s.map = s.map || (s.r2 === 'many' ? mapMany(50) : s.r2 === 'removed' ? mapRemoved() : s.r2 === 'all' ? mapAllRemoved() : mapAnswer());
+  if (ep === 'content/keywords' && req.method() === 'PUT') {
+    const b = req.postDataJSON();
+    (s.kwWrites = s.kwWrites || []).push({ query: url.search, body: b });
+    if (s.putStatus) return answer(s.putStatus, { ok: false, message: 'That keyword is not in this site\'s search data. Reload the page.' });
+    const out = b.status === 'rejected', queries = s.map.queries.filter(q => !out || !b.keywords.includes(q.query));
+    s.map = { ...s.map, queries, topics: s.map.topics.filter(t => queries.some(q => q.topic === t.topic)), removed: (out ? [...s.map.removed, ...b.keywords] : s.map.removed.filter(k => !b.keywords.includes(k))).sort() };
+    return answer(200, { ok: true, keywords: b.keywords, status: b.status });
+  }
+  if (req.method() !== 'GET' || ep !== 'content/search' || url.searchParams.get('view') !== 'map') return undefined;
+  return answer(200, s.map);
 }
 const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'];
 // Every pair of visible canvas labels is disjoint, and none lies outside the svg (from the prototype's measure-map.cjs).
@@ -171,10 +182,104 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     // A query opens its sheet, which steps through the queries.
     await page.click('.gt.kw [data-kw-open]');
     await page.waitForSelector('.fx-detail'); await page.waitForTimeout(350);
-    const sh = await page.evaluate(() => ({ n: document.querySelector('.dsh-n').textContent, copy: !!document.querySelector('.fx-detail [data-copy]') }));
-    ok('r2 shell: a query opens a sheet with n of m and Copy prompt for Claude', /^1 of \d+$/.test(sh.n) && sh.copy, JSON.stringify(sh));
+    const sh = await page.evaluate(() => ({ n: document.querySelector('.dsh-n').textContent, copy: (document.querySelector('.fx-detail [data-copy]') || {}).innerText }));
+    ok('r2 shell: a query opens a sheet with n of m and Copy prompt for agent', /^1 of \d+$/.test(sh.n) && sh.copy === 'Copy prompt for agent', JSON.stringify(sh));
     await page.screenshot({ path: path.join(OUT, 'r2-keyword-sheet-1440.png') });
     await page.keyboard.press('Escape'); await page.waitForTimeout(300);
+    await ctx.close();
+  }
+
+  // Remove a keyword or a topic, the Removed card, and the page with every query removed.
+  {
+    const s = { signedIn: true, r2: 'removed' };
+    const { ctx, page } = await open(1440, 900, s, { url: BASE + '#/content/map' });
+    await page.waitForSelector('.gt.kw tbody tr[data-kw]');
+    const last = () => (s.kwWrites || [])[(s.kwWrites || []).length - 1];
+    const sheetGone = () => page.waitForFunction(() => !document.querySelector('.fx-host'));
+    const saidIs = t => page.waitForFunction(x => (document.querySelector('#kw-said') || {}).textContent === x, t, { timeout: 6000 }).then(() => true, () => false);
+    const t = await page.locator('.pg-kmap').innerText();
+    ok('r2 shell: the map has a Removed card with each removed keyword and the operator line', await page.getByRole('button', { name: 'Put back wall panel recipes' }).count() === 1 && await page.getByRole('button', { name: 'Put back screen saver' }).count() === 1 && /13 search operator queries are left out automatically\./.test(t), t.slice(-400));
+    const bands = await page.evaluate(() => [...document.querySelectorAll('.gt.kw tr.grp')].map(r => [r.querySelector('.gh b').textContent, (r.querySelector('[data-kw-remove-topic]') || {}).textContent || '']));
+    ok('r2 shell: every topic has Remove topic, and Other does not', bands.length === 4 && bands.every(([name, b]) => b === (name === 'Other' ? '' : 'Remove topic')), JSON.stringify(bands));
+    ok('r2 shell: every query row has a Remove button named for its query', await page.evaluate(() => [...document.querySelectorAll('.gt.kw tbody tr[data-kw]')].every(r => { const b = r.querySelector('button[data-kw-remove]'); return b && b.getAttribute('aria-label') === 'Remove ' + r.querySelector('.kw-open').textContent && !b.querySelector('button'); })));
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: path.join(OUT, 'r2-keyword-map-removed-1440.png'), fullPage: true });
+    await page.evaluate(() => { const c = document.querySelector('.kw-removed'); if (c) c.scrollIntoView({ block: 'center' }); });
+    await page.screenshot({ path: path.join(OUT, 'r2-keyword-map-removed-card-1440.png') });
+    await page.evaluate(() => { document.querySelector('#main').scrollTop = 0; });
+
+    // Remove topic: asks, names the topic, Cancel sends nothing, confirm sends exactly its queries.
+    const topicBtn = name => page.locator('.gt.kw tbody', { has: page.locator('.gh b', { hasText: new RegExp(`^${name}$`) }) }).locator('[data-kw-remove-topic]');
+    await topicBtn('Repairs').click();
+    const dlg = page.getByRole('dialog', { name: 'Remove 2 keywords?' }); await dlg.waitFor(); await page.waitForTimeout(350);
+    const dt = await dlg.innerText();
+    ok('r2 shell: Remove topic asks first, names the topic and says new searches can still appear', /Repairs/.test(dt) && /New searches on this topic can still appear\./.test(dt) && !/[\u2013\u2014]/.test(dt), dt);
+    await page.screenshot({ path: path.join(OUT, 'r2-keyword-remove-topic-1440.png') });
+    await dlg.getByRole('button', { name: 'Cancel' }).click(); await sheetGone();
+    ok('r2 shell: Cancel sends nothing and focus returns to Remove topic', !s.kwWrites && await page.evaluate(() => document.activeElement.dataset.kwRemoveTopic === 'Repairs'));
+    await topicBtn('Installation').click();
+    const dlg3 = page.getByRole('dialog', { name: 'Remove 3 keywords?' }); await dlg3.waitFor(); await page.waitForTimeout(350);
+    await dlg3.locator('[data-save]').click();
+    ok('r2 shell: after Remove topic the status line says so', await saidIs('Removed 3 keywords on "Installation". They stay out, even after a refresh.'), await page.locator('#kw-said').allInnerTexts().then(String));
+    ok('r2 shell: Remove topic sends one PUT with exactly the topic\'s queries, rank checkers included', s.kwWrites.length === 1 && last().query === '' && last().body.status === 'rejected' && JSON.stringify([...last().body.keywords].sort()) === JSON.stringify(['display wall installation dayton', 'display wall rank test', 'sample co']), JSON.stringify(s.kwWrites));
+    ok('r2 shell: the topic is gone from the table and focus is on the status line', !/Installation/.test((await page.locator('.gt.kw .gh b').allInnerTexts()).join()) && await page.evaluate(() => { const e = document.querySelector('#kw-said'), r = e.getBoundingClientRect(); return document.activeElement === e && e.getAttribute('role') === 'status' && e.tabIndex === -1 && r.top >= 0 && r.bottom <= innerHeight; }));
+
+    // Remove one row: one PUT, no sheet, the place stays.
+    await sheetGone();
+    await page.evaluate(() => { const m = document.querySelector('#main'); m.scrollTop = 500; });
+    const top0 = await page.evaluate(() => document.querySelector('#main').scrollTop);
+    await page.getByRole('button', { name: 'Remove display wall repair columbus' }).click();
+    ok('r2 shell: Remove on a row says so', await saidIs('Removed "display wall repair columbus". It stays out, even after a refresh.'));
+    ok('r2 shell: Remove on a row sends one PUT with that query and opens no sheet', s.kwWrites.length === 2 && JSON.stringify(last()) === JSON.stringify({ query: '', body: { status: 'rejected', keywords: ['display wall repair columbus'] } }) && await page.locator('.fx-host').count() === 0, JSON.stringify(last()));
+    const top1 = await page.evaluate(() => ({ top: document.querySelector('#main').scrollTop, max: document.querySelector('#main').scrollHeight - document.querySelector('#main').clientHeight }));
+    ok('r2 shell: the page keeps its place', top0 > 0 && (Math.abs(top1.top - top0) <= 2 || top1.top === top1.max), JSON.stringify([top0, top1]));
+    await page.getByRole('button', { name: 'Put back wall panel recipes' }).click();
+    ok('r2 shell: Put back sends open and says so', await saidIs('Put "wall panel recipes" back.') && JSON.stringify(last().body) === JSON.stringify({ status: 'open', keywords: ['wall panel recipes'] }) && await page.getByRole('button', { name: 'Put back wall panel recipes' }).count() === 0, JSON.stringify(last()));
+    s.putStatus = 404;
+    await page.getByRole('button', { name: 'Remove indoor display wall cost' }).click();
+    ok('r2 shell: a refused removal says why and keeps the row', await saidIs('That keyword is not in this site\'s search data. Reload the page.') && await page.getByRole('button', { name: 'Remove indoor display wall cost' }).count() === 1);
+    await ctx.close();
+  }
+  for (const scheme of ['light', 'dark']) {
+    const v = [];
+    for (const r2 of ['removed', 'all']) {
+      const s = { signedIn: true, r2 };
+      const { ctx, page } = await open(1440, 900, s, { scheme, url: BASE + '#/content/map' });
+      await page.waitForSelector('.kw-removed'); await page.waitForTimeout(450);
+      await page.addScriptTag({ content: AXE });
+      const axeHere = async () => v.push(...(await page.evaluate(async tags => (await axe.run(document, { runOnly: { type: 'tag', values: tags } })).violations.map(x => `${x.id}: ${x.nodes.map(n => n.target.join(' ')).slice(0, 3).join(' | ')}`), AXE_TAGS)).map(x => `${r2} ${x}`));
+      await axeHere();
+      if (r2 === 'all') {
+        const t = await page.locator('.pg-kmap').innerText();
+        ok(`r2 shell: with every query removed the map says so and still lists them (${scheme})`, /Every query is removed\./.test(t) && !/No Search Console queries/.test(t) && await page.locator('[data-kw-restore]').count() === 2 && /1 search operator query is left out/.test(t), t);
+        await page.screenshot({ path: path.join(OUT, `r2-keyword-map-all-removed-${scheme}.png`) });
+        await page.getByRole('button', { name: 'Put back screen saver' }).click();
+        await page.waitForFunction(() => /Put "screen saver" back/.test((document.querySelector('#kw-said') || {}).textContent || ''));
+        ok(`r2 shell: Put back works there too (${scheme})`, JSON.stringify(s.kwWrites[0].body) === JSON.stringify({ status: 'open', keywords: ['screen saver'] }) && await page.evaluate(() => document.activeElement.id === 'kw-said'));
+      } else {
+        await page.locator('[data-kw-remove-topic]').first().click();
+        await page.waitForSelector('.fx-host.fx-open .fx'); await page.waitForTimeout(450);
+        await axeHere();
+      }
+      await ctx.close();
+    }
+    ok(`r2 shell: axe with the Removed card, Remove topic and every query removed, ${scheme}: 0 violations`, v.length === 0, v.join('; '));
+  }
+  for (const w of [390, 320]) {
+    const { ctx, page } = await open(w, 844, { signedIn: true, r2: 'removed' }, { url: BASE + '#/content/map' });
+    await page.waitForSelector('.kw-removed'); await page.waitForTimeout(300);
+    const m = await page.evaluate(() => { const mn = document.querySelector('#main'), bs = [...document.querySelectorAll('.pg-kmap button, .pg-kmap summary')].filter(e => e.getClientRects().length).map(e => Math.round(e.getBoundingClientRect().height));
+      return { doc: document.documentElement.scrollWidth - innerWidth, main: mn.scrollWidth - mn.clientWidth, minH: Math.min(...bs), n: bs.length }; });
+    ok(`r2 shell: at ${w} the map with Remove has no sideways scroll and every button is at least 24px`, m.doc <= 0 && m.main <= 0 && m.minH >= 24, JSON.stringify(m));
+    await page.screenshot({ path: path.join(OUT, `r2-keyword-map-removed-${w}.png`), fullPage: true });
+    if (w === 390) {
+      await page.evaluate(() => document.querySelector('.gt.kw tr.grp').scrollIntoView());
+      await page.screenshot({ path: path.join(OUT, 'r2-keyword-map-rows-390.png') });
+      await page.evaluate(() => document.querySelector('.kw-removed').scrollIntoView({ block: 'center' }));
+      await page.screenshot({ path: path.join(OUT, 'r2-keyword-map-removed-card-390.png') });
+      await page.locator('[data-kw-remove-topic]').first().click(); await page.waitForSelector('.fx-host.fx-open .fx'); await page.waitForTimeout(450);
+      await page.screenshot({ path: path.join(OUT, 'r2-keyword-remove-topic-390.png') });
+    }
     await ctx.close();
   }
 

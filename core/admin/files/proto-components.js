@@ -234,7 +234,7 @@
     // A Search Console property as people read it: the stored id keeps its format, the label drops it.
     propLabel: id => { const s = String(id || ''); return s.startsWith('sc-domain:') ? s.slice(10) : `${s.replace(/^https?:\/\//, '').replace(/\/$/, '')} (URL prefix)`; },
     // Copy prompt for Claude: the app's hydrate copies data-copy to the clipboard.
-    copyBtn: (text, { kind = '' } = {}) => `<button type="button" class="btn${kind ? ' ' + esc(kind) : ''}" data-copy="${esc(text)}">${c.icon('copy', '')}<span>Copy prompt for Claude</span></button>`,
+    copyBtn: (text, { kind = '' } = {}) => `<button type="button" class="btn${kind ? ' ' + esc(kind) : ''}" data-copy="${esc(text)}">${c.icon('copy', '')}<span>Copy prompt for agent</span></button>`,
     // The removed keywords, the same on Keywords and the Keyword map. The page binds data-kw-restore.
     removedList: ({ removed, operators } = {}) => {
       const list = Array.isArray(removed) ? removed : [], ops = Number(operators) || 0, MAX = 12;
