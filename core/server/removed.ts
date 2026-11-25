@@ -70,7 +70,7 @@ export async function removeKeywords(q: Query, env: Env, keywords: string[]): Pr
        SELECT k, 'improve', NULL, NULL, NULL, 'rejected', $2::timestamptz FROM keys
        WHERE EXISTS (SELECT 1 FROM a_keyword_targets x WHERE x.keyword = k)
          OR (NOT EXISTS (SELECT 1 FROM a_keyword_targets x WHERE ${keySql('x.keyword')} = k)
-             AND k IN (SELECT ${keySql('query')} FROM (SELECT DISTINCT query FROM a_gsc_rows WHERE query <> '') d))
+             AND EXISTS (SELECT 1 FROM a_gsc_rows g WHERE g.query <> '' AND ${keySql('g.query')} = k LIMIT 1))
        ORDER BY k
        ON CONFLICT (keyword) DO UPDATE SET status = 'rejected' RETURNING keyword)
      SELECT keyword FROM older UNION SELECT keyword FROM added`,
