@@ -1,5 +1,5 @@
 // Workstream 3 check: Content > Keywords. Locked without DataForSEO; Refresh names its call count and spends nothing until
-// confirmed; Research; Reject and put back; a wrong login and a failed read say so; the targets table fits at 390 and 320;
+// confirmed; Research; Remove and put back; a wrong login and a failed read say so; the targets table fits at 390 and 320;
 // axe in light and dark. Served by this file's mock() only while the test's state has `kw`.
 import path from 'node:path';
 import { competitorsAnswer, keywordsAnswer } from '../fixtures/keywords.mjs';
@@ -42,7 +42,15 @@ export function mock(ep, req, url, s, answer) {
   const action = url.searchParams.get('action');
   if (m === 'POST' && action === 'refresh') return answer(200, { ok: true, added: 4, updated: 1, calls: 3, error: null, capped: false, message: null });
   if (m === 'POST' && action === 'research') return answer(200, { ok: true, ideas: [{ keyword: 'a', action: 'write' }, { keyword: 'b', action: 'write' }], calls: 1, capped: false });
-  if (m === 'PUT') return answer(200, { ok: true, keyword: url.searchParams.get('keyword'), status: body && body.status });
+  if (m === 'PUT') {
+    // Remove and Put back, as core/server/keywords.ts answers: the keys changed, and 404 when none was.
+    if (k.putStatus) return answer(k.putStatus, { ok: false, message: 'That keyword is not in this site\'s search data. Reload the page.' });
+    const keys = (body && body.keywords) || [], all = keywordsAnswer('live').targets;
+    const rejected = body.status === 'rejected' ? [...k.data.rejected, ...keys].sort() : k.data.rejected.filter(r => !keys.includes(r));
+    const targets = [...k.data.targets.filter(t => !rejected.includes(t.keyword)), ...(body.status === 'open' ? all.filter(t => keys.includes(t.keyword)) : [])];
+    k.data = { ...k.data, rejected, targets };
+    return answer(200, { ok: true, keywords: keys, status: body.status });
+  }
   return answer(400, { ok: false, message: 'Not a keywords request.' });
 }
 
@@ -73,7 +81,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
 
   // Live: tiles, table, Refresh with its cost, Research, Reject.
   {
-    const s = state('live');
+    const s = { ...state('live'), r2: 'one' };
     const { ctx, page } = await open(1440, 900, s, { url: BASE + URL_KW });
     await wait(page);
     const t = await page.locator('#content').innerText();
@@ -83,7 +91,9 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     ok('keywords: the table lists every target with Write or Improve, the page for an improve, and No data for a missing volume',
       rows === 5 && /Improve/.test(t) && /Write/.test(t) && /\/pricing/.test(t) && /No data/.test(t), `${rows} rows`);
     ok('keywords: the topic card is replaced by a link to the Keyword map', !/Topic map/.test(t) && await page.locator('a[data-go="content/map"]').count() >= 1, t.slice(0, 140));
-    ok('keywords: a rejected keyword is listed under Rejected with Put back', /Rejected/.test(t) && await page.getByRole('button', { name: 'Put back sample service reviews' }).count() === 1);
+    ok('keywords: a removed keyword is listed under Removed with Put back, and nothing says Reject', await page.getByRole('button', { name: 'Put back sample service reviews' }).count() === 1
+      && /\nRemoved\s*1\n/.test(t) && !/reject/i.test(await page.evaluate(() => { const r = document.querySelector('#content'); return r.innerText + [...r.querySelectorAll('[aria-label]')].map(e => e.getAttribute('aria-label')).join(' '); })), t.slice(-400));
+    ok('keywords: with no operator queries there is no line about them', !/search operator/.test(t));
     await page.waitForTimeout(600);
     await page.screenshot({ path: path.join(OUT, 'keywords-1440.png'), fullPage: true });
     await page.addScriptTag({ content: AXE });
@@ -122,14 +132,31 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     ok('keywords: Research posts the phrase once and the page reports the ideas kept', s.kw.writes.length === 2 && /action=research/.test(last.query) && last.body.seed === 'sample service', JSON.stringify(last));
 
     await page.waitForFunction(() => !document.querySelector('.fx-host'));
-    // Reject, and put back.
-    await page.getByRole('button', { name: 'Reject sample service cost' }).click();
-    await page.waitForFunction(() => /Rejected "sample service cost"/.test(document.querySelector('.pg-kw-status')?.textContent || ''));
+    // Remove, and put back: one write each, the page says so, the status line has focus, the place and the sort stay.
+    await page.evaluate(() => Proto.get('content/search?view=map'));
+    ok('keywords: the map read is cached before a removal', await page.evaluate(() => Proto.peek('content/search?view=map') !== null));
+    await page.locator('.pg-kw table thead .thb', { hasText: 'Keyword' }).first().click();
+    const order = () => page.locator('.pg-kw table tbody tr td:first-child b').allInnerTexts();
+    const sorted = await order();
+    const rm = page.getByRole('button', { name: 'Remove sample service cost' });
+    ok('keywords: each row has a Remove button named for its keyword', await rm.count() === 1 && (await rm.innerText()) === 'Remove');
+    await rm.click();
+    await page.waitForFunction(() => !/sample service cost/.test(document.querySelector('.pg-kw table').textContent));
     const rej = s.kw.writes[s.kw.writes.length - 1];
-    ok('keywords: Reject sends the keyword and rejected, and says it stays out after a refresh', rej.method === 'PUT' && /keyword=sample%20service%20cost/.test(rej.query) && rej.body.status === 'rejected');
+    ok('keywords: Remove sends one PUT to content/keywords with rejected and the keyword', rej.method === 'PUT' && rej.query === '' && JSON.stringify(rej.body) === JSON.stringify({ status: 'rejected', keywords: ['sample service cost'] }), JSON.stringify(rej));
+    const said = await page.evaluate(() => { const e = document.querySelector('.pg-kw-status'), r = e.getBoundingClientRect(); return { text: e.textContent, role: e.getAttribute('role'), tab: e.getAttribute('tabindex'), focus: document.activeElement === e, seen: r.top >= 0 && r.bottom <= innerHeight }; });
+    ok('keywords: the status line says so, is on screen and has focus', said.text === 'Removed "sample service cost". It stays out, even after a refresh.' && said.role === 'status' && said.tab === '-1' && said.focus && said.seen, JSON.stringify(said));
+    ok('keywords: the table keeps its sort after a removal', JSON.stringify(await order()) === JSON.stringify(sorted.filter(k => k !== 'sample service cost')), JSON.stringify([sorted, await order()]));
+    ok('keywords: a removal drops the map\'s cached read', await page.evaluate(() => Proto.peek('content/search?view=map') === null));
+    ok('keywords: the Removed card lists it', await page.getByRole('button', { name: 'Put back sample service cost' }).count() === 1);
     await page.getByRole('button', { name: 'Put back sample service reviews' }).click();
     await page.waitForFunction(() => /Put "sample service reviews" back/.test(document.querySelector('.pg-kw-status')?.textContent || ''));
-    ok('keywords: Put back sends open', s.kw.writes[s.kw.writes.length - 1].body.status === 'open');
+    const back = s.kw.writes[s.kw.writes.length - 1];
+    ok('keywords: Put back sends open and the keyword', back.method === 'PUT' && back.query === '' && JSON.stringify(back.body) === JSON.stringify({ status: 'open', keywords: ['sample service reviews'] }), JSON.stringify(back));
+    s.kw.putStatus = 404;
+    await page.getByRole('button', { name: 'Remove sample service near me' }).click();
+    await page.waitForFunction(() => /not in this site's search data/.test(document.querySelector('.pg-kw-status')?.textContent || ''));
+    ok('keywords: a refused removal says why and keeps the row', await page.getByRole('button', { name: 'Remove sample service near me' }).count() === 1 && await page.evaluate(() => document.activeElement === document.querySelector('.pg-kw-status')));
     await ctx.close();
     const dk = await open(1440, 900, state('live'), { scheme: 'dark', url: BASE + URL_KW });
     await wait(dk.page);
@@ -137,6 +164,36 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     v = await axeRun(dk.page);
     ok('keywords: axe on the live page, dark: 0 violations', v.length === 0, v.join('; '));
     await dk.ctx.close();
+  }
+
+  // A long Removed list and the operator line.
+  for (const scheme of ['light', 'dark']) {
+    const { ctx, page } = await open(1440, 900, state('removed'), { scheme, url: BASE + URL_KW });
+    await wait(page);
+    const card = page.locator('.pg-kw .card').last();
+    const shown = () => card.locator('[data-kw-restore]').evaluateAll(els => els.filter(e => e.checkVisibility()).length);
+    ok(`keywords: 14 removed shows 12 and Show 2 more opens the rest (${scheme})`, await shown() === 12 && (await card.locator('summary').allInnerTexts()).join() === 'Show 2 more', await card.innerText());
+    if (await card.locator('summary').count()) await card.locator('summary').click();
+    ok(`keywords: the rest are listed too (${scheme})`, await shown() === 14);
+    ok(`keywords: the card says how many operator queries are left out (${scheme})`, /13 search operator queries are left out automatically\./.test(await card.innerText()));
+    ok(`keywords: a removed keyword is shown as text (${scheme})`, await card.locator('img').count() === 0 && /<img src=x>/.test(await card.innerText()));
+    await page.addScriptTag({ content: AXE });
+    const v = await axeRun(page);
+    ok(`keywords: axe with the Removed list, ${scheme}: 0 violations`, v.length === 0, v.join('; '));
+    if (scheme === 'light') {
+      const one = await page.evaluate(() => Proto.c.removedList ? [Proto.c.removedList({ removed: [], operators: 1 }), Proto.c.removedList({ removed: [], operators: 0 }), Proto.c.removedList({})] : []);
+      ok('keywords: one operator query reads in the singular, and nothing removed is an empty list', /1 search operator query is left out automatically\./.test(one[0]) && one[1] === '' && one[2] === '', JSON.stringify(one));
+    }
+    await ctx.close();
+  }
+  for (const w of [390, 320]) {
+    const { ctx, page } = await open(w, 800, state('removed'), { url: BASE + URL_KW });
+    await wait(page);
+    if (await page.locator('.pg-kw summary').count()) await page.locator('.pg-kw summary').click();
+    const m = await fit(page);
+    const main = await page.evaluate(() => { const e = document.querySelector('#main'); return e.scrollWidth - e.clientWidth; });
+    ok(`keywords: at ${w}px the Removed list fits and its buttons are at least 24px tall`, m.doc <= m.vw && main <= 0 && m.minH >= 24, JSON.stringify({ m, main }));
+    await ctx.close();
   }
 
   // A wrong login, no queries yet, the limit reached, and failed reads.

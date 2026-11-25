@@ -4,13 +4,14 @@
 //   locked     DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD are not set
 //   fresh      the login is set, Search Console has queries, nothing refreshed yet
 //   nodata     the login is set and Search Console has no queries yet
-//   live       targets to write and to improve, topics, a rejected one, a refresh in the past
+//   live       targets to write and to improve, topics, a removed one, a refresh in the past
+//   removed    the same with 14 removed keywords and 13 operator queries left out
 //   login      a wrong login: the last call failed, volumes are missing
 //   capped     the month's calls are used up
 const at = days => new Date(Date.UTC(2026, 9, 21, 15) - days * 86400000).toISOString();
 const row = (keyword, action, o = {}) => ({ keyword, action, page: null, position: null, impressions: null, topic: null, status: 'open', volume: null, difficulty: null, cpc: null, score: 0, refreshedAt: at(2), ...o });
 const base = (over = {}) => ({
-  ok: true, configured: true, error: null, spend: { calls: 12, cap: 200 }, targets: [], rejected: [], counts: { write: 0, improve: 0 }, topics: [], refreshedAt: null,
+  ok: true, configured: true, error: null, spend: { calls: 12, cap: 200 }, targets: [], rejected: [], operators: 0, counts: { write: 0, improve: 0 }, topics: [], refreshedAt: null,
   refreshCalls: 3, refreshSeeds: ['phrase one', 'phrase two'], hasSearchData: true, ...over
 });
 
@@ -28,6 +29,8 @@ export function keywordsAnswer(kind) {
     case 'fresh': return base({ spend: { calls: 0, cap: 200 } });
     case 'nodata': return base({ hasSearchData: false, refreshCalls: 0, refreshSeeds: [], spend: { calls: 0, cap: 200 } });
     case 'login': return base({ error: 'DataForSEO did not accept the login. Check DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in your hosting settings.', targets: targets.slice(0, 2).map(t => ({ ...t, volume: null, difficulty: null, score: 0 })), counts: { write: 0, improve: 2 }, refreshedAt: at(1) });
+    case 'removed': return base({ targets, counts: { write: 3, improve: 2 }, topics, refreshedAt: at(2), operators: 13,
+      rejected: ['<img src=x> sample', 'a very long removed search about the complete planning checklist for a large indoor kitchen table renovation in a brand new building', ...Array.from({ length: 12 }, (_, i) => `removed phrase ${i + 1}`)] });
     case 'capped': return base({ spend: { calls: 200, cap: 200 }, targets, counts: { write: 3, improve: 2 }, topics, refreshedAt: at(9) });
     default: return base({ targets, counts: { write: 3, improve: 2 }, topics, rejected: ['sample service reviews'], refreshedAt: at(2) });
   }
@@ -70,7 +73,7 @@ export function competitorsAnswer(kind) {
 
 export function shapes() {
   return [
-    ...['locked', 'fresh', 'nodata', 'live', 'login', 'capped'].map(k => [`keywords ${k}`, { group: 'content', page: 'keywords', x: keywordsAnswer(k) }]),
+    ...['locked', 'fresh', 'nodata', 'live', 'removed', 'login', 'capped'].map(k => [`keywords ${k}`, { group: 'content', page: 'keywords', x: keywordsAnswer(k) }]),
     ['keywords failed read', { group: 'content', page: 'keywords', x: null, err: 500 }],
     ['keywords before the migration', { group: 'content', page: 'keywords', x: null, err: 503 }],
     ...['locked', 'empty', 'noanswers', 'fresh', 'live', 'login'].map(k => [`competitors ${k}`, { group: 'content', page: 'competitors', x: competitorsAnswer(k) }]),

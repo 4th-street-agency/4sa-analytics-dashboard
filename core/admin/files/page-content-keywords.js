@@ -24,7 +24,7 @@
     .pg-kw-status:empty { display: none; }
     .pg-kw .btn { min-height: 28px; }
     .pg-kw .tbl td, .pg-kw .tbl th { font-variant-numeric: tabular-nums; }
-    .pg-kw td .btn[data-kw-reject] { white-space: nowrap; }
+    .pg-kw td .btn[data-kw-remove] { white-space: nowrap; }
     .pg-kw-rej li > span { min-width: 0; flex: 1 1 220px; }
     .pg-kw-topics { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
     .pg-kw-topic { padding: 10px 0; border-top: 1px solid var(--line); }
@@ -60,6 +60,7 @@
   let notice = '';
   const takeNotice = () => { const v = notice; notice = ''; return v; };
   const redraw = () => window.dispatchEvent(new HashChangeEvent('hashchange'));
+  const REMOVED_NOTE = 'Removed keywords stay off Keywords and the Keyword map, even after a sync or a refresh.';
 
   function failed(c, group) {
     if (Proto.loadError('content', group) === 503) return c.card({ body: c.locked({ title: `${group === 'keywords' ? 'Keywords need' : 'Competitors need'} a database update`, body: 'Run the database migration (INSTALL.md step 3), then reload this page.', level: 2 }) });
@@ -89,11 +90,11 @@
         t.position == null ? { html: '<span class="muted">Not ranking</span>', sort: 9999 } : { html: n(Math.round(t.position)), sort: t.position },
         t.volume == null ? none(c) : t.volume,
         t.difficulty == null ? none(c) : t.difficulty,
-        { html: c.btn('Reject', { kind: 'quiet', attrs: `type="button" data-kw-reject="${c.esc(t.keyword)}" aria-label="Reject ${c.esc(t.keyword)}"` }), sort: '' }
+        { html: c.btn('Remove', { kind: 'quiet', attrs: `type="button" data-kw-remove="${c.esc(t.keyword)}" aria-label="Remove ${c.esc(t.keyword)}"` }), sort: '' }
       ];
     });
     return c.table({ cols: [{ label: 'Keyword', strong: true }, { label: 'Do this' }, { label: 'Page' }, { label: 'Position', num: true }, { label: 'Searches a month', num: true, bar: true },
-      { label: 'Difficulty', num: true }, { label: 'Reject', srOnly: true }], rows });
+      { label: 'Difficulty', num: true }, { label: 'Remove', srOnly: true }], rows });
   }
 
   function keywordsPage({ c, x }) {
@@ -102,7 +103,6 @@
     const parts = [];
     const mapLink = '<a class="btn" href="#/content/map" data-go="content/map">Keyword map</a>';
     const act = x.configured ? `<div class="pg-kw-act">${c.btn('Refresh targets', { kind: 'primary', icon: 'pulse', attrs: 'type="button" data-kw-refresh' })}${c.btn('Research a keyword', { icon: 'search', attrs: 'type="button" data-kw-research' })}${mapLink}</div>` : `<div class="pg-kw-act">${mapLink}</div>`;
-    const status = `<p class="pg-kw-status" role="status" aria-live="polite">${c.esc(said)}</p>`;
     if (!x.configured) {
       parts.push(c.hl('Find the pages worth writing and the pages worth improving. Search Console says what already ranks; DataForSEO adds how often each phrase is searched.', 'Highlights', act));
       parts.push(lockedCard(c, 'Turn on keyword research', `Targets come from your Search Console queries, and DataForSEO fills in search volume and difficulty and suggests phrases you do not rank for. It runs through Monid, or your own DataForSEO account when its login is set, and a refresh uses a few calls, never more than your monthly limit. ${keyLine}`));
@@ -110,7 +110,7 @@
       const w = x.counts.write, i = x.counts.improve;
       const line = !x.targets.length ? (x.hasSearchData ? 'No targets yet. Refresh to build them from your Search Console queries.' : 'No targets yet. Search Console has no queries to build them from yet.')
         : `<strong>${plural(w, 'new page')}</strong> to write and <strong>${plural(i, 'page')}</strong> to improve.`;
-      parts.push(c.hl(line, 'Highlights', act + status));
+      parts.push(c.hl(line, 'Highlights', act));
       parts.push(c.tiles([
         c.tile({ label: 'Pages to write', icon: 'page', value: w }),
         c.tile({ label: 'Pages to improve', icon: 'improve', value: i }),
@@ -121,8 +121,9 @@
       if (err) parts.push(err);
       if (x.targets.length) parts.push(c.card({ title: 'Keyword targets', icon: 'search', right: n(x.targets.length), body: targetsTable(c, x) }));
       else parts.push(c.card({ title: 'Keyword targets', icon: 'search', body: c.empty(x.hasSearchData ? 'No targets yet.' : 'No Search Console queries yet. Connect Search Console and let the first sync finish.') }));
-      if ((x.rejected || []).length) parts.push(c.card({ title: 'Rejected', icon: 'lock', right: n(x.rejected.length), body:
-        c.muted('Rejected keywords stay out of the list, even after a refresh.') + `<ul class="pg-kw-rej">${x.rejected.map(k => `<li><span>${c.esc(k)}</span>${c.btn('Put back', { kind: 'quiet', attrs: `type="button" data-kw-restore="${c.esc(k)}" aria-label="Put back ${c.esc(k)}"` })}</li>`).join('')}</ul>` }));
+      const removed = c.removedList({ removed: x.rejected, operators: x.operators }), count = (x.rejected || []).length;
+      if (removed) parts.push(c.card({ title: 'Removed', icon: 'lock', right: count ? n(count) : '', body: (count ? c.muted(REMOVED_NOTE) : '') + removed }));
+      parts.push(`<p class="kw-said pg-kw-status" id="kw-said" role="status" aria-live="polite" tabindex="-1">${c.esc(said)}</p>`);
     }
     return STYLE + `<div class="pg-kw">${parts.join('')}</div>`;
   }
@@ -174,10 +175,18 @@
       <p class="pg-kw-help">Finds phrases that contain it, with how often each is searched. The ones you do not rank for become Write targets. ${usd !== null ? `This costs about ${money(usd)} of Monid credit (${money(leftUsd(x))} left this month).` : `This uses 1 DataForSEO call (${n(left)} left this month).`}</p></div>`;
   }
 
-  async function change(root, btn, keyword, status, said) {
+  // Remove or put back one keyword. The page reads again before it redraws, so there is no skeleton and the place stays;
+  // the status line has focus first, so the redraw gives it back to the new one. A sort the person picked is put back too.
+  let sorted = null;
+  async function change(btn, keyword, status, said) {
     btn.setAttribute('aria-disabled', 'true');
-    const r = await Proto.write('PUT', `content/keywords?keyword=${encodeURIComponent(keyword)}`, { status });
+    const r = await Proto.write('PUT', 'content/keywords', { status, keywords: [keyword] });
+    Proto.dropGets('content/search');
+    await Proto.get('content/keywords').catch(() => null);
     notice = r.ok ? said : (r.message || 'Could not change that. Try again.');
+    const line = document.getElementById('kw-said'), th = document.querySelector('.pg-kw table th[aria-sort]');
+    if (line) { line.textContent = notice; line.focus({ preventScroll: true }); }
+    sorted = th ? [th.dataset.col, th.getAttribute('aria-sort') === 'ascending' ? 2 : 1] : null;
     redraw();
   }
 
@@ -214,8 +223,9 @@
     const pg = root.querySelector('.pg-kw:not(.pg-cp)');
     if (!pg || pg.dataset.kwReady) return;
     pg.dataset.kwReady = '1';
+    if (sorted) { const th = pg.querySelector(`table th[data-col="${sorted[0]}"]`); for (let i = 0; th && i < sorted[1]; i++) th.click(); sorted = null; }
     pg.addEventListener('click', e => {
-      const b = e.target.closest('[data-kw-refresh], [data-kw-research], [data-kw-reject], [data-kw-restore], [data-kw-improve]');
+      const b = e.target.closest('[data-kw-refresh], [data-kw-research], [data-kw-remove], [data-kw-restore], [data-kw-improve]');
       if (!b || b.getAttribute('aria-disabled') === 'true') return;
       e.stopPropagation();
       const x = ctx.x;
@@ -223,8 +233,8 @@
       if (b.matches('[data-kw-refresh]')) confirmRefresh(b, x, pg);
       else if (b.matches('[data-kw-research]')) openResearch(b, x);
       else if (b.matches('[data-kw-improve]')) openImprove(b, x, b.dataset.kwImprove);
-      else if (b.matches('[data-kw-reject]')) change(pg, b, b.dataset.kwReject, 'rejected', `Rejected "${b.dataset.kwReject}". It stays out, even after a refresh.`);
-      else change(pg, b, b.dataset.kwRestore, 'open', `Put "${b.dataset.kwRestore}" back.`);
+      else if (b.matches('[data-kw-remove]')) change(b, b.dataset.kwRemove, 'rejected', `Removed "${b.dataset.kwRemove}". It stays out, even after a refresh.`);
+      else change(b, b.dataset.kwRestore, 'open', `Put "${b.dataset.kwRestore}" back.`);
     });
   }
 

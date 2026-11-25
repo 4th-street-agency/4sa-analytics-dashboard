@@ -763,3 +763,16 @@ tr.flash td { animation: flashbg 1.4s var(--ease); }
 .pm-oit:hover { background: var(--raised); }
 .pm-oit input { flex: none; width: 24px; height: 24px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 .pm-oit.done span { text-decoration: line-through; }
+/* Keywords and the Keyword map: the Removed list, and the line that says what the last action did. The line sticks to
+   the bottom of the page, so removing one row far down a long table keeps the place and still says so. */
+.kw-removed { display: grid; margin: 0; padding: 0; list-style: none; }
+.kw-removed li { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; padding: 6px 0; border-top: 1px solid var(--line); font-size: 13px; overflow-wrap: anywhere; }
+.kw-removed li > span { min-width: 0; flex: 1 1 220px; }
+.kw-removed .btn { min-height: 28px; }
+.muted + .kw-removed { margin-top: 6px; }
+.kw-more > summary { cursor: pointer; min-height: 24px; padding: 4px 0; border-top: 1px solid var(--line); color: var(--acc-ink); font-size: 13px; font-weight: 600; }
+.kw-more > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
+:is(.kw-removed, .kw-more) + .muted { margin-top: 8px; }
+.kw-said { position: sticky; bottom: -34px; z-index: 5; margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--raised); box-shadow: var(--pill-shadow); color: var(--ink); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.kw-said:empty { display: none; }
+.kw-said:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }

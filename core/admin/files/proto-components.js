@@ -49,6 +49,8 @@
      c.dot(state) c.resultPill(state, position)   cited | named | absent | none | unchecked, as a dot or a pill ("Cited, #2")
      c.propLabel(id)                              a Search Console property as people read it
      c.copyBtn(text, {kind})                      "Copy prompt for Claude"; the app copies text to the clipboard
+     c.removedList({removed, operators})          the removed keywords with Put back (data-kw-restore), 12 and the rest on request,
+                                                  and the count of operator queries left out; empty string for none
      c.posDelta(cur, prev) c.numDelta(cur, prev)  position change (a smaller number is up) and count change
      c.groupTable({cls, cols, groups, sort})      grouped table with a sticky header and sticky group bands (see below)
      c.funnel(steps)                              steps = [[name, count, targetPct?]]
@@ -233,6 +235,14 @@
     propLabel: id => { const s = String(id || ''); return s.startsWith('sc-domain:') ? s.slice(10) : `${s.replace(/^https?:\/\//, '').replace(/\/$/, '')} (URL prefix)`; },
     // Copy prompt for Claude: the app's hydrate copies data-copy to the clipboard.
     copyBtn: (text, { kind = '' } = {}) => `<button type="button" class="btn${kind ? ' ' + esc(kind) : ''}" data-copy="${esc(text)}">${c.icon('copy', '')}<span>Copy prompt for Claude</span></button>`,
+    // The removed keywords, the same on Keywords and the Keyword map. The page binds data-kw-restore.
+    removedList: ({ removed, operators } = {}) => {
+      const list = Array.isArray(removed) ? removed : [], ops = Number(operators) || 0, MAX = 12;
+      const ul = l => `<ul class="kw-removed">${l.map(k => `<li><span>${esc(k)}</span>${c.btn('Put back', { kind: 'quiet', attrs: `type="button" data-kw-restore="${esc(k)}" aria-label="${esc('Put back ' + k)}"` })}</li>`).join('')}</ul>`;
+      return (list.length ? ul(list.slice(0, MAX)) : '')
+        + (list.length > MAX ? `<details class="kw-more"><summary>Show ${fmt(list.length - MAX)} more</summary>${ul(list.slice(MAX))}</details>` : '')
+        + (ops > 0 ? c.muted(ops === 1 ? '1 search operator query is left out automatically.' : `${fmt(ops)} search operator queries are left out automatically.`) : '');
+    },
     // Position change: a smaller number is better, so a drop in the number is up and green. No earlier position: "New".
     posDelta: (cur, prev) => {
       if (cur == null || prev == null || isNaN(cur) || isNaN(prev)) return c.delta(['flat', 'New', 'small']);
