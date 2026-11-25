@@ -166,6 +166,8 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     ok('keywords: Remove sends one PUT to content/keywords with rejected and the keyword', rej.method === 'PUT' && rej.query === '' && JSON.stringify(rej.body) === JSON.stringify({ status: 'rejected', keywords: ['sample service cost'] }), JSON.stringify(rej));
     const said = await page.evaluate(() => { const e = document.querySelector('.pg-kw-status'), r = e.getBoundingClientRect(); return { text: e.textContent, role: e.getAttribute('role'), tab: e.getAttribute('tabindex'), focus: document.activeElement === e, seen: r.top >= 0 && r.bottom <= innerHeight }; });
     ok('keywords: the status line says so, is on screen and has focus', said.text === 'Removed "sample service cost". It stays out, even after a refresh.' && said.role === 'status' && said.tab === '-1' && said.focus && said.seen, JSON.stringify(said));
+    await page.waitForTimeout(450);
+    await page.screenshot({ path: path.join(OUT, 'keywords-said-1440.png') });
     ok('keywords: the table keeps its sort after a removal', JSON.stringify(await order()) === JSON.stringify(sorted.filter(k => k !== 'sample service cost')), JSON.stringify([sorted, await order()]));
     ok('keywords: a removal drops the map\'s cached read', await page.evaluate(() => Proto.peek('content/search?view=map') === null));
     ok('keywords: the Removed card lists it', await page.getByRole('button', { name: 'Put back sample service cost' }).count() === 1);
@@ -213,6 +215,14 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     const m = await fit(page);
     const main = await page.evaluate(() => { const e = document.querySelector('#main'); return e.scrollWidth - e.clientWidth; });
     ok(`keywords: at ${w}px the Removed list fits and its buttons are at least 24px tall`, m.doc <= m.vw && main <= 0 && m.minH >= 24, JSON.stringify({ m, main }));
+    if (w === 390) {
+      await page.getByRole('button', { name: 'Remove sample service cost' }).click();
+      await page.waitForFunction(() => /^Removed/.test(document.querySelector('.pg-kw-status').textContent));
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: path.join(OUT, 'keywords-said-390.png') });
+      await page.evaluate(() => { const m = document.querySelector('#main'); m.scrollTop = m.scrollHeight; });
+      await page.screenshot({ path: path.join(OUT, 'keywords-removed-390.png') });
+    }
     await ctx.close();
   }
 
