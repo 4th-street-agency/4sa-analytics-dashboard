@@ -39,7 +39,7 @@ import { ENGINES, type Source } from './monid.ts';
 import { inspect, listDatabases, NotionError, push } from './notion.ts';
 import { capMicro, checkPrompt, checkSettings, configured as monidConfigured, createPrompt, deletePrompt, LATEST_ANSWER, MAX_PROMPTS, PROMPT_ID, readSettings, savePromptSettings, siteName, updatePrompt } from './prompts.ts';
 import { runJobNow } from './jobs.ts';
-import { putBack, removeKeywords } from './removed.ts';
+import { isMarked, putBack, removeKeywords } from './removed.ts';
 import { clientIp, ConfigError, db, hit, keyedHash, nowOf, redactSecrets, empty, json, type Env, type Query, type Row } from './shared.ts';
 import { canSpend, spent } from './spend.ts';
 import { domainAuthority, listCompetitors, refreshAuthority, refreshWarRoom, siteDomain, storedAuthority, suggestCompetitors, warRoom } from './competitors.ts';
@@ -368,13 +368,15 @@ tool('get_keyword_data', false, 'Volume, difficulty and cost per click for speci
   return r.error ? fail(r.error, out) : done(out);
 });
 
-tool('list_keyword_targets', true, 'The keyword targets: "write" (the site does not show for it yet) and "improve" (it does, below position 3), best first, with volume, difficulty, position and topic. Free.', schema({
+tool('list_keyword_targets', true, 'The keyword targets: "write" (the site does not show for it yet) and "improve" (it does, below position 3), best first, with volume, difficulty, position and topic. A removed search that was never a target is listed only with status rejected or all, as removed: true with no action. Free.', schema({
   status: oneOf('open (default), rejected, done or all.', ['open', 'rejected', 'done', 'all']),
   action: oneOf('Only write or only improve targets.', ['write', 'improve']),
   limit: int('Most to return, default 40.', 1, 500)
 }), async (c, a) => {
-  const all = await listTargets(c.q, c.env, { status: a.status ?? 'open' });
-  const rows = a.action ? all.filter(t => t.action === a.action) : all;
+  // The row removing made for a search that was never a target is not an improve target (removed.ts MARKED).
+  const all = (await listTargets(c.q, c.env, { status: a.status ?? 'open' }))
+    .map(t => { if (!isMarked(t)) return t; const { action: _, ...rest } = t; return { ...rest, removed: true as const }; });
+  const rows = a.action ? all.filter(t => 'action' in t && t.action === a.action) : all;
   return done({ targets: rows.slice(0, a.limit ?? 40), total: rows.length });
 });
 

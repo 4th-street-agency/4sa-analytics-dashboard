@@ -17,8 +17,9 @@ import { nowOf, type Env, type Query } from './shared.ts';
 export const KEY_MAX = 500, REMOVE_MAX = 100;
 /** A search operator followed by its value. One source for JS (no flag but i) and for Postgres ~*, sent as a parameter. */
 export const OPERATOR = '(^|[^a-z0-9])((site|inurl|allinurl|intitle|allintitle|intext|allintext|inanchor|allinanchor|filetype|ext|cache|related):[^ ]|(before|after):[0-9]{4})';
-/** The rows removing made, for a query that was never a target. */
+/** The rows removing made, for a query that was never a target. isMarked is the same test on a row read. */
 export const MARKED = `status = 'rejected' AND action = 'improve' AND position IS NULL`;
+export const isMarked = (t: { status: string; action: string; position: number | null }): boolean => t.status === 'rejected' && t.action === 'improve' && t.position === null;
 
 const missingTable = (err: unknown) => !!err && typeof err === 'object' && (err as { code?: string }).code === '42P01';
 // Only spaces and control characters count as white space, so JS and Postgres agree whatever the database's locale is.

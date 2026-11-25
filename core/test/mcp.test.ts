@@ -428,6 +428,18 @@ test('reject_keyword_target removes a query that is not a target, and puts it ba
   assert.deepEqual((await tool(env, 'reject_keyword_target', { keyword: long, status: 'rejected' })).data.keyword, long, 'never cut');
   assert.deepEqual(await status(), [['wall recipes', 'rejected'], [long, 'rejected']]);
   assert.deepEqual((await tool(env, 'list_keyword_targets', {})).data.targets, []);
+  // The rows removing made are not targets: flagged removed, with no action, and never an improve target.
+  await q(`INSERT INTO a_keyword_targets (keyword, action, page, position, impressions, status) VALUES ('wall paint', 'improve', 'https://sample.test/paint', 14, 30, 'rejected'), ('wall art', 'write', NULL, NULL, NULL, 'open')`);
+  for (const status of ['rejected', 'all']) {
+    const rows = (await tool(env, 'list_keyword_targets', { status })).data.targets as any[];
+    const by = Object.fromEntries(rows.map(x => [x.keyword, x]));
+    for (const k of ['wall recipes', long]) assert.deepEqual([by[k].removed, 'action' in by[k], by[k].status], [true, false, 'rejected'], `${status}: ${k}`);
+    assert.deepEqual([by['wall paint'].action, 'removed' in by['wall paint']], ['improve', false], `${status}: a rejected target keeps its action`);
+  }
+  assert.deepEqual((await tool(env, 'list_keyword_targets', { status: 'all', action: 'improve' })).data.targets.map((x: any) => x.keyword), ['wall paint']);
+  assert.deepEqual((await tool(env, 'list_keyword_targets', { status: 'rejected', action: 'improve' })).data.total, 1);
+  assert.deepEqual((await tool(env, 'list_keyword_targets', {})).data.targets.map((x: any) => x.keyword), ['wall art'], 'open: never a removed one');
+  await q(`DELETE FROM a_keyword_targets WHERE keyword IN ('wall paint', 'wall art')`);
   assert.deepEqual((await tool(env, 'reject_keyword_target', { keyword: 'wall recipes', status: 'open' })).data, { ok: true, keyword: 'wall recipes', status: 'open' });
   assert.deepEqual(await status(), [[long, 'rejected']]);
   const again = await tool(env, 'reject_keyword_target', { keyword: 'wall recipes', status: 'open' });
