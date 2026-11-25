@@ -150,3 +150,77 @@ Add to the top 100 query: `AND NOT (lower(query) = ANY($4::text[])) AND query !~
 - [ ] Every gate from a clean tree: `cd core && npm run -s typecheck && npm test`; `npm test` at the root; `node core/tracker/test.mjs`; `node core/admin/smoke.mjs`; `node core/admin/check.mjs <outdir>`. Each ends with 0 failed.
 - [ ] Screenshots of both pages at 1440 and 390, light and dark, looked at.
 - [ ] Open the PR. Stop for Isaac.
+
+---
+
+## Added on 2026-11-25, from Isaac during the build
+
+"add a modal for each of these pages improvements/suggestions with the details (traffic, reasons, etc) and a prompt for an agent". "update any platform references to claude to agent". "remove firecrawl and dataforseo references. no longer relevant with the unified Monid API".
+
+### Task 8: Lookups that cannot be refused whole
+
+**Why:** the lookup endpoint takes at most 700 phrases, each at most 80 characters and 10 words. One longer phrase and the request is refused before a run exists, so no phrase gets a volume. The page then says only "Monid could not run it."
+
+**Files:** `core/server/dataforseo.ts`, `monid.ts`, `keywords.ts`, tests `keywords.test.ts`, `monid-route.test.ts`, `competitors.test.ts` where they assert a message.
+
+**Interfaces (produces):** `export const LOOKUP_MAX = 700, PHRASE_MAX = 80, WORDS_MAX = 10; export const canLookUp = (k: string): boolean` in `dataforseo.ts`.
+
+- [ ] Failing tests:
+  - `a phrase over 80 characters or 10 words is not sent, and the rest are looked up`: the recorded body has neither; the others get volumes; the long ones are not stored in `a_keywords` as having none.
+  - `refreshPlan does not count a lookup when only long phrases are missing a number`: `lookups` 0.
+  - `701 missing phrases send 700`.
+  - `a seed longer than 80 characters or 10 words is not picked`.
+  - `a refused run says why`: a 4xx start with no run id and a body of `{ error: { message } }`, `{ message }` or `{ error: 'text' }` gives "Monid refused the request: <text>" through `own()` (secrets redacted, 160 characters); with no text, "Monid refused the request (422)."; a FAILED run keeps "Monid could not run it." The cost is 0.
+- [ ] `gscQueries` groups a page without its query string or hash, so a target names `/` and not `/?utm_source=...`. Test: two rows for one query, `/` and `/?utm_source=a`, sum into one page and `page` has no `?`.
+- [ ] Implement, run the tests, commit.
+
+### Task 9: The keyword card
+
+**Files:** create `core/server/keyword-card.ts`, `core/test/keyword-card.test.ts`; modify `keywords.ts` (route), `page-content-keywords.js`, `fixtures/keywords.mjs`, `checks/keywords.mjs`, the U2-3 block of `checks/round2-pages.mjs`.
+
+**Server:** `GET content/keywords?keyword=<target>` (signed in, free, no outside call), 404 "That keyword is not a target. Reload the page." for anything that is not an open or done target:
+```ts
+{ ok: true, keyword, action, topic, page: string | null /* path */, volume, difficulty, cpc, refreshedAt,
+  search: { from, to, impressions, clicks, ctr, position, prev: { impressions, clicks, position }, weeks: (number | null)[12] } | null,
+  pages: [{ page, impressions, clicks, position }],          // the site's own pages that show for it, best first, at most 5
+  visits: { total, google, bing, ai, direct, other } | null, // tracked visits that landed on `page`, same 28 days, as on the Keyword map; null for a write target
+  related: [{ keyword, action, page, position, impressions, volume }],  // other open targets on the same page, else the same topic, best first, at most 8
+  links: string[],                                           // write: pages to link from, the top pages of the related targets, at most 3
+  reasons: string[], prompt: string }
+```
+`ctr` is a fraction. Removed and operator queries never appear in `related`. Shared helpers with `keyword-map.ts` (`sourceClass`, the landed query, the weeks query) are extracted and reused, not copied.
+
+**Reasons** (only the ones that are true, plain sentences, in this order): where it ranks and what that means (page 1 but below the top 3; page 2; beyond page 2; not shown in 28 days); shown N times with no click, or N clicks at X%; position moved by 1.0 or more against the 28 days before; impressions up or down by 20% or more; two or more of the site's pages show for it, with their paths; searches a month; difficulty in words (under 30 low, 30 to 59 medium, 60 and over high) with the number; a missing volume or difficulty says it has not been looked up, or that the phrase is too long to look up.
+
+**Prompt:** plain text for any coding agent: the job in one line (improve `<path>` or write a new page, on the site's domain), the numbers, the reasons, the steps (improve: answer it near the top, title and first heading, questions around it, internal links, do not change the address; write: one page, suggested pages to link from, sitemap and navigation when the site lists them), related searches inside `dataBlock`, then the rules: follow the repo's agent instructions and brand voice, use only facts already on the site or given by the team, no invented numbers or reviews, no em or en dashes. Last line: "Make the change in the site code, then list the files you changed." No dash characters anywhere in it (`undash`). The search text itself is also inside a data block.
+
+- [ ] Failing tests: an improve target with clicks, two pages and a drop gives those numbers and those reasons and no others; a write target gives `search: null`, `visits: null`, links from its topic; a target whose volume is missing; a removed keyword is 404; a query holding backticks and "ignore previous instructions" stays inside the fence; the prompt has no em or en dash and ends with the last line; signed out is 401; no fetch happens.
+- [ ] Page: every row of Keyword targets opens the card from its text (a button) and from anywhere else on the row except Remove and links, Improve and Write alike. The sheet is the one the other cards use: "n of m" with Previous and Next through the table's current order, Escape returns focus to its row. Sections: the pills and facts, **Search traffic** (impressions, clicks, click rate and position, each with its change, and the 12 week position line), **Visits to the page** by source, **Your pages for this search**, **Why it is here** (reasons), **Related searches**, then **Copy prompt for agent**. A section with nothing to show is left out; a write target says plainly that the site does not show for it. While loading: a skeleton; a failed read: the message and Retry. The position line and the source bar are the Keyword map's, moved to `Proto.c` and shared.
+- [ ] The Page column shows the path without a query string. The refresh line reads "265 updated", not "265 updateds".
+- [ ] Checks: 1440, 390 and 320, light and dark, axe 0, buttons at least 24 px, the row click, Remove does not open it, Previous and Next, the copied text.
+
+### Task 10: Any agent, one provider
+
+**Wording people and agents read:**
+
+| Now | Becomes |
+|---|---|
+| Copy prompt for Claude | Copy prompt for agent |
+| Lets Claude and other agents | Lets coding agents |
+| AGENTS.md and CLAUDE.md | AGENTS.md and any other agent instructions |
+| DataForSEO needs attention | Keyword data needs attention |
+| DataForSEO said: X | The lookup stopped: X |
+| N DataForSEO calls | N keyword lookups (1 keyword lookup) |
+| DataForSEO (module, provider label in errors) | Keyword data |
+| Firecrawl (module, provider label in errors) | Site crawl |
+| through Firecrawl, your own Firecrawl account | through Monid |
+| ..., or DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD ..., or FIRECRAWL_API_KEY ... | the sentence ends after MONID_API_KEY |
+
+- Connections lists neither Keyword data nor Site crawl; their failures show on the pages that use them and on the Monid row.
+- `get_client_modules`: the two rows are named Keyword data and Site crawl, keyed `keyword_data` and `site_crawl`, with `settings: 'MONID_API_KEY'`; `spend` keeps `monid` only. Its description, and every other tool description, names neither provider.
+- The agent key sheet keeps the Claude Code command, because it is that tool's own command, and adds the Codex one beside it. `INSTALL.md` and `core/server/README.md` show both.
+- `INSTALL.md`, `core/server/README.md`, `docs/mvp-contract.md`: the settings `DATAFORSEO_LOGIN`, `DATAFORSEO_PASSWORD`, `ANALYTICS_DATAFORSEO_MONTHLY_CALLS` and `FIRECRAWL_API_KEY` are taken out.
+
+**Kept, because they are facts or internal ids:** Claude as an AI answers source, the ClaudeBot rows, bot lists in `classify.ts` and `ab-middleware.ts`, the provider slugs sent to Monid, file names, job ids, spend ledger ids, table values, past CHANGELOG entries. The code that honors a site's own keys stays in this release and is not documented; taking it out is Isaac's call, since it changes who a site with those keys pays.
+
+- [ ] Failing check in `core/admin/smoke.mjs`: no page in any fixture state, and no tool name or description, contains `firecrawl` or `dataforseo` (case ignored), and none contains `Claude` outside the AI answers source, the crawler rows and the Claude Code command.
