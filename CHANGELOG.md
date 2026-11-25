@@ -2,6 +2,15 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [0.14.2] 2026-11-24: Site health grades only pages
+
+### Fixed
+
+- **A sitemap is no longer graded as a page.** A crawl can return the sitemap, robots.txt or a file beside the pages. Site health then reported a missing title and meta description on the sitemap, and its fix prompt asked for a title in the XML. Only HTML pages are graded and listed on the page map now: by the content type the crawl gives, else by the address. A file that answers an error is still a broken page. The AI audit leaves the same files out.
+- **A crawl that read no HTML page is a failed run.** It no longer resolves every open finding.
+
+**Action needed:** none beyond the update. No migration. The sitemap findings close on the next Site health crawl. "Checked N pages" counts each page once, so it can read lower than before.
+
 ## [0.14.1] 2026-11-24: false noindex findings and embeddings through Monid
 
 ### Fixed

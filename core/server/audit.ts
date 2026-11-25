@@ -30,7 +30,7 @@
 import { aiBatch, aiStart, parsePrompts, suggestFromHome, summarizeAi, SUGGEST_ENGINE, type AiState, type AiVisibility } from './audit-ai.ts';
 import { gradePage, gradeSiteSignals, hostOf, letter, normalDomain, origin, PAGE_PILLAR_LABEL, PAGE_PILLARS, rawFetch,
   type Finding, type PagePillar, type Severity, type SiteSignals } from './audit-checks.ts';
-import { map, MONID_MAP_MICRO, MONID_PAGE_MICRO, scrape, type FcPage } from './firecrawl.ts';
+import { isFileUrl, isHtmlPage, map, MONID_MAP_MICRO, MONID_PAGE_MICRO, scrape, type FcPage } from './firecrawl.ts';
 import { registerJob, runJobNow, type Job, type JobContext } from './jobs.ts';
 import { configured, route as routeOf } from './keys.ts';
 import { DEFAULT_ENGINES, engineOf } from './monid.ts';
@@ -97,12 +97,12 @@ const parse = (v: unknown): Result => (typeof v === 'string' ? JSON.parse(v) : v
 const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
 const msgOf = (err: unknown) => (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').slice(0, 300);
 const depthOf = (url: string) => { try { const p = new URL(url).pathname.replace(/^\/|\/$/g, ''); return p ? p.split('/').length : 0; } catch { return 0; } };
-const SKIP = /(\.(pdf|jpe?g|png|gif|svg|webp|avif|ico|zip|xml|css|js|woff2?|mp4|mp3)(\?|$))|\/wp-json\/|\/feed\/?$|\/cdn-cgi\//i;
+const SKIP = /\/wp-json\/|\/feed\/?$|\/cdn-cgi\//i;
 
 /** The URLs to grade: same host only, no assets, home page first, then shallowest first. */
 export function pagesToGrade(urls: string[], domain: string, limit = PAGE_LIMIT): string[] {
   const root = origin(domain);
-  const unique = [...new Set(urls.filter(u => hostOf(u) === domain && !SKIP.test(u) && u.length <= 500).map(u => u.replace(/#.*$/, '').replace(/\/$/, '') || u))];
+  const unique = [...new Set(urls.filter(u => hostOf(u) === domain && !isFileUrl(u) && !SKIP.test(u) && u.length <= 500).map(u => u.replace(/#.*$/, '').replace(/\/$/, '') || u))];
   unique.sort((a, b) => depthOf(a) - depthOf(b) || a.length - b.length || a.localeCompare(b));
   return (unique.some(u => hostOf(u) === domain && depthOf(u) === 0) ? unique : [root, ...unique]).slice(0, limit);
 }
@@ -159,6 +159,8 @@ async function stepCrawl(x: Run): Promise<boolean> {
       if (have.has(url)) continue;
       const s = await scrape(env, url, { timeoutMs: Math.max(10_000, Math.min(60_000, left(x) - 15_000)) });
       if (!s.ok) { c.failed++; c.lastError = s.error; continue; }
+      // A sitemap or a file with no telling address: there is nothing on it to grade.
+      if (!isHtmlPage(s.page)) continue;
       const raw = await rawFetch(env, url);
       const g = gradePage(s.page, raw);
       const pillars = { scores: g.pillars, title: s.page.title.slice(0, 200), status: s.page.status, words: g.wordCount, schema: g.schemaTypes.slice(0, 12).map(t => t.slice(0, 60)),

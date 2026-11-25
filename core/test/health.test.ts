@@ -271,6 +271,35 @@ test('a query string or fragment is the same page, and a canonical to another pa
   assert.deepEqual(broken.map(x => [x.kind, x.url]), [['broken-page', PAGE('/old')]]);
 });
 
+test('only HTML pages are graded: a sitemap, robots.txt, llms.txt or a file raises nothing, and is still broken when it answers an error', async () => {
+  const { pageOf } = await import('../server/firecrawl.ts');
+  const { pagesOf } = await import('../server/health.ts');
+  // The sitemap is a real crawl entry, cut down: XML, a 200, no title and no description.
+  const got = (path: string, contentType: string | undefined, rawHtml: string, over: Record<string, unknown> = {}) => pageOf({ rawHtml, metadata: { sourceURL: PAGE(path), statusCode: 200, ...(contentType ? { contentType } : {}), ...over } })!;
+  const XML = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://sample.test/</loc></url></urlset>';
+  const files = [got('/sitemap.xml', 'application/xml', XML), got('/sitemap-en', 'text/xml; charset=utf-8', XML), got('/robots.txt', 'text/plain', 'User-agent: *'), got('/llms.txt', 'text/markdown', '# Sample'),
+    got('/data', 'application/json', '{"a":1}'), got('/guide.pdf', undefined, ''), got('/sitemap.xml?v=2', undefined, XML), got('/feed', undefined, XML)];
+  assert.deepEqual(findIssues(files, new Map()), []);
+  assert.deepEqual(pagesOf(files), [], 'and the Page map does not list them');
+  const kinds = (p: ReturnType<typeof got>) => findIssues([p], new Map()).map(f => f.kind).sort();
+  const bare = ['missing-meta-description', 'missing-title'];
+  assert.deepEqual(kinds(got('/about', 'text/html; charset=utf-8', '<html><body>x</body></html>')), bare, 'an HTML page with no title is still found');
+  assert.deepEqual(kinds(got('/about', undefined, '<html><body>x</body></html>')), bare, 'and when the crawl names no type');
+  assert.deepEqual(kinds(got('/old', 'application/xhtml+xml', '<?xml version="1.0"?><html><body>x</body></html>')), bare, 'XHTML is HTML');
+  assert.deepEqual(kinds(got('/notes.txt', 'text/html', '<html><body>x</body></html>')), bare, 'what the server says wins over the address');
+  assert.deepEqual(kinds(got('/sitemap.xml', 'text/html', '<html></html>', { statusCode: 404 })), ['broken-page']);
+  assert.deepEqual(kinds(got('/sitemap.xml', 'application/xml', '', { statusCode: 500 })), ['broken-page']);
+});
+
+test('a crawl that read no HTML page is a failed run: it never resolves the open issues', async () => {
+  const { q, env, f } = await setup();
+  f.pages = [{ url: PAGE('/sitemap.xml'), html: '<?xml version="1.0"?><urlset></urlset>' }];
+  await q(`INSERT INTO a_site_issues (kind, url, severity, detail, first_seen, last_seen) VALUES ('missing-title', $1::text, 'low', '{}'::jsonb, '2026-10-01', '2026-10-01')`, [PAGE('/about')]);
+  const r = await runJobNow(q, env, req(), 'health');
+  assert.match(String(r.error), /no pages/i);
+  assert.equal((await q(`SELECT resolved_at FROM a_site_issues`))[0]!.resolved_at, null);
+});
+
 test('missing alt text counts only images with no alt attribute at all: alt="", picture, data-alt and bare attributes', async () => {
   const { imagesWithoutAlt } = await import('../server/health.ts');
   assert.deepEqual(imagesWithoutAlt('<img src="a.png" alt=""><img src="b.png" alt="B"><img src="c.png">'), { images: 3, missingAlt: 1 });

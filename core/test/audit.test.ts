@@ -344,6 +344,6 @@ test('createAudit and suggestAuditPrompts for agents', async () => {
   assert.deepEqual(s, { prompts: ['Who are the best video studios for small brands?', 'Which studio films product videos well?', 'Is Sample Co a good studio?'], understanding: 'A video studio.', locality: '', error: null });
   assert.equal(Number((await q(`SELECT units FROM a_spend WHERE provider = 'monid'`))[0]!.units), 1, 'one paid call, recorded');
   assert.equal((await suggestAuditPrompts(q, env, req(), 'localhost')).error, 'Enter a public domain, for example example.com.');
-  assert.deepEqual(pagesToGrade(['https://sample.test/a/b', 'https://sample.test/', 'https://sample.test/x.pdf', 'https://cdn.example/y', 'https://sample.test/a'], 'sample.test'),
+  assert.deepEqual(pagesToGrade(['https://sample.test/a/b', 'https://sample.test/', 'https://sample.test/llms.txt', 'https://sample.test/site.webmanifest', 'https://sample.test/data.json?v=1', 'https://sample.test/x.pdf', 'https://cdn.example/y', 'https://sample.test/a'], 'sample.test'),
     ['https://sample.test', 'https://sample.test/a', 'https://sample.test/a/b']);
 });
