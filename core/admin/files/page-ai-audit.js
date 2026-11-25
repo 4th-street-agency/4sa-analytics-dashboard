@@ -70,13 +70,13 @@
     'thin-pages': ['A page with too little text gives an AI engine nothing to quote.', 'Add clear, specific answers to the pages listed.']
   };
   const siteName = () => String((globalThis.AdminConfig || {}).domain || 'the site');
-  const copyBtn = (c, text) => (c.copyBtn ? c.copyBtn(text) : `<button type="button" class="btn" data-copy="${c.esc(text)}">Copy prompt for Claude</button>`);
+  const copyBtn = (c, text) => (c.copyBtn ? c.copyBtn(text) : `<button type="button" class="btn" data-copy="${c.esc(text)}">Copy prompt for agent</button>`);
   const findingBrief = (A, f) => {
     const sev = (SEV[f.severity] || SEV.low)[1], pages = Array.isArray(f.pages) ? f.pages : [], t = FINDING_TEXT[f.kind], fix = t ? t[1] : 'Fix the pages listed, then run the audit again.';
     return `On ${A.domain || siteName()}, the AI audit found "${f.message}" (${sev})${pages.length ? ` on ${n(f.pageCount || pages.length)} ${(f.pageCount || pages.length) === 1 ? 'page' : 'pages'}:\n${pages.map(p => p.url).join('\n')}` : '.'}\n\nFix: ${fix}\n\nMake the change in the site code, then list the files you changed.`;
   };
   // A sheet that walks the findings one at a time: severity, title, the pages, why it matters, the fix, Copy prompt for
-  // Claude and Mark as intended. Used by the audit report and the AI search summary.
+  // agent and Mark as intended. Used by the audit report and the AI search summary.
   Proto.findingSheet = ({ opener, audit, findings, index = 0 }) => {
     const c = Proto.c, A = audit || {};
     Proto.sheetStyle('audit', STYLE);
@@ -152,7 +152,7 @@
       <label class="fl" for="au-domain">Domain</label>
       <div class="pg-au-row"><input id="au-domain" type="text" inputmode="url" autocomplete="off" spellcheck="false" value="${c.esc(site)}" aria-describedby="au-help au-msg">${c.btn('Run audit', { kind: 'primary', attrs: 'type="submit" data-au-run' })}</div>
       ${picks ? `<div class="chips" role="group" aria-label="Pick a site">${picks}</div>` : ''}
-      <p class="pg-au-help" id="au-help">Your own site, a competitor's, or any other public site. Up to 150 pages are read through your own Firecrawl account. ${c.esc(ai)}</p>
+      <p class="pg-au-help" id="au-help">Your own site, a competitor's, or any other public site. Up to 150 pages are read through your own Monid account. ${c.esc(ai)}</p>
       <p class="pg-au-msg" id="au-msg" role="status" aria-live="polite"></p></form>` });
   }
 
@@ -168,7 +168,7 @@
   }
 
   const lockedAudit = c => c.card({ body: c.locked({ title: 'Turn on the AI audit', level: 2, action: c.setup('monid', 'Set up Monid'), body:
-        'The audit reads up to 150 pages through Firecrawl, checks whether AI crawlers can reach them, read them without JavaScript and quote them, and asks ChatGPT, Gemini and Google AI Mode your target prompts. Add <code>MONID_API_KEY</code> in your hosting settings, then redeploy. <code>FIRECRAWL_API_KEY</code> is optional, to read pages on your own Firecrawl account instead.' }) });
+        'The audit reads up to 150 pages through Monid, checks whether AI crawlers can reach them, read them without JavaScript and quote them, and asks ChatGPT, Gemini and Google AI Mode your target prompts. Add <code>MONID_API_KEY</code> in your hosting settings, then redeploy.' }) });
 
   function listView(c, L) {
     const audits = Array.isArray(L.audits) ? L.audits : [], parts = [];

@@ -263,7 +263,7 @@ export async function refreshAuthority(q: Query, env: Env, request?: Request): P
   const fail = (error: string, capped = false): Refreshed => ({ ok: false, calls: 0, error, capped, rows: [] });
   if (!domains.length) return fail('No site domain is set, so there is nothing to look up.');
   // The three calls are one unit: a partial set would leave rank, backlinks and referring domains out of step.
-  if (!(await canSpend(q, env, 'dataforseo', AUTHORITY_CALLS, 0))) return fail(`The monthly limit of DataForSEO calls is too close to look up authority, which takes ${AUTHORITY_CALLS} calls. Calls start again on the 1st.`, true);
+  if (!(await canSpend(q, env, 'dataforseo', AUTHORITY_CALLS, 0))) return fail(`The monthly limit of keyword lookups is too close to look up authority, which takes ${AUTHORITY_CALLS} lookups. Lookups start again on the 1st.`, true);
   const before = (await usage(q, env)).calls;
   const r = await domainAuthority(q, env, domains);
   const calls = (await usage(q, env)).calls - before;
@@ -348,7 +348,7 @@ export async function warRoom(q: Query, env: Env, request?: Request) {
 // ---------- The route ----------
 
 const refuse = (status: number, message: string, field?: string) => json({ ok: false, message, ...(field ? { field } : {}) }, status);
-const NOT_SET = 'Add MONID_API_KEY in your hosting settings first, or DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD to use your own DataForSEO account.';
+const NOT_SET = 'Add MONID_API_KEY in your hosting settings first.';
 
 async function readBody(request: Request): Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; res: Response }> {
   if (!(request.headers.get('content-type') || '').toLowerCase().startsWith('application/json')) return { ok: false, res: refuse(415, 'Send application/json.') };

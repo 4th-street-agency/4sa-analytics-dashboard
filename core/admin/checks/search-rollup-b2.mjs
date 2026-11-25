@@ -29,7 +29,7 @@ const mod = (key, name, settings, o) => ({ key, name, settings, uses: `What ${na
 const modules = google => [
   mod('monid', 'Monid', 'MONID_API_KEY', { ok: true, configured: true, set: true, detail: 'Set.' }),
   mod('google', 'Google Search Console', 'GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET', google),
-  mod('dataforseo', 'DataForSEO', 'DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD', { ok: true, configured: true, detail: 'Uses Monid.' })
+  mod('dataforseo', 'Keyword data', 'MONID_API_KEY', { ok: true, configured: true, detail: 'Uses Monid.' })
 ];
 const GOOGLE_OFF = { ok: false, configured: true, set: true, connected: true, property: null, account: 'owner@sample.test', lastSyncAt: null,
   detail: `${OFF_TEXT} ${ACTIVATE}`, fix: { text: OFF_TEXT, url: ACTIVATE }, reconnect: false, properties: [], siteFromHost: false };

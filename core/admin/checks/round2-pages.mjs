@@ -197,7 +197,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     const t = await dlg.innerText();
     ok('r2 pages: a site health issue opens a sheet with the why, the fix and the page', /Hidden from search/.test(t) && /Fix\./.test(t) && /services/.test(t) && /1 of 6/.test(t), t);
     const brief = await dlg.locator('[data-copy]').getAttribute('data-copy');
-    ok('r2 pages: the issue sheet has Copy prompt for Claude with the page and the hand-off line', /services/.test(brief) && /Make the change in the site code, then list the files you changed\.$/.test(brief), brief);
+    ok('r2 pages: the issue sheet has Copy prompt for agent with the page and the hand-off line', /services/.test(brief) && /Make the change in the site code, then list the files you changed\.$/.test(brief), brief);
     await dlg.getByRole('button', { name: 'Next' }).click();
     ok('r2 pages: Next moves to the next open issue', /2 of 6/.test(await dlg.innerText()));
     await page.screenshot({ path: path.join(OUT, 'r2-health-sheet-1440.png') });
@@ -261,7 +261,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     await page.waitForSelector('.pz-win-chips .chip');
     ok('r2 pages: how to win runs a compare and shows the gaps and the change', await page.locator('.pz-win-chips .chip').count() === 2 && /Answer the question in the FAQ/.test(await page.locator('.pz-win').innerText()) && await page.locator('[data-win-find]').count() === 0 && s.winWrites[1].body.winnerUrl === 'https://rival.test/page', JSON.stringify(s.winWrites));
     const brief = await page.locator('.pz-win [data-copy]').getAttribute('data-copy');
-    ok('r2 pages: the card has Copy prompt for Claude with the compare and the hand-off line', /FAQ answers the question/.test(brief) && /Make the change in the site code, then list the files you changed\.$/.test(brief), brief);
+    ok('r2 pages: the card has Copy prompt for agent with the compare and the hand-off line', /FAQ answers the question/.test(brief) && /Make the change in the site code, then list the files you changed\.$/.test(brief), brief);
     await page.locator('[data-win-view][data-win-target="row"]').click();
     await page.waitForTimeout(900);
     ok('r2 pages: view in results brings the row into view', await page.evaluate(() => { const r = document.querySelector('#row-pm1n2o3p4q').getBoundingClientRect(), m = document.querySelector('#main').getBoundingClientRect(); return r.top >= m.top - 1 && r.bottom <= m.bottom + 1; }));
@@ -391,10 +391,10 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     await page.screenshot({ path: path.join(OUT, 'r2-finding-sheet-1440.png') });
     v = await axeOn(page, '.fx');
     ok('r2 pages: axe on the finding sheet: 0 violations', v.length === 0, v.join('; '));
-    await dlg.getByRole('button', { name: 'Copy prompt for Claude' }).click();
+    await dlg.getByRole('button', { name: 'Copy prompt for agent' }).click();
     await page.waitForTimeout(300);
     const clip = await page.evaluate(() => navigator.clipboard.readText());
-    ok('r2 pages: copy prompt for Claude writes the finding brief to the clipboard', /the AI audit found/.test(clip) && /sample\.test\/faq/.test(clip) && /Make the change in the site code, then list the files you changed\.$/.test(clip), clip);
+    ok('r2 pages: copy prompt for agent writes the finding brief to the clipboard', /the AI audit found/.test(clip) && /sample\.test\/faq/.test(clip) && /Make the change in the site code, then list the files you changed\.$/.test(clip), clip);
     await dlg.getByRole('button', { name: 'Mark as intended' }).click();
     await page.waitForFunction(() => /Marked as intended/.test(document.querySelector('[data-au-intended]').textContent));
     ok('r2 pages: mark as intended posts and the button says so', s.intendedWrites.length === 1 && s.intendedWrites[0].kind === 'thin-pages' && s.intendedWrites[0].intended === true && s.intendedWrites[0].domain === 'sample.test', JSON.stringify(s.intendedWrites));

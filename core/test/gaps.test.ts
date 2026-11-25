@@ -445,7 +445,7 @@ test('a ranking-drop brief names the query, the page, its before and after numbe
   assert.match(md, /"widget repair"/);
   assert.match(md, /\/services\b/);
   assert.match(md, /from 5\.0 to 9\.0/);
-  assert.match(md, /AGENTS\.md and CLAUDE\.md/);
+  assert.match(md, /AGENTS\.md and any other agent instructions/);
   assert.match(md, /no em dashes or en dashes/i);
   assert.match(md, /\/services\/widget-repair/, 'a related page from the sitemap');
   assert.doesNotMatch(md, /other\.example/, 'only this site\'s pages');

@@ -48,7 +48,7 @@
      c.scoreRing(score)                           small 0 to 100 ring: green from 40, amber 20 to 39, red under 20, None for null
      c.dot(state) c.resultPill(state, position)   cited | named | absent | none | unchecked, as a dot or a pill ("Cited, #2")
      c.propLabel(id)                              a Search Console property as people read it
-     c.copyBtn(text, {kind})                      "Copy prompt for Claude"; the app copies text to the clipboard
+     c.copyBtn(text, {kind})                      "Copy prompt for agent"; the app copies text to the clipboard
      c.posDelta(cur, prev) c.numDelta(cur, prev)  position change (a smaller number is up) and count change
      c.groupTable({cls, cols, groups, sort})      grouped table with a sticky header and sticky group bands (see below)
      c.funnel(steps)                              steps = [[name, count, targetPct?]]
@@ -231,8 +231,8 @@
     },
     // A Search Console property as people read it: the stored id keeps its format, the label drops it.
     propLabel: id => { const s = String(id || ''); return s.startsWith('sc-domain:') ? s.slice(10) : `${s.replace(/^https?:\/\//, '').replace(/\/$/, '')} (URL prefix)`; },
-    // Copy prompt for Claude: the app's hydrate copies data-copy to the clipboard.
-    copyBtn: (text, { kind = '' } = {}) => `<button type="button" class="btn${kind ? ' ' + esc(kind) : ''}" data-copy="${esc(text)}">${c.icon('copy', '')}<span>Copy prompt for Claude</span></button>`,
+    // Copy prompt for agent: the app's hydrate copies data-copy to the clipboard.
+    copyBtn: (text, { kind = '' } = {}) => `<button type="button" class="btn${kind ? ' ' + esc(kind) : ''}" data-copy="${esc(text)}">${c.icon('copy', '')}<span>Copy prompt for agent</span></button>`,
     // Position change: a smaller number is better, so a drop in the number is up and green. No earlier position: "New".
     posDelta: (cur, prev) => {
       if (cur == null || prev == null || isNaN(cur) || isNaN(prev)) return c.delta(['flat', 'New', 'small']);

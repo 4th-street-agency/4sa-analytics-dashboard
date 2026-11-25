@@ -183,11 +183,11 @@ test('POST ai/audit queues an audit labeled as this site, a competitor, or Other
   assert.equal((await audit(new Request(`${SITE}/admin/api/ai/audit?id=${own.body.audit.id}`), env)).status, 401);
   assert.equal((await post(env, cookie, { domain: 'x.example' }, '', 'https://evil.example')).status, 403);
   assert.equal((await post(env, cookie, {}, '?action=share')).status, 400);
-  // Neither route: no Monid key and no Firecrawl key.
+  // Neither route: no Monid key and no site crawl key.
   const off = await setup({ FIRECRAWL_API_KEY: undefined, MONID_API_KEY: undefined });
   const locked = await post(off.env, off.cookie, { domain: 'sample.test' });
   assert.equal(locked.status, 409);
-  assert.match(((await locked.json()) as any).message, /MONID_API_KEY.*FIRECRAWL_API_KEY/);
+  assert.match(((await locked.json()) as any).message, /MONID_API_KEY/);
   assert.equal(auditJob.every, 'continuous');
   assert.equal(auditJob.enabled(off.env), false);
 });
@@ -209,7 +209,7 @@ test('an audit finishes across several cron runs and survives a failure in the c
   t.diagnostic(`cron run 1: signals, crawl failed once (${t1 - t0} ms). cron run 2: crawl failed again and skipped, pillars, PageSpeed, AI visibility, report (${Date.now() - t1} ms)`);
   assert.deepEqual([second.more, done.status, done.progress, !!done.finished_at], [false, 'done', 100, true]);
   const rep = done.result.report;
-  assert.match(rep.notes[0], /^The crawl step failed: The site's pages could not be listed: Firecrawl answered 500: Internal error\. Page pillars are left out of the score\.$/);
+  assert.match(rep.notes[0], /^The crawl step failed: The site's pages could not be listed: The site crawl answered 500: Internal error\. Page pillars are left out of the score\.$/);
   const by = Object.fromEntries(rep.pillars.map((p: any) => [p.id, p.score]));
   assert.deepEqual([by.renderability, by.answerability, by.performance, typeof by.aiAccess, typeof by.aiVisibility], [null, null, 50, 'number', 'number']);
   assert.equal(rep.score, rollup(by), 'the score is the rollup of what was measured');
