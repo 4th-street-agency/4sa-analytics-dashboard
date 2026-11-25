@@ -30,7 +30,7 @@ One route file serves every path in `ROUTES`, keyed by the path after `/admin/ap
 | `content/search` | `gsc.ts` | GET, POST, DELETE | Search Console figures (`?days=28\|90\|365`), Sync now (`POST ?action=sync`), keep a property (`POST ?action=property`), Disconnect (`DELETE ?grant=1`) |
 | `content/summary` | `score.ts` | GET | the Content summary (below) |
 | `content/suggestions`, `content/calendar` | `gaps.ts` | GET, POST, PUT, DELETE; GET | suggestions, briefs, Push to Notion, the calendar |
-| `content/keywords` | `keywords.ts` | GET, POST, PUT | keyword targets and research |
+| `content/keywords` | `keywords.ts` | GET, POST, PUT | keyword targets and research; `GET ?keyword=` one target's card (search traffic, pages, visits, reasons, related searches and a prompt for an agent, free); `PUT { status: 'rejected' \| 'open', keywords: [1 to 100] }` removes keywords or puts them back (`?keyword=` still works) |
 | `content/competitors` | `competitors.ts` | GET, POST, DELETE | competitors, the war room, authority |
 | `content/health` | `health.ts` | GET, POST | site health, Run now, and Mark as intended (`POST ?action=ignore` or `restore` with `{ kind, url }`: kept on the finding, out of the open counts, listed in `ignored`) |
 | `ai/audit` | `audit.ts` | GET, POST | the AI audit |
