@@ -224,3 +224,30 @@ Add to the top 100 query: `AND NOT (lower(query) = ANY($4::text[])) AND query !~
 **Kept, because they are facts or internal ids:** Claude as an AI answers source, the ClaudeBot rows, bot lists in `classify.ts` and `ab-middleware.ts`, the provider slugs sent to Monid, file names, job ids, spend ledger ids, table values, past CHANGELOG entries. The code that honors a site's own keys stays in this release and is not documented; taking it out is Isaac's call, since it changes who a site with those keys pays.
 
 - [ ] Failing check in `core/admin/smoke.mjs`: no page in any fixture state, and no tool name or description, contains `firecrawl` or `dataforseo` (case ignored), and none contains `Claude` outside the AI answers source, the crawler rows and the Claude Code command.
+
+### Task 11: A brand name that holds its trade
+
+**Why:** `brandTerms` keeps every word of 5 letters or more of the site's names and `isBrand` is a substring test, so a name like "Sample Day Window Repair Services" hides every "window" and "repair" phrase from seeds, ideas and research. `isBrandedTerm` calls a term branded on any two shared words, so a tracked "A1 Window Repair Service" hides "window repair mesa" from keyword gaps, and the site's own name hides that rival from the brands named in AI answers.
+
+**Files:** create `core/server/brand-match.ts`, `core/test/brand-match.test.ts`; modify `keywords.ts`, `competitors.ts` and their tests.
+
+**Interfaces (produces):**
+```ts
+export async function siteNames(q: Query, env: Env): Promise<string[]>;   // whole names: site name, domain label, saved domain label, saved brand names
+export function commonWords(groups: string[][], queries: { keyword: string; impressions: number; position: number }[]): Set<string>;  // groups: one list of names per business
+export function isBranded(phrase: string, names: string[], common: Set<string>): boolean;
+```
+**A word is common** (a trade word, not a name) when it is in WEAK, is a place (`placeIn`), is in the names of two or more different businesses (the site and the tracked competitors, singular and plural alike), or is in 5 or more of the site's queries whose average position, weighted by impressions, is worse than `WINNING_AT` (a brand word ranks first, a trade word does not).
+
+**A phrase is branded by a name** when it is exactly that name; or the name, run together (6 characters or more), is in the phrase run together and the name has a word that is not common; or, word by word with whole words only: a one word name is there and not common; a longer name has at least two of its words there, more than half of them, and one of those is not common. Words of two characters or more count, so "a1" counts. When unsure a phrase is shown: a person can remove it.
+
+- [ ] Failing tests, each through the real callers where one exists:
+  - Names `Sample Day Window Repair Services`, no queries, no rivals: `window glass repair`, `emergency window repair`, `repair near me` are not branded; `sample day window repair services` and `sampledaywindowrepair reviews` are.
+  - Rivals `A1 Window Repair Service`, `Best Window Repair`, `Mesa Window and Door`: `window repair mesa`, `window opener fix`, `emergency spring repair` are not branded; `a1 window repair reviews` is.
+  - `Bluebird Glazing`: `bluebird glazing reviews` and `bluebirdglazing` are, `bluebird nest box` is not, `glazing cost` is not.
+  - A name made only of trade words, `Window Repair`, with 5 queries at position 20 that hold each word: `emergency window repair` is not, `window repair` is (the exact name).
+  - A place in the name, `Ohio Display Walls`, with those queries: `display walls columbus` and `display wall ohio` are not.
+  - A brand word with many queries at position 1 stays a brand word: `Novalux Films`, 6 queries holding `novalux` at position 1.2: `novalux films pricing` is branded.
+  - `creativ` in a name does not hit `creative agency`.
+  - `pickSeeds`, the write ideas of `refreshTargets`, `research`, `gapsOf` and `namedBrands` each use it: one test each, with the names above. `A1 Window Repair Service` is offered in `namedBrands` on the first site; the site's own name is not.
+- [ ] `brandTerms`, `isBrand` and `isBrandedTerm` are gone; every caller uses `brand-match.ts`. The seed rule "one per first content word" does not change. No extra query on the pages beyond one read of the queries they already read.
