@@ -87,13 +87,7 @@ A wrong or missing key is `401`, and `429` after 10 from one address in 15 minut
 claude mcp add --scope user --transport http analytics https://<site-domain>/admin/api/mcp --header "Authorization: Bearer <agent key>"
 ```
 
-For Codex, run `codex mcp add analytics --url https://<site-domain>/admin/api/mcp`, then add `bearer_token_env_var = "ANALYTICS_AGENT_KEY"` to the `[mcp_servers.analytics]` table in `~/.codex/config.toml` and set that variable to the agent key:
-
-```toml
-[mcp_servers.analytics]
-url = "https://<site-domain>/admin/api/mcp"
-bearer_token_env_var = "ANALYTICS_AGENT_KEY"
-```
+For Codex, run `codex mcp add analytics --url https://<site-domain>/admin/api/mcp --bearer-token-env-var ANALYTICS_AGENT_KEY` and set that variable to the agent key where Codex runs.
 
 `/admin/api/agent-keys` (signed in) lists keys newest first as `{ ok, master, keys: [{ id, label, scope, prefix, createdAt, createdBy, lastUsedAt, revokedAt }] }` (`master` says only whether `ANALYTICS_MCP_KEY` works; no hash is ever returned), creates one with `POST { label, scope }` (`201 { ok, key, secret }`, the key in `secret` this once) and revokes one with `DELETE ?id=`. Writes need the dashboard's own origin (`403`) and `POST` needs JSON (`415`). Who may manage keys is `canManageAgentKeys` in `permissions.ts`: everyone who can sign in. At most 25 live keys; `503` before the migration.
 
