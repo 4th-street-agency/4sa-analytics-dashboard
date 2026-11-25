@@ -12,13 +12,23 @@
     .pg-kw-cell .muted { display: block; font-size: 11.5px; margin-top: 1px; overflow-wrap: anywhere; }
     .pg-kw-path { overflow-wrap: anywhere; color: var(--ink-2); }
     .pg-kw-open { all: unset; box-sizing: border-box; cursor: pointer; display: block; min-height: 24px; padding: 3px 0; border-radius: 4px; }
-    .pg-kw-open:hover b { text-decoration: underline; text-underline-offset: 2px; }
+    .pg-kw-open:hover b, .pg-kw tbody tr:hover [data-kw-card] b { text-decoration: underline; text-underline-offset: 2px; }
+    .pg-kw tbody tr:has([data-kw-card]) { cursor: pointer; }
     .pg-kw-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .pg-cp-kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; font-size: 13px; margin: 0; }
     .pg-cp-kv dt { color: var(--ink-3); } .pg-cp-kv dd { margin: 0; overflow-wrap: anywhere; }
     .pg-cp-h { font-size: 14px; font-weight: 650; margin: 4px 0 0; }
     @media (max-width: 420px) { .pg-cp-kv { grid-template-columns: minmax(0, 1fr); gap: 2px 0; } .pg-cp-kv dd { margin-bottom: 8px; } }
     .pg-kw-lacks { margin: 6px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.5; color: var(--ink-2); }
+    .pg-kw-links li { padding: 2px 0; }
+    .pg-kw-facts { display: grid; gap: 12px; }
+    .pg-kw-facts .pg-cp-kv { grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; } .pg-kw-facts .pg-cp-kv dd { margin: 0; }
+    .fx-sec > p:last-child { margin-bottom: 0; }
+    .pg-kw-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; }
+    .pg-kw-h4 { font-size: 12px; font-weight: 600; color: var(--ink-3); margin: 16px 0 8px; }
+    .pg-kw-vis .kw-sbar { width: 160px; height: 10px; }
+    .fx-sec .kw-kv { margin-top: 0; }
+    .pg-kw-load { display: grid; gap: 8px; }
     .pg-kw-act { display: flex; flex-wrap: wrap; gap: 8px; }
     .pg-kw-status { flex: 1 0 100%; font-size: 13px; color: var(--ink-2); margin: 0; }
     .pg-kw-status:empty { display: none; }
@@ -41,7 +51,8 @@
   const n = v => (v == null ? '' : Number(v).toLocaleString('en-US'));
   const plural = (v, one, many) => `${n(v)} ${v === 1 ? one : many || one + 's'}`;
   const fmtDate = iso => { try { return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: (globalThis.AdminConfig || {}).timezone }); } catch (err) { return ''; } };
-  const pathOf = u => { const p = String(u || '').replace(/^https?:\/\/[^/]+/i, ''); return p || '/'; };
+  // A page as its path: no host, no query string, no hash.
+  const pathOf = u => { const p = String(u || '').replace(/^https?:\/\/[^/]+/i, '').replace(/[?#].*$/, ''); return p || '/'; };
   const none = c => ({ html: `<span class="muted">${c.esc('No data')}</span>`, sort: -1 });
   const cost = calls => calls === 1 ? '1 DataForSEO call' : `${n(calls)} DataForSEO calls`;
   // Through Monid: dollars on the shared Monid cap instead of calls.
@@ -82,9 +93,7 @@
       const act = t.action === 'improve' ? c.pill('acc', 'Improve') : c.pill('good', 'Write');
       const where = t.action === 'improve' && t.page ? `<span class="pg-kw-path">${c.esc(pathOf(t.page))}</span>` : '<span class="muted">New page</span>';
       return [
-        { html: t.action === 'improve'
-          ? `<button type="button" class="pg-kw-open" data-kw-improve="${c.esc(t.keyword)}" aria-haspopup="dialog"><span class="pg-kw-cell"><b>${c.esc(t.keyword)}</b>${t.topic ? `<span class="muted">${c.esc(t.topic)}</span>` : ''}</span></button>`
-          : `<span class="pg-kw-cell"><b>${c.esc(t.keyword)}</b>${t.topic ? `<span class="muted">${c.esc(t.topic)}</span>` : ''}</span>`, sort: t.keyword },
+        { html: `<button type="button" class="pg-kw-open" data-kw-card="${c.esc(t.keyword)}" data-kw-${t.action === 'improve' ? 'improve' : 'write'} aria-haspopup="dialog"><span class="pg-kw-cell"><b>${c.esc(t.keyword)}</b>${t.topic ? `<span class="muted">${c.esc(t.topic)}</span>` : ''}</span></button>`, sort: t.keyword },
         { html: act, sort: t.action },
         { html: where, sort: t.page || '' },
         t.position == null ? { html: '<span class="muted">Not ranking</span>', sort: 9999 } : { html: n(Math.round(t.position)), sort: t.position },
@@ -190,33 +199,65 @@
     redraw();
   }
 
-  // Improve sheet: what the payload says about the phrase and its page, and a brief to hand to Claude.
-  const copyBtn = (c, text) => (c.copyBtn ? c.copyBtn(text) : `<button type="button" class="btn" data-copy="${c.esc(text)}">${c.icon ? c.icon('copy', '') : ''}Copy prompt for Claude</button>`);
-  const siteName = () => String((globalThis.AdminConfig || {}).domain || 'the site');
-  function lacks(t) {
-    const out = [];
-    if (t.position == null) out.push('The page does not rank for this phrase yet, so it may not cover it.');
-    else if (t.position > 20) out.push(`It ranks at position ${Math.round(t.position)}, beyond the second page of results.`);
-    else if (t.position > 10) out.push(`It ranks at position ${Math.round(t.position)}, on the second page of results.`);
-    else out.push(`It ranks at position ${Math.round(t.position)}, on the first page. The gain is in moving up the page.`);
-    if (t.difficulty != null) out.push(`Difficulty is ${n(t.difficulty)} of 100${t.difficulty >= 60 ? ', so it needs a clearly better page than the ones ranking' : ''}.`);
-    if (t.volume == null) out.push('Search volume has not been looked up yet.');
-    return out;
+  // The keyword card: everything stored about one target and the prompt for an agent, from GET content/keywords?keyword=
+  // (core/server/keyword-card.ts). Every row opens it, and Previous and Next walk the table in the order on screen.
+  const fin = v => typeof v === 'number' && isFinite(v);
+  const pos1 = v => (fin(v) ? v.toFixed(1) : 'None');
+  const posOf = v => String(Math.round(v * 10) / 10);
+  const day = iso => (iso && Proto.fmtDay ? Proto.fmtDay(String(iso).slice(0, 10)) : '');
+  const LOADING = '<p class="sr-only" role="status">Loading</p><div class="pg-kw-load" aria-hidden="true"><span class="skbar hl"></span><span class="skbar line"></span><span class="skbar line"></span><span class="skbar chart"></span><span class="skbar line"></span><span class="skbar line"></span></div>';
+  const cardFailed = (c, status) => `<div class="card err"><div class="errmsg" role="alert"><span>${status === 404 ? 'That keyword is not a target. Reload the page.' : 'Could not load this keyword.'}</span><button type="button" class="btn" data-kw-retry>Retry</button></div></div>`;
+  const rateDelta = (c, now, was) => {
+    if (!fin(now) || !fin(was)) return c.delta(['flat', 'New', 'small']);
+    const d = Math.round((now - was) * 1000) / 10;
+    return c.delta([d > 0 ? 'up' : d < 0 ? 'down' : 'flat', `${Math.abs(d)} ${Math.abs(d) === 1 ? 'pt' : 'pts'}`, ...(d ? [] : ['small'])]);
+  };
+  function cardTraffic(c, K) {
+    const S = K.search;
+    if (!S) return `<p>${K.action === 'write' ? 'The site does not show for this search yet.' : 'Google did not show the site for this search in the last 28 days.'}</p>`;
+    const P = S.prev || {}, kv = (l, v, d) => `<div><dt>${l}</dt><dd>${c.esc(v)} ${d}</dd></div>`;
+    const rate = S.impressions ? `${(finite(S.ctr) * 100).toFixed(1)}%` : 'None', was = P.impressions ? finite(P.clicks) / P.impressions : null;
+    const line = c.posLine(S.weeks), dates = [day(S.from), day(S.to)].filter(Boolean).join(' to ');
+    return `${dates ? `<p>${c.esc(dates)}. Changes are against the 28 days before.</p>` : ''}
+      <dl class="kw-kv">${kv('Impressions', n(finite(S.impressions)), c.numDelta(finite(S.impressions), finite(P.impressions)))}${kv('Clicks', n(finite(S.clicks)), c.numDelta(finite(S.clicks), finite(P.clicks)))}${kv('Click rate', rate, rateDelta(c, S.impressions ? finite(S.ctr) : null, was))}${kv('Position', pos1(S.position), c.posDelta(fin(S.position) ? S.position : null, fin(P.position) ? P.position : null))}</dl>
+      ${line ? `<h4 class="pg-kw-h4">Position, 12 weeks</h4>${line}` : ''}`;
   }
-  function improveBrief(t) {
-    return `Improve the page ${pathOf(t.page)} on ${siteName()} so it ranks higher for "${t.keyword}". ${lacks(t).join(' ')} ${t.volume != null ? `About ${n(t.volume)} searches a month. ` : ''}Make the page answer the phrase directly near the top, cover the questions people ask around it, and keep the title and headings specific to it. Make the change in the site code, then list the files you changed.`;
+  function cardBody(c, K) {
+    const arr = v => (Array.isArray(v) ? v : []), sec = (title, html) => (html ? `<section class="fx-sec"><h3>${c.esc(title)}</h3>${html}</section>` : '');
+    const improve = K.action === 'improve', V = K.visits;
+    const facts = [['Page', improve && K.page ? c.pageLink(K.page) : 'New page'], ['Searches a month', fin(K.volume) ? n(K.volume) : 'No data'], ['Difficulty', fin(K.difficulty) ? `${n(K.difficulty)} of 100` : 'No data'],
+      ['Cost per click', fin(K.cpc) ? `$${K.cpc.toFixed(2)}` : ''], ['Last refreshed', K.refreshedAt ? c.esc(fmtDate(K.refreshedAt)) : '']].filter(f => f[1]);
+    const pages = arr(K.pages).map(p => `<li><span>${c.pageLink(p.page)} <span class="muted">${c.esc([plural(finite(p.impressions), 'impression'), plural(finite(p.clicks), 'click'), fin(p.position) ? `position ${posOf(p.position)}` : ''].filter(Boolean).join(', '))}</span></span></li>`);
+    const related = arr(K.related).map(r => `<li><span><strong>${c.esc(r.keyword)}</strong> <span class="muted">${c.esc([r.action === 'write' ? 'Write a page' : `Improve${r.page ? ' ' + r.page : ''}`, fin(r.position) ? `position ${posOf(r.position)}` : '', fin(r.impressions) ? plural(r.impressions, 'impression') : '', fin(r.volume) ? `${n(r.volume)} searches a month` : ''].filter(Boolean).join(', '))}</span></span></li>`);
+    const reasons = arr(K.reasons).map(x => `<li>${c.esc(x)}</li>`), links = arr(K.links).map(l => `<li>${c.pageLink(l)}</li>`);
+    return `<div class="pg-kw-facts"><p class="pg-kw-tags">${improve ? c.pill('acc', 'Improve') : c.pill('good', 'Write')}${K.topic ? `<span class="muted">${c.esc(K.topic)}</span>` : ''}</p>
+        <dl class="pg-cp-kv">${facts.map(([a, b]) => `<dt>${c.esc(a)}</dt><dd>${b}</dd>`).join('')}</dl></div>
+      ${sec('Search traffic', cardTraffic(c, K))}
+      ${V ? sec('Visits to the page', `<p>${V.total ? `${plural(V.total, 'tracked visit')} that landed on it, in the same 28 days.` : 'No tracked visits landed on it in the same 28 days.'}</p>${V.total ? `<div class="pg-kw-vis">${c.sourceBar(c.SOURCES.map(([k]) => finite(V[k])), { counts: true })}</div>` : ''}`) : ''}
+      ${pages.length ? sec('Your pages for this search', `<ul class="pg-kw-rej">${pages.join('')}</ul>`) : ''}
+      ${reasons.length ? sec('Why it is here', `<ul class="pg-kw-lacks">${reasons.join('')}</ul>`) : ''}
+      ${links.length ? sec('Link to it from', `<ul class="pg-kw-lacks pg-kw-links">${links.join('')}</ul>`) : ''}
+      ${related.length ? sec('Related searches', `<ul class="pg-kw-rej">${related.join('')}</ul>`) : ''}
+      ${K.prompt ? `<div class="pg-kw-act">${c.copyBtn(K.prompt, { kind: 'primary' })}</div>` : ''}`;
   }
-  function openImprove(opener, x, keyword) {
-    const c = Proto.c, t = x.targets.find(r => r.keyword === keyword && r.action === 'improve');
-    if (!t) return;
-    const s = Proto.sheet({ opener, title: t.keyword, saveLabel: 'Done', rerender: false, onSave: () => true });
-    s.host.querySelector('.fx-foot .quiet').hidden = true;
-    const kv = [['Page', pathOf(t.page)], ['Position', t.position == null ? 'Not ranking' : String(Math.round(t.position))], ['Searches a month', t.volume == null ? 'No data' : n(t.volume)], ['Difficulty', t.difficulty == null ? 'No data' : n(t.difficulty)]];
-    if (t.topic) kv.unshift(['Topic', t.topic]);
-    s.body.innerHTML = `<dl class="pg-cp-kv">${kv.map(([a, b]) => `<dt>${c.esc(a)}</dt><dd>${c.esc(b)}</dd>`).join('')}</dl>
-      <div><p class="pg-cp-h">What the page lacks</p><ul class="pg-kw-lacks">${lacks(t).map(l => `<li>${c.esc(l)}</li>`).join('')}</ul></div>
-      <div class="pg-kw-act">${copyBtn(c, improveBrief(t))}</div>`;
-    if (Proto.hydrate) Proto.hydrate(s.body);
+  function openCard(opener, x, pg) {
+    const c = Proto.c, by = new Map(x.targets.map(t => [t.keyword, t]));
+    const items = [...pg.querySelectorAll('tbody [data-kw-card]')].map(b => by.get(b.dataset.kwCard)).filter(Boolean);
+    const at = items.findIndex(t => t.keyword === opener.dataset.kwCard);
+    if (at < 0) return;
+    let on = null; // the keyword on screen: an answer that arrives after Previous or Next is dropped
+    const read = (body, t) => {
+      const my = on = {}, draw = html => { if (on === my && body.isConnected) Proto.redraw(body, html); };
+      Proto.get(`content/keywords?keyword=${encodeURIComponent(t.keyword)}`)
+        .then(K => draw(K && typeof K.keyword === 'string' ? cardBody(c, K) : cardFailed(c, 0)), err => draw(cardFailed(c, (err && err.status) || 0)));
+    };
+    const sh = Proto.detailSheet({ opener, title: t => t.keyword, items, index: at, render: () => LOADING, onShow: read });
+    sh.body.addEventListener('click', e => {
+      if (!e.target.closest('[data-kw-retry]')) return;
+      sh.host.querySelector('[data-save]').focus({ preventScroll: true });
+      sh.body.innerHTML = LOADING;
+      read(sh.body, items[sh.index()]);
+    });
   }
 
   function hydrateKeywords(root, ctx) {
@@ -225,14 +266,16 @@
     pg.dataset.kwReady = '1';
     if (sorted) { const th = pg.querySelector(`table th[data-col="${sorted[0]}"]`); for (let i = 0; th && i < sorted[1]; i++) th.click(); sorted = null; }
     pg.addEventListener('click', e => {
-      const b = e.target.closest('[data-kw-refresh], [data-kw-research], [data-kw-remove], [data-kw-restore], [data-kw-improve]');
+      // A row opens its card from anywhere on it but a button, a link or the end of a text selection.
+      const row = e.target.closest('tbody tr'), rowBtn = row && !e.target.closest('a, button') && (window.getSelection() || {}).isCollapsed !== false && row.querySelector('[data-kw-card]');
+      const b = e.target.closest('[data-kw-refresh], [data-kw-research], [data-kw-remove], [data-kw-restore], [data-kw-card]') || rowBtn;
       if (!b || b.getAttribute('aria-disabled') === 'true') return;
       e.stopPropagation();
       const x = ctx.x;
       if (!x) return;
       if (b.matches('[data-kw-refresh]')) confirmRefresh(b, x, pg);
       else if (b.matches('[data-kw-research]')) openResearch(b, x);
-      else if (b.matches('[data-kw-improve]')) openImprove(b, x, b.dataset.kwImprove);
+      else if (b.matches('[data-kw-card]')) openCard(b, x, pg);
       else if (b.matches('[data-kw-remove]')) change(b, b.dataset.kwRemove, 'rejected', `Removed "${b.dataset.kwRemove}". It stays out, even after a refresh.`);
       else change(b, b.dataset.kwRestore, 'open', `Put "${b.dataset.kwRestore}" back.`);
     });

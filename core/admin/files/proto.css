@@ -776,3 +776,21 @@ tr.flash td { animation: flashbg 1.4s var(--ease); }
 .kw-said { position: sticky; bottom: -34px; z-index: 5; margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--raised); box-shadow: var(--pill-shadow); color: var(--ink); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
 .kw-said:empty { display: none; }
 .kw-said:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+/* Visits by source, position by week and the four numbers of a query: the Keyword map and the keyword card. */
+.kw-src { display: inline-flex; align-items: center; flex-wrap: wrap; row-gap: 4px; gap: 8px; }
+.kw-sbar { display: inline-flex; width: 84px; height: 8px; border-radius: 4px; overflow: hidden; gap: 2px; background: var(--card); flex: none; }
+.kw-sbar i { display: block; height: 100%; min-width: 3px; }
+.kw-sbar.none { box-shadow: inset 0 0 0 1px var(--line-2); }
+.kw-sg { font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kw-chk { font-size: 11px; padding: 2px 6px; cursor: help; }
+.kw-slist li { display: inline-flex; align-items: center; gap: 5px; }
+.kw-slist i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+.kw-slist { list-style: none; padding: 0; margin: 10px 0 0; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--ink-3); }
+.kw-slist b { color: var(--ink); margin-left: 2px; font-variant-numeric: tabular-nums; }
+.kw-s-google { background: var(--accent); } .kw-s-bing { background: oklch(62% 0.09 245); } .kw-s-ai { background: oklch(66% 0.09 185); } .kw-s-direct { background: var(--t7); } .kw-s-other { background: var(--t4); }
+.kw-kv { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 16px 0 0; }
+.kw-kv dt { font-size: 12px; color: var(--ink-3); } .kw-kv dd { margin: 2px 0 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.kw-kv dd .delta { font-size: 11.5px; margin-left: 4px; letter-spacing: 0; }
+.kw-spark { width: 100%; max-width: 280px; height: auto; display: block; }
+.kw-spark path { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.kw-spark circle { fill: var(--accent); stroke: var(--card); stroke-width: 2; }

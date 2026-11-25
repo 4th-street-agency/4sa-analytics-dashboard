@@ -2,12 +2,15 @@
 // confirmed; Research; Remove and put back; a wrong login and a failed read say so; the targets table fits at 390 and 320;
 // axe in light and dark. Served by this file's mock() only while the test's state has `kw`.
 import path from 'node:path';
-import { competitorsAnswer, keywordsAnswer } from '../fixtures/keywords.mjs';
+import { competitorsAnswer, keywordCard, keywordsAnswer } from '../fixtures/keywords.mjs';
 
 const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'];
 const URL_KW = '#/content/keywords';
 
-export function mock(ep, req, url, s, answer) {
+const CARD_404 = 'That keyword is not a target. Reload the page.';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+export async function mock(ep, req, url, s, answer) {
   const cp = s.cp;
   if (cp && ep === 'content/suggestions') {
     // Workstream 2 builds this endpoint; here it only records what the competitor sheet sends.
@@ -33,9 +36,15 @@ export function mock(ep, req, url, s, answer) {
     if (m === 'DELETE') { cp.data = { ...cp.data, competitors: cp.data.competitors.filter(x => x.domain !== url.searchParams.get('domain')) }; return answer(200, { ok: true }); }
     return answer(400, { ok: false, message: 'Not a competitors request.' });
   }
-  const k = s.kw;
+  const k = s.kw, m = req.method();
+  // One keyword's card. The round 2 pages read the list from their own mock, and their card from here.
+  if (ep === 'content/keywords' && m === 'GET' && url.searchParams.get('keyword') !== null && (k || s.u2)) {
+    const kw = url.searchParams.get('keyword'), o = k || {};
+    if (o.wait && o.wait[kw]) await sleep(o.wait[kw]);
+    (s.cardGets = s.cardGets || []).push(kw);
+    return o.cardStatus ? answer(o.cardStatus, { ok: false, message: o.cardStatus === 404 ? CARD_404 : 'Not available.' }) : answer(200, keywordCard(kw));
+  }
   if (!k || ep !== 'content/keywords') return undefined;
-  const m = req.method();
   if (m === 'GET') { k.gets = (k.gets || 0) + 1; return k.status ? answer(k.status, { ok: false, message: 'Not available.' }) : answer(200, k.data); }
   let body = null; try { body = req.postDataJSON(); } catch (err) { /* no body */ }
   (k.writes = k.writes || []).push({ method: m, query: url.search, body });
@@ -246,7 +255,181 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     await ctx.close();
   }
 
+  await keywordCards({ open, ok, BASE, OUT, AXE, axeRun, state, wait });
   await competitors({ open, ok, BASE, OUT, AXE, axeRun, fit });
+}
+
+// ---------- The keyword card ----------
+async function keywordCards({ open, ok, BASE, OUT, AXE, axeRun, state, wait }) {
+  const FULL = 'sample service cost', BARE = 'sample service near me', WRITE = 'how long does a sample service take', LONG = 'sample service checklist for a very long winded kitchen table renovation project';
+  const opener = (page, kw) => page.locator('.pg-kw [data-kw-card]', { hasText: kw }).first();
+  const rowOf = (page, kw) => page.locator('.pg-kw tbody tr', { has: page.locator('b', { hasText: kw }) }).first();
+  const ready = page => page.waitForSelector('.fx-host.fx-open .fx [data-copy]');
+  const shut = async page => { await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.querySelector('.fx-host')); };
+  const heads = page => page.locator('.fx-body h3').allInnerTexts();
+  {
+    const s = state('live');
+    const { ctx, page } = await open(1440, 1000, s, { url: BASE + URL_KW });
+    await ctx.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
+    await wait(page);
+    const rows = await page.evaluate(() => [...document.querySelectorAll('.pg-kw tbody tr')].map(r => { const b = r.querySelector('button[data-kw-card]'); return !!b && b.getAttribute('aria-haspopup') === 'dialog' && b.getBoundingClientRect().height >= 24 && !r.querySelector('button button'); }));
+    ok('keyword card: every row, Improve and Write, has its own button of 24px or more that opens a dialog', rows.length === 5 && rows.every(Boolean), JSON.stringify(rows));
+    ok('keyword card: the Page column shows the path without a query string', /\/pricing/.test(await rowOf(page, FULL).innerText()) && !/utm_|\?/.test(await rowOf(page, FULL).innerText()), await rowOf(page, FULL).innerText());
+
+    // Improve, everything.
+    await opener(page, FULL).click(); await ready(page); await page.waitForTimeout(350);
+    const t = await page.locator('.fx').innerText();
+    ok('keyword card: it is the detail sheet, named for the keyword, with n of m', (await page.locator('.fx-detail h2').innerText()) === FULL && (await page.locator('.dsh-n').innerText()) === '1 of 5');
+    ok('keyword card: an Improve has every section, in order', JSON.stringify(await heads(page)) === JSON.stringify(['Search traffic', 'Visits to the page', 'Your pages for this search', 'Why it is here', 'Related searches']), JSON.stringify(await heads(page)));
+    ok('keyword card: the pills and facts', /Improve/.test(t) && /sample service/.test(t) && /Page\s*\/pricing/.test(t) && /Searches a month\s*1,900/.test(t) && /Difficulty\s*34 of 100/.test(t) && /Cost per click\s*\$4\.20/.test(t) && /Last refreshed\s*Oct 19, 2026/.test(t), t.slice(0, 400));
+    const kv = await page.locator('.fx .kw-kv > div').allInnerTexts();
+    ok('keyword card: impressions, clicks, click rate and position, each with its change', kv.length === 4 && /Impressions\s*1,240\s*▲\s*260/.test(kv[0]) && /Clicks\s*31\s*▼\s*3/.test(kv[1]) && /Click rate\s*2\.5%\s*▼\s*1 pt$/.test(kv[2]) && /Position\s*9\.2\s*▼\s*1\.4/.test(kv[3]), JSON.stringify(kv));
+    ok('keyword card: it names its dates and draws 12 weeks of position', /Sep 21 to Oct 18/.test(t) && await page.locator('.fx .kw-spark').count() === 1 && /Average position by week: none, none, 12\.4/.test(await page.locator('.fx .kw-spark').getAttribute('aria-label')));
+    ok('keyword card: visits to the page by source, with the total', /71 tracked visits/.test(t) && /Google 54%/.test(t) && /AI\s*6/.test(t) && await page.locator('.fx .kw-sbar i').count() === 5, t.slice(t.indexOf('Visits'), t.indexOf('Visits') + 200));
+    ok('keyword card: the site\'s pages for the search, with their numbers', /\/pricing 1,100 impressions, 30 clicks, position 8\.9/.test(t) && /140 impressions, 1 click, position 14\.6/.test(t), t.slice(t.indexOf('Your pages'), t.indexOf('Your pages') + 300));
+    ok('keyword card: the reasons, and related searches with their numbers', await page.locator('.fx .pg-kw-lacks li').count() === 6 && /Difficulty is medium \(34 of 100\)\./.test(t) && /Improve \/services\/design, position 14, 60 impressions/.test(t) && /Write a page, 590 searches a month/.test(t), t.slice(t.indexOf('Related')));
+    ok('keyword card: outside text is shown as text', await page.locator('.fx img').count() === 0 && /<img src=x> sample/.test(t) && /<b>checklist<\/b>/.test(t));
+    const copy = page.locator('.fx [data-copy]'), want = keywordCard(FULL).prompt;
+    ok('keyword card: one Copy prompt for agent, last in the card, holding the server\'s prompt', await copy.count() === 1 && (await copy.innerText()) === 'Copy prompt for agent' && await copy.getAttribute('data-copy') === want && /list the files you changed\.$/.test(want) && await page.evaluate(() => { const b = document.querySelector('.fx-body'); return b.lastElementChild.contains(b.querySelector('[data-copy]')); }));
+    await copy.click();
+    const clip = await page.evaluate(() => navigator.clipboard.readText().catch(() => 'BLOCKED'));
+    ok('keyword card: copying puts the prompt on the clipboard as text', clip === want, clip.slice(0, 200));
+    ok('keyword card: nothing in it names a provider or Claude', !/dataforseo|firecrawl|claude/i.test(await page.locator('.fx').evaluate(e => e.outerHTML)));
+    await page.evaluate(() => { document.querySelector('.fx-body').scrollTop = 0; }); await page.waitForTimeout(1700);
+    await page.screenshot({ path: path.join(OUT, 'keyword-card-improve-1440.png') });
+    await page.evaluate(() => { const b = document.querySelector('.fx-body'); b.scrollTop = b.scrollHeight; });
+    await page.screenshot({ path: path.join(OUT, 'keyword-card-improve-end-1440.png') });
+    await page.addScriptTag({ content: AXE });
+    let v = await axeRun(page);
+    ok('keyword card: axe on the Improve card, light: 0 violations', v.length === 0, v.join('; '));
+    await shut(page);
+    ok('keyword card: Escape closes it and focus returns to its row', await page.evaluate(k => document.activeElement.dataset.kwCard === k, FULL));
+
+    // From anywhere else on the row, but not from Remove or a text selection; and from the keyboard.
+    await rowOf(page, FULL).locator('td').nth(5).click(); await ready(page);
+    ok('keyword card: a click anywhere else on the row opens it', (await page.locator('.fx-detail h2').innerText()) === FULL);
+    await shut(page);
+    ok('keyword card: and focus still returns to the row\'s button', await page.evaluate(k => document.activeElement.dataset.kwCard === k, FULL));
+    await rowOf(page, WRITE).locator('td').nth(2).click(); await ready(page);
+    ok('keyword card: a Write row opens too', (await page.locator('.fx-detail h2').innerText()) === WRITE);
+    await shut(page);
+    await page.evaluate(() => { const td = document.querySelector('.pg-kw tbody tr td:nth-child(3)'), r = document.createRange(); r.selectNodeContents(td); const g = getSelection(); g.removeAllRanges(); g.addRange(r); td.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    await page.waitForTimeout(250);
+    ok('keyword card: a click that ends a text selection does not open it', await page.locator('.fx-host').count() === 0);
+    await page.evaluate(() => getSelection().removeAllRanges());
+    await opener(page, BARE).focus(); await page.keyboard.press('Enter'); await ready(page);
+    ok('keyword card: Enter on the row\'s button opens it', (await page.locator('.fx-detail h2').innerText()) === BARE);
+
+    // Improve, bare.
+    const bt = await page.locator('.fx').innerText();
+    ok('keyword card: with nothing looked up and no click, only the sections with something to show', JSON.stringify(await heads(page)) === JSON.stringify(['Search traffic', 'Visits to the page', 'Why it is here']) && await page.locator('.fx .kw-spark').count() === 0 && !/Position, 12 weeks/.test(bt), JSON.stringify(await heads(page)));
+    ok('keyword card: what was not looked up reads No data, never 0, and an unknown cost or date is left out', /Searches a month\s*No data/.test(bt) && /Difficulty\s*No data/.test(bt) && !/Cost per click|Last refreshed/.test(bt), bt.slice(0, 300));
+    ok('keyword card: no visit says so, and no earlier number reads New', /No tracked visits/.test(bt) && /Position\s*14\.0\s*▬\s*New/.test(bt), bt);
+    await page.waitForTimeout(350);
+    await page.screenshot({ path: path.join(OUT, 'keyword-card-bare-1440.png') });
+    v = await axeRun(page);
+    ok('keyword card: axe on the bare card, light: 0 violations', v.length === 0, v.join('; '));
+
+    // Next to the Write.
+    await page.locator('.fx [data-next]').click();
+    await page.waitForFunction(k => document.querySelector('.fx h2').textContent === k && document.querySelector('.fx [data-copy]'), WRITE);
+    const wt = await page.locator('.fx').innerText();
+    ok('keyword card: Next moves to the next row', /3 of 5/.test(await page.locator('.dsh-n').innerText()));
+    ok('keyword card: a Write says plainly that the site does not show, with no visits and no traffic numbers', /The site does not show for this search yet\./.test(wt) && await page.locator('.fx .kw-kv').count() === 0 && JSON.stringify(await heads(page)) === JSON.stringify(['Search traffic', 'Why it is here', 'Link to it from', 'Related searches']) && /Page\s*New page/.test(wt), JSON.stringify([await heads(page), wt]));
+    ok('keyword card: a Write lists the pages to link from, each with its card on the Page map', JSON.stringify(await page.locator('.fx a.itemlink').evaluateAll(els => els.map(a => a.getAttribute('href')))) === JSON.stringify(['#/page-map?page=%2Fpricing', '#/page-map?page=%2Fservices%2Fdesign']));
+    await page.waitForTimeout(350);
+    await page.screenshot({ path: path.join(OUT, 'keyword-card-write-1440.png') });
+    v = await axeRun(page);
+    ok('keyword card: axe on the Write card, light: 0 violations', v.length === 0, v.join('; '));
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForFunction(k => document.querySelector('.fx h2').textContent === k, BARE);
+    ok('keyword card: the Left arrow goes back', /2 of 5/.test(await page.locator('.dsh-n').innerText()));
+    await shut(page);
+
+    // Previous and Next follow the table's order on screen.
+    await page.locator('.pg-kw thead .thb', { hasText: 'Keyword' }).first().click();
+    const order = await page.locator('.pg-kw tbody [data-kw-card]').evaluateAll(els => els.map(e => e.dataset.kwCard));
+    await page.locator('.pg-kw tbody [data-kw-card]').first().click(); await ready(page);
+    const seen = [];
+    for (let i = 0; i < 5; i++) { seen.push(await page.locator('.fx h2').innerText()); if (i < 4) await page.locator('.fx [data-next]').click(); }
+    ok('keyword card: Previous and Next walk the table in the order on screen', JSON.stringify(seen) === JSON.stringify(order) && order[0] !== FULL && await page.locator('.fx [data-next]').isDisabled(), JSON.stringify([order, seen]));
+    await shut(page);
+
+    // Remove never opens the card.
+    await page.getByRole('button', { name: 'Remove ' + BARE }).click();
+    await page.waitForFunction(() => /^Removed/.test(document.querySelector('.pg-kw-status').textContent));
+    ok('keyword card: Remove does not open the card', await page.locator('.fx-host').count() === 0 && s.kw.writes.length === 1);
+
+    // A page link leaves for the Page map.
+    await opener(page, FULL).click(); await ready(page); await page.waitForTimeout(300);
+    await page.locator('.fx a.itemlink').first().click();
+    await page.waitForFunction(() => location.hash.startsWith('#/page-map'));
+    ok('keyword card: a page in it goes to its card on the Page map', true);
+    await ctx.close();
+  }
+
+  // Slow, late, failed and missing.
+  {
+    const s = state('live', { wait: { [FULL]: 1200 } });
+    const { ctx, page } = await open(1440, 1000, s, { url: BASE + URL_KW });
+    await wait(page);
+    await opener(page, FULL).click(); await page.waitForSelector('.fx-host.fx-open .fx'); await page.waitForTimeout(200);
+    ok('keyword card: while it loads it shows a skeleton and says Loading', await page.locator('.fx .skbar').count() >= 4 && /Loading/.test(await page.locator('.fx [role="status"]').first().textContent()) && await page.locator('.fx [data-copy]').count() === 0);
+    await page.screenshot({ path: path.join(OUT, 'keyword-card-loading-1440.png') });
+    await page.locator('.fx [data-next]').click(); await ready(page);
+    await page.waitForTimeout(1500);
+    ok('keyword card: an answer that arrives after Next is not drawn over the next card', (await page.locator('.fx h2').innerText()) === BARE && /\/services\/design/.test(await page.locator('.fx-body').innerText()) && !/1,900/.test(await page.locator('.fx-body').innerText()) && s.cardGets.length === 2, JSON.stringify(s.cardGets));
+    await shut(page);
+    s.kw.cardStatus = 500;
+    await opener(page, WRITE).click(); await page.waitForSelector('.fx [data-kw-retry]');
+    ok('keyword card: a failed read says so with Retry', /Could not load this keyword\./.test(await page.locator('.fx-body').innerText()) && await page.locator('.fx [data-copy]').count() === 0);
+    await page.waitForTimeout(350);
+    await page.addScriptTag({ content: AXE });
+    const v = await axeRun(page);
+    ok('keyword card: axe on a failed card: 0 violations', v.length === 0, v.join('; '));
+    s.kw.cardStatus = 0;
+    await page.locator('.fx [data-kw-retry]').click(); await ready(page);
+    ok('keyword card: Retry reads it again, with focus still in the sheet', /does not show for this search/.test(await page.locator('.fx-body').innerText()) && await page.evaluate(() => document.querySelector('.fx').contains(document.activeElement)));
+    await shut(page);
+    s.kw.cardStatus = 404;
+    await opener(page, LONG).click(); await page.waitForSelector('.fx [data-kw-retry]');
+    ok('keyword card: a keyword that is no longer a target says so', (await page.locator('.fx-body').innerText()).includes(CARD_404));
+    await ctx.close();
+  }
+
+  // Dark, and phone widths.
+  {
+    const { ctx, page } = await open(1440, 1000, state('live'), { scheme: 'dark', url: BASE + URL_KW });
+    await wait(page);
+    await page.addScriptTag({ content: AXE });
+    for (const [kw, name] of [[FULL, 'improve'], [BARE, 'bare'], [WRITE, 'write']]) {
+      await opener(page, kw).click(); await ready(page); await page.waitForTimeout(350);
+      await page.screenshot({ path: path.join(OUT, `keyword-card-${name}-dark-1440.png`) });
+      const v = await axeRun(page);
+      ok(`keyword card: axe on the ${name} card, dark: 0 violations`, v.length === 0, v.join('; '));
+      await shut(page);
+    }
+    await ctx.close();
+  }
+  for (const [w, scheme] of [[390, 'light'], [390, 'dark'], [320, 'light']]) {
+    const { ctx, page } = await open(w, 844, state('live'), { scheme, url: BASE + URL_KW });
+    await wait(page);
+    const bad = [];
+    for (const [kw, name] of [[FULL, 'improve'], [BARE, 'bare'], [WRITE, 'write'], [LONG, 'long']]) {
+      await opener(page, kw).click(); await ready(page); await page.waitForTimeout(350);
+      const m = await page.evaluate(() => { const d = document.querySelector('.fx').getBoundingClientRect(), b = document.querySelector('.fx-body'), bs = [...document.querySelectorAll('.fx button, .fx a[href]')].filter(e => e.getClientRects().length).map(e => e.getBoundingClientRect());
+        return { l: Math.round(d.left), r: Math.round(d.right), vw: innerWidth, over: b.scrollWidth - b.clientWidth, minH: Math.round(Math.min(...bs.map(r => r.height))), doc: document.documentElement.scrollWidth - innerWidth }; });
+      if (m.l < 0 || m.r > m.vw || m.over > 0 || m.minH < 24 || m.doc > 0) bad.push(`${name} ${JSON.stringify(m)}`);
+      if (w === 390 && name !== 'long') {
+        const tag = `keyword-card-${name}${scheme === 'dark' ? '-dark' : ''}-390`;
+        await page.screenshot({ path: path.join(OUT, `${tag}.png`) });
+        if (name === 'improve') { await page.evaluate(() => { const b = document.querySelector('.fx-body'); b.scrollTop = b.scrollHeight; }); await page.screenshot({ path: path.join(OUT, `${tag}-end.png`) }); }
+      }
+      await shut(page);
+    }
+    ok(`keyword card: at ${w}px (${scheme}) every card fits, does not scroll sideways and has buttons of 24px or more`, !bad.length, bad.join(' | '));
+    await ctx.close();
+  }
 }
 
 // ---------- Competitors ----------
