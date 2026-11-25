@@ -20,7 +20,7 @@ import { groupTopics } from './topics.ts';
 import { eventEnv, type Env, type Query, type Row } from './shared.ts';
 
 const TOP = 100;
-const WEEKS = 12;
+export const WEEKS = 12;
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const r4 = (n: number) => Math.round(n * 10_000) / 10_000;
 const num = (v: unknown) => Number(v ?? 0) || 0;
@@ -67,9 +67,44 @@ export function needsCheck(gscClicks: number, tracked: number): boolean {
 }
 
 /** A page as the path both sides share: no host, no query, no trailing slash except the home page. */
-const pathOf = (url: string): string => {
+export const pathOf = (url: string): string => {
   try { const u = new URL(url); return u.pathname.replace(/\/+$/, '') || '/'; } catch { return String(url).split(/[?#]/)[0]!.replace(/\/+$/, '') || '/'; }
 };
+
+export type Weeks = Array<number | null>;
+/** The 12 week position line of each query, ending on to: oldest first, null for a week with no impressions. keyOf joins spellings of one query. */
+export async function weekLines(q: Query, to: string, names: string[], keyOf: (query: string) => string = x => x): Promise<Map<string, Weeks>> {
+  const rows = await q(
+    `SELECT query, (($2::date - day) / 7)::int AS k, sum(impressions)::int AS i, sum(position::float8 * impressions) AS w
+     FROM a_gsc_rows WHERE day BETWEEN ($2::date - ${WEEKS * 7 - 1}) AND $2::date AND query = ANY($1::text[]) GROUP BY query, k`, [names, to]);
+  const sums = new Map<string, Array<{ i: number; w: number }>>();
+  for (const r of rows) {
+    const key = keyOf(String(r.query)), list = sums.get(key) || sums.set(key, Array.from({ length: WEEKS }, () => ({ i: 0, w: 0 }))).get(key)!;
+    const at = list[WEEKS - 1 - num(r.k)];
+    if (at) { at.i += num(r.i); at.w += num(r.w); }
+  }
+  return new Map([...sums].map(([key, list]) => [key, list.map(x => (x.i > 0 ? r1(x.w / x.i) : null))]));
+}
+
+export interface Sources { google: number; bing: number; ai: number; direct: number; other: number }
+/** Tracked visits from one day to another that landed on each of these paths, by the source of the session's first touch. */
+export async function landedOn(q: Query, env: Env, from: string, to: string, paths: Iterable<string>): Promise<Record<string, Sources>> {
+  const out: Record<string, Sources> = {};
+  for (const p of paths) out[p] = { google: 0, bing: 0, ai: 0, direct: 0, other: 0 };
+  // One row per session, the first pageview and its first touch, grouped by landing path.
+  const landed = await q(
+    `SELECT path, referrer_host, utm_source, utm_medium, utm_campaign, count(*)::int AS n FROM (
+       SELECT DISTINCT ON (session) path, referrer_host, utm_source, utm_medium, utm_campaign FROM a_events
+       WHERE env = $1::text AND NOT is_test AND NOT is_internal AND type = 'pageview'
+         AND ts >= (($2::date)::timestamp AT TIME ZONE $4::text) AND ts < ((($3::date) + 1)::timestamp AT TIME ZONE $4::text)
+       ORDER BY session, ts, id) s GROUP BY path, referrer_host, utm_source, utm_medium, utm_campaign`, [eventEnv(env), from, to, timezone(env)]);
+  for (const r of landed) {
+    const p = pathOf(String(r.path || '/'));
+    if (!out[p]) continue;
+    out[p][sourceClass({ referrer_host: r.referrer_host as string | null, utm_source: r.utm_source as string | null, utm_medium: r.utm_medium as string | null, utm_campaign: r.utm_campaign as string | null })] += num(r.n);
+  }
+  return out;
+}
 
 const empty = (base: Record<string, unknown>) => ({
   ok: true, configured: !!base.configured, connected: !!base.connected, property: base.property ?? null,
@@ -91,23 +126,15 @@ export async function keywordMap(q: Query, env: Env, _request: Request, base: Re
      ORDER BY i DESC, c DESC, query LIMIT ${TOP}`, [from, to, prevFrom, removed, OPERATOR]);
   if (!rows.length) return { ...empty(base), removed, operators };
   const names = rows.map(r => String(r.query));
-  const [tops, series, targets, pageClicks] = await Promise.all([
+  const [tops, weeksOf, targets, pageClicks] = await Promise.all([
     q(`SELECT DISTINCT ON (query) query, page FROM (SELECT query, page, sum(impressions) AS i FROM a_gsc_rows WHERE day BETWEEN $1::date AND $2::date AND query = ANY($3::text[]) GROUP BY query, page) t
        ORDER BY query, i DESC, page`, [from, to, names]),
-    q(`SELECT query, (($2::date - day) / 7)::int AS k, sum(impressions)::int AS i, sum(position::float8 * impressions) AS w
-       FROM a_gsc_rows WHERE day BETWEEN ($2::date - ${WEEKS * 7 - 1}) AND $2::date AND query = ANY($1::text[]) GROUP BY query, k`, [names, to]),
+    weekLines(q, to, names),
     q(`SELECT keyword, topic FROM a_keyword_targets WHERE status = 'open' AND topic IS NOT NULL AND keyword = ANY($1::text[])`, [names]).catch(err => { if ((err as { code?: string })?.code === '42P01') return [] as Row[]; throw err; }),
     q(`SELECT page, sum(clicks)::int AS c FROM a_gsc_rows WHERE day BETWEEN $1::date AND $2::date GROUP BY page`, [from, to])
   ]);
 
   const pageOf = new Map(tops.map(r => [String(r.query), pathOf(String(r.page))]));
-  const weeksOf = new Map<string, Array<number | null>>();
-  for (const r of series) {
-    const arr = weeksOf.get(String(r.query)) || Array<number | null>(WEEKS).fill(null);
-    const i = num(r.i);
-    if (i > 0 && num(r.k) >= 0 && num(r.k) < WEEKS) arr[WEEKS - 1 - num(r.k)] = r1(num(r.w) / i);
-    weeksOf.set(String(r.query), arr);
-  }
   // The topic: an open keyword target's, else the word grouping of the rest, else Other.
   const fromTarget = new Map(targets.map(r => [String(r.keyword), String(r.topic)]));
   const grouped = new Map<string, string>();
@@ -120,7 +147,7 @@ export async function keywordMap(q: Query, env: Env, _request: Request, base: Re
     const weight = posWeight(position);
     return { id: `q${n + 1}`, query, topic, sub: subOf(query, topic), page: pageOf.get(query) || '/', clicks, impressions, ctr: impressions ? r4(clicks / impressions) : 0, position: r1(position),
       prev: { clicks: num(r.pc), impressions: pi, position: pi ? r1(num(r.pw) / pi) : null },
-      weeks: weeksOf.get(query) || Array<number | null>(WEEKS).fill(null), bot, score: bot || weight === null ? null : Math.round(weight * 100),
+      weeks: weeksOf.get(query) || (Array(WEEKS).fill(null) as Weeks), bot, score: bot || weight === null ? null : Math.round(weight * 100),
       _w: w, _weight: weight ?? 0, _pw: num(r.pw) };
   });
 
@@ -134,22 +161,8 @@ export async function keywordMap(q: Query, env: Env, _request: Request, base: Re
       prev: { clicks: list.reduce((a, x) => a + x.prev.clicks, 0), impressions: pimp, position: pimp ? r1(list.reduce((a, x) => a + x._pw, 0) / pimp) : null } };
   }).sort((a, b) => b.score - a.score || b.impressions - a.impressions || a.topic.localeCompare(b.topic));
 
-  // Tracked visits: one row per session, the first pageview and its first touch, grouped by landing path.
   const paths = new Set(queries.map(x => x.page));
-  const tz = timezone(env);
-  const landed = await q(
-    `SELECT path, referrer_host, utm_source, utm_medium, utm_campaign, count(*)::int AS n FROM (
-       SELECT DISTINCT ON (session) path, referrer_host, utm_source, utm_medium, utm_campaign FROM a_events
-       WHERE env = $1::text AND NOT is_test AND NOT is_internal AND type = 'pageview'
-         AND ts >= (($2::date)::timestamp AT TIME ZONE $4::text) AND ts < ((($3::date) + 1)::timestamp AT TIME ZONE $4::text)
-       ORDER BY session, ts, id) s GROUP BY path, referrer_host, utm_source, utm_medium, utm_campaign`, [eventEnv(env), from, to, tz]);
-  const sources: Record<string, { google: number; bing: number; ai: number; direct: number; other: number }> = {};
-  for (const p of paths) sources[p] = { google: 0, bing: 0, ai: 0, direct: 0, other: 0 };
-  for (const r of landed) {
-    const p = pathOf(String(r.path || '/'));
-    if (!sources[p]) continue;
-    sources[p][sourceClass({ referrer_host: r.referrer_host as string | null, utm_source: r.utm_source as string | null, utm_medium: r.utm_medium as string | null, utm_campaign: r.utm_campaign as string | null })] += num(r.n);
-  }
+  const sources = await landedOn(q, env, from, to, paths);
   const clicksOn = new Map<string, number>();
   for (const r of pageClicks) { const p = pathOf(String(r.page)); clicksOn.set(p, (clicksOn.get(p) || 0) + num(r.c)); }
   const checks: Record<string, { gscClicks: number; trackedGoogle: number }> = {};

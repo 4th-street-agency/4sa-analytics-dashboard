@@ -8,7 +8,9 @@
 //                                  listed prices for a refresh and for one research, and spend.month and monthCap the shared
 //                                  Monid spend and cap. They are null on the direct route, which counts calls against
 //                                  ANALYTICS_DATAFORSEO_MONTHLY_CALLS.
-//   POST ?action=refresh         refreshes the targets. Costs keyword lookups (the page names how many first)
+//   GET  ?keyword=               one target's card (keyword-card.ts): its numbers, why it is here, and a prompt for an agent. Free.
+//                                  404 for anything that is not an open or done target
+//   POST ?action=refresh        refreshes the targets. Costs keyword lookups (the page names how many first)
 //   POST ?action=research        { seed }   ideas for one phrase, 1 call; the ideas are kept as targets
 // Both paid actions answer with cost, the Monid dollars they spent (null on the direct route).
 //   PUT                          { status: 'rejected' | 'open', keywords: [1 to REMOVE_MAX] }   removes keywords, or puts them
@@ -26,6 +28,7 @@
 import { addDays } from './data.ts';
 import { guardedFollow } from './guarded-fetch.ts';
 import { canLookUp, cleanKeyword, keywordData, keywordSuggestions, lastFailure, listedMicro, NOT_SET as TURN_ON, remaining, spentBetween, toLookUp, usage, type KeywordRow } from './dataforseo.ts';
+import { keywordCard } from './keyword-card.ts';
 import { configured } from './keys.ts';
 import { canEditKeywords } from './permissions.ts';
 import { isOperatorQuery, keySql, keywordKey, MARKED, OPERATOR, operatorCount, putBack, REMOVE_MAX, removedKeywords, removeKeywords } from './removed.ts';
@@ -324,7 +327,12 @@ async function route(request: Request, env: Env): Promise<Response> {
   const email = await sessionEmail(request, env);
   if (!email) return signedOut();
   const q = db(env);
-  if (method === 'GET') return json(await view(q, env));
+  if (method === 'GET') {
+    const one = url.searchParams.get('keyword');
+    if (one === null) return json(await view(q, env));
+    const card = await keywordCard(q, env, request, one, await listTargets(q, env, { status: 'all' }), await newestDay(q));
+    return card ? json(card) : refuse(404, 'That keyword is not a target. Reload the page.');
+  }
   if (!canEditKeywords(email)) return refuse(403, 'You cannot change keywords.');
   const read = await readBody(request, method === 'PUT' ? PUT_MAX : BODY_MAX);
   if (!read.ok) return read.res;
