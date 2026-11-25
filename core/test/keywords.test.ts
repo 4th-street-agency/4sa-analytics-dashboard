@@ -58,7 +58,7 @@ test('the 201st call in a month is refused before it is sent', async () => {
   const r = await call(q, env, PATH, [{ keywords: ['x'] }]);
   assert.equal(r.ok, false);
   assert.equal(r.ok === false && r.capped, true);
-  assert.match(r.ok === false ? r.error : '', /^The monthly limit of 200 keyword lookups is reached\. Calls start again on the 1st\.$/);
+  assert.match(r.ok === false ? r.error : '', /^The monthly limit of 200 keyword lookups is reached\. They start again on the 1st\.$/);
   assert.equal(seen.length, 200, 'the 201st call never left');
   assert.equal((await spent(q, env, 'dataforseo')).units, 200);
   assert.equal(await lastFailure(q), null, 'reaching the cap is not a failure of the login');

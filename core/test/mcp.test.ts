@@ -199,6 +199,7 @@ test('list_gaps then update_gap moves a suggestion the way the page does', async
   assert.deepEqual((await tool(env, 'get_content_pipeline', {})).data.next.map((g: any) => [g.id, g.targetDate]), [[made.data.gap.id, '2026-11-03']]);
 });
 
+const CAPPED = 'The monthly limit of 1 keyword lookup is reached. They start again on the 1st.';
 test('a paid tool refuses past its cap with the page\'s own message', async () => {
   const fetched: string[] = [];
   const fetchSpy = (async (url: string | URL | Request) => { fetched.push(String(url)); throw new Error('no call should be made'); }) as typeof fetch;
@@ -215,12 +216,12 @@ test('a paid tool refuses past its cap with the page\'s own message', async () =
 
   const r = await tool(env, 'research_keywords', { seed: 'garage door' });
   assert.equal(r.isError, true);
-  assert.match(r.data.error, /monthly limit of 1 keyword lookup is reached/);
+  assert.equal(r.data.error, CAPPED);
   assert.equal(r.data.error, await pageSays('content/keywords?action=research', { method: 'POST', body: JSON.stringify({ seed: 'garage door' }) }), 'the same words as the page');
 
   const k = await tool(env, 'get_keyword_data', { keywords: ['garage door repair'] });
   assert.equal(k.isError, true);
-  assert.match(k.data.error, /monthly limit of 1 keyword lookup is reached/);
+  assert.equal(k.data.error, CAPPED);
   assert.deepEqual(k.data.keywords, [], 'no number is shown as zero');
 
   const auth = await tool(env, 'refresh_domain_authority', {});
@@ -231,12 +232,12 @@ test('a paid tool refuses past its cap with the page\'s own message', async () =
 
   const refresh = await tool(env, 'refresh_keyword_targets', {});
   assert.equal(refresh.isError, true);
-  assert.match(refresh.data.error, /monthly limit of 1 keyword lookup is reached/);
+  assert.equal(refresh.data.error, CAPPED);
 
   await q(`INSERT INTO a_competitors (domain, name, added_by) VALUES ('rival.test', 'Rival', 'person@sample.test')`);
   const war = await tool(env, 'refresh_war_room', {});
   assert.equal(war.isError, true);
-  assert.match(war.data.error, /monthly limit of 1 DataForSEO calls/);
+  assert.equal(war.data.error, CAPPED);
 
   const prompts = await tool(env, 'run_ai_platform_prompts', {});
   assert.equal(prompts.isError, true);
@@ -319,14 +320,16 @@ test('get_client and get_client_modules give names and states, never a value', a
   assert.equal(c.data.timezone, 'America/Chicago');
   assert.deepEqual(c.data.settings.brands, []);
   assert.equal(c.data.settings.country, 'US');
-  assert.deepEqual(c.data.modules.map((m: any) => m.key), ['monid', 'google', 'dataforseo', 'firecrawl', 'pagespeed', 'notion', 'embeddings', 'mcp']);
-  assert.equal(c.data.modules.find((m: any) => m.key === 'dataforseo').settings, 'MONID_API_KEY', 'the setting names');
+  assert.deepEqual(c.data.modules.map((m: any) => m.key), ['monid', 'google', 'keyword_data', 'site_crawl', 'pagespeed', 'notion', 'embeddings', 'mcp']);
+  assert.equal(c.data.modules.find((m: any) => m.key === 'keyword_data').settings, 'MONID_API_KEY', 'the setting names');
   const everything = JSON.stringify([c, await tool(env, 'get_client_modules', {})]);
   for (const secret of [KEY, 'monid-secret-value-1', 'dfs-login-value-2', 'dfs-password-value-3', 'notion-token-value-4']) assert.ok(!everything.includes(secret), 'no setting value leaves');
   const m = await tool(env, 'get_client_modules', {});
   const renamed = { dataforseo: 'keyword_data', firecrawl: 'site_crawl' } as Record<string, string>;
   assert.deepEqual(m.data.modules, (await moduleStatus(env, q)).map(r => renamed[r.key] ? { ...r, key: renamed[r.key] } : r), 'the same rows the Connections page shows, with Keyword data and Site crawl keyed as an agent reads them');
   assert.deepEqual(m.data.modules.filter((r: any) => ['keyword_data', 'site_crawl'].includes(r.key)).map((r: any) => [r.name, r.settings]), [['Keyword data', 'MONID_API_KEY'], ['Site crawl', 'MONID_API_KEY']]);
+  const others = (rows: any[]) => rows.filter(r => r.key !== 'mcp'); // that row tells the last agent call, which is this test
+  assert.deepEqual(others(m.data.modules), others(c.data.modules), 'get_client lists the same rows');
   assert.equal(m.data.spend.dataforseo, undefined, 'spend keeps Monid only');
   assert.deepEqual(m.data.spend.monid, { month: 0, cap: 5 });
 });

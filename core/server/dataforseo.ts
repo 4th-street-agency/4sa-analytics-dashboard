@@ -44,7 +44,8 @@ export const NOT_SET = 'Add MONID_API_KEY in your hosting settings to turn this 
 export interface Task { status_code?: number; status_message?: string; result?: unknown }
 export type Called = { ok: true; tasks: Task[] } | { ok: false; error: string; capped?: boolean; login?: boolean };
 
-const capMessage = (env: Env) => { const n = dataforseoCap(env); return `The monthly limit of ${n.toLocaleString('en-US')} keyword ${n === 1 ? 'lookup' : 'lookups'} is reached. Calls start again on the 1st.`; };
+/** Said when the month's lookups are used up, on the pages and to an agent. The pages read "monthly limit" as capped. */
+export const capMessage = (env: Env): string => { const n = dataforseoCap(env); return `The monthly limit of ${n.toLocaleString('en-US')} keyword ${n === 1 ? 'lookup' : 'lookups'} is reached. They start again on the 1st.`; };
 
 /** Records the failure (message) or clears it (null). A write that fails here never hides the call's own answer. */
 async function setFailure(q: Query, env: Env, message: string | null): Promise<void> {

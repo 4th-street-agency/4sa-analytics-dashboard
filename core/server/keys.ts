@@ -13,7 +13,8 @@
 //                             and for Google also { connected, property, account, lastSyncAt, fix, reconnect, properties, siteFromHost } so Settings can show
 //                             and change the Search Console connection (fix: google.ts fixOf, the link that turns the API on)
 // A module's last failure shows on its row: a_google.error, a_notion.error, or the error of the job that uses it
-// (JOB_OF below), so a key that is set but wrong never reads as fine.
+// (JOB_OF below), so a key that is set but wrong never reads as fine. The Monid row also carries the last failure of keyword
+// data and of the site crawl while they run through Monid, since Connections does not list those two.
 import { activeKeys } from './agent-keys.ts';
 import { timezone } from './data.ts';
 import { fixOf, needsConnect, visibleOf } from './google.ts';
@@ -133,6 +134,16 @@ export async function moduleStatus(env: Env, q: Query): Promise<ModuleRow[]> {
     const on = (detail: string, err?: string | null): ModuleRow => ({ ...base, ok: !err, configured: true, detail: err ? String(err) : detail });
     if (VIA_MONID.includes(m.id) && route(env, m.id) === 'monid') return on('Uses Monid.', jobError(m.id));
     switch (m.id) {
+      case 'monid': {
+        // Keyword data and Site crawl have no row of their own on Connections, so what failed last in either is said here, after
+        // the row's own state. One on the site's own keys does not run through Monid, so it is not said.
+        if (!set) return off();
+        const failed = (['dataforseo', 'firecrawl'] as const).filter(id => route(env, id) === 'monid').flatMap(id => {
+          const err = String(jobError(id) || '').trim().replace(/\.$/, ''), name = moduleOf(id).name;
+          return err ? [`${new RegExp(`^(the )?${name}\\b`, 'i').test(err) ? err : `${name}: ${err}`}.`] : [];
+        });
+        return { ...on(['Set.', ...failed].join(' ')), ok: !failed.length };
+      }
       case 'pagespeed':
         return on((set ? 'Uses the site\'s own key.' : 'Without a key, at low volume.') + (monid ? ' Falls back to Monid when Google is limiting it.' : ''), jobError('pagespeed'));
       case 'google': {

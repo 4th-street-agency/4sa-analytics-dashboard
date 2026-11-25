@@ -152,3 +152,29 @@ test('status lists every module by name and never returns a value', async () => 
   const g = (await before.json() as any).modules.find((m: any) => m.key === 'google');
   assert.match(g.detail, /migration/);
 });
+
+test('the Monid row carries the last failure of what runs through Monid, and is not blamed for a site\'s own keys', async () => {
+  const { q } = await newDb();
+  const monid = async (over: Record<string, string> = { MONID_API_KEY: 'x' }) => { const r = (await moduleStatus(makeEnv(q, over), q)).find(m => m.key === 'monid')!; return [r.configured, r.ok, r.detail]; };
+  const fail = (id: string, error: string | null) => q(`INSERT INTO a_jobs (id, error) VALUES ($1::text, $2::text) ON CONFLICT (id) DO UPDATE SET error = EXCLUDED.error`, [id, error]);
+  assert.deepEqual(await monid(), [true, true, 'Set.'], 'neither failed');
+  await fail('dataforseo', 'Monid refused the request (422).');
+  assert.deepEqual(await monid(), [true, false, 'Set. Keyword data: Monid refused the request (422).'], 'a failed keyword lookup');
+  await fail('health', 'The crawl found no pages');
+  assert.deepEqual(await monid(), [true, false, 'Set. Keyword data: Monid refused the request (422). Site crawl: The crawl found no pages.'], 'both');
+  await fail('dataforseo', null);
+  assert.deepEqual(await monid(), [true, false, 'Set. Site crawl: The crawl found no pages.'], 'a failed crawl');
+  await fail('health', null);
+  await fail('audit', 'Site crawl answered with an error (502): Bad Gateway.');
+  assert.deepEqual(await monid(), [true, false, 'Set. Site crawl answered with an error (502): Bad Gateway.'], 'a failed audit crawl');
+  // A module on the site's own key does not run through Monid, so its failure is its own.
+  await fail('dataforseo', 'Keyword data did not accept the login. Check its settings in your hosting.');
+  const own = { MONID_API_KEY: 'x', DATAFORSEO_LOGIN: 'l', DATAFORSEO_PASSWORD: 'p', FIRECRAWL_API_KEY: 'f' };
+  assert.deepEqual(await monid(own), [true, true, 'Set.']);
+  assert.deepEqual(await monid({ ...own, FIRECRAWL_API_KEY: '' }), [true, false, 'Set. Site crawl answered with an error (502): Bad Gateway.']);
+  const off = await monid({});
+  assert.deepEqual(off.slice(0, 2), [false, false]);
+  assert.match(String(off[2]), /^Off\. /, 'off stays off, whatever failed before');
+  const rows = Object.fromEntries((await moduleStatus(makeEnv(q, { MONID_API_KEY: 'x' }), q)).map(r => [r.key, r]));
+  assert.equal(rows.dataforseo!.ok, false, 'and the modules keep their own rows');
+});

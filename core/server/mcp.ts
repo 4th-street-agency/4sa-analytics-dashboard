@@ -28,7 +28,7 @@ import { anyKey, findKey, touchKey, type Scope } from './agent-keys.ts';
 import { divergence, latestOk, competitorsIn } from './answers.ts';
 import { auditMarkdown, createAudit, getAudit, listAudits, suggestAuditPrompts } from './audit.ts';
 import { addDays, timezone, windowOf } from './data.ts';
-import { AUTHORITY_CALLS, cleanKeyword, remaining, usage, type KeywordRow } from './dataforseo.ts';
+import { AUTHORITY_CALLS, capMessage, cleanKeyword, remaining, usage, type KeywordRow } from './dataforseo.ts';
 import { detectLowClickRate } from './detect.ts';
 import { siteHealth, runSiteAudit } from './health.ts';
 import { calendarMonth, createGap, getGap, listGaps, scheduleGap, siteOrigin, updateGap, briefOf, type Fail, type Result } from './gaps.ts';
@@ -41,7 +41,7 @@ import { capMicro, checkPrompt, checkSettings, configured as monidConfigured, cr
 import { runJobNow } from './jobs.ts';
 import { putBack, removeKeywords } from './removed.ts';
 import { clientIp, ConfigError, db, hit, keyedHash, nowOf, redactSecrets, empty, json, type Env, type Query, type Row } from './shared.ts';
-import { canSpend, dataforseoCap, spent } from './spend.ts';
+import { canSpend, spent } from './spend.ts';
 import { domainAuthority, listCompetitors, refreshAuthority, refreshWarRoom, siteDomain, storedAuthority, suggestCompetitors, warRoom } from './competitors.ts';
 import { topicsOf } from './topics.ts';
 import { checkTest, createTest, declareWinner, deleteDraft, getTest, listTests, siteSetup, startTest, stopTest, updateDraft, type Test } from './ab.ts';
@@ -171,7 +171,9 @@ const share = (n: number, of: number) => (of ? Math.round(n / of * 1000) / 10 : 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const r4 = (n: number) => Math.round(n * 10_000) / 10_000;
 const num = (v: unknown) => Number(v ?? 0) || 0;
-const capMessage = (env: Env) => `The monthly limit of ${dataforseoCap(env).toLocaleString('en-US')} DataForSEO calls is reached. Calls start again on the 1st.`;
+/** The Connections rows, with the two modules an agent knows by what they do keyed that way. */
+const AGENT_KEY: Record<string, string> = { dataforseo: 'keyword_data', firecrawl: 'site_crawl' };
+const agentModules = async (c: Ctx) => (await moduleStatus(c.env, c.q)).map(m => ({ ...m, key: AGENT_KEY[m.key] ?? m.key }));
 const isDay = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
 
 /** One batch of a job under the cron's lease, as Run now does it. */
@@ -185,7 +187,7 @@ async function runJob(c: Ctx, id: string, label: string): Promise<ToolResult> {
 // Site and settings
 
 tool('get_client', true, 'This site\'s name, domain, time zone, the optional modules with whether each is on, and the settings that shape the checks (brand names, country, how often prompts run). Setting names only, never their values. Free.', schema(), async c => {
-  const [s, modules] = await Promise.all([readSettings(c.q, c.env, c.request), moduleStatus(c.env, c.q)]);
+  const [s, modules] = await Promise.all([readSettings(c.q, c.env, c.request), agentModules(c)]);
   return done({
     name: siteName(c.env, s), domain: s.domain, timezone: timezone(c.env),
     settings: { brands: s.brands, country: s.country, cadence: s.cadence, domainFrom: s.domainFrom }, modules
@@ -193,13 +195,12 @@ tool('get_client', true, 'This site\'s name, domain, time zone, the optional mod
 });
 
 tool('get_client_modules', true, 'Which optional modules are on (Search Console, Keyword data, Site crawl, Monid, Notion and the rest), the settings each needs by name, what each turns on, and this month\'s Monid spend against the cap. Free.', schema(), async c => {
-  const modules = await moduleStatus(c.env, c.q);
+  const modules = await agentModules(c);
   let monid = { month: 0, cap: capMicro(c.env) / 1e6 };
   try {
     monid = { month: (await spent(c.q, c.env, 'monid')).micro / 1e6, cap: capMicro(c.env) / 1e6 };
   } catch (err) { if (!missingTable(err)) throw err; }
-  const KEYED: Record<string, string> = { dataforseo: 'keyword_data', firecrawl: 'site_crawl' };
-  return done({ modules: modules.map(m => KEYED[m.key] ? { ...m, key: KEYED[m.key], settings: 'MONID_API_KEY' } : m), spend: { monid } });
+  return done({ modules, spend: { monid } });
 });
 
 // Search Console
