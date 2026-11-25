@@ -165,25 +165,25 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     await ctx.close();
   }
 
-  // ---------- U2-3: Keywords Improve sheet ----------
+  // ---------- U2-3: the keyword card from an Improve row (checks/keywords.mjs has the rest) ----------
   {
     const s = { signedIn: true, u2: {} };
     const { ctx, page } = await open(1440, 1000, s, { url: BASE + '#/content/keywords' });
     await page.waitForSelector('.pg-kw table');
     ok('r2 pages: keywords links to the keyword map and has no topic card', await page.locator('a[data-go="content/map"]').count() >= 1 && !/Topic map/.test(await page.locator('.pg-kw').innerText()));
     await page.locator('[data-kw-improve]').first().focus(); await page.keyboard.press('Enter');
-    const dlg = page.getByRole('dialog', { name: 'sample service cost' }); await dlg.waitFor(); await page.waitForTimeout(450);
+    const dlg = page.getByRole('dialog', { name: 'sample service cost' }); await dlg.waitFor(); await dlg.locator('[data-copy]').waitFor(); await page.waitForTimeout(450);
     const t = await dlg.innerText();
-    ok('r2 pages: an Improve row opens a sheet with the page, position, volume and what the page lacks', /pricing/.test(t) && /Position/.test(t) && /1,900/.test(t) && /What the page lacks/.test(t), t);
+    ok('r2 pages: an Improve row opens its card with the page, traffic, volume and why it is here', /pricing/.test(t) && /Position/.test(t) && /1,900/.test(t) && /Why it is here/.test(t), t);
     const copy = dlg.locator('[data-copy]');
     const brief = await copy.getAttribute('data-copy');
-    ok('r2 pages: the sheet has Copy prompt for Claude, naming the keyword and the page and ending with the hand-off line',
-      await copy.count() === 1 && /Copy prompt for Claude/.test(await copy.innerText()) && /sample service cost/.test(brief) && /\/pricing/.test(brief) && /Make the change in the site code, then list the files you changed\.$/.test(brief), brief);
+    ok('r2 pages: the card has Copy prompt for agent, naming the keyword and the page and ending with the hand-off line',
+      await copy.count() === 1 && (await copy.innerText()) === 'Copy prompt for agent' && /sample service cost/.test(brief) && /\/pricing/.test(brief) && /Make the change in the site code, then list the files you changed\.$/.test(brief), brief);
     await page.screenshot({ path: path.join(OUT, 'r2-keywords-improve-1440.png') });
     const v = await axeOn(page, '.fx');
-    ok('r2 pages: axe on the Improve sheet: 0 violations', v.length === 0, v.join('; '));
+    ok('r2 pages: axe on the keyword card: 0 violations', v.length === 0, v.join('; '));
     await page.keyboard.press('Escape'); await page.waitForTimeout(400);
-    ok('r2 pages: Escape closes the Improve sheet and focus returns to its row', await dlg.count() === 0 && await page.evaluate(() => document.activeElement && document.activeElement.hasAttribute('data-kw-improve')));
+    ok('r2 pages: Escape closes the keyword card and focus returns to its row', await dlg.count() === 0 && await page.evaluate(() => document.activeElement && document.activeElement.hasAttribute('data-kw-improve')));
     await ctx.close();
   }
 

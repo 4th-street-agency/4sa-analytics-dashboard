@@ -7,6 +7,8 @@
 //   mapMany(n)         the same with n queries
 //   mapRing()          the same with 5 topics of very unequal size and 22 queries, 6 in the top 10 (the half ring checks)
 //   promptsRing()      22 prompts across the same 5 topics, 3 cited (the Topic map half ring checks)
+//   mapRemoved()       mapAnswer with an Other topic, 2 removed keywords and 13 operator queries left out
+//   mapAllRemoved()    connected, every query removed
 //   mapEmpty()         connected, no data
 //   mapOff()           not configured or not connected
 //   auditList()        GET /admin/api/ai/audit
@@ -63,7 +65,7 @@ export function mapAnswer() {
     qrow('q7', 'display wall rank test', 'Installation', 'Head term', '/', 0, 4, 1.0, null, { bot: true, score: null })
   ];
   return { ok: true, configured: true, connected: true, property: 'sc-domain:sample.test', ...win,
-    center: { top10: 3, scored: 6 },
+    center: { top10: 3, scored: 6 }, removed: [], operators: 0,
     topics: [
       { topic: 'Installation', score: 79, queries: 2, clicks: 74, impressions: 710, position: 3.1, prev: { clicks: 61, impressions: 560, position: 4.4 } },
       { topic: 'Repairs', score: 41, queries: 2, clicks: 5, impressions: 270, position: 14.4, prev: { clicks: 4, impressions: 210, position: 17.0 } },
@@ -80,6 +82,14 @@ export function mapMany(n = 50) {
     i === 0 ? LONG_PATH : `/services/page-${i}`, i % 4, 20 + i * 7, 2 + (i % 38), 3 + (i % 40), { score: [100, 60, 25, 5][i % 4] }));
   return { ...a, queries, center: { top10: queries.filter(x => x.position <= 10).length, scored: n } };
 }
+
+/** The same with one query under no topic (Other), 2 removed keywords and 13 operator queries left out. */
+export function mapRemoved() {
+  const a = mapAnswer(), other = qrow('q8', 'wall of text', 'Other', 'Text', '/faq', 0, 12, 44.1, null, { score: 0 });
+  return { ...a, queries: [...a.queries, other], center: { top10: 3, scored: 7 }, removed: ['screen saver', 'wall panel recipes'], operators: 13,
+    topics: [...a.topics, { topic: 'Other', score: 0, queries: 1, clicks: 0, impressions: 12, position: 44.1, prev: { clicks: 0, impressions: 10, position: null } }] };
+}
+export function mapAllRemoved() { return { ...mapEmpty(), removed: ['display wall repair columbus', 'screen saver'], operators: 1 }; }
 
 // Five topics of very unequal size: one holds about 60 percent of the queries and their impressions, three are medium,
 // one holds a single query. 22 queries, 6 of them in the top 10. The half ring checks read this to put a narrow, a wide
@@ -129,8 +139,8 @@ export function promptsDense() {
   });
   return { ...base, prompts, topics, center: { cited: prompts.filter(p => p.best === 'cited').length, of: prompts.length }, losing: [], wins: {} };
 }
-export function mapEmpty() { return { ok: true, configured: true, connected: true, property: 'sc-domain:sample.test', ...win, center: { top10: 0, scored: 0 }, topics: [], queries: [], sources: {}, checks: {} }; }
-export function mapOff() { return { ok: true, configured: false, connected: false, property: '', ...win, center: { top10: 0, scored: 0 }, topics: [], queries: [], sources: {}, checks: {} }; }
+export function mapEmpty() { return { ok: true, configured: true, connected: true, property: 'sc-domain:sample.test', ...win, center: { top10: 0, scored: 0 }, topics: [], queries: [], sources: {}, checks: {}, removed: [], operators: 0 }; }
+export function mapOff() { return { ok: true, configured: false, connected: false, property: '', ...win, center: { top10: 0, scored: 0 }, topics: [], queries: [], sources: {}, checks: {}, removed: [], operators: 0 }; }
 
 // ---------- AI audit ----------
 export function auditList() {
@@ -160,6 +170,8 @@ export function shapes() {
   const all = [
     ['map full', has('page-content-map.js'), { group: 'content', page: 'map', x: mapAnswer() }],
     ['map ring', has('page-content-map.js'), { group: 'content', page: 'map', x: mapRing() }],
+    ['map with removed keywords', has('page-content-map.js'), { group: 'content', page: 'map', x: mapRemoved() }],
+    ['map with every query removed', has('page-content-map.js'), { group: 'content', page: 'map', x: mapAllRemoved() }],
     ['map empty', has('page-content-map.js'), { group: 'content', page: 'map', x: mapEmpty() }],
     ['map not connected', has('page-content-map.js'), { group: 'content', page: 'map', x: mapOff() }],
     ['map failed', has('page-content-map.js'), { group: 'content', page: 'map', x: null }],
