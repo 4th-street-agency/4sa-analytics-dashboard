@@ -14,8 +14,9 @@
 // brand words. A word run together from common words ("windowrepair") is common too.
 // A phrase is branded by a name when it is exactly that name (run together, plurals alike); or the name run together (at
 // least RUN_MIN characters) is a run of whole words in the phrase, most of the name is its own words and one is not common;
-// or, word by word, a one word name is there and not common, or a longer name has more than half of its words there,
-// filler not counted, and one of those is not common. Words of two characters or more count, so "a1" counts.
+// or, word by word, a one word name is there and not common, or a longer name has every one of its own words (the ones
+// that are not common) there, at least one, and more than half of all its words, filler not counted: "garage door repair"
+// is not Precision Garage Door. Words of two characters or more count, so "a1" counts.
 // When unsure a phrase is shown: a person can remove it, while a hidden phrase is never seen.
 import { placeIn } from './answers.ts';
 import { bareHost } from './dataforseo.ts';
@@ -150,8 +151,9 @@ export function isBranded(phrase: string, names: string[], common: Set<string>):
     if (whole === n.run) return true;
     if (n.strong && n.words.some(rare) && ((n.run.length >= RUN_MIN && runs.has(n.run)) || (!!n.trimmed && n.trimmed.length >= RUN_MIN && runs.has(n.trimmed)))) return true;
     if (n.words.length === 1) { if (n.own.length && words.has(n.own[0]!) && rare(n.own[0]!)) return true; continue; }
-    const hits = n.own.filter(w => words.has(w));
-    if (hits.length * 2 > n.words.length && hits.some(rare)) return true;
+    // Its trade words alone are the trade, not the name: every own word must be there, not one of them.
+    const own = n.own.filter(rare), hits = n.own.filter(w => words.has(w));
+    if (own.length && own.every(w => words.has(w)) && hits.length * 2 > n.words.length) return true;
   }
   return false;
 }

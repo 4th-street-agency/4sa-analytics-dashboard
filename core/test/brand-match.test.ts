@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { commonWords, domainLabel, isBranded, siteNames } from '../server/brand-match.ts';
+import { pickSeeds } from '../server/keywords.ts';
 import { makeEnv, newDb } from './helpers.ts';
 
 type Q = { keyword: string; impressions: number; position: number };
@@ -89,6 +90,28 @@ test('an alias whose only own word is short leaves the trade word alone, across 
     no(['garage door repair', 'garage opener repair', 'emergency garage door', 'garage door spring repair mesa', 'garage'], names, common);
     yes(['a1 garage', 'a1 garage door service reviews', 'precision garage door reviews', 'a1garage'], names, common);
   }
+});
+
+test('a name with its own word brands a phrase only when that word is there: its trade words alone are the trade', () => {
+  const names = ['Precision Garage Door', 'precisiongaragedoor'];
+  // No search data yet: garage and door are not known to be trade words, and still do not make the trade a brand.
+  const none = commonWords([names], []);
+  no(['garage door repair', 'garage door spring repair', 'emergency garage door'], names, none);
+  yes(['precision garage door reviews', 'precision garage door', 'precisiongaragedoor'], names, none);
+  // A local business: its own name carries most of the impressions at the top, its trade sits on page 2. The name's searches
+  // pull garage and door's average up front, so they look like brand words; the trade is still offered as seeds.
+  const all = [
+    { keyword: 'precision garage door reviews', impressions: 1500, position: 1.1, page: '/' },
+    { keyword: 'precision garage door near me', impressions: 1000, position: 1.2, page: '/' },
+    { keyword: 'garage door repair', impressions: 120, position: 14, page: '/repair' },
+    { keyword: 'garage door spring repair', impressions: 60, position: 18, page: '/springs' },
+    { keyword: 'opener installation garage door', impressions: 40, position: 22, page: '/openers' },
+    { keyword: 'new garage door cost', impressions: 30, position: 25, page: '/new' },
+    { keyword: 'emergency garage door service', impressions: 20, position: 16, page: '/' }
+  ];
+  const common = commonWords([names], all);
+  assert.ok(!common.has('garage') && !common.has('door'), 'the name\'s own searches make them look like brand words');
+  assert.deepEqual(pickSeeds(all.filter(g => g.position >= 3), names, common), ['garage door repair', 'opener installation garage door', 'new garage door cost']);
 });
 
 test('words a search puts in front of any trade are not a brand', () => {
