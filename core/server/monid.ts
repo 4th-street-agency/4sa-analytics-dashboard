@@ -115,7 +115,7 @@ export function readAnswer(output: unknown): Answer | null {
   return { text, sources, brands };
 }
 
-// Lowercase words only, so "Bloom-Creativ," and "bloom creativ" read the same.
+// Lowercase words only, so "Sample-Creative," and "sample creative" read the same.
 const words = (s: string) => ` ${s.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim()} `;
 
 /** Cited: the site's domain or a subdomain is one of the sources. Position is its 1-based place among them. */
@@ -126,12 +126,25 @@ export function citedAt(sources: Source[], domain: string): number | null {
   return i < 0 ? null : i + 1;
 }
 
-/** Named: one of the brand names appears in the answer text as whole words. Null when no names are set. */
+/**
+ * A name of two or more words run into the word before or after it, as an answer whose blocks lost their spaces writes it
+ * ("GoogleSample Creative", "Sample CreativeBest for brands"): the exact spelling and case, and an edge joined only where a
+ * lowercase letter or digit meets an uppercase letter. A one word name is never read this way, so "Fold" is not in "LidFold".
+ */
+function joinedIn(text: string, name: string): boolean {
+  const parts = name.normalize('NFC').trim().split(/\s+/);
+  if (parts.filter(p => /[\p{L}\p{N}]/u.test(p)).length < 2) return false;
+  const exact = parts.map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+');
+  const edge = String.raw`(?<=[\p{Ll}\p{N}])(?=\p{Lu})`;
+  return new RegExp(String.raw`(?:(?<![\p{L}\p{N}\p{M}])|${edge})${exact}(?:(?![\p{L}\p{N}\p{M}])|${edge})`, 'u').test(text.normalize('NFC'));
+}
+
+/** Named: one of the brand names appears in the answer text as whole words, or run into its neighbor (joinedIn). Null when no names are set. */
 export function namedIn(text: string, names: string[]): boolean | null {
-  const list = names.map(words).filter(n => n.trim().length >= 2);
+  const list = names.filter(n => words(n).trim().length >= 2);
   if (!list.length) return null;
   const t = words(text);
-  return list.some(n => t.includes(n));
+  return list.some(n => t.includes(words(n))) || list.some(n => joinedIn(text, n));
 }
 
 const sleepOf = (env: Env) => (env.sleep as ((ms: number) => Promise<void>) | undefined) || ((ms: number) => new Promise<void>(r => setTimeout(r, ms)));
