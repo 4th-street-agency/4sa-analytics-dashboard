@@ -908,7 +908,7 @@
     if (!X || typeof X !== 'object') return '';
     const A = X.audit, M = X.modules || {};
     let body;
-    if (!A && !M.firecrawl) body = `<p class="pg-ai-p">Off until <code>MONID_API_KEY</code> is set. <code>FIRECRAWL_API_KEY</code> is optional, to read pages on the site's own Firecrawl account.</p>`;
+    if (!A && !M.firecrawl) body = `<p class="pg-ai-p">Off until <code>MONID_API_KEY</code> is set.</p>`;
     else if (!A) body = '<p class="pg-ai-p">No audit yet. Start one on the AI audit page: it grades how ready the site is for AI answers, page by page.</p>';
     else if (A.status === 'done' && typeof A.score === 'number') {
       const finished = A.finishedAt ? (() => { try { return new Date(A.finishedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: (globalThis.AdminConfig || {}).timezone }); } catch (err) { return ''; } })() : '';

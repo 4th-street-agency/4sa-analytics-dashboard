@@ -1,7 +1,7 @@
 // Agent keys on Settings, Connections, Agent access (core/server/agent-keys.ts):
 //   A  Create agent key asks for a name and Full or Read only; an empty name is refused at the field.
 //   B  The one-time sheet: says once that the key is not shown again, and copies the URL, the Claude Code command with
-//      the key, the JSON snippet and the key, each exactly. Closing it leaves no trace of the key in the page.
+//      the key, the Codex command and config.toml lines, the JSON snippet and the key, each exactly. Closing it leaves no trace of the key in the page.
 //   C  Revoke asks first: Escape cancels and sends nothing, Revoke key sends one DELETE and the key leaves the list.
 //   D  ANALYTICS_MCP_KEY alone says agents use it and a key can be created here; before the migration it says so.
 //   E  axe 0 violations (light and dark, page and sheets), and nothing scrolls sideways at 390px.
@@ -90,13 +90,15 @@ export async function run({ open, ok, OUT, BASE, AXE }) {
     const want = {
       'Copy URL': url,
       'Copy command': `claude mcp add --scope user --transport http analytics ${url} --header "Authorization: Bearer ${FAKE}"`,
+      'Copy Codex command': `codex mcp add analytics --url ${url}`,
+      'Copy Codex config': `[mcp_servers.analytics]\nurl = "${url}"\nbearer_token_env_var = "ANALYTICS_AGENT_KEY"`,
       'Copy JSON': JSON.stringify({ mcpServers: { analytics: { type: 'http', url, headers: { Authorization: `Bearer ${FAKE}` } } } }),
       'Copy key': FAKE
     };
     const said = await rv.innerText();
     ok('agent keys B: the sheet says once that the key will not be shown again', (said.match(/will not be shown again/g) || []).length === 1, said);
     const shown = await rv.locator('.pgs-rv code').allInnerTexts();
-    ok('agent keys B: it shows the URL, the Claude Code command, the JSON and the key, in that order', JSON.stringify(shown) === JSON.stringify(Object.values(want)), JSON.stringify(shown));
+    ok('agent keys B: it shows the URL, the Claude Code command, the Codex command and config, the JSON and the key, in that order', JSON.stringify(shown) === JSON.stringify(Object.values(want)), JSON.stringify(shown));
     const copied = [];
     for (const [name, text] of Object.entries(want)) {
       await rv.getByRole('button', { name }).click();

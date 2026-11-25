@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { answers, competitorsIn, divergence, naturalQuestion, promptIdeas, tone, type Competitor } from '../server/answers.ts';
 import { prompts } from '../server/prompts.ts';
+import { removeKeywords } from '../server/removed.ts';
 import type { Env, Query } from '../server/shared.ts';
 import { makeEnv, newDb, signIn, SITE } from './helpers.ts';
 
@@ -84,6 +85,23 @@ test('prompt ideas come from question-shaped queries with impressions, plus open
     'How to oil a widget?'
   ], 'questions by impressions, then open keyword targets; none tracked, rejected, empty or naming the brand');
   assert.equal(calls, 0, 'no AI call');
+});
+
+test('prompt ideas leave out removed and operator queries and still fill to their limit', async () => {
+  const { q } = await newDb(), env = makeEnv(q);
+  // 502 queries: the two biggest are a removed one and an operator one, and the one question is the 502nd by impressions.
+  await q(`INSERT INTO a_gsc_rows SELECT '2026-10-10'::date, 'widget ' || n, '/p', 'DESKTOP', 0, 1000 - n, 0, 9 FROM generate_series(1, 499) n`, []);
+  for (const [query, n] of [['how do i remove a widget', 5000], ['how to oil a widget site:other.test', 4000], ['who oils widgets', 10]] as const)
+    await q(`INSERT INTO a_gsc_rows VALUES ('2026-10-10', $1::text, '/p', 'DESKTOP', 0, $2::int, 0, 9)`, [query, n]);
+  // 101 open targets the same way: an operator one first, then ones that name the brand, and the one worth asking about last.
+  await q(`INSERT INTO a_keyword_targets (keyword, action, impressions) SELECT 'sample co widget ' || n, 'write', 500 - n FROM generate_series(1, 99) n`, []);
+  await q(`INSERT INTO a_keyword_targets (keyword, action, impressions) VALUES ('what is inurl:widget', 'write', 900), ('what is a widget', 'write', 1)`, []);
+  assert.deepEqual((await promptIdeas(q, env)).slice(0, 2), ['How do i remove a widget?', 'What is a widget?']);
+  await removeKeywords(q, env, ['how do i remove a widget']);
+  const ideas = await promptIdeas(q, env);
+  assert.equal(ideas[0], 'Who oils widgets?', 'the 502nd query has a place among the 500 now');
+  assert.ok(ideas.includes('What is a widget?'));
+  assert.ok(!ideas.some(i => /remove a widget|site:|inurl:/i.test(i)), ideas.join(' '));
 });
 
 test('a keyword becomes a natural question, with a place put last and near-duplicates dropped', async () => {

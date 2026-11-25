@@ -115,7 +115,7 @@ export function readAnswer(output: unknown): Answer | null {
   return { text, sources, brands };
 }
 
-// Lowercase words only, so "Bloom-Creativ," and "bloom creativ" read the same.
+// Lowercase words only, so "Sample-Creative," and "sample creative" read the same.
 const words = (s: string) => ` ${s.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim()} `;
 
 /** Cited: the site's domain or a subdomain is one of the sources. Position is its 1-based place among them. */
@@ -126,12 +126,25 @@ export function citedAt(sources: Source[], domain: string): number | null {
   return i < 0 ? null : i + 1;
 }
 
-/** Named: one of the brand names appears in the answer text as whole words. Null when no names are set. */
+/**
+ * A name of two or more words run into the word before or after it, as an answer whose blocks lost their spaces writes it
+ * ("GoogleSample Creative", "Sample CreativeBest for brands"): the exact spelling and case, and an edge joined only where a
+ * lowercase letter or digit meets an uppercase letter. A one word name is never read this way, so "Fold" is not in "LidFold".
+ */
+function joinedIn(text: string, name: string): boolean {
+  const parts = name.normalize('NFC').trim().split(/\s+/);
+  if (parts.filter(p => /[\p{L}\p{N}]/u.test(p)).length < 2) return false;
+  const exact = parts.map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+');
+  const edge = String.raw`(?<=[\p{Ll}\p{N}])(?=\p{Lu})`;
+  return new RegExp(String.raw`(?:(?<![\p{L}\p{N}\p{M}])|${edge})${exact}(?:(?![\p{L}\p{N}\p{M}])|${edge})`, 'u').test(text.normalize('NFC'));
+}
+
+/** Named: one of the brand names appears in the answer text as whole words, or run into its neighbor (joinedIn). Null when no names are set. */
 export function namedIn(text: string, names: string[]): boolean | null {
-  const list = names.map(words).filter(n => n.trim().length >= 2);
+  const list = names.filter(n => words(n).trim().length >= 2);
   if (!list.length) return null;
   const t = words(text);
-  return list.some(n => t.includes(n));
+  return list.some(n => t.includes(words(n))) || list.some(n => joinedIn(text, n));
 }
 
 const sleepOf = (env: Env) => (env.sleep as ((ms: number) => Promise<void>) | undefined) || ((ms: number) => new Promise<void>(r => setTimeout(r, ms)));
@@ -174,7 +187,8 @@ export interface RunRequest { provider: string; endpoint: string; input: Record<
  *   key        Monid refused MONID_API_KEY (401, 403)          wallet   the Monid wallet is empty (402)
  *   pending    still running at the deadline, or not waited for; the run goes on and may be charged
  *   lost       Monid stopped answering while the run was going; it may be charged
- *   final      a final status other than COMPLETED (FAILED, BLOCKED, TIMED_OUT, STOPPED), or no such run
+ *   final      a final status other than COMPLETED (FAILED, BLOCKED, TIMED_OUT, STOPPED), no such run, or a request Monid
+ *              refused before a run existed (a 4xx with no run id; nothing was charged, and error says why)
  *   provider   COMPLETED with the provider's own error inside (providerResponse.httpStatus not 2xx)
  * reportedMicro is Monid's billing.reportedCost when it sent one.
  */
@@ -190,6 +204,20 @@ const headersOf = (key: string) => ({ authorization: `Bearer ${key}`, 'content-t
 
 /** A provider's own words, with every secret taken out before they are stored, shown or logged, then cut to length. */
 const own = (env: Env, s: unknown, max: number) => redactSecrets(String(s), { ...process.env, ...env }).replace(/\s+/g, ' ').slice(0, max);
+
+/**
+ * The words in the body of a refused request. Monid does not publish its shape, so the usual ones are read: message, detail,
+ * reason or error as text, and a detail nested under error, errors, issues or details, which is added to a general message.
+ */
+function saidBy(v: unknown, depth = 0): string {
+  if (typeof v === 'string') return v.trim();
+  if (depth > 4 || !v || typeof v !== 'object') return '';
+  if (Array.isArray(v)) return v.slice(0, 20).map(x => saidBy(x, depth + 1)).find(Boolean) || '';
+  const o = v as Record<string, unknown>, first = (keys: string[]) => keys.map(k => saidBy(o[k], depth + 1)).find(Boolean) || '';
+  const named = typeof o.error === 'string';
+  const main = first(['message', 'detail', 'reason', 'title', ...(named ? ['error'] : [])]), more = first([...(named ? [] : ['error']), 'errors', 'issues', 'details']);
+  return main && more && !main.includes(more) ? `${main}: ${more}` : main || more;
+}
 
 /** A run that has reached a final status: COMPLETED with a 2xx from the provider, or why not. label names the provider. */
 function settle(env: Env, status: number, b: RunBody, runId: string | null, label: string): RunResult {
@@ -251,6 +279,12 @@ export async function run(env: Env, key: string, req: RunRequest, deadline: numb
   const runId = typeof b.runId === 'string' ? b.runId : null;
   if (res.status === 401 || res.status === 403) return { ok: false, kind: 'key', error: KEY_REFUSED, reportedMicro: null, runId };
   if (res.status === 402) return { ok: false, kind: 'wallet', error: WALLET_EMPTY, reportedMicro: null, runId };
+  // A request Monid would not turn into a run (an input the endpoint does not take): nothing ran and nothing is charged, so
+  // what Monid says about it is the one thing worth keeping. A run that exists, or one Monid names a final status for, is not this.
+  if (res.status >= 400 && res.status < 500 && !runId && !FINAL.has(String(b.status))) {
+    const why = own(env, saidBy(res.body), 160).trim().replace(/\.$/, '');
+    return { ok: false, kind: 'final', error: why ? `Monid refused the request: ${why}.` : `Monid refused the request (${res.status}).`, reportedMicro: null, runId: null, http: res.status };
+  }
   // Async: poll until a final status or the deadline. A run still going at the deadline is pending.
   while (res.status === 202 || (b.status && !FINAL.has(b.status))) {
     if (!wait || !runId || now() + POLL_MS > deadline) return { ok: false, kind: 'pending', error: TOO_LONG, reportedMicro: null, runId };

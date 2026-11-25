@@ -31,6 +31,22 @@ const SUBS = { summary: [], leads: ['all', 'forms', 'calls', 'emails'], traffic:
   optimize: ['heatmaps', 'ab'] };
 const status = { connections: [{ key: 'tracking', name: 'Tracking', ok: true, lastEventAt: '2026-10-21T15:00:00Z', detail: '' }, { key: 'database', name: 'Database', ok: true, detail: '' }, { key: 'email', name: 'Email', ok: false, detail: '' }], people: null };
 
+
+// Wording (keyword removal, Task 10): no page names Firecrawl or DataForSEO, and none names Claude except as an AI answers
+// source, in the crawler rows (ClaudeBot and the like) and in the Claude Code command. Every build below is checked, and each
+// distinct finding is reported once.
+const WORD_OK = /claude[ -]?(bot|user|searchbot|web)|claude code|claude\.ai|(chatgpt|perplexity|gemini|copilot)[^<>]{0,60}claude|claude[^<>]{0,60}(chatgpt|perplexity|gemini|copilot)|>\s*claude\s*<|data-v="claude"/gi;
+const wordSeen = new Set();
+const wording = (out, where) => {
+  const text = String(out);
+  const at = (re, src) => { const m = re.exec(src); return m ? src.slice(Math.max(0, m.index - 40), m.index + 60).replace(/\s+/g, ' ') : ''; };
+  for (const [re, src, label] of [[/firecrawl|dataforseo/i, text, 'names a keyword or crawl vendor'], [/claude/i, text.replace(WORD_OK, ' '), 'names Claude']]) {
+    if (!re.test(src)) continue;
+    const key = `${where}: ${label}: ${at(re, src)}`;
+    if (!wordSeen.has(key)) { wordSeen.add(key); console.log(`FAIL wording ${key}`); fail++; }
+  }
+};
+
 // Read only and a funnel editor, so both versions of every page are built.
 const MES = [{ signedIn: true, email: 'a@b.co', people: null, canEditFunnels: false }, { signedIn: true, email: 'a@b.co', people: null, canEditFunnels: true }];
 let fail = 0, runs = 0;
@@ -51,6 +67,7 @@ for (const [group, mod] of Object.entries(pages)) {
         const out = fn({ p, d, c: ctx.Proto.c, role: 'team', group, page: id === 'summary' ? null : id, query: {}, status, me });
         if (typeof out !== 'string' || out.length < 50) throw new Error('returned no HTML');
         for (const x of ['undefined', 'NaN', '[object Object]', '\u2014', '\u2013', 'Sample data', 'SAMPLE']) if (out.includes(x)) throw new Error(`output contains ${JSON.stringify(x)}`);
+        wording(out, `${group}/${id}`);
       } catch (e) { console.log(`FAIL ${group}/${id} ${vname} p=${p}: ${e.message}`); fail++; bad++; }
     }
   }
@@ -133,6 +150,7 @@ const failConn = fail;
     const pg = id => S.pages[id]({ ...A, page: id });
     for (const [which, html] of [['connections', pg('connections')], ['company', pg('company')], ['search-console', pg('search-console')], ['summary', S.summary(A)]]) {
       for (const x of ['undefined', 'NaN', '[object Object]', '\u2014', '\u2013', 'null']) if (html.includes(x)) why.push(`${which} contains ${x}`);
+      wording(html, `settings/${which}`);
       if (which === 'connections') {
         const rows = (html.match(/class="pgs-item" id="conn-/g) || []).length, pills = (html.match(/<div class="pgs-side"><span class="pill /g) || []).length, want = st.connections.length + (site ? 1 : 0);
         if (rows !== want || pills !== rows) why.push(`${rows} rows, ${pills} pills for ${want} lines`);
@@ -165,6 +183,7 @@ const failKeys = fail;
     try { html = S.pages.connections({ c: ctx.Proto.c, status: { connections: [...base, r], people: null, site: null }, me: MES[0], query: {}, page: 'connections', x }); }
     catch (e) { why.push(`threw ${e.message}`); }
     for (const bad of ['undefined', 'NaN', '[object Object]', '\u2014', '\u2013', 'null', 'hash']) if (html.includes(bad)) why.push(`contains ${bad}`);
+    wording(html, 'settings/connections agent access');
     const live = x ? x.keys.filter(k => !k.revokedAt).length : 0;
     if ((html.match(/data-key-revoke=/g) || []).length !== live) why.push(`Revoke buttons for ${live} live keys`);
     if (x && /Old agent/.test(html)) why.push('a revoked key is listed');
@@ -239,10 +258,23 @@ for (const f of fs.readdirSync(FIX).filter(f => f.endsWith('.mjs')).sort()) {
       const out = fn({ p: 28, d, c: ctx.Proto.c, role: 'team', group, page, query: {}, status, me: MES[0], prompts, x });
       if (typeof out !== 'string' || out.length < 50) throw new Error('returned no HTML');
       for (const bad of ['undefined', 'NaN', '[object Object]', '\u2014', '\u2013', 'Sample data', 'SAMPLE', 'null']) if (out.includes(bad)) throw new Error(`output contains ${JSON.stringify(bad)}`);
+      wording(out, `fixtures/${f} ${sname}`);
     } catch (e) { console.log(`FAIL fixtures/${f} ${sname} ${vname}: ${e.message}`); fail++; }
   }
   ctx.Proto.loadError = () => 0;
   console.log(`${fail > failFix ? 'FAIL' : 'ok  '} fixtures/${f}: ${shapes.length} shapes x 4 data shapes`);
+}
+// The MCP tool list (names and descriptions) names neither vendor and no Claude outside the allowed places.
+{
+  const failTools = fail;
+  const { mcp } = await import(pathToFileURL(path.join(dir, '..', 'server', 'mcp.ts')).href);
+  const key = 'k'.repeat(40);
+  const res = await mcp(new Request('https://site.test/admin/api/mcp', { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) }), { ANALYTICS_MCP_KEY: key });
+  const list = (await res.json()).result.tools;
+  runs++;
+  if (!Array.isArray(list) || list.length !== 54) { console.log(`FAIL tools/list: ${list && list.length} tools, not 54`); fail++; }
+  for (const t of list || []) wording(`${t.name} ${t.title} ${t.description}`, `tool ${t.name}`);
+  console.log(`${fail > failTools ? 'FAIL' : 'ok  '} tools/list: ${list.length} tools, none names a vendor or Claude`);
 }
 console.log(`${runs} page builds, ${fail} failures`);
 process.exit(fail ? 1 : 0);

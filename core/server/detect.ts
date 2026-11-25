@@ -17,10 +17,12 @@
 //   engine failure    the latest 3 checks on one engine all failed.
 //   site issue        an open site health finding with severity high.
 //   keyword target    the 5 open "write" keyword targets with the most searches.
+// A removed keyword and a query with a search operator (removed.ts) raise nothing new. What is already on the board stays.
 // An identity is raised once. It is raised again only after its suggestion was closed (published or dismissed) at
 // least REALERT_AFTER_DAYS ago and the finding still holds.
 import { engineLabel } from './monid.ts';
 import { registerJob, type Job } from './jobs.ts';
+import { kept, OPERATOR, removedKeywords } from './removed.ts';
 import { nowOf, type Env, type Query, type Row } from './shared.ts';
 
 export const MIN_IMPRESSIONS = 50;
@@ -78,9 +80,9 @@ export async function detectRankingDrops(q: Query, latest: string): Promise<Dete
      SELECT query, cur_impr, pri_impr, cur_pos, pri_pos, ${TOP_PAGE(7)} AS page
      FROM w
      WHERE cur_pos IS NOT NULL AND pri_pos IS NOT NULL AND cur_impr >= $2::int AND pri_impr >= $2::int
-       AND pri_pos <= $3::float8 AND cur_pos - pri_pos >= $4::float8
+       AND pri_pos <= $3::float8 AND cur_pos - pri_pos >= $4::float8 AND ${kept('query', 5, 6)}
      ORDER BY cur_pos - pri_pos DESC, query LIMIT 25`,
-    [latest, MIN_IMPRESSIONS, RANK_CEILING, MIN_POSITION_DROP]
+    [latest, MIN_IMPRESSIONS, RANK_CEILING, MIN_POSITION_DROP, await removedKeywords(q), OPERATOR]
   );
   return rows.map(r => {
     const query = String(r.query), before = n(r.pri_pos), now = n(r.cur_pos), delta = now - before;
@@ -97,7 +99,11 @@ export async function detectRankingDrops(q: Query, latest: string): Promise<Dete
   });
 }
 
-export async function detectLowClickRate(q: Query, latest: string): Promise<Detected[]> {
+/**
+ * every: true lists removed and operator queries too, as the agent's search_queries does, which reads Search Console as it
+ * is. The baseline is over every query either way, so removing one never changes what is found for another.
+ */
+export async function detectLowClickRate(q: Query, latest: string, { every = true }: { every?: boolean } = {}): Promise<Detected[]> {
   const rows = await q(
     `WITH w AS (
        SELECT query, sum(impressions)::int AS impressions, sum(clicks)::int AS clicks,
@@ -109,8 +115,9 @@ export async function detectLowClickRate(q: Query, latest: string): Promise<Dete
      SELECT w.query, w.impressions, w.clicks, w.position, w.band, base.avg_ctr AS baseline, ${TOP_PAGE(28)} AS page
      FROM banded w JOIN base ON base.band = w.band
      WHERE w.impressions >= $2::int AND base.avg_ctr > 0 AND w.clicks::float8 / w.impressions < base.avg_ctr * 0.5
+       ${every ? '' : `AND ${kept('w.query', 3, 4)}`}
      ORDER BY w.impressions DESC, w.query LIMIT 15`,
-    [latest, MIN_IMPRESSIONS]
+    [latest, MIN_IMPRESSIONS, ...(every ? [] : [await removedKeywords(q), OPERATOR])]
   );
   return rows.map(r => {
     const query = String(r.query), impressions = n(r.impressions), clicks = n(r.clicks), ctr = impressions ? clicks / impressions : 0, baseline = n(r.baseline);
@@ -199,9 +206,9 @@ export async function detectKeywordTargets(q: Query): Promise<Detected[]> {
   const rows = await q(
     `SELECT t.keyword, t.topic, t.impressions, t.position, k.volume, k.difficulty
      FROM a_keyword_targets t LEFT JOIN a_keywords k ON k.keyword = t.keyword
-     WHERE t.status = 'open' AND t.action = 'write'
+     WHERE t.status = 'open' AND t.action = 'write' AND t.keyword !~* $2::text
      ORDER BY k.volume DESC NULLS LAST, t.impressions DESC NULLS LAST, t.keyword LIMIT $1::int`,
-    [TOP_TARGETS]
+    [TOP_TARGETS, OPERATOR]
   );
   return rows.map(r => {
     const keyword = String(r.keyword), volume = r.volume == null ? null : n(r.volume), difficulty = r.difficulty == null ? null : n(r.difficulty);
@@ -227,7 +234,7 @@ export async function detectAll(q: Query, _env: Env): Promise<Detected[]> {
     detectEngineFailures(q),
     latest ? detectRankingDrops(q, latest) : Promise.resolve([]),
     detectCitationLoss(q),
-    latest ? detectLowClickRate(q, latest) : Promise.resolve([]),
+    latest ? detectLowClickRate(q, latest, { every: false }) : Promise.resolve([]),
     detectSiteIssues(q),
     detectKeywordTargets(q)
   ]);

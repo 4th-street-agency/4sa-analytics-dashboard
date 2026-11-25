@@ -92,8 +92,8 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     const t = await text(page);
     const locked = await page.evaluate(() => [...document.querySelectorAll('.pg-cs-area.pg-cs-off')].map(a => [a.querySelector('.lab span').textContent.trim(), [...a.querySelectorAll('code')].map(x => x.textContent).join(' ')]));
     ok('content summary, new site: Search Console, Keywords, Competitors and Site health are locked and name their settings',
-      JSON.stringify(locked) === JSON.stringify([['Search Console', 'GOOGLE_OAUTH_CLIENT_ID GOOGLE_OAUTH_CLIENT_SECRET'], ['Keywords', 'MONID_API_KEY DATAFORSEO_LOGIN DATAFORSEO_PASSWORD'],
-        ['Competitors', 'MONID_API_KEY DATAFORSEO_LOGIN DATAFORSEO_PASSWORD'], ['Site health', 'MONID_API_KEY FIRECRAWL_API_KEY']]), JSON.stringify(locked));
+      JSON.stringify(locked) === JSON.stringify([['Search Console', 'GOOGLE_OAUTH_CLIENT_ID GOOGLE_OAUTH_CLIENT_SECRET'], ['Keywords', 'MONID_API_KEY'],
+        ['Competitors', 'MONID_API_KEY'], ['Site health', 'MONID_API_KEY']]), JSON.stringify(locked));
     ok('content summary, new site: no score yet, said plainly, with no 0 standing in for it', /None yet/.test(t) && /No score yet/.test(t), t.slice(0, 300));
     ok('content summary, new site: Suggestions names NOTION_TOKEN for Push to Notion', /Push to Notion is off until NOTION_TOKEN is set/.test(t));
     ok('content summary, new site: no broken values', !broken(t).length, broken(t).join());
@@ -144,7 +144,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     const nf = await open(1440, 1000, { signedIn: true, cs: 'fresh' }, { url: BASE + '#/ai' });
     await nf.page.waitForSelector('[data-go="ai/audit"]');
     const tf = await text(nf.page);
-    ok('ai summary, new site: the audit card names FIRECRAWL_API_KEY and there is no score tile', /FIRECRAWL_API_KEY/.test(tf) && !/AI part of the score/.test(tf));
+    ok('ai summary, new site: the audit card names MONID_API_KEY and there is no score tile', /MONID_API_KEY/.test(tf) && !/firecrawl/i.test(tf) && !/AI part of the score/.test(tf));
     await nf.ctx.close();
     const failed = await open(1440, 1000, { signedIn: true, cs: 500 }, { url: BASE + '#/ai' });
     await failed.page.waitForSelector('#content .tiles');

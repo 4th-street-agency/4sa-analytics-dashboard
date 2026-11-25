@@ -51,7 +51,7 @@
     'missing-alt-text': ['Images with no alt attribute are invisible to screen readers and to image search.', 'Add short alt text that describes each image, or an empty alt for a decorative one.']
   };
   const whyOf = k => WHY[k] || ['This is a technical finding from the weekly crawl.', 'Open the page and fix what the finding says.'];
-  const copyBtn = (c, text) => (c.copyBtn ? c.copyBtn(text) : `<button type="button" class="btn" data-copy="${c.esc(text)}">${c.icon ? c.icon('copy', '') : ''}Copy prompt for Claude</button>`);
+  const copyBtn = (c, text) => (c.copyBtn ? c.copyBtn(text) : `<button type="button" class="btn" data-copy="${c.esc(text)}">${c.icon ? c.icon('copy', '') : ''}Copy prompt for agent</button>`);
   const siteName = () => String((globalThis.AdminConfig || {}).domain || 'the site');
   // Proto.detailSheet when the shell has it; until then a Done only sheet with its own Previous and Next.
   function detailSheet(opts) {
@@ -162,7 +162,7 @@
     if (x.notReady) return STYLE + `<div class="pg-stub" data-stub="content/health">${c.card({ body: c.locked({ title: 'Site health is not available yet', body: c.esc(x.message || 'Run the database migration (INSTALL.md step 3), then reload this page.'), level: 2 }) })}</div>`;
     if (!x.configured) {
       return STYLE + `<div class="pg-hl">${c.hl('Find the technical problems that cost this site search traffic, starting with the pages that earn it.')}${c.card({ body: c.locked({ title: 'Turn on site health', level: 2, action: c.setup('monid', 'Set up Monid'), body:
-        'Once a week the site is crawled through Firecrawl, up to 150 pages, and checked for broken pages, pages hidden from search, missing or repeated titles, missing descriptions and images without alt text. A problem on a page that earns Search Console impressions ranks higher. PageSpeed scores come with it. Add <code>MONID_API_KEY</code> in your hosting settings, then redeploy. <code>FIRECRAWL_API_KEY</code> is optional, to crawl on your own Firecrawl account instead.' }) })}</div>`;
+        'Once a week the site is crawled through Monid, up to 150 pages, and checked for broken pages, pages hidden from search, missing or repeated titles, missing descriptions and images without alt text. A problem on a page that earns Search Console impressions ranks higher. PageSpeed scores come with it. Add <code>MONID_API_KEY</code> in your hosting settings, then redeploy.' }) })}</div>`;
     }
     const counts = x.counts || { open: 0, high: 0 }, issues = Array.isArray(x.issues) ? x.issues : [], speed = Array.isArray(x.pagespeed) ? x.pagespeed : [];
     const busy = !!x.running || !!x.crawling;

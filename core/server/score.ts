@@ -18,6 +18,7 @@ import { addDays, leadKinds, localDate, timezone, WINDOW_SQL } from './data.ts';
 import { latestOk } from './answers.ts';
 import { registerJob, type Job, type JobContext } from './jobs.ts';
 import { configured } from './keys.ts';
+import { OPERATOR } from './removed.ts';
 import { db, eventEnv, guard, json, nowOf, sessionEmail, signedOut, text, type Env, type Query, type Row } from './shared.ts';
 
 /** The weights before renormalizing. They sum to 1. */
@@ -161,7 +162,7 @@ export async function areaSummary(q: Query, env: Env): Promise<AreaSummary> {
     q(`SELECT max(day)::text AS d FROM a_gsc_rows`, []).then(r => (r[0]?.d as string | null) ?? null),
     q(`SELECT count(*)::int AS open, count(*) FILTER (WHERE severity = 'high')::int AS high FROM a_site_issues WHERE resolved_at IS NULL`, []).then(r => r[0]),
     q(`SELECT last_ok_at FROM a_jobs WHERE id = 'health'`, []).then(r => r[0]),
-    q(`SELECT count(*) FILTER (WHERE action = 'write')::int AS write, count(*) FILTER (WHERE action = 'improve')::int AS improve FROM a_keyword_targets WHERE status = 'open'`, []).then(r => r[0]),
+    q(`SELECT count(*) FILTER (WHERE action = 'write')::int AS write, count(*) FILTER (WHERE action = 'improve')::int AS improve FROM a_keyword_targets WHERE status = 'open' AND keyword !~* $1::text`, [OPERATOR]).then(r => r[0]),
     q(`SELECT id, domain, status, result ->> 'kind' AS kind, result -> 'report' ->> 'score' AS score, result -> 'report' ->> 'grade' AS grade, finished_at
        FROM a_audits ORDER BY (result ->> 'kind' = 'site') DESC NULLS LAST, id DESC LIMIT 1`, [])
   ]);

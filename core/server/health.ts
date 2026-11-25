@@ -283,7 +283,7 @@ async function runHealth({ q, env, request, deadline }: JobContext): Promise<{ m
     const read = r.pages.filter(p => p.status !== null || p.html);
     // An empty crawl would resolve every open issue at once, so it is a failed run instead.
     const list = pagesOf(read);
-    if (!list.length) throw new Error('The crawl found no pages. The site may be blocking Firecrawl, or the domain may be wrong.');
+    if (!list.length) throw new Error('The crawl found no pages. The site may be blocking the crawl, or the domain may be wrong.');
     const findings = findIssues(read, await trafficByPage(q, env));
     const { resolved } = await reconcile(q, env, findings);
     await storeCrawl(q, env, list);
@@ -412,7 +412,7 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (method === 'GET') return json(await siteHealth(q, env));
   if (action === 'ignore' || action === 'restore') return markIssue(request, env, q, email, action === 'ignore');
   if (action !== 'run') return refuse(400, 'That is not a site health request.');
-  if (!configured(env, 'firecrawl')) return refuse(409, 'Add MONID_API_KEY in the hosting settings first, or FIRECRAWL_API_KEY to crawl on your own Firecrawl account.');
+  if (!configured(env, 'firecrawl')) return refuse(409, 'Add MONID_API_KEY in the hosting settings first.');
   if (await hit(q, 'health-run', 3_600_000, nowOf(env)) > 12) return refuse(429, 'Run now was used 12 times in the last hour. Try again later.');
   const r = await runSiteAudit(q, env, request);
   if (!r.ran) return refuse(409, /already running/i.test(String(r.note)) ? 'A site health check is already running. This click did nothing; the page updates when it finishes.' : String(r.note));
