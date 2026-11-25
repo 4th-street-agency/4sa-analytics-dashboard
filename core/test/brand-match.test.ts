@@ -79,6 +79,18 @@ test('a short word counts, a one letter one does not count toward the name', () 
   yes(['j j roofing reviews', 'jj roofing'], ['J & J Roofing'], commonWords([['J & J Roofing']], []));
 });
 
+test('an alias whose only own word is short leaves the trade word alone, across seven rivals', () => {
+  // A rival saved with aliases "A1" and "A1 Garage" once hid every "garage" phrase from the gaps of every rival, since
+  // the gaps check every tracked name at once (found on a live site).
+  const rivals = [['A1 Garage Door Service', 'a1garage', 'A1', 'A1 Garage'], ['Precision Garage Door', 'precisiondoor'], ['Valley Garage Doors', 'valleygaragedoors'],
+    ['Desert Door Pros', 'desertdoor'], ['Summit Overhead Door', 'summitoverhead'], ['Canyon Garage Door Repair', 'canyongarage'], ['Mesa Garage Doors', 'mesagaragedoors']];
+  const names = rivals.flat();
+  for (const common of [commonWords([['Sample Co', 'sample'], ...rivals], []), commonWords([['Sample Co', 'sample'], ...rivals], at(12, 'garage door repair', 'garage door opener', 'garage door spring', 'new garage door', 'garage door cost'))]) {
+    no(['garage door repair', 'garage opener repair', 'emergency garage door', 'garage door spring repair mesa', 'garage'], names, common);
+    yes(['a1 garage', 'a1 garage door service reviews', 'precision garage door reviews', 'a1garage'], names, common);
+  }
+});
+
 test('words a search puts in front of any trade are not a brand', () => {
   const cases: Array<[string, string]> = [['Affordable Dental', 'affordable dental implants'], ['24/7 Plumbing', '24 7 plumbing near me'], ['Family Law Group', 'family law attorney'],
     ['Same Day Garage Door Services', 'same day garage door repair'], ['Emergency Plumbing Pros', 'emergency plumbing near me']];
