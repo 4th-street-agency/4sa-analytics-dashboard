@@ -215,12 +215,12 @@ test('a paid tool refuses past its cap with the page\'s own message', async () =
 
   const r = await tool(env, 'research_keywords', { seed: 'garage door' });
   assert.equal(r.isError, true);
-  assert.match(r.data.error, /monthly limit of 1 DataForSEO calls/);
+  assert.match(r.data.error, /monthly limit of 1 keyword lookup is reached/);
   assert.equal(r.data.error, await pageSays('content/keywords?action=research', { method: 'POST', body: JSON.stringify({ seed: 'garage door' }) }), 'the same words as the page');
 
   const k = await tool(env, 'get_keyword_data', { keywords: ['garage door repair'] });
   assert.equal(k.isError, true);
-  assert.match(k.data.error, /monthly limit of 1 DataForSEO calls/);
+  assert.match(k.data.error, /monthly limit of 1 keyword lookup is reached/);
   assert.deepEqual(k.data.keywords, [], 'no number is shown as zero');
 
   const auth = await tool(env, 'refresh_domain_authority', {});
@@ -231,7 +231,7 @@ test('a paid tool refuses past its cap with the page\'s own message', async () =
 
   const refresh = await tool(env, 'refresh_keyword_targets', {});
   assert.equal(refresh.isError, true);
-  assert.match(refresh.data.error, /monthly limit of 1 DataForSEO calls/);
+  assert.match(refresh.data.error, /monthly limit of 1 keyword lookup is reached/);
 
   await q(`INSERT INTO a_competitors (domain, name, added_by) VALUES ('rival.test', 'Rival', 'person@sample.test')`);
   const war = await tool(env, 'refresh_war_room', {});

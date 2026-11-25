@@ -113,7 +113,7 @@ test('DataForSEO: the direct login wins over Monid, Monid runs one task per run 
   const none = await world({}, {});
   const n = await call(none.q, none.env, '/dataforseo_labs/google/keyword_overview/live', [{ keywords: ['x'] }]);
   assert.equal(n.ok, false);
-  assert.match((n as any).error, /MONID_API_KEY.*DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD/);
+  assert.equal((n as any).error, 'Add MONID_API_KEY in your hosting settings to turn this on.');
   assert.equal(none.seen.length, 0, 'nothing is called');
   assert.equal(Object.keys(MONID_DATAFORSEO).length, 8, 'every DataForSEO path the features use has a Monid endpoint');
 });
@@ -153,7 +153,7 @@ test('DataForSEO through Monid reads the raw answer and the unwrapped result, fo
 test('a COMPLETED run with the provider\'s own 5xx is a failure, never an empty result, and a DataForSEO task error is kept', async () => {
   const m = await world({ monid: () => done(null, undefined, 503) }, MONID_ONLY);
   const r = await keywordData(m.q, m.env, ['garage door repair']);
-  assert.match(String(r.error), /DataForSEO answered with an error \(503\): Bad Gateway/);
+  assert.match(String(r.error), /^Keyword data answered with an error \(503\): Bad Gateway/);
   assert.equal(r.rows.size, 0, 'nothing is cached as having no volume');
   assert.match(String(await lastFailure(m.q)), /\(503\)/, 'the failure shows on the Connections row');
   assert.deepEqual(await spent(m.q, m.env, 'monid'), { units: 1, micro: 0 }, 'a provider error with no reported cost costs nothing');
@@ -162,7 +162,7 @@ test('a COMPLETED run with the provider\'s own 5xx is a failure, never an empty 
   assert.deepEqual(s, { ok: false, error: 'Firecrawl answered with an error (502): Bad Gateway.' });
   const t = await world({ monid: () => done({ tasks: [{ status_code: 40501, status_message: 'Invalid Field' }] }) }, MONID_ONLY);
   const c = await call(t.q, t.env, '/dataforseo_labs/google/domain_rank_overview/live', [{ target: 'sample.test' }]);
-  assert.deepEqual(c, { ok: false, error: 'DataForSEO task error 40501: Invalid Field.' });
+  assert.deepEqual(c, { ok: false, error: 'Keyword data answered with a task error (40501): Invalid Field.' });
   const k = await world({ monid: () => ({ status: 401, body: { error: 'bad key' } }) }, MONID_ONLY);
   const kr = await call(k.q, k.env, '/dataforseo_labs/google/domain_rank_overview/live', [{ target: 'sample.test' }]);
   assert.deepEqual(kr, { ok: false, error: 'Monid refused the key. Check MONID_API_KEY.', login: true });

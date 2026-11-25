@@ -47,7 +47,7 @@ test('DataForSEO: Basic auth from the two settings, to the v3 base, and nothing 
   assert.equal(r.ok, true);
   assert.equal(seen[0]!.auth, 'Basic ' + Buffer.from('login@sample.test:pw-test-value').toString('base64'));
   const none = await call(q, { ...env, DATAFORSEO_PASSWORD: undefined }, PATH, [{}]);
-  assert.equal(none.ok === false && /DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD/.test(none.error), true);
+  assert.deepEqual(none, { ok: false, error: 'Add MONID_API_KEY in your hosting settings to turn this on.' });
   assert.equal(seen.length, 1, 'no call without the settings');
 });
 
@@ -58,7 +58,7 @@ test('the 201st call in a month is refused before it is sent', async () => {
   const r = await call(q, env, PATH, [{ keywords: ['x'] }]);
   assert.equal(r.ok, false);
   assert.equal(r.ok === false && r.capped, true);
-  assert.match(r.ok === false ? r.error : '', /monthly limit of 200 DataForSEO calls/);
+  assert.match(r.ok === false ? r.error : '', /^The monthly limit of 200 keyword lookups is reached\. Calls start again on the 1st\.$/);
   assert.equal(seen.length, 200, 'the 201st call never left');
   assert.equal((await spent(q, env, 'dataforseo')).units, 200);
   assert.equal(await lastFailure(q), null, 'reaching the cap is not a failure of the login');
@@ -144,7 +144,7 @@ test('a 401 from DataForSEO is reported as the login being wrong, kept for the C
   const { q, env } = await setup({ [PATH]: () => wrong ? { status: 401, body: { status_code: 40100, status_message: 'Authentication failed.' } } : ok([volumeRow('k', 5)]) });
   const r = await call(q, env, PATH, [{}]);
   assert.deepEqual(r, { ok: false, error: LOGIN_WRONG, login: true });
-  assert.match(LOGIN_WRONG, /login/);
+  assert.equal(LOGIN_WRONG, 'Keyword data did not accept the login. Check its settings in your hosting.');
   const row = (await q(`SELECT error, last_run_at FROM a_jobs WHERE id = 'dataforseo'`, []))[0]!;
   assert.equal(row.error, LOGIN_WRONG);
   assert.ok(row.last_run_at);
@@ -176,9 +176,9 @@ test('errors in the body of a 200, a bad status and a timeout are failures with 
   ];
   const { q, env } = await setup({ [PATH]: () => bodies.shift()! });
   const a = await call(q, env, PATH, [{}]), b = await call(q, env, PATH, [{}]), c = await call(q, env, PATH, [{}]);
-  assert.match(a.ok === false ? a.error : '', /40501.*Invalid Field/);
-  assert.match(b.ok === false ? b.error : '', /40204.*Subscriptions/);
-  assert.match(c.ok === false ? c.error : '', /answered 500/);
+  assert.equal(a.ok === false && a.error, 'Keyword data answered with an error (40501): Invalid Field: keywords.');
+  assert.match(b.ok === false ? b.error : '', /^Keyword data answered with a task error \(40204\): Access denied.*Subscriptions/);
+  assert.equal(c.ok === false && c.error, 'Keyword data answered 500: Internal error.');
   const t = await setup();
   const slow = { ...t.env, fetch: (async () => { throw new DOMException('aborted', 'AbortError'); }) as unknown as typeof fetch };
   const r = await call(t.q, slow, PATH, [{}]);
@@ -330,7 +330,7 @@ test('research stores the ideas it paid for, and the cap stops a refresh before 
   assert.equal((await listTargets(q, env)).length, r.ideas.length, 'kept on the page');
   const blocked = await refreshTargets(q, env);
   assert.equal(seen.length, 1, 'the second call was refused before it was sent');
-  assert.match(blocked.error || '', /monthly limit of 1 DataForSEO calls/);
+  assert.match(blocked.error || '', /monthly limit of 1 keyword lookup is reached/);
   assert.equal(blocked.capped, true);
   assert.equal((await research(q, env, 'x')).error, 'Write a phrase of at least 3 characters.');
 });
@@ -354,7 +354,7 @@ test('content/keywords: locked without DataForSEO, signed in only, writes need J
   assert.equal(g.body.refreshCalls, 3, 'even locked, it says what a refresh would cost');
   const refused = await write('POST', '?action=refresh', {});
   assert.equal(refused.status, 409);
-  assert.match(refused.body.message, /DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD/);
+  assert.equal(refused.body.message, 'Add MONID_API_KEY in your hosting settings first.');
   assert.equal((await write('POST', '?action=refresh', {}, { origin: 'https://evil.example' })).status, 403);
   assert.equal((await write('POST', '?action=refresh', {}, { 'content-type': 'text/plain' })).status, 415);
   // With a login the whole loop works through the route.

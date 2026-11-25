@@ -1,4 +1,4 @@
-// Keyword targets: what to write and what to improve, from Search Console plus DataForSEO. One route,
+// Keyword targets: what to write and what to improve, from Search Console plus the paid keyword lookups (dataforseo.ts). One route,
 // /admin/api/content/keywords (signed in; a change is same origin, application/json):
 //   GET                          { ok, configured, error, spend: { calls, cap, via, month?, monthCap? }, targets, rejected, operators,
 //                                  counts, topics, refreshedAt, refreshCalls, refreshSeeds, refreshCost, researchCost, hasSearchData }
@@ -8,7 +8,7 @@
 //                                  listed prices for a refresh and for one research, and spend.month and monthCap the shared
 //                                  Monid spend and cap. They are null on the direct route, which counts calls against
 //                                  ANALYTICS_DATAFORSEO_MONTHLY_CALLS.
-//   POST ?action=refresh         refreshes the targets. Costs DataForSEO calls (the page names how many first)
+//   POST ?action=refresh         refreshes the targets. Costs keyword lookups (the page names how many first)
 //   POST ?action=research        { seed }   ideas for one phrase, 1 call; the ideas are kept as targets
 // Both paid actions answer with cost, the Monid dollars they spent (null on the direct route).
 //   PUT                          { status: 'rejected' | 'open', keywords: [1 to REMOVE_MAX] }   removes keywords, or puts them
@@ -20,12 +20,12 @@
 // ranks, so the paid API is only asked for the numbers it alone has: volume, difficulty and ideas. Targets are stored and
 // refreshed on purpose, since every refresh costs calls. A removed keyword and a query with a search operator are never a
 // target, a seed, a lookup or an idea; putting a removed target back restores it as it was.
-// A refresh that DataForSEO refuses (a wrong login, the monthly limit) still keeps the Search Console targets, says why,
+// A refresh whose lookups are refused (a wrong login, the monthly limit) still keeps the Search Console targets, says why,
 // and never shows the missing volumes as zero.
 
 import { addDays } from './data.ts';
 import { guardedFollow } from './guarded-fetch.ts';
-import { canLookUp, cleanKeyword, keywordData, keywordSuggestions, lastFailure, listedMicro, remaining, spentBetween, toLookUp, usage, type KeywordRow } from './dataforseo.ts';
+import { canLookUp, cleanKeyword, keywordData, keywordSuggestions, lastFailure, listedMicro, NOT_SET as TURN_ON, remaining, spentBetween, toLookUp, usage, type KeywordRow } from './dataforseo.ts';
 import { configured } from './keys.ts';
 import { canEditKeywords } from './permissions.ts';
 import { isOperatorQuery, keySql, keywordKey, MARKED, OPERATOR, operatorCount, putBack, REMOVE_MAX, removedKeywords, removeKeywords } from './removed.ts';
@@ -144,7 +144,7 @@ const SUGGESTIONS = '/dataforseo_labs/google/keyword_suggestions/live', VOLUME =
 /** Ideas asked for per seed, here and in research(). */
 const IDEAS = 50;
 
-/** What a refresh would do and the most it would cost, in DataForSEO calls and at Monid's listed prices. Free: nothing is sent. */
+/** What a refresh would do and the most it would cost, in keyword lookups and at Monid's listed prices. Free: nothing is sent. */
 export async function refreshPlan(q: Query, env: Env): Promise<{ seeds: string[]; lookups: number; calls: number; micro: number }> {
   const [all, brands, removed] = await Promise.all([gscQueries(q, env), brandTerms(q, env), removedSet(q)]);
   const candidates = candidatesOf(all, removed);
@@ -227,7 +227,7 @@ export interface Refreshed { added: number; updated: number; calls: number; erro
 /**
  * Refreshes the targets. Every Search Console query the site ranks 3 or lower for becomes "improve". Up to SEED_COUNT
  * seeds (the strongest queries, one per subject) are expanded into ideas the site does not rank for, which become "write".
- * Volumes for what is still missing come in one bulk call. The first refusal from DataForSEO ends the paid part, and the
+ * Volumes for what is still missing come in one bulk call. The first refusal ends the paid part, and the
  * Search Console targets are kept either way.
  */
 export async function refreshTargets(q: Query, env: Env): Promise<Refreshed> {
@@ -246,7 +246,7 @@ export async function refreshTargets(q: Query, env: Env): Promise<Refreshed> {
       const r = await keywordData(q, env, candidates.map(c => c.keyword));
       if (r.error) { error = r.error; capped = /monthly limit/.test(r.error); }
     }
-  } else error = 'Add MONID_API_KEY in your hosting settings to turn this on, or DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD to use your own DataForSEO account.';
+  } else error = TURN_ON;
 
   const picks: Pick[] = [];
   for (const g of candidates) { const p = classify(g.keyword, gsc); if (p) picks.push(p); }
@@ -268,7 +268,7 @@ export async function research(q: Query, env: Env, seedRaw: string): Promise<{ i
   const none = (error: string) => ({ ideas: [], calls: 0, error, capped: false });
   if (seed.length < SEED_MIN) return none(`Write a phrase of at least ${SEED_MIN} characters.`);
   if (seed.length > SEED_MAX) return none(`Keep the phrase to ${SEED_MAX} characters or fewer.`);
-  if (!configured(env, 'dataforseo')) return none('Add MONID_API_KEY in your hosting settings to turn this on, or DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD to use your own DataForSEO account.');
+  if (!configured(env, 'dataforseo')) return none(TURN_ON);
   const [gscAll, brands, before, removed] = await Promise.all([gscQueries(q, env), brandTerms(q, env), usage(q, env), removedSet(q)]);
   const gsc = new Map(gscAll.map(g => [g.keyword, g]));
   const r = await keywordSuggestions(q, env, seed, IDEAS);
@@ -288,7 +288,7 @@ export async function research(q: Query, env: Env, seedRaw: string): Promise<{ i
 // ---------- The route ----------
 
 const refuse = (status: number, message: string, field?: string) => json({ ok: false, message, ...(field ? { field } : {}) }, status);
-const NOT_SET = 'Add MONID_API_KEY in your hosting settings first, or DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD to use your own DataForSEO account.';
+const NOT_SET = 'Add MONID_API_KEY in your hosting settings first.';
 
 export async function view(q: Query, env: Env) {
   const [open, rejected, topics, plan, use, error, newest] = await Promise.all([
