@@ -166,14 +166,14 @@
     .pg-pr .pz-dis .chv { grid-column: 2; grid-row: 1 / span 3; align-self: center; width: 14px; height: 14px; stroke: var(--ink-3); fill: none; stroke-width: 2.2; }
     .pg-pr .pz-eps { display: flex; flex-wrap: wrap; gap: 6px 12px; } .pg-pr .pz-ep { display: inline-flex; align-items: center; gap: 6px; } .pg-pr .pz-ep small { color: var(--ink-3); font-size: 11.5px; }
     .pg-pr .pz-ins { font-size: 12.5px; color: var(--ink-2); line-height: 1.45; overflow-wrap: anywhere; }
-    .pg-pr .pz-cis { display: flex; flex-direction: column; }
-    .pg-pr .pz-ci { padding: 12px 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; } .pg-pr .pz-ci:first-child { border-top: 0; padding-top: 2px; }
-    .pg-pr .pz-ci-h { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 13.5px; overflow-wrap: anywhere; }
-    .pg-pr .pz-ci-h a { font-size: 12px; font-weight: 600; color: var(--acc-ink); text-decoration: none; white-space: nowrap; } .pg-pr .pz-ci-h a:hover { text-decoration: underline; }
-    .pg-pr .pz-ci-h b small { font-weight: 500; color: var(--ink-3); font-size: 12px; margin-left: 8px; white-space: nowrap; }
-    .pg-pr .pz-ci-p { all: unset; box-sizing: border-box; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; min-height: 24px; border-radius: 4px; font-size: 12.5px; line-height: 1.4; color: var(--ink-2); } .pg-pr .pz-ci-p small { color: var(--ink-3); font-size: 12px; text-align: right; flex: none; }
-    .pg-pr .pz-ci-p:hover span { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; } .pg-pr .pz-ci-p:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-    .pg-pr .pz-ci-all { margin-top: 12px; }
+    .pz-instead .pz-cis { display: flex; flex-direction: column; }
+    .pz-instead .pz-ci { padding: 12px 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; } .pz-instead .pz-ci:first-child { border-top: 0; padding-top: 2px; }
+    .pz-instead .pz-ci-h { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 13.5px; overflow-wrap: anywhere; }
+    .pz-instead .pz-ci-h a { font-size: 12px; font-weight: 600; color: var(--acc-ink); text-decoration: none; white-space: nowrap; } .pz-instead .pz-ci-h a:hover { text-decoration: underline; }
+    .pz-instead .pz-ci-h b small { font-weight: 500; color: var(--ink-3); font-size: 12px; margin-left: 8px; white-space: nowrap; }
+    .pz-instead .pz-ci-p { all: unset; box-sizing: border-box; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; min-height: 24px; border-radius: 4px; font-size: 12.5px; line-height: 1.4; color: var(--ink-2); } .pz-instead .pz-ci-p small { color: var(--ink-3); font-size: 12px; text-align: right; flex: none; }
+    .pz-instead .pz-ci-p:hover span { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; } .pz-instead .pz-ci-p:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .pz-instead .pz-ci-all { margin-top: 12px; }
     .pg-ai-mini tbody tr { cursor: pointer; } .pg-ai-mini tbody tr:hover .pg-pr-open { text-decoration: underline; text-underline-offset: 2px; }
     .pg-pr .pg-pr-extras { display: flex; flex-direction: column; gap: 12px; }
     .fx .pz-disd { display: flex; flex-direction: column; gap: 14px; }
@@ -450,9 +450,9 @@
     const sites = [...m].map(([dm, e]) => [dm, { url: e.url, items: e.items.filter(i => listOf(P).some(q => q.id === i.id)) }]).sort((a, b) => b[1].items.length - a[1].items.length || a[0].localeCompare(b[0]));
     const shown = insteadAll ? sites : sites.slice(0, INSTEAD_SITES), cut = insteadAll ? Infinity : INSTEAD_PROMPTS;
     const hides = sites.length > INSTEAD_SITES || sites.slice(0, INSTEAD_SITES).some(([, e]) => e.items.length > INSTEAD_PROMPTS);
-    const rows = shown.map(([dm, e]) => `<div class="pz-ci"><div class="pz-ci-h"><b>${c.esc(dm)}<small>${e.items.length} ${e.items.length === 1 ? 'prompt' : 'prompts'}</small></b><a href="${c.esc(/^https?:\/\//.test(e.url) ? e.url : 'https://' + dm)}" target="_blank" rel="noopener noreferrer">See their page</a></div>${e.items.slice(0, cut).map(x => { const p = listOf(P).find(q => q.id === x.id); return p ? `<button type="button" class="pz-ci-p" data-pr-open="${c.esc(p.id)}" aria-haspopup="dialog" title="${c.esc(p.text)}"><span>${c.esc(cutText(p.text, 80))}</span>${x.on ? `<small>${c.esc(x.on)}</small>` : ''}</button>` : ''; }).join('')}</div>`).join('');
+    const rows = shown.map(([dm, e]) => `<div class="pz-ci"><div class="pz-ci-h"><b>${c.esc(dm)}${e.items.length ? `<small>${e.items.length} ${e.items.length === 1 ? 'prompt' : 'prompts'}</small>` : ''}</b><a href="${c.esc(/^https?:\/\//.test(e.url) ? e.url : 'https://' + dm)}" target="_blank" rel="noopener noreferrer">See their page</a></div>${e.items.slice(0, cut).map(x => { const p = listOf(P).find(q => q.id === x.id); return p ? `<button type="button" class="pz-ci-p" data-pr-item="${c.esc(p.id)}" aria-haspopup="dialog" title="${c.esc(p.text)}"><span>${c.esc(cutText(p.text, 80))}</span>${x.on ? `<small>${c.esc(x.on)}</small>` : ''}</button>` : ''; }).join('')}</div>`).join('');
     const toggle = hides ? `<div class="pz-ci-all"><button type="button" class="btn" data-pr-instead aria-expanded="${insteadAll}">${insteadAll ? 'Show fewer' : sites.length > INSTEAD_SITES ? `Show all ${sites.length} sites` : 'Show all prompts'}</button></div>` : '';
-    return c.card({ title: 'Cited instead of you', icon: 'rank', cls: 'pg-pr pz-instead', right: `${sites.length} ${sites.length === 1 ? 'site' : 'sites'}`, body: `<div class="pz-cis">${rows}</div>${toggle}` });
+    return c.card({ title: 'Cited instead of you', icon: 'rank', cls: 'pz-instead', right: `${sites.length} ${sites.length === 1 ? 'site' : 'sites'}`, body: `<div class="pz-cis">${rows}</div>${toggle}` });
   }
   function extrasHtml(c, P, X) {
     const list = listOf(P), room = list.length < (P.maxPrompts || 50);
@@ -925,7 +925,7 @@
     if (!list.length) return c.muted('No prompts yet.');
     const engs = onEngs(P).slice(0, 3);
     return `<div class="pg-ai-mini">${c.table({ cols: [{ label: 'Prompt', strong: true }].concat(engs.map(e => ({ label: shortName(P, e.id) }))),
-      rows: list.map(p => [{ html: `<button type="button" class="pg-pr-open" data-pr-open="${c.esc(p.id)}" aria-haspopup="dialog" title="${c.esc(p.text)}">${c.esc(cutText(p.text, 70))}</button>`, sort: p.text.toLowerCase() }].concat(engs.map(e => {
+      rows: list.map(p => [{ html: `<button type="button" class="pg-pr-open" data-pr-item="${c.esc(p.id)}" aria-haspopup="dialog" title="${c.esc(p.text)}">${c.esc(cutText(p.text, 70))}</button>`, sort: p.text.toLowerCase() }].concat(engs.map(e => {
         const l = p.latest && p.latest[e.id];
         return !(p.engines || []).includes(e.id) ? { html: '<span class="muted">Off</span>', sort: -2 } : { html: c.resultPill(l ? l.state : 'unchecked', l && l.position), sort: l ? (RANK[l.state] || 0) : -1 };
       }))) })}</div>`;
@@ -1001,8 +1001,8 @@
         sum.dataset.sumReady = '1';
         sum.addEventListener('click', e => {
           // A prompt, or anywhere on its row, opens that prompt.
-          const row = e.target.closest('.pg-ai-mini tbody tr'), p = e.target.closest('[data-pr-open]') || (row && !e.target.closest('a, button') && row.querySelector('[data-pr-open]'));
-          if (p) { e.stopPropagation(); openDetail(p, p.dataset.prOpen); return; }
+          const row = e.target.closest('.pg-ai-mini tbody tr'), p = e.target.closest('[data-pr-item]') || (row && !e.target.closest('a, button') && row.querySelector('[data-pr-item]'));
+          if (p) { e.stopPropagation(); openDetail(p, p.dataset.prItem); return; }
           const all = e.target.closest('[data-pr-instead]');
           if (all) { e.stopPropagation(); toggleInstead(all); return; }
           const b = e.target.closest('[data-sum-find], [data-sum-review]'); if (!b) return;
@@ -1017,7 +1017,7 @@
       if (lastX) pg.__ideas = lastX.ideas || [];
       loadExtras(pg);
       pg.addEventListener('click', e => {
-        const b = e.target.closest('[data-pr-open], [data-pr-idea], [data-pr-row-run], [data-perf-metric], [data-perf-series], [data-win-find], [data-win-dismiss], [data-win-view], [data-dis], [data-pr-instead]');
+        const b = e.target.closest('[data-pr-open], [data-pr-item], [data-pr-idea], [data-pr-row-run], [data-perf-metric], [data-perf-series], [data-win-find], [data-win-dismiss], [data-win-view], [data-dis], [data-pr-instead]');
         if (!b) {
           // A click on a How to win card (not on one of its controls) opens that prompt.
           const card = e.target.closest('.pz-win');
@@ -1034,7 +1034,7 @@
         else if (b.matches('[data-win-view]')) { e.preventDefault(); viewRow(b); }
         else if (b.matches('[data-pr-instead]')) toggleInstead(b);
         else if (b.matches('[data-dis]')) { if (lastX && lastX.div) disSheet(b, lastX.div, Number(b.dataset.dis)); }
-        else openDetail(b, b.dataset.prOpen);
+        else openDetail(b, b.dataset.prOpen || b.dataset.prItem);
       });
     }
   });

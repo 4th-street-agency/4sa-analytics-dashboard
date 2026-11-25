@@ -306,6 +306,8 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     await page.waitForSelector('.pz-dis');
     const row = await page.locator('.pz-dis').first().innerText();
     ok('r2 pages: engines disagree stacks the full prompt over a pill per platform and a sentence', /Which agency should a small business hire for a launch video with a tight budget and a short timeline/.test(row) && /Gemini and AI Mode cite \/faq\. ChatGPT and Copilot do not\./.test(row) && await page.locator('.pz-dis').first().locator('.pz-ep').count() === 3, row);
+    // The card starts with the three sites cited most; Show all lists the rest.
+    await page.locator('[data-pr-instead]').click();
     ok('r2 pages: cited instead lists each winning domain with its prompts', /rival\.test/.test(await page.locator('.pz-cis').innerText()) && /sites?/.test(await page.locator('.pz-cis').locator('xpath=ancestor::div[contains(@class,"card")]').innerText()));
     await page.locator('.pz-dis').first().focus(); await page.keyboard.press('Enter');
     const dlg = page.getByRole('dialog'); await dlg.waitFor(); await page.waitForSelector('.pz-eng-src');

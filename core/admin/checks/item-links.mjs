@@ -27,8 +27,8 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     const s = { signedIn: true, cs: 'full', u2: { prompts: promptsInstead() } };
     const { ctx, page } = await open(1440, 1000, s, { url: BASE + '#/ai?p=28', scheme });
     await page.waitForSelector('.pg-ai-mini tbody tr');
-    const first = page.locator('.pg-ai-mini tbody tr').first(), id = await first.locator('[data-pr-open]').getAttribute('data-pr-open');
-    await first.locator('[data-pr-open]').click();
+    const first = page.locator('.pg-ai-mini tbody tr').first(), id = await first.locator('[data-pr-item]').getAttribute('data-pr-item');
+    await first.locator('[data-pr-item]').click();
     await sheet(page);
     ok(`item links: a prompt on the AI search summary opens that prompt's card, on the same page (${scheme})`, /Target prompt/.test(await page.locator('.fx-head').innerText()) && await hash(page) === '#/ai' && s.hits.some(h => h.includes(`prompts?id=${id}`)), JSON.stringify([await hash(page), s.hits.slice(-3)]));
     await closeSheet(page);
@@ -52,7 +52,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     ok(`cited instead: Show fewer closes it again (${scheme})`, (await card.locator('.pz-ci').count()) === 3 && /Show all 5 sites/.test(await card.innerText()));
     const pill = await page.evaluate(() => { const p = document.querySelector('.pg-ai-sum .pg-au-fr .pill'); if (!p) return null; const r = document.createRange(); r.selectNodeContents(p); return Math.round(p.getBoundingClientRect().width - r.getBoundingClientRect().width); });
     ok(`item links: a finding's severity pill is as wide as its text (${scheme})`, pill !== null && pill <= 24, String(pill));
-    ok(`item links: every prompt target is 24px or more (${scheme})`, (await small(page, '.pg-ai-mini [data-pr-open], .pz-ci-p')) >= 24);
+    ok(`item links: every prompt target is 24px or more (${scheme})`, (await small(page, '.pg-ai-mini [data-pr-item], .pz-ci-p')) >= 24);
     await page.screenshot({ path: path.join(OUT, `item-links-ai-${scheme}.png`), fullPage: true });
     const v = await axeRun(page);
     ok(`item links: axe on the AI search summary, ${scheme}: 0 violations`, v.length === 0, v.join('; '));
