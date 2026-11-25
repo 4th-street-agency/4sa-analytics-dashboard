@@ -57,6 +57,28 @@ test('a query Search Console stored with capitals or double spaces can be remove
   assert.deepEqual(await q(`SELECT query FROM a_gsc_rows WHERE ${kept('query', 1, 2)}`, [await removedKeywords(q), OPERATOR]), []);
 });
 
+test('a key stored before this release with double, leading or trailing spaces is removed, hides, and is put back', async () => {
+  // Before 0.15.0 a removed key was lower(query), white space and all.
+  const { q } = await newDb(), env = makeEnv(q);
+  const legacy = (keyword: string, action: string, position: number | null, status: string) =>
+    q(`INSERT INTO a_keyword_targets (keyword, action, page, position, impressions, topic, status, refreshed_at) VALUES ($1::text, $2::text, NULL, $3::real, NULL, NULL, $4::text, '2026-10-01T12:00:00Z')`, [keyword, action, position, status]);
+  await legacy('wall  recipes', 'improve', null, 'rejected');
+  await legacy(' wall paint ', 'improve', 9, 'rejected');
+  await row(q, 'Wall  Recipes'); await row(q, 'wall recipes'); await row(q, 'wall paint'); await row(q, 'wall art');
+  const shown = async () => (await q(`SELECT DISTINCT query FROM a_gsc_rows WHERE ${kept('query', 1, 2)} ORDER BY query`, [await removedKeywords(q), OPERATOR])).map(r => r.query);
+  assert.deepEqual(await removedKeywords(q), ['wall paint', 'wall recipes'], 'listed by the one spelling');
+  assert.deepEqual(await shown(), ['wall art'], 'and hidden');
+  assert.deepEqual(await removeKeywords(q, env, ['wall recipes', 'Wall Paint']), ['wall paint', 'wall recipes'], 'removing again changes nothing');
+  assert.equal((await stored(q)).length, 2, 'and adds no second row');
+  assert.deepEqual(await putBack(q, ['wall recipes', 'wall paint']), ['wall paint', 'wall recipes']);
+  assert.deepEqual((await stored(q)).map(r => [r.keyword, r.status]), [[' wall paint ', 'open']], 'the marked row is gone, the target is open as it was');
+  assert.deepEqual(await shown(), ['Wall  Recipes', 'wall art', 'wall paint', 'wall recipes']);
+  // An open target stored the old way is removed in place, not doubled.
+  assert.deepEqual(await removeKeywords(q, env, ['wall paint']), ['wall paint']);
+  assert.deepEqual((await stored(q)).map(r => [r.keyword, r.status]), [[' wall paint ', 'rejected']]);
+  assert.deepEqual(await removedKeywords(q), ['wall paint']);
+});
+
 test('a removed target keeps its numbers and comes back open', async () => {
   const { q } = await newDb(), env = makeEnv(q);
   await target(q, 'wall price');

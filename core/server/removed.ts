@@ -11,7 +11,8 @@
 //   removeKeywords / putBack  remove, and undo it. Each answers the keys it changed
 // The list is a_keyword_targets, status 'rejected'. A removed query that was never a target gets a row of its own, marked by
 // action 'improve' with no position, which a real improve target always has (MARKED). Putting it back deletes that row, and
-// reopens any other as it was.
+// reopens any other as it was. Before 0.15.0 a key was lower(query), so a stored keyword is read by keySql here: one stored
+// as "wall  recipes" is the key "wall recipes", is hidden, and is put back by it.
 import { nowOf, type Env, type Query } from './shared.ts';
 
 export const KEY_MAX = 500, REMOVE_MAX = 100;
@@ -36,7 +37,7 @@ export const kept = (column: string, removed: number, pattern: number): string =
 /** Nothing is removed on a site that has not run the migration yet. */
 export async function removedKeywords(q: Query): Promise<string[]> {
   try {
-    return (await q(`SELECT keyword FROM a_keyword_targets WHERE status = 'rejected'`, [])).map(r => String(r.keyword)).sort();
+    return (await q(`SELECT DISTINCT ${keySql('keyword')} AS keyword FROM a_keyword_targets WHERE status = 'rejected'`, [])).map(r => String(r.keyword)).sort();
   } catch (err) { if (missingTable(err)) return []; throw err; }
 }
 
@@ -54,18 +55,25 @@ const keysOf = (keywords: string[]) => [...new Set(keywords.map(keywordKey).filt
 /**
  * Removes keywords: any stored target, and any query Search Console has stored. Others are not kept, so the list cannot be
  * filled with words the site never showed for. One statement, in key order, so two people removing one topic at the same
- * time cannot block each other for good, and removing what is removed already changes nothing.
+ * time cannot block each other for good, and removing what is removed already changes nothing. A row stored with an older
+ * spelling of the key (older) is removed in place, so the key never has two rows.
  */
 export async function removeKeywords(q: Query, env: Env, keywords: string[]): Promise<string[]> {
   const keys = keysOf(keywords);
   if (!keys.length) return [];
   const rows = await q(
-    `INSERT INTO a_keyword_targets (keyword, action, page, position, impressions, status, refreshed_at)
-     SELECT k, 'improve', NULL, NULL, NULL, 'rejected', $2::timestamptz FROM unnest($1::text[]) AS t(k)
-     WHERE EXISTS (SELECT 1 FROM a_keyword_targets x WHERE x.keyword = k)
-       OR k IN (SELECT ${keySql('query')} FROM (SELECT DISTINCT query FROM a_gsc_rows WHERE query <> '') d)
-     ORDER BY k
-     ON CONFLICT (keyword) DO UPDATE SET status = 'rejected' RETURNING keyword`,
+    `WITH keys AS (SELECT k FROM unnest($1::text[]) AS t(k)),
+     older AS (
+       UPDATE a_keyword_targets x SET status = 'rejected' FROM keys WHERE x.keyword <> keys.k AND ${keySql('x.keyword')} = keys.k RETURNING keys.k AS keyword),
+     added AS (
+       INSERT INTO a_keyword_targets (keyword, action, page, position, impressions, status, refreshed_at)
+       SELECT k, 'improve', NULL, NULL, NULL, 'rejected', $2::timestamptz FROM keys
+       WHERE EXISTS (SELECT 1 FROM a_keyword_targets x WHERE x.keyword = k)
+         OR (NOT EXISTS (SELECT 1 FROM a_keyword_targets x WHERE ${keySql('x.keyword')} = k)
+             AND k IN (SELECT ${keySql('query')} FROM (SELECT DISTINCT query FROM a_gsc_rows WHERE query <> '') d))
+       ORDER BY k
+       ON CONFLICT (keyword) DO UPDATE SET status = 'rejected' RETURNING keyword)
+     SELECT keyword FROM older UNION SELECT keyword FROM added`,
     [keys, nowOf(env).toISOString()]);
   return rows.map(r => String(r.keyword)).sort();
 }
@@ -73,7 +81,8 @@ export async function removeKeywords(q: Query, env: Env, keywords: string[]): Pr
 export async function putBack(q: Query, keywords: string[]): Promise<string[]> {
   const keys = keysOf(keywords);
   if (!keys.length) return [];
-  const gone = await q(`DELETE FROM a_keyword_targets WHERE keyword = ANY($1::text[]) AND ${MARKED} RETURNING keyword`, [keys]);
-  const open = await q(`UPDATE a_keyword_targets SET status = 'open' WHERE keyword = ANY($1::text[]) AND status = 'rejected' RETURNING keyword`, [keys]);
-  return [...gone, ...open].map(r => String(r.keyword)).sort();
+  const key = keySql('keyword');
+  const gone = await q(`DELETE FROM a_keyword_targets WHERE ${key} = ANY($1::text[]) AND ${MARKED} RETURNING ${key} AS keyword`, [keys]);
+  const open = await q(`UPDATE a_keyword_targets SET status = 'open' WHERE ${key} = ANY($1::text[]) AND status = 'rejected' RETURNING ${key} AS keyword`, [keys]);
+  return [...new Set([...gone, ...open].map(r => String(r.keyword)))].sort();
 }
