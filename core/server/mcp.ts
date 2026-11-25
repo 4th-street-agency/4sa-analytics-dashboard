@@ -34,11 +34,12 @@ import { siteHealth, runSiteAudit } from './health.ts';
 import { calendarMonth, createGap, getGap, listGaps, scheduleGap, siteOrigin, updateGap, briefOf, type Fail, type Result } from './gaps.ts';
 import { similar } from './content-index.ts';
 import { configured, moduleStatus, ready } from './keys.ts';
-import { keywordData, listTargets, refreshTargets, rejectTarget, research } from './keywords.ts';
+import { keywordData, listTargets, NOT_FOUND, refreshTargets, research } from './keywords.ts';
 import { ENGINES, type Source } from './monid.ts';
 import { inspect, listDatabases, NotionError, push } from './notion.ts';
 import { capMicro, checkPrompt, checkSettings, configured as monidConfigured, createPrompt, deletePrompt, LATEST_ANSWER, MAX_PROMPTS, PROMPT_ID, readSettings, savePromptSettings, siteName, updatePrompt } from './prompts.ts';
 import { runJobNow } from './jobs.ts';
+import { putBack, removeKeywords } from './removed.ts';
 import { clientIp, ConfigError, db, hit, keyedHash, nowOf, redactSecrets, empty, json, type Env, type Query, type Row } from './shared.ts';
 import { canSpend, dataforseoCap, spent } from './spend.ts';
 import { domainAuthority, listCompetitors, refreshAuthority, refreshWarRoom, siteDomain, storedAuthority, suggestCompetitors, warRoom } from './competitors.ts';
@@ -379,8 +380,8 @@ tool('list_keyword_targets', true, 'The keyword targets: "write" (the site does 
 tool('reject_keyword_target', false, 'Mark a keyword target as not worth pursuing. It leaves the list and stays out after a refresh. Free.', schema({
   keyword: str('The keyword.'), status: oneOf('rejected (default), or open to put it back.', ['rejected', 'open'])
 }, ['keyword']), async (c, a) => {
-  const status = a.status ?? 'rejected';
-  return (await rejectTarget(c.q, a.keyword, status)) ? done({ keyword: cleanKeyword(a.keyword), status }) : fail('That keyword is not a target. Reload the page.');
+  const status = a.status ?? 'rejected', changed = status === 'open' ? await putBack(c.q, [a.keyword]) : await removeKeywords(c.q, c.env, [a.keyword]);
+  return changed.length ? done({ keyword: changed[0], status }) : fail(NOT_FOUND);
 });
 
 tool('refresh_keyword_targets', false, 'Rebuild the keyword targets from Search Console, expand the strongest queries into new ideas, fetch volumes, and regroup the topics. Costs DataForSEO calls: up to 3 idea lookups plus 1 volume call, so about 4, against the monthly limit (200 calls by default, or the Monid cap when DataForSEO runs through Monid). Search Console targets are kept even when the paid part is refused.', schema(), async c => {

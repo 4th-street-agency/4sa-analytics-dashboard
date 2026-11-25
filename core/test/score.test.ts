@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { jobIds, runJobNow } from '../server/jobs.ts';
+import { removeKeywords } from '../server/removed.ts';
 import { computeScore, POSITION_FLOOR, scoreJob, summary, WEIGHTS } from '../server/score.ts';
 import type { Query } from '../server/shared.ts';
 import { insertAll, makeEnv, newDb, signIn, SITE, UA, type SeedEvent } from './helpers.ts';
@@ -113,6 +114,16 @@ test('the search part ends on the newest Search Console day, not on the score da
   assert.deepEqual((await computeScore(q, env, DAY))!.parts.search!.impressions, 300);
 });
 
+test('removing weak keywords does not raise the score', async () => {
+  const { q, env } = await setup();
+  await gsc(q, '2026-10-17', 'strong', 100, 2);
+  await gsc(q, '2026-10-17', 'weak one', 300, 28);
+  await gsc(q, '2026-10-17', 'site:other.test', 200, 25);
+  const before = await computeScore(q, env, DAY);
+  assert.deepEqual(await removeKeywords(q, env, ['weak one', 'site:other.test']), ['site:other.test', 'weak one']);
+  assert.deepEqual(await computeScore(q, env, DAY), before);
+});
+
 test('failed answers are left out of the AI part', async () => {
   const { q, env } = await setup();
   await addPrompt(q, 'psc5aaaaaaa', 'Who makes the best sample widgets');
@@ -202,7 +213,8 @@ test('GET content/summary on a full site: suggestions with the top three, publis
     ('long-title', 'https://sample.test/c', 'high')`);
   await q(`UPDATE a_site_issues SET resolved_at = now() WHERE url = 'https://sample.test/c'`);
   await q(`INSERT INTO a_jobs (id, last_ok_at) VALUES ('health', '2026-10-19T08:00:00Z')`);
-  await q(`INSERT INTO a_keyword_targets (keyword, action, status) VALUES ('w1', 'write', 'open'), ('w2', 'write', 'open'), ('i1', 'improve', 'open'), ('w3', 'write', 'rejected')`);
+  await q(`INSERT INTO a_keyword_targets (keyword, action, status) VALUES ('w1', 'write', 'open'), ('w2', 'write', 'open'), ('i1', 'improve', 'open'), ('w3', 'write', 'rejected'),
+    ('site:a.test w4', 'write', 'open'), ('inurl:i2', 'improve', 'open')`); // a search operator is no target, even one stored before
   await q(`INSERT INTO a_audits (domain, status, result, created_by, finished_at) VALUES ('sample.test', 'done', '{"kind":"site","report":{"score":71,"grade":"C"}}', 'x', '2026-10-10T12:00:00Z'),
     ('rival.example', 'done', '{"kind":"competitor","report":{"score":80,"grade":"B"}}', 'x', '2026-10-12T12:00:00Z')`);
   const b = await (await summary(new Request(`${SITE}/admin/api/content/summary`, { headers: { cookie } }), env)).json() as any;
