@@ -42,6 +42,7 @@
     .pg-au-notes { margin: 0; padding-left: 18px; font-size: 13px; color: var(--ink-2); line-height: 1.5; overflow-wrap: anywhere; }
     .pg-au-fr { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: 72px minmax(0, 1fr) 16px; gap: 10px; align-items: center; width: 100%; padding: 10px 6px; margin: 0 -6px; border-top: 1px solid var(--line); border-radius: 10px; font-size: 13px; line-height: 1.4; color: var(--ink); text-align: left; }
     .pg-au-fr:first-child { border-top: 0; } .pg-au-fr:hover { background: var(--raised); } .pg-au-fr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .pg-au-fr > .pill { justify-self: start; }
     .pg-au-fr small { display: block; color: var(--ink-3); font-size: 12px; margin-top: 2px; }
     .pg-au-fr .chv { width: 14px; height: 14px; stroke: var(--ink-3); fill: none; stroke-width: 2.2; }
     .pg-au-frs { display: flex; flex-direction: column; }
@@ -57,7 +58,7 @@
   </style>`;
 
   const SEV = { high: ['bad', 'High'], fail: ['bad', 'High'], medium: ['warn', 'Medium'], warn: ['warn', 'Medium'], low: ['neutral', 'Low'], info: ['neutral', 'Low'] };
-  // Why a finding matters and the fix, by kind. A kind this map does not know uses the finding's own message as the why.
+  // Why a finding matters and the fix, by kind. A kind this map does not know has no why: its message says it already.
   const FINDING_TEXT = {
     'ai-crawlers-blocked': ['AI crawlers that are blocked cannot read the site, so the assistants behind them cannot quote it.', 'Allow the AI crawlers in robots.txt, or leave them out of any blanket disallow.'],
     'no-llms-txt': ['llms.txt is an emerging convention that tells AI engines which pages matter most. Few sites have one yet.', 'Add an llms.txt at the root that lists the pages that best answer buyer questions.'],
@@ -78,13 +79,14 @@
   // Claude and Mark as intended. Used by the audit report and the AI search summary.
   Proto.findingSheet = ({ opener, audit, findings, index = 0 }) => {
     const c = Proto.c, A = audit || {};
+    Proto.sheetStyle('audit', STYLE);
     return Proto.detailSheet({ opener, title: 'Finding', items: findings, index,
       render: f => {
         const sev = SEV[f.severity] || SEV.low, pages = Array.isArray(f.pages) ? f.pages : [], t = FINDING_TEXT[f.kind];
-        const why = t ? t[0] : f.message, fix = t ? t[1] : 'Fix the pages listed, then run the audit again.';
+        const why = t ? t[0] : '', fix = t ? t[1] : 'Fix the pages listed, then run the audit again.';
         const total = f.pageCount || pages.length;
         const list = pages.length ? `<h4>Pages <span>${n(total)}</span></h4><ul>${pages.slice(0, 25).map(p => `<li><a href="${/^https?:\/\//.test(p.url) ? c.esc(p.url) : '#'}" target="_blank" rel="noopener noreferrer">${c.esc(pathOf(p.url))}</a></li>`).join('')}${total > pages.slice(0, 25).length ? `<li><span class="muted">and ${n(total - Math.min(25, pages.length))} more</span></li>` : ''}</ul>` : '';
-        return `<div class="au-fs">${c.pill(sev[0], sev[1])}<h3>${c.esc(f.message)}</h3>${list}<h4>Why it matters</h4><p>${c.esc(why)}</p><h4>Fix</h4><p>${c.esc(fix)}</p>
+        return `<div class="au-fs">${c.pill(sev[0], sev[1])}<h3>${c.esc(f.message)}</h3>${list}${why ? `<h4>Why it matters</h4><p>${c.esc(why)}</p>` : ''}<h4>Fix</h4><p>${c.esc(fix)}</p>
           <div class="au-act">${copyBtn(c, findingBrief(A, f))}<button type="button" class="btn" data-au-intended="${c.esc(f.kind)}" aria-pressed="${!!f.intended}">${c.icon('check', '')}<span>${f.intended ? 'Marked as intended' : 'Mark as intended'}</span></button></div><p class="pg-au-msg" role="status" aria-live="polite" data-au-fmsg></p></div>`;
       },
       onShow: (body, f) => {

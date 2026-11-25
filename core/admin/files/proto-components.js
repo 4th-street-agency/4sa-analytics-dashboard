@@ -59,12 +59,22 @@
                                                   to its row; key 'site' opens Your site
      c.btn(text, {kind, team, icon, attrs})       kind = primary|quiet; team = true hides it for Client
      c.icon(name)                                 names in Proto.ICONS
+     c.pageLink(path)                             a page's path, linked to that page's card on the Page map; text when it is
+                                                  not a path. In c.list, the first column may be { html } (c.pageLink's)
+     Proto.sheetStyle(id, style)                  a page's <style>, kept on the document once, so a sheet that can open from
+                                                  another page is styled there too
      c.fmt(n)                                     1,302
    Copy rule: plain words, no em or en dashes. */
 (function (G) {
   const P = G.Proto = G.Proto || {};
   P.pages = P.pages || {};
   P.register = (group, def) => { P.pages[group] = def; };
+
+  P.sheetStyle = (id, style) => {
+    if (typeof document === 'undefined' || !document.head || document.head.querySelector(`style[data-sheet="${id}"]`)) return;
+    const el = document.createElement('style'); el.dataset.sheet = id; el.textContent = String(style).replace(/<\/?style>/g, '');
+    document.head.appendChild(el);
+  };
 
   const ICONS = P.ICONS = {
     sum: '<rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/>',
@@ -138,9 +148,10 @@
       // The drawn parts are aria-hidden; the app adds a visually hidden data table and a live region when it draws.
       return `<div class="chart${short ? ' short' : ''}${dense ? ' dense' : ''}" data-chart='${esc(JSON.stringify(data))}' data-unit="${unit}" data-noun="${esc(noun)}" data-end="${end}"><div class="gl" aria-hidden="true"></div><div class="bars" aria-hidden="true"></div><div class="xl" aria-hidden="true"></div><div class="tip" aria-hidden="true"></div></div>${note}${legend}`;
     },
+    pageLink: path => (typeof path === 'string' && path.startsWith('/') ? `<a class="itemlink" href="#/page-map?page=${esc(encodeURIComponent(path))}">${esc(path)}</a>` : esc(path == null ? '' : path)),
     list: (rows, { max } = {}) => {
       const top = max ? rows.slice(0, max) : rows, m = Math.max(...top.map(r => +String(r[1]).replace(/[^0-9.]/g, '') || 0), 1);
-      return `<div class="rows">${top.map(([name, v, sub]) => `<div class="r"><span>${esc(name)}</span><b>${esc(fmt(v))}</b><div class="bar"><i style="transform:scaleX(${((+String(v).replace(/[^0-9.]/g, '') || 0) / m).toFixed(3)})"></i></div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div>`).join('')}</div>`;
+      return `<div class="rows">${top.map(([name, v, sub]) => `<div class="r"><span>${name && typeof name === 'object' ? name.html : esc(name)}</span><b>${esc(fmt(v))}</b><div class="bar"><i style="transform:scaleX(${((+String(v).replace(/[^0-9.]/g, '') || 0) / m).toFixed(3)})"></i></div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div>`).join('')}</div>`;
     },
     table: ({ cols, rows, max, sort }) => {
       const barCol = cols.findIndex(col => col.bar);

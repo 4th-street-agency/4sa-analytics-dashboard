@@ -188,10 +188,12 @@
     return ch == null ? { html: '<span class="muted">New</span>', sort: -1e6 }
       : { html: c.delta(ch > 0 ? ['up', `Up ${one(ch)}`] : ch < 0 ? ['down', `Down ${one(-ch)}`] : ['flat', 'Same']), sort: ch };
   }
+  // A query opens its own card (page-content-map.js).
+  const queryCell = (c, q, row) => ({ html: `<button type="button" class="itemlink" data-gsc-q="${c.esc(q)}" data-gsc-row="${c.esc(JSON.stringify(row))}" aria-haspopup="dialog">${c.esc(q)}</button>`, sort: q });
   function queriesTable(c, list) {
     if (!list.length) return c.empty('No queries in this range yet.');
     return c.table({ sort: 2, cols: [{ label: 'Query', strong: true }, { label: 'Clicks', num: true }, { label: 'Impressions', num: true, bar: true }, { label: 'CTR', num: true }, { label: 'Position', num: true }, { label: 'Change', num: true }],
-      rows: list.map(([q, cl, im, ctr, pos, ch]) => [q, cl, im, { html: pct(ctr), sort: ctr }, { html: one(pos), sort: pos }, changeCell(c, ch)]) });
+      rows: list.map(([q, cl, im, ctr, pos, ch]) => [queryCell(c, q, { clicks: cl, impressions: im, ctr, position: pos }), cl, im, { html: pct(ctr), sort: ctr }, { html: one(pos), sort: pos }, changeCell(c, ch)]) });
   }
   function pagesTable(c, list) {
     if (!list.length) return c.empty('No pages in this range yet.');
@@ -200,12 +202,12 @@
     const cols = [{ label: 'Page', strong: true }, { label: 'Clicks', num: true }, { label: 'Impressions', num: true, bar: true }, { label: 'CTR', num: true }, { label: 'Position', num: true }];
     if (moved) cols.push({ label: 'Change', num: true });
     return c.table({ sort: 2, cols,
-      rows: list.map(([p, cl, im, ctr, pos, ch]) => [{ html: c.esc(path(p)), sort: path(p) }, cl, im, { html: pct(ctr), sort: ctr }, { html: pos == null ? '' : one(pos), sort: pos == null ? 0 : pos }].concat(moved ? [changeCell(c, ch)] : [])) });
+      rows: list.map(([p, cl, im, ctr, pos, ch]) => [{ html: c.pageLink(path(p)), sort: path(p) }, cl, im, { html: pct(ctr), sort: ctr }, { html: pos == null ? '' : one(pos), sort: pos == null ? 0 : pos }].concat(moved ? [changeCell(c, ch)] : [])) });
   }
   function moversTable(c, list, up) {
     if (!list.length) return c.empty(up ? 'No query moved up by enough to show.' : 'No query moved down by enough to show.');
     return c.table({ cols: [{ label: 'Query', strong: true }, { label: 'Before', num: true }, { label: 'Now', num: true }, { label: 'Impressions', num: true }],
-      rows: list.map(([q, before, now, im]) => [q, { html: one(before), sort: before }, { html: one(now), sort: now }, im]) });
+      rows: list.map(([q, before, now, im]) => [queryCell(c, q, { impressions: im, position: now, before }), { html: one(before), sort: before }, { html: one(now), sort: now }, im]) });
   }
 
   function searchPage({ c, x, query }) {
@@ -263,6 +265,15 @@
     // The chart's dates end on the last day of Search Console data (its end, x.to), which the app reads on a page with no period.
     const seg = root.querySelector('.lseg[data-seg="gsc-days"]');
     if (seg) seg.addEventListener('segchange', e => { if (e.detail && DAYS.includes(String(e.detail.value))) Proto.navigate(`content/search?days=${e.detail.value}`); });
+    const pg = root.querySelector('.pg-gsc');
+    if (pg && !pg.dataset.qReady) {
+      pg.dataset.qReady = '1';
+      pg.addEventListener('click', e => {
+        const b = e.target.closest('[data-gsc-q]'); if (!b) return;
+        let row = {}; try { row = JSON.parse(b.dataset.gscRow); } catch (err) { /* the numbers are left out */ }
+        Proto.openQuery(b, b.dataset.gscQ, row);
+      });
+    }
     const sync = root.querySelector('[data-gsc-sync]');
     if (sync) sync.addEventListener('click', async () => {
       // One request at a time: the button is disabled while its sync runs, as Run now is, so a double click sends one.

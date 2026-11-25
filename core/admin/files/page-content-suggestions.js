@@ -309,9 +309,11 @@
 
   const SAID = { in_progress: 'Started.', published: 'Marked published. It will be measured in 31 days.', suggested: 'Moved to suggested.', dismissed: 'Dismissed. It is under Show dismissed.' };
 
-  function openDetail(opener, id, { scheduling = false } = {}) {
+  function openDetail(opener, id, { scheduling = false, onClose = null } = {}) {
     const c = c0();
-    const s = Proto.sheet({ opener, title: 'Suggestion', saveLabel: 'Done', rerender: false, onSave: () => true });
+    let changed = false;
+    Proto.sheetStyle('suggestions', STYLE);
+    const s = Proto.sheet({ opener, title: 'Suggestion', saveLabel: 'Done', rerender: false, onSave: () => true, onClose: () => { if (onClose) onClose(changed); } });
     s.host.querySelector('.fx-foot .quiet').hidden = true;
     let g = null, busy = false, sched = scheduling;
     const draw = msg => Proto.redraw(s.body, detailBody(g, { scheduling: sched, msg }));
@@ -327,7 +329,7 @@
       const r = await Proto.write('PUT', `${LIST}?id=${id}`, body);
       busy = false;
       if (!r.ok) { draw(r.message || 'Could not save. Try again.'); return false; }
-      g = r.body.gap; sched = false; draw(said);
+      g = r.body.gap; sched = false; changed = true; draw(said);
       refresh();
       return true;
     };
@@ -346,7 +348,7 @@
       else if (b.matches('[data-sg-date-cancel]')) { sched = false; draw(); const x = s.body.querySelector('[data-sg-sched]'); if (x) x.focus(); }
       else if (b.matches('[data-sg-prio]')) save({ priority: b.dataset.sgPrio }, `Priority set to ${PRIORITY[b.dataset.sgPrio][1].toLowerCase()}.`);
       else if (b.matches('[data-sg-brief]')) openBrief(b, id);
-      else if (b.matches('[data-sg-push]')) pushFrom(s, b, id, gap => { g = gap; draw('In Notion.'); refresh(); });
+      else if (b.matches('[data-sg-push]')) pushFrom(s, b, id, gap => { g = gap; changed = true; draw('In Notion.'); refresh(); });
     });
     s.body.addEventListener('keydown', e => {
       if (e.key === 'Enter' && e.target.matches('#sg-date')) { e.preventDefault(); saveDate(false); }
@@ -493,6 +495,9 @@
 
   // Month navigation keeps focus on the button that was pressed, across the reload.
   let focusAfter = null;
+
+  // The Content summary opens a suggestion with this.
+  Proto.openSuggestion = openDetail;
 
   Proto.addPages('content', {
     pages: { suggestions: suggestionsPage, calendar: calendarPage },

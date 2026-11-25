@@ -242,5 +242,22 @@
     });
   }
 
+  // One query's card, from any page: the map's own detail when the query is on it, else the numbers its row had.
+  Proto.openQuery = (opener, query, row = {}) => {
+    const c = c0();
+    Proto.sheetStyle('keyword-map', STYLE);
+    const s = Proto.sheet({ opener, title: query, saveLabel: 'Done', done: true, rerender: false });
+    s.host.querySelector('.fx').classList.add('fx-detail');
+    s.body.innerHTML = '<p class="muted" role="status">Loading</p>';
+    Proto.get('content/search?view=map').catch(() => null).then(x => {
+      const q = queriesOf(x).find(r => String(r.query).toLowerCase() === String(query).toLowerCase());
+      if (q) { Proto.redraw(s.body, detail(x, q, { head: false }) + c.muted('The last 28 days.')); return; }
+      const kv = [['Clicks', row.clicks, c.fmt], ['Impressions', row.impressions, c.fmt], ['CTR', row.ctr, v => (v * 100).toFixed(1) + '%'], ['Position', row.position, pos1], ['Position before', row.before, pos1]]
+        .filter(r => fin(r[1])).map(([l, v, f]) => `<div><dt>${l}</dt><dd>${c.esc(String(f(v)))}</dd></div>`).join('');
+      Proto.redraw(s.body, `<div class="mp-det">${kv ? `<dl class="kw-kv">${kv}</dl>` : ''}${c.muted('This query is not one of the 100 on the Keyword map, so its page and history are not shown.')}</div>`);
+    });
+    return s;
+  };
+
   Proto.addPages('content', { pages: { map: page }, hydrate, load: p => (p === 'map' ? Proto.get('content/search?view=map') : null) });
 })();

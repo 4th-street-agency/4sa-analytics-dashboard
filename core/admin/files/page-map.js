@@ -616,6 +616,15 @@
       const i = Math.max(0, items.findIndex(p => p.path === card.dataset.pmCard));
       Proto.detailSheet({ opener: card, title: p => p.path, items, index: i, render: p => detail(c, x, p), onShow: (body, p) => { if (RV.on) bindReview(body, p); } });
     }
+    // A link to one page (?page=) opens its card, once. A page the map does not have says so.
+    const want = Proto.takeQuery ? Proto.takeQuery('page') : '';
+    if (want) setTimeout(() => {
+      if (!el.isConnected) return;
+      const card = cards.find(n => keyOf(n.dataset.pmCard) === keyOf(want));
+      if (card) { card.focus({ preventScroll: true }); open(card); return; }
+      const s = Proto.sheet({ opener: search, title: want, saveLabel: 'Done', done: true, rerender: false });
+      s.body.innerHTML = `<p class="muted">This page is not on the page map. It may have been renamed or removed since.</p>`;
+    }, 0);
     // Enter or Space on a focused card (a click with no pointer).
     world.addEventListener('click', e => { const card = e.target.closest('.pm-card'); if (card && e.detail === 0) open(card); }, on);
     // A card that takes focus off screen is brought into view.
