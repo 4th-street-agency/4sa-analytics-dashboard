@@ -1,13 +1,13 @@
 // /admin/api/content/keywords answers for the smoke test and the browser check, in the shape core/server/keywords.ts
 // sends. Neutral names only. keywordShapes() returns [[name, { group, page, x, err }]] for smoke.mjs; keywordsAnswer(kind)
 // is the same answer for checks/keywords.mjs to serve.
-//   locked     DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD are not set
-//   fresh      the login is set, Search Console has queries, nothing refreshed yet
-//   nodata     the login is set and Search Console has no queries yet
+//   locked     MONID_API_KEY is not set
+//   fresh      the key is set, Search Console has queries, nothing refreshed yet
+//   nodata     the key is set and Search Console has no queries yet
 //   live       targets to write and to improve, topics, a removed one, a refresh in the past
 //   removed    the same with 14 removed keywords and 13 operator queries left out
-//   login      a wrong login: the last call failed, volumes are missing
-//   capped     the month's calls are used up
+//   login      the last lookup was refused, volumes are missing
+//   capped     the month's lookups are used up
 const at = days => new Date(Date.UTC(2026, 9, 21, 15) - days * 86400000).toISOString();
 const row = (keyword, action, o = {}) => ({ keyword, action, page: null, position: null, impressions: null, topic: null, status: 'open', volume: null, difficulty: null, cpc: null, score: 0, refreshedAt: at(2), ...o });
 const base = (over = {}) => ({
@@ -28,7 +28,7 @@ export function keywordsAnswer(kind) {
     case 'locked': return base({ configured: false, refreshCalls: 3 });
     case 'fresh': return base({ spend: { calls: 0, cap: 200 } });
     case 'nodata': return base({ hasSearchData: false, refreshCalls: 0, refreshSeeds: [], spend: { calls: 0, cap: 200 } });
-    case 'login': return base({ error: 'DataForSEO did not accept the login. Check DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in your hosting settings.', targets: targets.slice(0, 2).map(t => ({ ...t, volume: null, difficulty: null, score: 0 })), counts: { write: 0, improve: 2 }, refreshedAt: at(1) });
+    case 'login': return base({ error: 'Monid refused the request (422).', targets: targets.slice(0, 2).map(t => ({ ...t, volume: null, difficulty: null, score: 0 })), counts: { write: 0, improve: 2 }, refreshedAt: at(1) });
     case 'removed': return base({ targets, counts: { write: 3, improve: 2 }, topics, refreshedAt: at(2), operators: 13,
       rejected: ['<img src=x> sample', 'a very long removed search about the complete planning checklist for a large indoor kitchen table renovation in a brand new building', ...Array.from({ length: 12 }, (_, i) => `removed phrase ${i + 1}`)] });
     case 'capped': return base({ spend: { calls: 200, cap: 200 }, targets, counts: { write: 3, improve: 2 }, topics, refreshedAt: at(9) });
@@ -72,12 +72,12 @@ export function keywordCard(keyword) {
 }
 
 // /admin/api/content/competitors, as core/server/competitors.ts sends it.
-//   locked     no DataForSEO login: the free AI share still shows
-//   empty      the login is set and no competitors are added yet
+//   locked     no MONID_API_KEY: the free AI share still shows
+//   empty      the key is set and no competitors are added yet
 //   noanswers  competitors are added and no AI answers exist yet
 //   fresh      competitors with AI share and nothing looked up yet
 //   live       competitors with AI share, keywords, authority and gaps, and suggestions
-//   login      a wrong login: the last call failed
+//   login      the last lookup was refused
 const gap = (keyword, position, volume, o = {}) => ({ keyword, position, volume, difficulty: 30, url: `https://rival.example/${keyword.replace(/\s+/g, '-')}`, traffic: 40, ...o });
 const comp = (domain, name, o = {}) => ({
   domain, name, aliases: [], addedBy: 'owner@sample.test', addedAt: at(30), answers: 12, aiNamed: 5, aiCited: 3, aiNamedShare: 41.7, aiCitedShare: 25,
@@ -100,7 +100,7 @@ export function competitorsAnswer(kind) {
     case 'empty': return cbase({ refreshCalls: 0, site: { domain: 'sample.test', answers: 0, aiCited: 0, aiCitedShare: null, aiNamed: null, aiNamedShare: null, authority: null }, suggested: [{ domain: 'cited.example', answers: 7, prompts: 4 }] });
     case 'noanswers': return cbase({ site: { domain: 'sample.test', answers: 0, aiCited: 0, aiCitedShare: null, aiNamed: null, aiNamedShare: null, authority: null }, competitors: [comp('rival.example', 'Rival Co', { answers: 0, aiNamed: 0, aiCited: 0, aiNamedShare: null, aiCitedShare: null })], refreshCalls: 2 });
     case 'fresh': return cbase({ competitors: [comp('rival.example', 'Rival Co'), comp('other.example', 'Other', { aiNamed: 0, aiCited: 1, aiNamedShare: 0, aiCitedShare: 8.3 })], refreshCalls: 4 });
-    case 'login': return cbase({ error: 'DataForSEO did not accept the login. Check DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in your hosting settings.', competitors: [comp('rival.example', 'Rival Co')], refreshCalls: 2 });
+    case 'login': return cbase({ error: 'Monid refused the request (422).', competitors: [comp('rival.example', 'Rival Co')], refreshCalls: 2 });
     default: return cbase({ competitors: live, refreshCalls: 6, site: { domain: 'sample.test', answers: 12, aiCited: 6, aiCitedShare: 50, aiNamed: 8, aiNamedShare: 66.7, authority: { rank: 35, backlinks: 1200, referringDomains: 80, fetchedAt: at(3) } },
       suggested: [{ domain: 'cited.example', answers: 7, prompts: 4 }, { domain: 'blog.cited-too.example', answers: 3, prompts: 2 }] });
   }

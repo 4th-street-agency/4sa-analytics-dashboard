@@ -1,5 +1,5 @@
-// Workstream 3 check: Content > Keywords. Locked without DataForSEO; Refresh names its call count and spends nothing until
-// confirmed; Research; Remove and put back; a wrong login and a failed read say so; the targets table fits at 390 and 320;
+// Workstream 3 check: Content > Keywords. Locked without Monid; Refresh names its lookup count and spends nothing until
+// confirmed; Research; Remove and put back; a refused lookup and a failed read say so; the targets table fits at 390 and 320;
 // axe in light and dark. Served by this file's mock() only while the test's state has `kw`.
 import path from 'node:path';
 import { competitorsAnswer, keywordCard, keywordsAnswer } from '../fixtures/keywords.mjs';
@@ -31,7 +31,7 @@ export async function mock(ep, req, url, s, answer) {
       cp.data = { ...cp.data, competitors: [...cp.data.competitors, added], suggested: cp.data.suggested.filter(x => x.domain !== domain) };
       return answer(201, { ok: true, competitor: added });
     }
-    if (m === 'POST' && action === 'refresh') return answer(200, { ok: true, results: [{ domain: 'rival.example', ok: true, keywords: 200, error: null }], calls: 2, capped: false, skipped: 0 });
+    if (m === 'POST' && action === 'refresh') return answer(200, { ok: true, results: [{ domain: 'rival.example', ok: true, keywords: 200, error: null }, ...(cp.refreshError ? [{ domain: 'fresh.example', ok: false, keywords: 0, error: cp.refreshError }] : [])], calls: 2, capped: false, skipped: 0 });
     if (m === 'POST' && action === 'authority') return answer(200, { ok: true, calls: 3, rows: [{ domain: 'sample.test', rank: 35 }, { domain: 'rival.example', rank: 52 }] });
     if (m === 'DELETE') { cp.data = { ...cp.data, competitors: cp.data.competitors.filter(x => x.domain !== url.searchParams.get('domain')) }; return answer(200, { ok: true }); }
     return answer(400, { ok: false, message: 'Not a competitors request.' });
@@ -49,7 +49,7 @@ export async function mock(ep, req, url, s, answer) {
   let body = null; try { body = req.postDataJSON(); } catch (err) { /* no body */ }
   (k.writes = k.writes || []).push({ method: m, query: url.search, body });
   const action = url.searchParams.get('action');
-  if (m === 'POST' && action === 'refresh') return answer(200, { ok: true, added: 4, updated: 1, calls: 3, error: null, capped: false, message: null });
+  if (m === 'POST' && action === 'refresh') return answer(200, { ok: true, added: 4, updated: 265, calls: 3, error: k.refreshError || null, capped: false, message: null });
   if (m === 'POST' && action === 'research') return answer(200, { ok: true, ideas: [{ keyword: 'a', action: 'write' }, { keyword: 'b', action: 'write' }], calls: 1, capped: false });
   if (m === 'PUT') {
     // Remove and Put back, as core/server/keywords.ts answers: the keys changed, and 404 when none was.
@@ -72,13 +72,24 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
   const state = (kind, extra = {}) => ({ signedIn: true, kw: { data: keywordsAnswer(kind), writes: [], ...extra } });
   const wait = page => page.waitForSelector('.pg-kw');
 
-  // Locked: no login set.
+  // Wording: no provider name and no agent product name in any answer these two pages can draw, in calls or in dollars.
+  {
+    const { ctx, page } = await open(1440, 900, state('live'), { url: BASE + URL_KW });
+    await wait(page);
+    const via = [{}, { via: 'direct' }, { via: 'monid', month: 0.42, monthCap: 5 }];
+    const xs = { keywords: ['locked', 'fresh', 'nodata', 'live', 'removed', 'login', 'capped'].map(keywordsAnswer), competitors: ['locked', 'empty', 'noanswers', 'fresh', 'live', 'login'].map(competitorsAnswer) };
+    const found = await page.evaluate(([all, spends]) => Object.entries(all).flatMap(([pg, list]) => list.flatMap(x => spends.flatMap(sp => Proto.pages.content.pages[pg]({ c: Proto.c, x: { ...x, spend: { ...x.spend, ...sp } } }).match(/.{0,60}(dataforseo|firecrawl|claude).{0,30}/gi) || []))), [xs, via]);
+    ok('keywords: no Keywords or Competitors page names DataForSEO, Firecrawl or Claude', found.length === 0, found.slice(0, 4).join(' | '));
+    await ctx.close();
+  }
+
+  // Locked: no key set.
   {
     const s = state('locked');
     const { ctx, page } = await open(1440, 900, s, { url: BASE + URL_KW });
     await wait(page);
     const t = await page.locator('#content').innerText();
-    ok('keywords: without DataForSEO the page is locked and names DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD', /DATAFORSEO_LOGIN/.test(t) && /DATAFORSEO_PASSWORD/.test(t) && /Turn on keyword research/.test(t), t.slice(0, 160));
+    ok('keywords: without Monid the page is locked and names MONID_API_KEY, the only setting', (t.match(/[A-Z]+_[A-Z_]+/g) || []).join() === 'MONID_API_KEY' && /Turn on keyword research/.test(t), t.slice(0, 160));
     ok('keywords: locked offers no Refresh or Research, and shows no period control or freshness line', await page.getByRole('button', { name: 'Refresh targets' }).count() === 0
       && await page.getByRole('button', { name: 'Research a keyword' }).count() === 0 && await page.locator('#period').isHidden() && await page.locator('#fresh').isHidden());
     ok('keywords: the page does not read the period data', !s.hits.some(h => / data[?]/.test(h)), s.hits.join(' | '));
@@ -94,8 +105,8 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     const { ctx, page } = await open(1440, 900, s, { url: BASE + URL_KW });
     await wait(page);
     const t = await page.locator('#content').innerText();
-    ok('keywords: tiles show pages to write, pages to improve, calls used of the limit and the last refresh',
-      /Pages to write\s*3/.test(t) && /Pages to improve\s*2/.test(t) && /DataForSEO calls\s*12\s*of 200 this month/.test(t) && /Last refreshed\s*Oct/.test(t), t.slice(0, 260));
+    ok('keywords: tiles show pages to write, pages to improve, lookups used of the limit and the last refresh',
+      /Pages to write\s*3/.test(t) && /Pages to improve\s*2/.test(t) && /Keyword lookups\s*12\s*of 200 this month/.test(t) && /Last refreshed\s*Oct/.test(t), t.slice(0, 260));
     const rows = await page.locator('table.tbl tbody tr').count();
     ok('keywords: the table lists every target with Write or Improve, the page for an improve, and No data for a missing volume',
       rows === 5 && /Improve/.test(t) && /Write/.test(t) && /\/pricing/.test(t) && /No data/.test(t), `${rows} rows`);
@@ -109,12 +120,12 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     let v = await axeRun(page);
     ok('keywords: axe on the live page, light: 0 violations', v.length === 0, v.join('; '));
 
-    // Refresh: names the calls, Cancel spends nothing, confirm sends one POST.
+    // Refresh: names the lookups, Cancel spends nothing, confirm sends one POST.
     await page.getByRole('button', { name: 'Refresh targets' }).click();
     await page.waitForSelector('.fx-host.fx-open .fx');
     const dlg = await page.locator('.fx').innerText();
-    ok('keywords: the Refresh confirm names 3 DataForSEO calls, the monthly figures, and the button says up to 3 calls',
-      /up to 3 DataForSEO calls/.test(dlg) && /200 a month \(12 used so far\)/.test(dlg) && (await page.locator('.fx [data-save]').innerText()) === 'Refresh, up to 3 calls', dlg);
+    ok('keywords: the Refresh confirm names 3 keyword lookups, the monthly figures, and the button says up to 3 lookups',
+      /up to 3 keyword lookups/.test(dlg) && /200 a month \(12 used so far\)/.test(dlg) && (await page.locator('.fx [data-save]').innerText()) === 'Refresh, up to 3 lookups', dlg);
     await page.screenshot({ path: path.join(OUT, 'keywords-refresh-confirm-1440.png') });
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.querySelector('.fx-host'));
@@ -122,21 +133,21 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     await page.getByRole('button', { name: 'Refresh targets' }).click();
     await page.waitForSelector('.fx-host.fx-open .fx');
     await page.locator('.fx [data-save]').click();
-    await page.waitForFunction(() => /Refreshed with 3 DataForSEO calls/.test(document.querySelector('.pg-kw-status')?.textContent || ''));
+    await page.waitForFunction(() => /Refreshed with 3 keyword lookups/.test(document.querySelector('.pg-kw-status')?.textContent || ''));
     ok('keywords: confirming sends one refresh and the page says what it used and found',
-      s.kw.writes.length === 1 && s.kw.writes[0].method === 'POST' && /action=refresh/.test(s.kw.writes[0].query) && /4 new targets, 1 updated/.test(await page.locator('.pg-kw-status').innerText()), JSON.stringify(s.kw.writes));
+      s.kw.writes.length === 1 && s.kw.writes[0].method === 'POST' && /action=refresh/.test(s.kw.writes[0].query) && /4 new targets, 265 updated\./.test(await page.locator('.pg-kw-status').innerText()), JSON.stringify(s.kw.writes));
     ok('keywords: after a write the page reads again', s.kw.gets >= 2, `${s.kw.gets} reads`);
 
     await page.waitForFunction(() => !document.querySelector('.fx-host'));
     // Research.
     await page.getByRole('button', { name: 'Research a keyword' }).click();
     await page.waitForSelector('.fx-host.fx-open .fx');
-    ok('keywords: Research says it uses 1 call and its button says so', /uses 1 DataForSEO call/.test(await page.locator('.fx').innerText()) && (await page.locator('.fx [data-save]').innerText()) === 'Research, 1 call');
+    ok('keywords: Research says it uses 1 lookup and its button says so', /uses 1 keyword lookup/.test(await page.locator('.fx').innerText()) && (await page.locator('.fx [data-save]').innerText()) === 'Research, 1 lookup');
     await page.locator('.fx [data-save]').click();
     ok('keywords: an empty phrase is refused in the sheet, with nothing sent', /at least 3 characters/.test(await page.locator('.fx .err').innerText()) && s.kw.writes.length === 1);
     await page.locator('#kw-seed').fill('sample service');
     await page.locator('.fx [data-save]').click();
-    await page.waitForFunction(() => /Researched "sample service" with 1 DataForSEO call: 2 ideas/.test(document.querySelector('.pg-kw-status')?.textContent || ''));
+    await page.waitForFunction(() => /Researched "sample service" with 1 keyword lookup: 2 ideas/.test(document.querySelector('.pg-kw-status')?.textContent || ''));
     const last = s.kw.writes[s.kw.writes.length - 1];
     ok('keywords: Research posts the phrase once and the page reports the ideas kept', s.kw.writes.length === 2 && /action=research/.test(last.query) && last.body.seed === 'sample service', JSON.stringify(last));
 
@@ -205,16 +216,22 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     await ctx.close();
   }
 
-  // A wrong login, no queries yet, the limit reached, and failed reads.
+  // A refused lookup, no queries yet, the limit reached, and failed reads.
   {
     const s = state('login');
     const { ctx, page } = await open(1440, 900, s, { url: BASE + URL_KW });
     await wait(page);
     const t = await page.locator('#content').innerText();
-    ok('keywords: a wrong login shows the reason on the page and the volumes as No data, not 0', /did not accept the login/.test(t) && /No data/.test(t) && !/\b0 searches/.test(t), t.slice(0, 300));
+    ok('keywords: a refused lookup shows the reason on the page and the volumes as No data, not 0', /Keyword data needs attention/.test(t) && /Monid refused the request \(422\)\./.test(t) && /No data/.test(t) && !/\b0 searches/.test(t), t.slice(0, 300));
     await page.addScriptTag({ content: AXE });
     const v = await axeRun(page);
-    ok('keywords: axe with a wrong login, light: 0 violations', v.length === 0, v.join('; '));
+    ok('keywords: axe with a refused lookup, light: 0 violations', v.length === 0, v.join('; '));
+    s.kw.refreshError = 'Monid refused the request (422).';
+    await page.getByRole('button', { name: 'Refresh targets' }).click();
+    await page.waitForSelector('.fx-host.fx-open .fx');
+    await page.locator('.fx [data-save]').click();
+    await page.waitForFunction(() => /The lookup stopped: Monid refused the request \(422\)\./.test(document.querySelector('.pg-kw-status')?.textContent || ''));
+    ok('keywords: a refresh that stopped says why', true);
     await ctx.close();
     const n = await open(1440, 900, state('nodata'), { url: BASE + URL_KW });
     await wait(n.page);
@@ -226,10 +243,10 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     await n.ctx.close();
     const c = await open(1440, 900, state('capped'), { url: BASE + URL_KW });
     await wait(c.page);
-    ok('keywords: with the limit reached the tile shows 200 of 200 and the confirm says calls will stop', /200\s*of 200 this month/.test(await c.page.locator('#content').innerText()));
+    ok('keywords: with the limit reached the tile shows 200 of 200 and the confirm says lookups will stop', /200\s*of 200 this month/.test(await c.page.locator('#content').innerText()));
     await c.page.getByRole('button', { name: 'Refresh targets' }).click();
     await c.page.waitForSelector('.fx-host.fx-open .fx');
-    ok('keywords: the confirm warns that no calls are left', /Only 0 calls are left this month/.test(await c.page.locator('.fx').innerText()));
+    ok('keywords: the confirm warns that no lookups are left', /Only 0 lookups are left this month/.test(await c.page.locator('.fx').innerText()));
     await c.ctx.close();
     for (const [status, rx, label] of [[500, /Could not load keywords/, 'a failed read'], [503, /database update/, 'before the migration']]) {
       const f = await open(1440, 900, state('live', { status }), { url: BASE + URL_KW });
@@ -447,7 +464,7 @@ async function competitors({ open, ok, BASE, OUT, AXE, axeRun, fit }) {
     const { ctx, page } = await open(1440, 900, s, { url: BASE + URL_CP });
     await wait(page);
     const t = await page.locator('#content').innerText();
-    ok('competitors: without DataForSEO the page names DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD, still shows the AI share, and offers Add', /DATAFORSEO_LOGIN/.test(t) && /DATAFORSEO_PASSWORD/.test(t)
+    ok('competitors: without Monid the page names MONID_API_KEY, still shows the AI share, and offers Add', (t.match(/[A-Z]+_[A-Z_]+/g) || []).join() === 'MONID_API_KEY'
       && /5 of 12 answers/.test(t) && await page.getByRole('button', { name: 'Add a competitor' }).count() === 1, t.slice(0, 200));
     ok('competitors: locked offers no paid refresh, and no period control or period data request', await page.getByRole('button', { name: 'Refresh keywords' }).count() === 0
       && await page.getByRole('button', { name: 'Refresh authority' }).count() === 0 && await page.locator('#period').isHidden() && !s.hits.some(h => / data[?]/.test(h)), s.hits.join(' | '));
@@ -465,7 +482,7 @@ async function competitors({ open, ok, BASE, OUT, AXE, axeRun, fit }) {
     const t = await page.locator('#content').innerText();
     ok('competitors: the war room lists each competitor with named and cited shares side by side, and No answers yet where there are none',
       await page.locator('table.tbl tbody tr').count() === 3 && /41\.7%\s*5 of 12 answers/.test(t) && /25%\s*3 of 12 answers/.test(t) && /No answers yet/.test(t), t.slice(t.indexOf('War room'), t.indexOf('War room') + 300));
-    ok('competitors: tiles show competitors tracked, your cited share, your authority and the calls used', /Competitors tracked\s*3/.test(t) && /Your site cited\s*50\s*%/.test(t) && /Your authority\s*35\s*of 100/.test(t) && /DataForSEO calls\s*12\s*of 200 this month/.test(t), t.slice(0, 300));
+    ok('competitors: tiles show competitors tracked, your cited share, your authority and the lookups used', /Competitors tracked\s*3/.test(t) && /Your site cited\s*50\s*%/.test(t) && /Your authority\s*35\s*of 100/.test(t) && /Keyword lookups\s*12\s*of 200 this month/.test(t), t.slice(0, 300));
     ok('competitors: suggested sites are listed with an Add button', /Cited most in answers/.test(t) && await page.getByRole('button', { name: 'Add cited.example as a competitor' }).count() === 1);
     await page.waitForTimeout(600);
     await page.screenshot({ path: path.join(OUT, 'competitors-1440.png'), fullPage: true });
@@ -515,35 +532,35 @@ async function competitors({ open, ok, BASE, OUT, AXE, axeRun, fit }) {
     await gone(page);
     ok('competitors: Escape closes the sheet', await page.locator('.fx-host').count() === 0);
 
-    // Refresh keywords: names the calls, then spends once confirmed.
+    // Refresh keywords: names the lookups, then spends once confirmed.
     await page.getByRole('button', { name: 'Refresh keywords' }).click();
     await page.waitForSelector('.fx-host.fx-open .fx');
     const dlg = await page.locator('.fx').innerText();
-    ok('competitors: the Refresh keywords confirm names 8 calls, 2 for each of 4 competitors, with the monthly figures',
-      /up to 8 DataForSEO calls/.test(dlg) && /2 for each of 4 competitors/.test(dlg) && /200 a month \(12 used so far\)/.test(dlg) && (await page.locator('.fx [data-save]').innerText()) === 'Refresh, up to 8 calls', dlg);
+    ok('competitors: the Refresh keywords confirm names 8 lookups, 2 for each of 4 competitors, with the monthly figures',
+      /up to 8 keyword lookups/.test(dlg) && /2 for each of 4 competitors/.test(dlg) && /200 a month \(12 used so far\)/.test(dlg) && (await page.locator('.fx [data-save]').innerText()) === 'Refresh, up to 8 lookups', dlg);
     await page.keyboard.press('Escape'); await gone(page);
     ok('competitors: cancelling spends nothing', !s.cp.writes.some(w => /action=refresh/.test(w.query)));
     await page.getByRole('button', { name: 'Refresh keywords' }).click();
     await page.waitForSelector('.fx-host.fx-open .fx');
     await page.locator('.fx [data-save]').click();
-    await said(page, /Refreshed 1 competitor with 2 DataForSEO calls/);
+    await said(page, /Refreshed 1 competitor with 2 keyword lookups/);
     ok('competitors: confirming sends one refresh', s.cp.writes.filter(w => /action=refresh/.test(w.query)).length === 1);
     await gone(page);
 
     // Authority.
     await page.getByRole('button', { name: 'Refresh authority' }).click();
     await page.waitForSelector('.fx-host.fx-open .fx');
-    ok('competitors: the Refresh authority confirm names 3 calls', /uses 3 DataForSEO calls/.test(await page.locator('.fx').innerText()) && (await page.locator('.fx [data-save]').innerText()) === 'Refresh, 3 calls');
+    ok('competitors: the Refresh authority confirm names 3 lookups and no other service or subscription', /uses 3 keyword lookups/.test(await page.locator('.fx').innerText()) && !/subscription|Backlinks/.test(await page.locator('.fx').innerText()) && (await page.locator('.fx [data-save]').innerText()) === 'Refresh, 3 lookups');
     await page.locator('.fx [data-save]').click();
-    await said(page, /Looked up authority for 2 sites with 3 DataForSEO calls/);
+    await said(page, /Looked up authority for 2 sites with 3 keyword lookups/);
     await gone(page);
 
-    // One competitor: its own refresh names 2 calls. Remove it.
+    // One competitor: its own refresh names 2 lookups. Remove it.
     await page.getByRole('button', { name: /Fresh\s*fresh\.example/ }).click();
     await page.waitForSelector('.fx-host.fx-open .fx');
-    await page.getByRole('button', { name: 'Refresh keywords, 2 calls' }).click();
+    await page.getByRole('button', { name: 'Refresh keywords, 2 lookups' }).click();
     await page.waitForFunction(() => document.querySelectorAll('.fx-host').length === 2);
-    ok('competitors: one competitor\'s refresh confirm names 2 calls', /up to 2 DataForSEO calls/.test(await page.locator('.fx-host:last-child .fx').innerText()));
+    ok('competitors: one competitor\'s refresh confirm names 2 lookups', /up to 2 keyword lookups/.test(await page.locator('.fx-host:last-child .fx').innerText()));
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => document.querySelectorAll('.fx-host:not(.fx-closing)').length === 1);
     await page.getByRole('button', { name: 'Remove', exact: true }).click();
@@ -571,7 +588,7 @@ async function competitors({ open, ok, BASE, OUT, AXE, axeRun, fit }) {
     await dk.ctx.close();
   }
 
-  // Suggestions not built yet, an empty list, a wrong login, failed reads.
+  // Suggestions not built yet, an empty list, a refused lookup, failed reads.
   {
     const s = cstate('live', { suggestStatus: 503 });
     const { ctx, page } = await open(1440, 900, s, { url: BASE + URL_CP });
@@ -593,8 +610,16 @@ async function competitors({ open, ok, BASE, OUT, AXE, axeRun, fit }) {
     await e.ctx.close();
     const l = await open(1440, 900, cstate('login'), { url: BASE + URL_CP });
     await wait(l.page);
-    ok('competitors: a wrong login shows the reason on the page', /did not accept the login/.test(await l.page.locator('#content').innerText()));
+    ok('competitors: a refused lookup shows the reason on the page', /Keyword data needs attention\s*Monid refused the request \(422\)\./.test(await l.page.locator('#content').innerText()));
     await l.ctx.close();
+    const es = cstate('live', { refreshError: 'Monid refused the request (422).' }), er = await open(1440, 900, es, { url: BASE + URL_CP });
+    await wait(er.page);
+    await er.page.getByRole('button', { name: 'Refresh keywords' }).click();
+    await er.page.waitForSelector('.fx-host.fx-open .fx');
+    await er.page.locator('.fx [data-save]').click();
+    await said(er.page, /The lookup stopped: Monid refused the request \(422\)\./);
+    ok('competitors: a refresh that stopped says why', true);
+    await er.ctx.close();
     for (const [status, rx, label] of [[500, /Could not load competitors/, 'a failed read'], [503, /database update/, 'before the migration']]) {
       const f = await open(1440, 900, cstate('live', { status }), { url: BASE + URL_CP });
       await f.page.waitForSelector('.pg-cp');
