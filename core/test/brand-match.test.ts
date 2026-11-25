@@ -78,10 +78,10 @@ test('the site\'s own name is left out of the average, so its searches do not hi
   yes(['sample window repair reviews'], names, common);
 });
 
-test('whole words only, with plurals alike: creativ is not creative, a name is not inside another word', () => {
-  const common = commonWords([['Sample Creativ']], []);
-  no(['creative agency', 'sample creative'], ['Sample Creativ'], common);
-  yes(['sample creativ'], ['Sample Creativ'], common);
+test('whole words only, with plurals alike: digitl is not digital, a name is not inside another word', () => {
+  const common = commonWords([['Sample Digitl']], []);
+  no(['digital agency', 'sample digital'], ['Sample Digitl'], common);
+  yes(['sample digitl'], ['Sample Digitl'], common);
   // Run together, a name still starts and ends on a word: "replace roofing" does not hold Ace Roofing.
   no(['replace roofing', 'surface roofing cost'], ['Ace Roofing'], commonWords([['Ace Roofing']], []));
   yes(['ace roofing reviews', 'aceroofing'], ['Ace Roofing'], commonWords([['Ace Roofing']], []));
