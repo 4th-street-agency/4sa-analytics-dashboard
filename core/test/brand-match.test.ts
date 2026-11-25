@@ -24,8 +24,9 @@ test('rivals that share trade words make them trade words; a rival\'s own word s
   const rivals = [['A1 Window Repair Service', 'a1window'], ['Best Window Repair', 'bestwindowrepair'], ['Mesa Window and Door', 'mesawindow']];
   const common = commonWords([['Sample Co', 'sample'], ...rivals], []);
   const names = rivals.flat();
-  no(['window repair mesa', 'window opener fix', 'emergency spring repair', 'best window repair near me'], names, common);
-  yes(['a1 window repair reviews', 'a1 window repair services', 'best window repair', 'a1window'], names, common);
+  // "Best Window Repair" is made only of words a search uses, so even its exact name cannot be told from the search: shown.
+  no(['window repair mesa', 'window opener fix', 'emergency spring repair', 'best window repair near me', 'best window repair'], names, common);
+  yes(['a1 window repair reviews', 'a1 window repair services', 'a1window'], names, common);
 });
 
 test('a two word name: both words, the two run together, never one of them alone', () => {
@@ -34,18 +35,30 @@ test('a two word name: both words, the two run together, never one of them alone
   no(['bluebird nest box', 'glazing cost'], names, common);
 });
 
-test('a name made only of trade words is hidden only when it is the exact name', () => {
+test('a name made only of trade words is shown, even as the exact name', () => {
+  // A name made only of trade words cannot be told from the trade, so the search is shown: a person can remove it.
   const names = ['Window Repair', 'windowrepair'];
   const common = commonWords([names], at(20, 'window repair cost', 'window repair near me', 'broken window repair', 'window repair kit', 'home window repair'));
-  no(['emergency window repair', 'window repair mesa', 'window repairs near me'], names, common);
-  yes(['window repair', 'Window Repairs', 'windowrepair'], names, common);
+  no(['emergency window repair', 'window repair mesa', 'window repairs near me', 'window repair', 'Window Repairs', 'windowrepair'], names, common);
+});
+
+test('a domain label run together from the trade does not name the trade; the site\'s own name still does', () => {
+  // An exact match domain: the site is Precision Door Co, its domain spells its trade.
+  const names = ['Precision Door Co', domainLabel('garagedoorrepair.com')];
+  const all = ['garage door repair', 'garage door repair cost', 'garage door spring', 'opener garage door', 'installer garage door', 'parts garage door', 'cable garage door', 'track garage door']
+    .map(keyword => ({ keyword, impressions: 100, position: 12, page: '/' }));
+  const common = commonWords([names], all);
+  assert.ok(common.has('garage') && common.has('door') && !common.has('repair'), 'repair is in too few queries to be learned as a trade word');
+  no(['garage door repair', 'garage doors repair', 'garage door repair cost'], names, common);
+  yes(['precision door co reviews', 'precision door co', 'garagedoorrepair'], names, common);
+  assert.deepEqual(pickSeeds(all, names, common), ['garage door repair', 'opener garage door', 'installer garage door']);
 });
 
 test('a place in the name is a trade word, and so is a domain label made of trade words', () => {
   const names = ['Ohio Display Walls', 'ohiodisplaywalls'];
   const common = commonWords([names], at(20, 'display walls for sale', 'display wall shelves', 'retail display walls', 'display walls cost', 'slatwall display wall'));
-  no(['display walls columbus', 'display wall ohio', 'ohio display walls near me'], names, common);
-  yes(['ohio display walls'], names, common);
+  // Every word of the name is a place or a trade word, so its exact name is shown too.
+  no(['display walls columbus', 'display wall ohio', 'ohio display walls near me', 'ohio display walls'], names, common);
 });
 
 test('a brand word with many queries at position 1 stays a brand word', () => {

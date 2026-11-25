@@ -311,7 +311,8 @@ test('keyword gaps keep the trade words rivals share and leave out each business
     .map((keyword, i) => ({ keyword, position: 2, volume: 500 - i * 10, traffic: 100 - i, url: `https://a1window.example/${i}` }));
   await snapshot(q, 'a1window.example', top);
   const gaps = find((await warRoom(q, env)).competitors, 'a1window.example').gaps.map((g: any) => g.keyword);
-  assert.deepEqual(gaps, ['window repair mesa', 'window opener fix', 'emergency spring repair']);
+  // "Best Window Repair" is made only of words a search uses, so its exact name is the search too, and is shown.
+  assert.deepEqual(gaps, ['window repair mesa', 'window opener fix', 'emergency spring repair', 'best window repair']);
 });
 
 test('a rival named in AI answers that shares the site\'s trade words is offered; the site\'s own name is not', async () => {
