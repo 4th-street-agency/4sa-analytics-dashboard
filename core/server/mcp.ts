@@ -1,4 +1,4 @@
-// Agent access: the per-site MCP endpoint, so Claude Code and other agents can read and work this site's search and AI
+// Agent access: the per-site MCP endpoint, so any coding agent can read and work this site's search and AI
 // visibility data. Ported in spirit from the Search Dashboard's mcp/server.ts, one client per install.
 //   POST /admin/api/mcp   MCP over Streamable HTTP, as plain JSON: JSON-RPC 2.0 with initialize, notifications/initialized,
 //                         ping, tools/list and tools/call. No session state, no stream, no SDK.
@@ -158,8 +158,8 @@ interface Tool { name: string; description: string; input: Schema; readOnly: boo
 const TOOLS: Tool[] = [];
 const tool = (name: string, readOnly: boolean, description: string, input: Schema, run: Tool['run']) => { TOOLS.push({ name, readOnly, description, input, run }); };
 
-const NOT_DFS = 'Add MONID_API_KEY in your hosting settings first, or DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD to use your own DataForSEO account.';
-const NOT_FIRECRAWL = 'Add MONID_API_KEY in the hosting settings first, or FIRECRAWL_API_KEY to crawl on your own Firecrawl account.';
+const NOT_DFS = 'Add MONID_API_KEY in your hosting settings first.';
+const NOT_FIRECRAWL = 'Add MONID_API_KEY in the hosting settings first.';
 const NOT_MONID = 'Add MONID_API_KEY in the hosting settings first. Checks run on the site\'s own Monid account.';
 const NOT_EMBED = 'Add MONID_API_KEY in the hosting settings first, or OPENAI_API_KEY or GEMINI_API_KEY to embed on your own account.';
 const NOT_NOTION = 'Add NOTION_TOKEN, the team\'s own Notion integration token, in the hosting settings first.';
@@ -192,14 +192,14 @@ tool('get_client', true, 'This site\'s name, domain, time zone, the optional mod
   });
 });
 
-tool('get_client_modules', true, 'Which optional modules are on (Search Console, DataForSEO, Firecrawl, Monid, Notion and the rest), the settings each needs by name, what each turns on, and this month\'s spend against the caps for the two paid ones. Free.', schema(), async c => {
+tool('get_client_modules', true, 'Which optional modules are on (Search Console, Keyword data, Site crawl, Monid, Notion and the rest), the settings each needs by name, what each turns on, and this month\'s Monid spend against the cap. Free.', schema(), async c => {
   const modules = await moduleStatus(c.env, c.q);
-  let dfs = { calls: 0, cap: dataforseoCap(c.env) }, monid = { month: 0, cap: capMicro(c.env) / 1e6 };
+  let monid = { month: 0, cap: capMicro(c.env) / 1e6 };
   try {
-    dfs = await usage(c.q, c.env);
     monid = { month: (await spent(c.q, c.env, 'monid')).micro / 1e6, cap: capMicro(c.env) / 1e6 };
   } catch (err) { if (!missingTable(err)) throw err; }
-  return done({ modules, spend: { dataforseo: dfs, monid } });
+  const KEYED: Record<string, string> = { dataforseo: 'keyword_data', firecrawl: 'site_crawl' };
+  return done({ modules: modules.map(m => KEYED[m.key] ? { ...m, key: KEYED[m.key], settings: 'MONID_API_KEY' } : m), spend: { monid } });
 });
 
 // Search Console
@@ -348,7 +348,7 @@ tool('get_brief', false, 'The brief for a suggestion as markdown: the goal, who 
 
 // Keywords and competitors
 
-tool('research_keywords', false, 'Keyword ideas for one phrase, with volume and difficulty. The ideas are kept as keyword targets. Costs 1 DataForSEO call against the monthly limit (200 calls by default, or the Monid cap when DataForSEO runs through Monid); refused at the limit.', schema({
+tool('research_keywords', false, 'Keyword ideas for one phrase, with volume and difficulty. The ideas are kept as keyword targets. Costs 1 keyword lookup against the monthly limit; refused at the limit.', schema({
   seed: str('The phrase, 3 to 80 characters.')
 }, ['seed']), async (c, a) => {
   if (!configured(c.env, 'dataforseo')) return fail(NOT_DFS);
@@ -357,7 +357,7 @@ tool('research_keywords', false, 'Keyword ideas for one phrase, with volume and 
   return r.error ? fail(r.error, out) : done(out);
 });
 
-tool('get_keyword_data', false, 'Volume, difficulty and cost per click for specific keywords. Costs 1 DataForSEO call for the whole list when any keyword is not in the 30 day cache, and none when all are. Refused at the monthly limit.', schema({
+tool('get_keyword_data', false, 'Volume, difficulty and cost per click for specific keywords. Costs 1 keyword lookup for the whole list when any keyword is not in the 30 day cache, and none when all are. Refused at the monthly limit.', schema({
   keywords: list('The keywords, up to 200.', { minItems: 1, maxItems: 200 })
 }, ['keywords']), async (c, a) => {
   const wanted = [...new Set((a.keywords as string[]).map(cleanKeyword).filter(Boolean))];
@@ -384,7 +384,7 @@ tool('reject_keyword_target', false, 'Remove a keyword that is not worth pursuin
   return changed.length ? done({ keyword: changed[0], status }) : fail(NOT_FOUND);
 });
 
-tool('refresh_keyword_targets', false, 'Rebuild the keyword targets from Search Console, expand the strongest queries into new ideas, fetch volumes, and regroup the topics. Costs DataForSEO calls: up to 3 idea lookups plus 1 volume call, so about 4, against the monthly limit (200 calls by default, or the Monid cap when DataForSEO runs through Monid). Search Console targets are kept even when the paid part is refused.', schema(), async c => {
+tool('refresh_keyword_targets', false, 'Rebuild the keyword targets from Search Console, expand the strongest queries into new ideas, fetch volumes, and regroup the topics. Costs keyword lookups: up to 3 idea lookups plus 1 volume lookup, so about 4, against the monthly limit. Search Console targets are kept even when the paid part is refused.', schema(), async c => {
   if (!configured(c.env, 'dataforseo')) return fail(NOT_DFS);
   const r = await refreshTargets(c.q, c.env);
   const out = { added: r.added, updated: r.updated, calls: r.calls, capped: r.capped, message: r.message, spend: await usage(c.q, c.env), remaining: await remaining(c.q, c.env) };
@@ -397,7 +397,7 @@ tool('suggest_competitors', true, 'Domains that AI answers cite across at least 
 
 tool('get_war_room', true, 'Head to head with every tracked competitor: how often AI answers name or cite each, their organic footprint, authority, and the keywords they hold in the top 10 that the site has no Search Console impressions for. Reads stored data only. Free.', schema(), async c => done({ ...(await warRoom(c.q, c.env, c.request)) }));
 
-tool('refresh_war_room', false, 'Re-pull competitor organic footprint and top keywords from DataForSEO. Costs 2 DataForSEO calls per competitor against the monthly limit (or the Monid cap through Monid); a competitor is only started when both calls fit, so none is half paid for.', schema({
+tool('refresh_war_room', false, 'Re-pull competitor organic footprint and top keywords. Costs 2 keyword lookups per competitor against the monthly limit; a competitor is only started when both lookups fit, so none is half paid for.', schema({
   domain: str('One competitor\'s domain. Omit to refresh all of them.')
 }), async (c, a) => {
   if (!configured(c.env, 'dataforseo')) return fail(NOT_DFS);
@@ -409,7 +409,7 @@ tool('refresh_war_room', false, 'Re-pull competitor organic footprint and top ke
   return done(r.results.length ? out : { ...out, note: 'No competitors are tracked yet. Add them on Content, Competitors.' });
 });
 
-tool('get_domain_authority', false, 'Look up domain rank, backlinks and referring domains now, for the site and its competitors or for domains you name. Not stored; use refresh_domain_authority to keep the numbers. Costs 3 DataForSEO Backlinks calls however many domains, against the monthly limit (or the Monid cap through Monid); refused when 3 do not fit.', schema({
+tool('get_domain_authority', false, 'Look up domain rank, backlinks and referring domains now, for the site and its competitors or for domains you name. Not stored; use refresh_domain_authority to keep the numbers. Costs 3 backlink lookups however many domains, against the monthly limit; refused when 3 do not fit.', schema({
   domains: list('Domains to look up. Omit for the site and every tracked competitor.', { maxItems: 50 })
 }), async (c, a) => {
   if (!configured(c.env, 'dataforseo')) return fail(NOT_DFS);
@@ -423,7 +423,7 @@ tool('get_domain_authority', false, 'Look up domain rank, backlinks and referrin
 
 tool('get_stored_authority', true, 'Domain rank, backlinks and referring domains for the site and its competitors, as last stored. Free. Use this unless you need a fresh reading.', schema(), async c => done({ authority: await storedAuthority(c.q) }));
 
-tool('refresh_domain_authority', false, 'Look up authority for the site and every tracked competitor and store it. Costs 3 DataForSEO Backlinks calls however many domains, against the monthly limit (or the Monid cap through Monid); refused when 3 do not fit.', schema(), async c => {
+tool('refresh_domain_authority', false, 'Look up authority for the site and every tracked competitor and store it. Costs 3 backlink lookups however many domains, against the monthly limit; refused when 3 do not fit.', schema(), async c => {
   if (!configured(c.env, 'dataforseo')) return fail(NOT_DFS);
   const r = await refreshAuthority(c.q, c.env, c.request);
   if (!r.ok) return fail(r.error || 'Could not look up authority.', { calls: r.calls, capped: r.capped });
@@ -443,7 +443,7 @@ tool('get_site_health', true, 'Open technical issues from the weekly crawl and t
   return done({ ...view, issues });
 });
 
-tool('run_site_audit', false, 'Crawl the site now and re-measure its top pages: one batch of the weekly site health job, which can take a few minutes. Costs Firecrawl credits, through Monid or the site\'s own Firecrawl account (up to 150 pages) plus PageSpeed calls. If it says more is left, call it again. At most 12 runs an hour.', schema(), async c => {
+tool('run_site_audit', false, 'Crawl the site now and re-measure its top pages: one batch of the weekly site health job, which can take a few minutes. Costs site crawl credits on the site\'s own Monid account (up to 150 pages) plus PageSpeed calls. If it says more is left, call it again. At most 12 runs an hour.', schema(), async c => {
   if (!configured(c.env, 'firecrawl')) return fail(NOT_FIRECRAWL);
   if (await hit(c.q, 'health-run', 3_600_000, nowOf(c.env)) > 12) return fail('Run now was used 12 times in the last hour. Try again later.');
   const r = await runSiteAudit(c.q, c.env, c.request);
@@ -678,7 +678,7 @@ tool('get_audit', true, 'One AI audit: the score and pillars, the findings, AI v
   return done({ audit: { ...x, pages: x.pages.slice(0, a.pageLimit ?? 20) } });
 });
 
-tool('create_audit', false, 'Queue an AI audit of a domain: the site itself, a competitor, or any public site. It is worked in steps by the scheduled audit job (or Run now on the AI audit page) and takes several minutes; poll get_audit. Costs Firecrawl credits for up to 150 pages, plus Monid credit for each prompt on each engine, bounded by the monthly Monid cap. Prompts are not invented: pass approved ones, or the site\'s own active prompts are used.', schema({
+tool('create_audit', false, 'Queue an AI audit of a domain: the site itself, a competitor, or any public site. It is worked in steps by the scheduled audit job (or Run now on the AI audit page) and takes several minutes; poll get_audit. Costs site crawl credits for up to 150 pages, plus Monid credit for each prompt on each engine, bounded by the monthly Monid cap. Prompts are not invented: pass approved ones, or the site\'s own active prompts are used.', schema({
   domain: str('A public domain, such as example.com.'),
   prompts: list('Questions to put to the AI engines. Omit to use the site\'s own active target prompts.', { maxItems: 30 })
 }, ['domain']), async (c, a) => {
@@ -686,7 +686,7 @@ tool('create_audit', false, 'Queue an AI audit of a domain: the site itself, a c
   return r.ok ? done({ audit: r.value }) : refused({ ok: false, status: r.status, message: r.message, ...(r.field ? { field: r.field } : {}) });
 });
 
-tool('suggest_audit_prompts', false, 'Read a domain\'s home page and propose questions its customers would ask an AI. Suggestions only: nothing is run or saved. Costs 1 Firecrawl page read and 1 Monid call on the site\'s own accounts.', schema({
+tool('suggest_audit_prompts', false, 'Read a domain\'s home page and propose questions its customers would ask an AI. Suggestions only: nothing is run or saved. Costs 1 page read and 1 Monid call on the site\'s own account.', schema({
   domain: str('A public domain, such as example.com.')
 }, ['domain']), async (c, a) => {
   // The same hourly limit as Suggest prompts on the Target prompts page, shared with it.
@@ -695,7 +695,7 @@ tool('suggest_audit_prompts', false, 'Read a domain\'s home page and propose que
   return r.error ? fail(String(r.error), r) : done(r);
 });
 
-const authorityCap = () => `The monthly limit of DataForSEO calls is too close to look up authority, which takes ${AUTHORITY_CALLS} calls. Calls start again on the 1st.`;
+const authorityCap = () => `The monthly limit of keyword lookups is too close to look up authority, which takes ${AUTHORITY_CALLS} lookups. Lookups start again on the 1st.`;
 
 // ---------- The request ----------
 

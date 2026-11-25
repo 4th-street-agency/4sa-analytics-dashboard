@@ -24,7 +24,7 @@ export type ModuleId = 'monid' | 'google' | 'dataforseo' | 'firecrawl' | 'pagesp
 export interface Module {
   id: ModuleId;
   name: string;
-  /** The settings by name. Google and DataForSEO need all of them; embeddings needs either one. */
+  /** The settings by name. Google and keyword data need all of them; embeddings needs either one. */
   env: string[];
   optional: true;
   /** One plain sentence: what setting the key turns on. */
@@ -36,9 +36,9 @@ export const MODULES: Module[] = [
     uses: 'Checks target prompts in AI answers and the AI visibility part of the AI audit. It also runs keyword data, the crawls, embeddings and the tone of answers when their own keys are not set, and measures page speed when Google is limiting it.' },
   { id: 'google', name: 'Google Search Console', env: ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET'], optional: true,
     uses: 'Connects Search Console, for the Search Console page, ranking suggestions and the search part of the visibility score.' },
-  { id: 'dataforseo', name: 'DataForSEO', env: ['DATAFORSEO_LOGIN', 'DATAFORSEO_PASSWORD'], optional: true,
+  { id: 'dataforseo', name: 'Keyword data', env: ['DATAFORSEO_LOGIN', 'DATAFORSEO_PASSWORD'], optional: true,
     uses: 'Adds keyword volume and difficulty, competitor keywords and domain authority.' },
-  { id: 'firecrawl', name: 'Firecrawl', env: ['FIRECRAWL_API_KEY'], optional: true,
+  { id: 'firecrawl', name: 'Site crawl', env: ['FIRECRAWL_API_KEY'], optional: true,
     uses: 'Crawls the site for the weekly site health check and the AI audit.' },
   { id: 'pagespeed', name: 'PageSpeed Insights', env: ['PAGESPEED_API_KEY'], optional: true,
     uses: 'Scores page speed in site health and the AI audit.' },
@@ -47,7 +47,7 @@ export const MODULES: Module[] = [
   { id: 'embeddings', name: 'Embeddings', env: ['OPENAI_API_KEY', 'GEMINI_API_KEY'], optional: true,
     uses: 'Indexes the site\'s own pages so briefs can see what it already covers, and reads the tone of AI answers.' },
   { id: 'mcp', name: 'Agent access', env: ['ANALYTICS_MCP_KEY'], optional: true,
-    uses: 'Lets Claude and other agents read and work this site\'s suggestions at /admin/api/mcp, with an agent key from Settings, Connections, or ANALYTICS_MCP_KEY.' }
+    uses: 'Lets coding agents read and work this site\'s suggestions at /admin/api/mcp, with an agent key from Settings, Connections, or ANALYTICS_MCP_KEY.' }
 ];
 
 const has = (env: Env, name: string) => !!String(env[name] ?? '').trim();
@@ -125,9 +125,9 @@ export async function moduleStatus(env: Env, q: Query): Promise<ModuleRow[]> {
   const monid = has(env, 'MONID_API_KEY');
   return MODULES.map(m => {
     const set = settingsSet(env, m), own = m.env.join(anyOf(m.id) ? ' or ' : ' and ');
-    // A module Monid can run names MONID_API_KEY first while it is off, and its own keys as the optional override once
-    // Monid runs it ("Optional DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD" under "Uses Monid.").
-    const settings = VIA_MONID.includes(m.id) && !set && !monid ? `MONID_API_KEY, or ${own}` : own;
+    // Keyword data and Site crawl name only MONID_API_KEY (their own keys still work and are not documented). Embeddings
+    // name MONID_API_KEY first while it is off, and its own keys as the optional override once Monid runs it.
+    const settings = m.id === 'dataforseo' || m.id === 'firecrawl' ? 'MONID_API_KEY' : VIA_MONID.includes(m.id) && !set && !monid ? `MONID_API_KEY, or ${own}` : own;
     const base = { key: m.id, name: m.name, set, settings, uses: m.uses };
     const off = (detail = `Off. ${m.uses}`): ModuleRow => ({ ...base, ok: false, configured: false, detail });
     const on = (detail: string, err?: string | null): ModuleRow => ({ ...base, ok: !err, configured: true, detail: err ? String(err) : detail });

@@ -91,7 +91,7 @@ export function shapes() {
     ['health: not configured', { ...g, x: { ...healthEmpty(), configured: false } }],
     ['health: configured, not checked yet', { ...g, x: healthEmpty() }],
     ['health: a full answer, with a hostile title and a failed PageSpeed call', { ...g, x: healthFull() }],
-    ['health: the last check failed', { ...g, x: { ...healthFull(), error: 'Firecrawl refused the key (401). Check FIRECRAWL_API_KEY.' } }],
+    ['health: the last check failed', { ...g, x: { ...healthFull(), error: 'The site crawl refused the key (401).' } }],
     ['health: checking now', { ...g, x: { ...healthEmpty(), running: true, crawling: true, more: true, note: 'Crawl crawl-1abc started. 3 of 40 pages read so far.' } }],
     ['health: nothing open', { ...g, x: { ...healthEmpty(), lastCrawlAt: T, pagesCrawled: 12 } }],
     ['health: a failed read', { ...g, x: null, err: 500 }],

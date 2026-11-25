@@ -324,7 +324,7 @@ type Out<T> = { ok: true; value: T } | { ok: false; status: number; message: str
 export async function createAudit(q: Query, env: Env, request: Request, input: { domain: unknown; prompts?: unknown; by: string }): Promise<Out<AuditSummary>> {
   const domain = normalDomain(input.domain);
   if (!domain) return { ok: false, status: 400, message: 'Enter a public domain, for example example.com.', field: 'domain' };
-  if (!configured(env, 'firecrawl')) return { ok: false, status: 409, message: 'Add MONID_API_KEY in the hosting settings first, or FIRECRAWL_API_KEY to read pages on your own Firecrawl account.' };
+  if (!configured(env, 'firecrawl')) return { ok: false, status: 409, message: 'Add MONID_API_KEY in the hosting settings first.' };
   let prompts: string[] | null = null;
   if (input.prompts !== undefined && input.prompts !== null) {
     if (typeof input.prompts !== 'string' && !(Array.isArray(input.prompts) && input.prompts.every(p => typeof p === 'string'))) return { ok: false, status: 400, message: 'List the prompts as text, one per line.', field: 'prompts' };
@@ -446,7 +446,7 @@ export async function suggestFromSite(q: Query, env: Env, request: Request, rawD
   const none = (error: string) => ({ prompts: [] as string[], understanding: null as string | null, locality: '', error, pages: 0 });
   const domain = normalDomain(rawDomain);
   if (!domain) return none('Enter a public domain, for example example.com.');
-  if (!configured(env, 'firecrawl')) return none('Add MONID_API_KEY (or FIRECRAWL_API_KEY) to read the home page.');
+  if (!configured(env, 'firecrawl')) return none('Add MONID_API_KEY to read the home page.');
   if (!String(env.MONID_API_KEY || '').trim()) return none('Add MONID_API_KEY to suggest prompts.');
   // The answer's hold is taken first, in one statement against the shared cap, so requests that cannot be answered are
   // refused before they pay for any page read. The page reads then hold their own price as they run (via-monid.ts).
@@ -544,7 +544,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     return json({ ok: true, audit: a });
   }
   if (action === 'run') {
-    if (!configured(env, 'firecrawl')) return refuse(409, 'Add MONID_API_KEY in the hosting settings first, or FIRECRAWL_API_KEY to read pages on your own Firecrawl account.');
+    if (!configured(env, 'firecrawl')) return refuse(409, 'Add MONID_API_KEY in the hosting settings first.');
     const r = await runJobNow(q, env, request, 'audit', RUN_MS);
     if (!r.ran) return refuse(409, /already running/i.test(String(r.note)) ? 'The audit is already running. This page updates as it goes.' : String(r.note));
     if (r.error) return json({ ok: false, message: `The audit run failed: ${r.error}` }, 502);

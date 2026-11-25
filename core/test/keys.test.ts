@@ -141,7 +141,10 @@ test('status lists every module by name and never returns a value', async () => 
   for (const m of body.modules) assert.ok(m.name && typeof m.ok === 'boolean' && typeof m.configured === 'boolean' && typeof m.detail === 'string' && m.settings, JSON.stringify(m));
   assert.ok(body.monid, 'the Monid row for the Target prompts page stays');
   for (const v of [...Object.values(VALUES), 'sentinel-cron-0012']) assert.ok(!raw.includes(v), `the body never carries ${v.split('-')[1]}`);
-  for (const name of Object.keys(VALUES)) assert.ok(raw.includes(name), `the body names ${name}`);
+  const unnamed = ['DATAFORSEO_LOGIN', 'DATAFORSEO_PASSWORD', 'FIRECRAWL_API_KEY'];
+  for (const name of Object.keys(VALUES).filter(n => !unnamed.includes(n))) assert.ok(raw.includes(name), `the body names ${name}`);
+  for (const name of unnamed) assert.ok(!raw.includes(name), `the body no longer names ${name}`);
+  assert.deepEqual(body.modules.filter((m: any) => ['dataforseo', 'firecrawl'].includes(m.key)).map((m: any) => [m.name, m.settings]), [['Keyword data', 'MONID_API_KEY'], ['Site crawl', 'MONID_API_KEY']]);
   // Before the rollup migration the status page still answers.
   await q(`DROP TABLE a_google`); await q(`DROP TABLE a_jobs`);
   const before = await status(new Request(`${SITE}/admin/api/status`, { headers: { cookie } }), env);

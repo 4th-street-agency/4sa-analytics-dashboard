@@ -43,20 +43,20 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : Array.isArray(v
 const all = (v: unknown): string => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').join(', ') : str(v));
 
 function why(status: number, body: unknown): string {
-  if (status === 401 || status === 403) return `Firecrawl refused the key (${status}). Check FIRECRAWL_API_KEY.`;
-  if (status === 402) return 'The Firecrawl account is out of credits (402).';
-  if (status === 429) return 'Firecrawl is limiting this key (429). Try again later.';
+  if (status === 401 || status === 403) return `The site crawl refused the key (${status}).`;
+  if (status === 402) return 'The site crawl account is out of credits (402).';
+  if (status === 429) return 'The site crawl is limiting this key (429). Try again later.';
   const msg = body && typeof body === 'object' ? str((body as Record<string, unknown>).error) : '';
-  return `Firecrawl answered ${status}${msg ? ': ' + msg.replace(/\s+/g, ' ').slice(0, 120) : ''}.`;
+  return `The site crawl answered ${status}${msg ? ': ' + msg.replace(/\s+/g, ' ').slice(0, 120) : ''}.`;
 }
 
 /** One JSON call to Firecrawl. path is under /v2, or a full URL Firecrawl gave (a crawl's next page). */
 async function call(env: Env, method: 'GET' | 'POST', path: string, body: unknown, timeoutMs: number): Promise<{ ok: true; body: Record<string, unknown> } | Fail> {
   const key = keyOf(env);
-  if (!key) return { ok: false, error: 'Neither MONID_API_KEY nor FIRECRAWL_API_KEY is set.' };
+  if (!key) return { ok: false, error: 'MONID_API_KEY is not set.' };
   const url = path.startsWith('https://') ? path : `${FIRECRAWL}${path}`;
   // The key goes only to Firecrawl, even when a next link points somewhere else.
-  if (!url.startsWith(FIRECRAWL + '/')) return { ok: false, error: 'Firecrawl sent a link outside its API, so it was not followed.' };
+  if (!url.startsWith(FIRECRAWL + '/')) return { ok: false, error: 'The site crawl sent a link outside its service, so it was not followed.' };
   const f = env.fetch || fetch;
   const ac = new AbortController(), t = setTimeout(() => ac.abort(), Math.max(1000, timeoutMs));
   try {
@@ -65,10 +65,10 @@ async function call(env: Env, method: 'GET' | 'POST', path: string, body: unknow
     let b: unknown = null;
     try { b = await r.json(); } catch { /* no JSON */ }
     if (!r.ok) return { ok: false, error: why(r.status, b), status: r.status };
-    if (!b || typeof b !== 'object') return { ok: false, error: 'Firecrawl sent an answer that could not be read.' };
+    if (!b || typeof b !== 'object') return { ok: false, error: 'The site crawl sent an answer that could not be read.' };
     return { ok: true, body: b as Record<string, unknown> };
   } catch {
-    return { ok: false, error: 'Firecrawl did not answer in time.' };
+    return { ok: false, error: 'The site crawl did not answer in time.' };
   } finally { clearTimeout(t); }
 }
 
@@ -188,7 +188,7 @@ export async function scrape(env: Env, url: string, { timeoutMs = 60_000, format
   const input = { url, formats, onlyMainContent: false, timeout: Math.min(120_000, Math.max(5000, timeoutMs - 2000)) };
   let data: unknown;
   if (route(env, 'firecrawl') === 'monid') {
-    const r = await paidRun(env, { provider: 'firecrawl', endpoint: '/scrape', input, label: 'Firecrawl', holdMicro: MONID_SCRAPE_MICRO, priceMicro: MONID_SCRAPE_MICRO, timeoutMs });
+    const r = await paidRun(env, { provider: 'firecrawl', endpoint: '/scrape', input, label: 'Site crawl', holdMicro: MONID_SCRAPE_MICRO, priceMicro: MONID_SCRAPE_MICRO, timeoutMs });
     if (!r.ok) return { ok: false, error: r.error };
     data = monidScrapePage(r.output);
   } else {
@@ -197,13 +197,13 @@ export async function scrape(env: Env, url: string, { timeoutMs = 60_000, format
     data = r.body.data;
   }
   const page = pageOf(data, url);
-  return page ? { ok: true, page } : { ok: false, error: 'Firecrawl sent no page.' };
+  return page ? { ok: true, page } : { ok: false, error: 'The site crawl sent no page.' };
 }
 
 export async function map(env: Env, url: string, { limit = 150, timeoutMs = CALL_TIMEOUT_MS * 2 }: { limit?: number; timeoutMs?: number } = {}): Promise<{ ok: true; urls: string[] } | Fail> {
   let links: unknown[];
   if (route(env, 'firecrawl') === 'monid') {
-    const r = await paidRun(env, { provider: 'firecrawl', endpoint: '/map', input: { url, limit }, label: 'Firecrawl', holdMicro: MONID_MAP_MICRO, priceMicro: MONID_MAP_MICRO, timeoutMs });
+    const r = await paidRun(env, { provider: 'firecrawl', endpoint: '/map', input: { url, limit }, label: 'Site crawl', holdMicro: MONID_MAP_MICRO, priceMicro: MONID_MAP_MICRO, timeoutMs });
     if (!r.ok) return { ok: false, error: r.error };
     links = monidMapLinks(r.output);
   } else {
@@ -219,15 +219,15 @@ export async function startCrawl(env: Env, url: string, { limit = 150, formats =
   const input = { url, limit, scrapeOptions: { formats, onlyMainContent: false } };
   if (route(env, 'firecrawl') === 'monid') {
     // The whole page limit is held against the cap and recorded as the crawl's cost now, once; crawlStatus records nothing.
-    const r = await paidRun(env, { provider: 'firecrawl', endpoint: '/crawl', input, label: 'Firecrawl', holdMicro: MONID_PAGE_MICRO * limit, priceMicro: 0, timeoutMs: CALL_TIMEOUT_MS, wait: false });
+    const r = await paidRun(env, { provider: 'firecrawl', endpoint: '/crawl', input, label: 'Site crawl', holdMicro: MONID_PAGE_MICRO * limit, priceMicro: 0, timeoutMs: CALL_TIMEOUT_MS, wait: false });
     if (!r.ok && r.kind !== 'pending') return { ok: false, error: r.error };
     // A run that finished at once is read by crawlStatus all the same, from Monid's copy of it.
-    return r.runId && RUN_ID.test(r.runId) ? { ok: true, id: MONID_CRAWL + r.runId } : { ok: false, error: 'Firecrawl did not start the crawl.' };
+    return r.runId && RUN_ID.test(r.runId) ? { ok: true, id: MONID_CRAWL + r.runId } : { ok: false, error: 'The site crawl did not start.' };
   }
   const r = await call(env, 'POST', '/crawl', input, CALL_TIMEOUT_MS);
   if (!r.ok) return r;
   const id = str(r.body.id);
-  return /^[A-Za-z0-9-]{6,80}$/.test(id) ? { ok: true, id } : { ok: false, error: 'Firecrawl did not start the crawl.' };
+  return /^[A-Za-z0-9-]{6,80}$/.test(id) ? { ok: true, id } : { ok: false, error: 'The site crawl did not start.' };
 }
 
 export interface CrawlState { ok: true; status: 'scraping' | 'completed' | 'failed'; total: number; completed: number; pages: FcPage[] }
@@ -235,7 +235,7 @@ export interface CrawlState { ok: true; status: 'scraping' | 'completed' | 'fail
 /** A crawl started through Monid: one look at its run. Records nothing: its cost was recorded once, when it started (via-monid.ts paidRun). */
 async function monidCrawlStatus(env: Env, runId: string): Promise<CrawlState | Fail> {
   if (!RUN_ID.test(runId)) return { ok: false, error: 'That crawl id is not one Monid gave.', status: 404 };
-  const r = await look(env, runId, CALL_TIMEOUT_MS, 'Firecrawl');
+  const r = await look(env, runId, CALL_TIMEOUT_MS, 'Site crawl');
   if (!r.ok) {
     // Still going, or a look that did not say (monid.ts lost): the crawl keeps its id and is looked at again later, so a
     // run that may still be billing is never started over.
@@ -288,7 +288,7 @@ export async function crawl(env: Env, url: string, { limit = 150, id, waitMs = C
     // A crawl Firecrawl (or Monid) no longer has (Firecrawl keeps them for 24 hours): start again.
     if (!st.ok && st.status === 404 && id && crawlId === id) return crawl(env, url, { limit, waitMs: Math.max(0, until - Date.now()), formats });
     if (!st.ok) return st;
-    if (st.status === 'failed') return { ok: false, error: 'Firecrawl could not finish the crawl.' };
+    if (st.status === 'failed') return { ok: false, error: 'The site crawl could not finish.' };
     if (st.status === 'completed') return { ok: true, done: true, id: crawlId, pages: st.pages.slice(0, limit) };
     if (polls <= 0 || Date.now() + POLL_MS > until) return { ok: true, done: false, id: crawlId, total: st.total, completed: st.completed };
     await sleepOf(env)(POLL_MS);

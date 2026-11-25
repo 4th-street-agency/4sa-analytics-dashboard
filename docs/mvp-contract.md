@@ -113,7 +113,7 @@ Impact windows: `measure_after = published_at + 31 days` (the 28 day after windo
 
 Visibility score: search 0.5 (the 28 days ending on the newest Search Console day up to the score day), AI 0.35 (cited share of the latest ok answers), engagement 0.15 (engaged-visit rate that day). A part with no data is left out and the weights renormalize.
 
-Env names added (all optional): `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `DATAFORSEO_LOGIN`, `DATAFORSEO_PASSWORD`, `ANALYTICS_DATAFORSEO_MONTHLY_CALLS` (default 200), `FIRECRAWL_API_KEY`, `PAGESPEED_API_KEY`, `NOTION_TOKEN`, `OPENAI_API_KEY` or `GEMINI_API_KEY`, `ANALYTICS_MCP_KEY`. `CRON_SECRET` is needed with any of them. `MONID_API_KEY` is the default route for DataForSEO, Firecrawl, embeddings, tone and the PageSpeed fallback (`server/via-monid.ts`); `DATAFORSEO_LOGIN` and `DATAFORSEO_PASSWORD`, `FIRECRAWL_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY` are optional overrides that win when set.
+Env names added (all optional): `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `PAGESPEED_API_KEY`, `NOTION_TOKEN`, `OPENAI_API_KEY` or `GEMINI_API_KEY`, `ANALYTICS_MCP_KEY`. `CRON_SECRET` is needed with any of them. `MONID_API_KEY` is the route for keyword data, site crawls, embeddings, tone and the PageSpeed fallback (`server/via-monid.ts`); `OPENAI_API_KEY` or `GEMINI_API_KEY` are optional overrides that win when set.
 
 ## Review comments (as built, 2026-11-22)
 

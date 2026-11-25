@@ -128,12 +128,12 @@ async function auditChecks({ open, ok, BASE, OUT, AXE }) {
       await p.ctx.close();
     }
   }
-  // Locked without Firecrawl.
+  // Locked without a site crawl route.
   {
     const { ctx, page } = await open(1440, 900, { signedIn: true, audit: true, auditListAnswer: auditList({ configured: { firecrawl: false, monid: false }, audits: [] }) }, { url: BASE + '#/ai/audit' });
     await page.waitForSelector('.pg-au .locked');
     const t = await page.locator('.pg-au').innerText();
-    ok('audit: without the key the page is locked and names FIRECRAWL_API_KEY', t.includes('FIRECRAWL_API_KEY') && !(await page.locator('.pg-au-form').count()), t.slice(0, 200));
+    ok('audit: without the key the page is locked and names MONID_API_KEY', t.includes('MONID_API_KEY') && !/firecrawl/i.test(t) && !(await page.locator('.pg-au-form').count()), t.slice(0, 200));
     await ctx.close();
   }
 }
@@ -196,7 +196,7 @@ async function healthChecks({ open, ok, BASE, OUT, AXE }) {
     const { ctx, page } = await open(1440, 900, { signedIn: true, health: true, healthAnswer: { ...healthEmpty(), configured: false } }, { url: BASE + '#/content/health' });
     await page.waitForSelector('.pg-hl .locked');
     const t = await page.locator('.pg-hl').innerText();
-    ok('health: without the key the page is locked and names FIRECRAWL_API_KEY', t.includes('FIRECRAWL_API_KEY') && !(await page.locator('[data-hl-run]').count()), t.slice(0, 200));
+    ok('health: without the key the page is locked and names MONID_API_KEY', t.includes('MONID_API_KEY') && !/firecrawl/i.test(t) && !(await page.locator('[data-hl-run]').count()), t.slice(0, 200));
     await ctx.close();
     const e = await open(1440, 900, { signedIn: true, health: true, healthAnswer: healthEmpty() }, { url: BASE + '#/content/health' });
     await e.page.waitForSelector('.pg-hl .tiles');

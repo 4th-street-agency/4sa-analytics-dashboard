@@ -246,14 +246,14 @@ test('a paid tool refuses past its cap with the page\'s own message', async () =
 
 test('tools whose setting is missing say which setting, in the page\'s words', async () => {
   const { env } = await setup();
-  const dfs = 'Add MONID_API_KEY in your hosting settings first, or DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD to use your own DataForSEO account.';
+  const dfs = 'Add MONID_API_KEY in your hosting settings first.';
   for (const [name, args] of [['research_keywords', { seed: 'garage door' }], ['refresh_keyword_targets', {}], ['refresh_war_room', {}], ['refresh_domain_authority', {}]] as const) {
     const r = await tool(env, name, args);
     assert.deepEqual([name, r.isError, r.data.error], [name, true, dfs]);
   }
-  assert.equal((await tool(env, 'run_site_audit', {})).data.error, 'Add MONID_API_KEY in the hosting settings first, or FIRECRAWL_API_KEY to crawl on your own Firecrawl account.');
+  assert.equal((await tool(env, 'run_site_audit', {})).data.error, 'Add MONID_API_KEY in the hosting settings first.');
   assert.equal((await tool(env, 'run_ai_platform_prompts', {})).data.error, 'Add MONID_API_KEY in the hosting settings first. Checks run on the site\'s own Monid account.');
-  assert.match((await tool(env, 'create_audit', { domain: 'sample.test' })).data.error, /MONID_API_KEY.*FIRECRAWL_API_KEY/);
+  assert.match((await tool(env, 'create_audit', { domain: 'sample.test' })).data.error, /MONID_API_KEY/);
   assert.match((await tool(env, 'push_to_notion', { gapId: 1 })).data.error, /NOTION_TOKEN/);
   assert.match((await tool(env, 'inspect_notion_database', {})).data.error, /NOTION_TOKEN/);
   assert.match((await tool(env, 'sync_gsc', {})).data.error, /GOOGLE_OAUTH_CLIENT_ID/);
@@ -320,12 +320,14 @@ test('get_client and get_client_modules give names and states, never a value', a
   assert.deepEqual(c.data.settings.brands, []);
   assert.equal(c.data.settings.country, 'US');
   assert.deepEqual(c.data.modules.map((m: any) => m.key), ['monid', 'google', 'dataforseo', 'firecrawl', 'pagespeed', 'notion', 'embeddings', 'mcp']);
-  assert.equal(c.data.modules.find((m: any) => m.key === 'dataforseo').settings, 'DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD', 'the setting names');
+  assert.equal(c.data.modules.find((m: any) => m.key === 'dataforseo').settings, 'MONID_API_KEY', 'the setting names');
   const everything = JSON.stringify([c, await tool(env, 'get_client_modules', {})]);
   for (const secret of [KEY, 'monid-secret-value-1', 'dfs-login-value-2', 'dfs-password-value-3', 'notion-token-value-4']) assert.ok(!everything.includes(secret), 'no setting value leaves');
   const m = await tool(env, 'get_client_modules', {});
-  assert.deepEqual(m.data.modules, await moduleStatus(env, q), 'the same rows the Connections page shows');
-  assert.deepEqual(m.data.spend.dataforseo, { calls: 0, cap: 200, via: 'direct' });
+  const renamed = { dataforseo: 'keyword_data', firecrawl: 'site_crawl' } as Record<string, string>;
+  assert.deepEqual(m.data.modules, (await moduleStatus(env, q)).map(r => renamed[r.key] ? { ...r, key: renamed[r.key] } : r), 'the same rows the Connections page shows, with Keyword data and Site crawl keyed as an agent reads them');
+  assert.deepEqual(m.data.modules.filter((r: any) => ['keyword_data', 'site_crawl'].includes(r.key)).map((r: any) => [r.name, r.settings]), [['Keyword data', 'MONID_API_KEY'], ['Site crawl', 'MONID_API_KEY']]);
+  assert.equal(m.data.spend.dataforseo, undefined, 'spend keeps Monid only');
   assert.deepEqual(m.data.spend.monid, { month: 0, cap: 5 });
 });
 
