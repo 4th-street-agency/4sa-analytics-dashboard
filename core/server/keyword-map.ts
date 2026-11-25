@@ -7,11 +7,15 @@
 //   center      { top10, scored }  the queries at position 10 or better, and the queries that are scored
 //   sources     { path: { google, bing, ai, direct, other } }  first touch of each session that landed on the page
 //   checks      { path: { gscClicks, trackedGoogle } }  only the pages where the two disagree (needsCheck)
+//   removed     the removed keywords (removed.ts). They, and the queries that use a search operator, are left out before the
+//               top 100 are taken, so the next query fills the place
+//   operators   how many operator queries the window left out, the removed ones aside
 // Score of a query is its position band: 1 for 1 to 3, 0.6 for 4 to 10, 0.25 for 11 to 20, 0.05 for 21 to 40, 0 beyond, times 100.
-// Not connected or not set up: the same keys, empty.
+// Not connected or not set up: the same keys, empty. Connected with every query removed: empty, but for removed and operators.
 import { placeIn } from './answers.ts';
 import { channelOf, sourceOf, type SourceFields } from './classify.ts';
 import { timezone } from './data.ts';
+import { kept, OPERATOR, operatorCount, removedKeywords } from './removed.ts';
 import { groupTopics } from './topics.ts';
 import { eventEnv, type Env, type Query, type Row } from './shared.ts';
 
@@ -70,21 +74,22 @@ const pathOf = (url: string): string => {
 const empty = (base: Record<string, unknown>) => ({
   ok: true, configured: !!base.configured, connected: !!base.connected, property: base.property ?? null,
   from: base.from, to: base.to, prevFrom: base.prevFrom, prevTo: base.prevTo,
-  center: { top10: 0, scored: 0 }, topics: [], queries: [], sources: {}, checks: {}
+  center: { top10: 0, scored: 0 }, topics: [], queries: [], sources: {}, checks: {}, removed: [] as string[], operators: 0
 });
 
 export async function keywordMap(q: Query, env: Env, _request: Request, base: Record<string, unknown>): Promise<Record<string, unknown>> {
   if (!base.configured || !base.connected) return empty(base);
   const from = String(base.from), to = String(base.to), prevFrom = String(base.prevFrom);
+  const removed = await removedKeywords(q), operators = await operatorCount(q, from, to, removed);
   const rows = await q(
     `SELECT query, coalesce(sum(clicks) FILTER (WHERE day >= $1::date), 0)::int AS c, coalesce(sum(impressions) FILTER (WHERE day >= $1::date), 0)::int AS i,
        sum(position::float8 * impressions) FILTER (WHERE day >= $1::date) AS w, (count(DISTINCT day) FILTER (WHERE day >= $1::date))::int AS d,
        coalesce(sum(clicks) FILTER (WHERE day < $1::date), 0)::int AS pc, coalesce(sum(impressions) FILTER (WHERE day < $1::date), 0)::int AS pi,
        sum(position::float8 * impressions) FILTER (WHERE day < $1::date) AS pw
      FROM a_gsc_rows WHERE day BETWEEN $3::date AND $2::date AND query <> ''
-     GROUP BY query HAVING coalesce(sum(impressions) FILTER (WHERE day >= $1::date), 0) > 0
-     ORDER BY i DESC, c DESC, query LIMIT ${TOP}`, [from, to, prevFrom]);
-  if (!rows.length) return empty(base);
+     GROUP BY query HAVING coalesce(sum(impressions) FILTER (WHERE day >= $1::date), 0) > 0 AND ${kept('query', 4, 5)}
+     ORDER BY i DESC, c DESC, query LIMIT ${TOP}`, [from, to, prevFrom, removed, OPERATOR]);
+  if (!rows.length) return { ...empty(base), removed, operators };
   const names = rows.map(r => String(r.query));
   const [tops, series, targets, pageClicks] = await Promise.all([
     q(`SELECT DISTINCT ON (query) query, page FROM (SELECT query, page, sum(impressions) AS i FROM a_gsc_rows WHERE day BETWEEN $1::date AND $2::date AND query = ANY($3::text[]) GROUP BY query, page) t
@@ -153,5 +158,5 @@ export async function keywordMap(q: Query, env: Env, _request: Request, base: Re
     if (needsCheck(g, t)) checks[p] = { gscClicks: g, trackedGoogle: t };
   }
   return { ...empty(base), center: { top10: scoredQ.filter(x => x.position <= 10).length, scored: scoredQ.length }, topics,
-    queries: queries.map(({ _w, _weight, _pw, ...x }) => x), sources, checks };
+    queries: queries.map(({ _w, _weight, _pw, ...x }) => x), sources, checks, removed, operators };
 }
