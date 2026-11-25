@@ -166,11 +166,15 @@
     .pg-pr .pz-dis .chv { grid-column: 2; grid-row: 1 / span 3; align-self: center; width: 14px; height: 14px; stroke: var(--ink-3); fill: none; stroke-width: 2.2; }
     .pg-pr .pz-eps { display: flex; flex-wrap: wrap; gap: 6px 12px; } .pg-pr .pz-ep { display: inline-flex; align-items: center; gap: 6px; } .pg-pr .pz-ep small { color: var(--ink-3); font-size: 11.5px; }
     .pg-pr .pz-ins { font-size: 12.5px; color: var(--ink-2); line-height: 1.45; overflow-wrap: anywhere; }
-    .pg-pr .pz-cis { display: flex; flex-direction: column; }
-    .pg-pr .pz-ci { padding: 12px 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; } .pg-pr .pz-ci:first-child { border-top: 0; padding-top: 2px; }
-    .pg-pr .pz-ci-h { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 13.5px; overflow-wrap: anywhere; }
-    .pg-pr .pz-ci-h a { font-size: 12px; font-weight: 600; color: var(--acc-ink); text-decoration: none; white-space: nowrap; } .pg-pr .pz-ci-h a:hover { text-decoration: underline; }
-    .pg-pr .pz-ci-p { display: flex; justify-content: space-between; gap: 12px; font-size: 12.5px; color: var(--ink-2); } .pg-pr .pz-ci-p small { color: var(--ink-3); font-size: 12px; text-align: right; }
+    .pz-instead .pz-cis { display: flex; flex-direction: column; }
+    .pz-instead .pz-ci { padding: 12px 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; } .pz-instead .pz-ci:first-child { border-top: 0; padding-top: 2px; }
+    .pz-instead .pz-ci-h { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 13.5px; overflow-wrap: anywhere; }
+    .pz-instead .pz-ci-h a { font-size: 12px; font-weight: 600; color: var(--acc-ink); text-decoration: none; white-space: nowrap; } .pz-instead .pz-ci-h a:hover { text-decoration: underline; }
+    .pz-instead .pz-ci-h b small { font-weight: 500; color: var(--ink-3); font-size: 12px; margin-left: 8px; white-space: nowrap; }
+    .pz-instead .pz-ci-p { all: unset; box-sizing: border-box; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; min-height: 24px; border-radius: 4px; font-size: 12.5px; line-height: 1.4; color: var(--ink-2); } .pz-instead .pz-ci-p small { color: var(--ink-3); font-size: 12px; text-align: right; flex: none; }
+    .pz-instead .pz-ci-p:hover span { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; } .pz-instead .pz-ci-p:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .pz-instead .pz-ci-all { margin-top: 12px; }
+    .pg-ai-mini tbody tr { cursor: pointer; } .pg-ai-mini tbody tr:hover .pg-pr-open { text-decoration: underline; text-underline-offset: 2px; }
     .pg-pr .pg-pr-extras { display: flex; flex-direction: column; gap: 12px; }
     .fx .pz-disd { display: flex; flex-direction: column; gap: 14px; }
     .fx .pz-disd-q { font-size: 15px; font-weight: 600; line-height: 1.4; margin: 0; overflow-wrap: anywhere; }
@@ -192,7 +196,7 @@
     .pg-ai-sum .pg-au-fr { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: 72px minmax(0, 1fr) 16px; gap: 10px; align-items: center; width: 100%; padding: 10px 6px; margin: 0 -6px; border-top: 1px solid var(--line); border-radius: 10px; font-size: 13px; line-height: 1.4; color: var(--ink); }
     .pg-ai-sum .pg-au-fr:first-child { border-top: 0; } .pg-ai-sum .pg-au-fr:hover { background: var(--raised); } .pg-ai-sum .pg-au-fr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     .pg-ai-sum .pg-au-fr small { display: block; color: var(--ink-3); font-size: 12px; margin-top: 2px; } .pg-ai-sum .pg-au-fr .chv { width: 14px; height: 14px; stroke: var(--ink-3); fill: none; stroke-width: 2.2; }
-    .pg-ai-sum .pg-au-frs { display: flex; flex-direction: column; }
+    .pg-ai-sum .pg-au-frs { display: flex; flex-direction: column; } .pg-ai-sum .pg-au-fr > .pill { justify-self: start; }
     .pz-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     .pz-acts .btn small { opacity: .8; font-weight: 500; margin-left: 2px; }
     .pz-acts .caret { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; margin-left: 2px; }
@@ -435,13 +439,20 @@
       body: X.div.length ? `<div class="pz-diss">${rows}</div>` : c.muted('No prompt has engines that disagree in the latest answers.') });
   }
   // Each winning domain with the prompts and platforms that cite it.
-  function insteadCard(c, P, go) {
+  const INSTEAD_SITES = 3, INSTEAD_PROMPTS = 2;
+  let insteadAll = false;
+  function insteadCard(c, P) {
     const m = new Map();
     (Array.isArray(P.losing) ? P.losing : []).forEach(l => l.winners.forEach(w => { if (!m.has(w.domain)) m.set(w.domain, { url: w.url, items: [] }); m.get(w.domain).items.push({ id: l.promptId, on: (w.engines || []).map(e => shortName(P, e)).join(', ') }); }));
     listOf(P).forEach(p => (p.instead || []).forEach(dm => { if (!m.has(dm)) m.set(dm, { url: 'https://' + dm, items: [] }); const e = m.get(dm); if (!e.items.some(x => x.id === p.id)) e.items.push({ id: p.id, on: '' }); }));
     if (!m.size) return '';
-    const rows = [...m].sort((a, b) => b[1].items.length - a[1].items.length || a[0].localeCompare(b[0])).map(([dm, e]) => `<div class="pz-ci"><div class="pz-ci-h"><b>${c.esc(dm)}</b><a href="${c.esc(/^https?:\/\//.test(e.url) ? e.url : 'https://' + dm)}" target="_blank" rel="noopener noreferrer">See their page</a></div>${e.items.map(x => { const p = listOf(P).find(q => q.id === x.id); return p ? `<div class="pz-ci-p"><span>${c.esc(cutText(p.text, 80))}</span>${x.on ? `<small>${c.esc(x.on)}</small>` : ''}</div>` : ''; }).join('')}</div>`).join('');
-    return c.card(go ? { title: 'Cited instead of you', icon: 'rank', go, link: 'Target prompts', cls: 'pg-pr', body: `<div class="pz-cis">${rows}</div>` } : { title: 'Cited instead of you', icon: 'rank', right: `${m.size} ${m.size === 1 ? 'site' : 'sites'}`, body: `<div class="pz-cis">${rows}</div>` });
+    // The sites cited most often, with their first prompts. Show all opens every site and every prompt in place.
+    const sites = [...m].map(([dm, e]) => [dm, { url: e.url, items: e.items.filter(i => listOf(P).some(q => q.id === i.id)) }]).sort((a, b) => b[1].items.length - a[1].items.length || a[0].localeCompare(b[0]));
+    const shown = insteadAll ? sites : sites.slice(0, INSTEAD_SITES), cut = insteadAll ? Infinity : INSTEAD_PROMPTS;
+    const hides = sites.length > INSTEAD_SITES || sites.slice(0, INSTEAD_SITES).some(([, e]) => e.items.length > INSTEAD_PROMPTS);
+    const rows = shown.map(([dm, e]) => `<div class="pz-ci"><div class="pz-ci-h"><b>${c.esc(dm)}${e.items.length ? `<small>${e.items.length} ${e.items.length === 1 ? 'prompt' : 'prompts'}</small>` : ''}</b><a href="${c.esc(/^https?:\/\//.test(e.url) ? e.url : 'https://' + dm)}" target="_blank" rel="noopener noreferrer">See their page</a></div>${e.items.slice(0, cut).map(x => { const p = listOf(P).find(q => q.id === x.id); return p ? `<button type="button" class="pz-ci-p" data-pr-item="${c.esc(p.id)}" aria-haspopup="dialog" title="${c.esc(p.text)}"><span>${c.esc(cutText(p.text, 80))}</span>${x.on ? `<small>${c.esc(x.on)}</small>` : ''}</button>` : ''; }).join('')}</div>`).join('');
+    const toggle = hides ? `<div class="pz-ci-all"><button type="button" class="btn" data-pr-instead aria-expanded="${insteadAll}">${insteadAll ? 'Show fewer' : sites.length > INSTEAD_SITES ? `Show all ${sites.length} sites` : 'Show all prompts'}</button></div>` : '';
+    return c.card({ title: 'Cited instead of you', icon: 'rank', cls: 'pz-instead', right: `${sites.length} ${sites.length === 1 ? 'site' : 'sites'}`, body: `<div class="pz-cis">${rows}</div>${toggle}` });
   }
   function extrasHtml(c, P, X) {
     const list = listOf(P), room = list.length < (P.maxPrompts || 50);
@@ -913,11 +924,11 @@
     const list = listOf(P).filter(p => p.active !== false).slice().sort((a, b) => (RANK[b.best || 'unchecked'] - RANK[a.best || 'unchecked']) || bySortScore(a, b)).slice(0, 5);
     if (!list.length) return c.muted('No prompts yet.');
     const engs = onEngs(P).slice(0, 3);
-    return c.table({ cols: [{ label: 'Prompt', strong: true }].concat(engs.map(e => ({ label: shortName(P, e.id) }))),
-      rows: list.map(p => [{ html: `<span title="${c.esc(p.text)}">${c.esc(cutText(p.text, 70))}</span>`, sort: p.text.toLowerCase() }].concat(engs.map(e => {
+    return `<div class="pg-ai-mini">${c.table({ cols: [{ label: 'Prompt', strong: true }].concat(engs.map(e => ({ label: shortName(P, e.id) }))),
+      rows: list.map(p => [{ html: `<button type="button" class="pg-pr-open" data-pr-item="${c.esc(p.id)}" aria-haspopup="dialog" title="${c.esc(p.text)}">${c.esc(cutText(p.text, 70))}</button>`, sort: p.text.toLowerCase() }].concat(engs.map(e => {
         const l = p.latest && p.latest[e.id];
         return !(p.engines || []).includes(e.id) ? { html: '<span class="muted">Off</span>', sort: -2 } : { html: c.resultPill(l ? l.state : 'unchecked', l && l.position), sort: l ? (RANK[l.state] || 0) : -1 };
-      }))) });
+      }))) })}</div>`;
   }
   // The newest audit of the site: its grade, its date, the first findings (each opens the finding sheet) and Review all.
   function auditSummaryCard(c, X) {
@@ -939,8 +950,8 @@
       c.tile({ label: 'Named in AI answers', icon: 'ai', value: S.namedShare == null ? 'None yet' : S.namedShare, unit: S.namedShare == null ? '' : '%', go: 'ai/prompts' }),
       c.tile({ label: 'AI audit score', icon: 'search', value: X && X.audit && X.audit.status === 'done' && typeof X.audit.score === 'number' ? X.audit.score : 'None yet', unit: X && X.audit && X.audit.status === 'done' && typeof X.audit.score === 'number' ? 'of 100' : '', go: 'ai/audit' })
     ];
-    const prompts = PR && PR.configured && listOf(PR).length ? c.card({ title: 'Target prompts', icon: 'ai', go: 'ai/prompts', link: 'Target prompts', body: miniTable(c, PR) }) : promptsCard(c, PR) || c.card({ title: 'Target prompts', icon: 'ai', go: 'ai/prompts', link: 'Target prompts', body: c.muted('Add the questions buyers ask AI assistants.') });
-    const inst = PR ? insteadCard(c, PR, 'ai/prompts') : '';
+    const prompts = PR && PR.configured && listOf(PR).length ? c.card({ title: 'Target prompts', icon: 'ai', right: `<a class="pg-ai-hlink sec" href="#/ai/prompts">Target prompts${c.icon('chevR', '')}</a>`, body: miniTable(c, PR) }) : promptsCard(c, PR) || c.card({ title: 'Target prompts', icon: 'ai', go: 'ai/prompts', link: 'Target prompts', body: c.muted('Add the questions buyers ask AI assistants.') });
+    const inst = PR ? insteadCard(c, PR) : '';
     const referrals = c.card({ title: 'AI referrals', icon: 'cursor', go: 'ai/referrals', link: 'AI referrals', body: A.visits ? `<p class="pg-ai-p"><strong>${plural(A.visits, 'visit')}</strong> came from AI answers in the last ${c.esc(d.label)}${vs(A.dVisits, d.label)}.${platformsOf(A)[0] && platformsOf(A)[0][1] > 0 ? ` ${c.esc(platformsOf(A)[0][0])} leads.` : ''}</p>` : c.empty('No visits from AI answers yet.') });
     return STYLE + `<div class="pg-ai-sum">${[c.tiles(tiles), c.row('11', prompts, auditSummaryCard(c, X)), c.row('11', inst || c.card({ title: 'Cited instead of you', icon: 'rank', go: 'ai/prompts', link: 'Target prompts', body: c.empty('No site is cited instead of yours.') }), referrals)].join('')}</div>`;
   }
@@ -973,7 +984,7 @@
         const second = [];
         if (landings.length) second.push(c.card({ title: 'Landing pages from AI', icon: 'cursor', right: d.label, body:
           c.table({ sort: 1, cols: [{ label: 'Page', strong: true }, { label: 'Visits', num: true, bar: true }, { label: 'Share', num: true }],
-            rows: landings.map(([page, v]) => [page, v, { html: Math.round(v / landTotal * 100) + '%', sort: v }]) }) }));
+            rows: landings.map(([page, v]) => [{ html: c.pageLink(page), sort: page }, v, { html: Math.round(v / landTotal * 100) + '%', sort: v }]) }) }));
         if (second.length === 2) parts.push(c.row('11', ...second)); else if (second.length) parts.push(c.row('1', second[0]));
         return STYLE + parts.join('');
       },
@@ -989,6 +1000,11 @@
       if (sum && !sum.dataset.sumReady) {
         sum.dataset.sumReady = '1';
         sum.addEventListener('click', e => {
+          // A prompt, or anywhere on its row, opens that prompt.
+          const row = e.target.closest('.pg-ai-mini tbody tr'), p = e.target.closest('[data-pr-item]') || (row && !e.target.closest('a, button') && row.querySelector('[data-pr-item]'));
+          if (p) { e.stopPropagation(); openDetail(p, p.dataset.prItem); return; }
+          const all = e.target.closest('[data-pr-instead]');
+          if (all) { e.stopPropagation(); toggleInstead(all); return; }
           const b = e.target.closest('[data-sum-find], [data-sum-review]'); if (!b) return;
           e.stopPropagation();
           const X = ctx && ctx.x, F = X && X.auditFull && X.auditFull.report; if (!F) return;
@@ -1001,7 +1017,7 @@
       if (lastX) pg.__ideas = lastX.ideas || [];
       loadExtras(pg);
       pg.addEventListener('click', e => {
-        const b = e.target.closest('[data-pr-open], [data-pr-idea], [data-pr-row-run], [data-perf-metric], [data-perf-series], [data-win-find], [data-win-dismiss], [data-win-view], [data-dis]');
+        const b = e.target.closest('[data-pr-open], [data-pr-item], [data-pr-idea], [data-pr-row-run], [data-perf-metric], [data-perf-series], [data-win-find], [data-win-dismiss], [data-win-view], [data-dis], [data-pr-instead]');
         if (!b) {
           // A click on a How to win card (not on one of its controls) opens that prompt.
           const card = e.target.closest('.pz-win');
@@ -1016,11 +1032,23 @@
         else if (b.matches('[data-win-find]')) findGap(b, pg);
         else if (b.matches('[data-win-dismiss]')) dismissWin(b, pg);
         else if (b.matches('[data-win-view]')) { e.preventDefault(); viewRow(b); }
+        else if (b.matches('[data-pr-instead]')) toggleInstead(b);
         else if (b.matches('[data-dis]')) { if (lastX && lastX.div) disSheet(b, lastX.div, Number(b.dataset.dis)); }
-        else openDetail(b, b.dataset.prOpen);
+        else openDetail(b, b.dataset.prOpen || b.dataset.prItem);
       });
     }
   });
+
+  // Show all and Show fewer redraw the card alone, and focus stays on the button.
+  function toggleInstead(b) {
+    const card = b.closest('.card'), P = Proto.promptsNow(); if (!card || !P) return;
+    insteadAll = !insteadAll;
+    const t = document.createElement('div'); t.innerHTML = insteadCard(Proto.c, P);
+    const next = t.firstElementChild; if (!next) return;
+    card.replaceWith(next);
+    if (Proto.hydrate) Proto.hydrate(next);
+    const again = next.querySelector('[data-pr-instead]'); if (again) again.focus();
+  }
 
   // The chart redraws alone, and focus stays on the control that was used.
   function redrawPerf(pg, seriesId) {

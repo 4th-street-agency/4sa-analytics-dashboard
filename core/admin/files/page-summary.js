@@ -12,6 +12,7 @@ function pinned(d) {
   return f ? { name: f.name, target: f.target, steps: f.steps } : null;
 }
 // Target card body: the pinned funnel's completion (first step to last, the same figure as Funnels) against its own target.
+const funnelGo = f => 'traffic/funnels' + (f.id ? `?funnel=${encodeURIComponent(f.id)}` : '');
 function targetCard(c, f) {
   const steps = f.steps, first = steps[0][1], last = steps[steps.length - 1][1];
   if (!first) return c.empty('No visits recorded yet.');
@@ -69,7 +70,7 @@ Proto.register('summary', {
     // Chart and target
     const pf = T && T.funnels && T.funnels.length ? pinned(d) : null;
     const chart = has(L, 'byDay') ? c.card({ title: `Leads ${c.byUnit(d.unit)}`, right: d.label, body: L.total ? c.bars(Object.assign({ series: L.byDay, unit: d.unit, noun: 'lead' }, stackOf(L) ? { stack: stackOf(L) } : {})) : c.empty('No leads yet.') }) : '';
-    const target = pf ? c.card({ title: 'Target', go: 'traffic/funnels', link: 'Funnels', body: targetCard(c, pf) }) : '';
+    const target = pf ? c.card({ title: 'Target', go: funnelGo(pf), link: 'Funnels', body: targetCard(c, pf) }) : '';
     if (chart && target) parts.push(c.row('21', chart, target));
     else if (chart || target) parts.push(c.row('1', chart || target));
 
@@ -78,7 +79,7 @@ Proto.register('summary', {
     if (sources.length || has(T, 'sources')) lists.push(c.card({ title: 'Top sources', icon: 'traffic', go: 'traffic/sources', link: 'Sources', body: sources.length ? c.list(sources.slice(0, 5).map(s => [s[0], s[1], plural(s[2] || 0, 'lead')])) : c.empty('No visits recorded yet.') }));
     if (T && Array.isArray(T.pages)) {
       const byViews = T.pages.filter(r => r[1] > 0).sort((a, b) => b[1] - a[1]);
-      lists.push(c.card({ title: 'Top pages', icon: 'eye', go: 'traffic/pages', link: 'Pages', body: byViews.length ? c.list(byViews.slice(0, 5).map(p => [p[0], p[1], `views, from ${plural(p[2] || 0, 'visitor')}`])) : c.empty('No page views recorded yet.') }));
+      lists.push(c.card({ title: 'Top pages', icon: 'eye', go: 'traffic/pages', link: 'Pages', body: byViews.length ? c.list(byViews.slice(0, 5).map(p => [{ html: c.pageLink(p[0]) }, p[1], `views, from ${plural(p[2] || 0, 'visitor')}`])) : c.empty('No page views recorded yet.') }));
     }
     if (A && Array.isArray(A.platforms)) {
       const plats = A.platforms.filter(r => r[1] > 0).sort((a, b) => b[1] - a[1]);

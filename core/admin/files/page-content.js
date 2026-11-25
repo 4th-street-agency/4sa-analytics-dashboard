@@ -14,6 +14,8 @@
     .pg-cs-parts li:first-child, .pg-cs-items li:first-child { border-top: 0; padding-top: 2px; }
     .pg-cs-parts b, .pg-cs-items b { font-weight: 600; color: var(--ink); font-size: 13.5px; line-height: 1.4; overflow-wrap: anywhere; min-width: 0; flex: 1 1 200px; }
     .pg-cs-parts .v { font-variant-numeric: tabular-nums; font-weight: 650; color: var(--ink); font-size: 13.5px; }
+    .pg-cs-items li { position: relative; } .pg-cs-open { all: unset; box-sizing: border-box; cursor: pointer; display: inline-block; min-height: 24px; padding: 2px 0; margin: -2px 0; border-radius: 4px; overflow-wrap: anywhere; }
+    .pg-cs-open::after { content: ''; position: absolute; inset: 0; } .pg-cs-items li:hover .pg-cs-open { text-decoration: underline; text-underline-offset: 2px; } .pg-cs-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .pg-cs-sub { flex: 1 0 100%; font-size: 12.5px; color: var(--ink-3); line-height: 1.45; overflow-wrap: anywhere; }
     .pg-cs-area p { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--ink-2); overflow-wrap: anywhere; }
     .pg-cs-area p + p { margin-top: 6px; }
@@ -98,13 +100,16 @@
     return `<div class="pg-cs-chart">${c.card({ title: `Visibility score ${c.byUnit(h.unit)}`, icon: 'rank', right: c.esc(right), body: now + c.bars({ series: h.series, unit: h.unit, noun: 'point', end: h.end }) })}</div>`;
   }
 
+  // A suggestion's title opens that suggestion (page-content-suggestions.js).
+  const opens = (c, g) => `<button type="button" class="pg-cs-open" data-cs-open="${c.esc(String(g.id))}" aria-haspopup="dialog">${c.esc(g.title)}</button>`;
+
   function suggestionsCard(c, G) {
     const top = Array.isArray(G.top) ? G.top : [];
     const body = top.length
       ? `<ul class="pg-cs-items">${top.map(g => {
           const pr = PRIORITY[g.priority] || PRIORITY.p2;
           const sub = [STATUS[g.status] || '', g.targetDate ? `Target ${day(g.targetDate)}` : '', g.path || ''].filter(Boolean).join('. ');
-          return `<li><b>${c.esc(g.title)}</b>${c.pill(pr[0], pr[1])}${sub ? `<span class="pg-cs-sub">${c.esc(sub)}</span>` : ''}</li>`;
+          return `<li><b>${opens(c, g)}</b>${c.pill(pr[0], pr[1])}${sub ? `<span class="pg-cs-sub">${c.esc(sub)}</span>` : ''}</li>`;
         }).join('')}</ul>`
       : c.empty('No open suggestions. The detectors raise them from Search Console, target prompts, site health and keyword targets, and anyone can add one.');
     const n = G.open || 0;
@@ -118,7 +123,7 @@
           const v = VERDICT[g.verdict];
           const tag = v ? c.pill(v[0], v[1]) : c.pill('acc', 'Measuring');
           const sub = v ? (g.note || '') : g.measureAfter ? `Published ${when(g.publishedAt)}. Measured after ${when(g.measureAfter)}, against the 28 days before it went live.` : `Published ${when(g.publishedAt)}.`;
-          return `<li><b>${c.esc(g.title)}</b>${tag}${sub ? `<span class="pg-cs-sub">${c.esc(sub)}</span>` : ''}</li>`;
+          return `<li><b>${opens(c, g)}</b>${tag}${sub ? `<span class="pg-cs-sub">${c.esc(sub)}</span>` : ''}</li>`;
         }).join('')}</ul>`
       : c.empty('Nothing published or measured in the last 28 days. Mark a suggestion published and it is measured 31 days later.');
     return c.card({ title: 'Published and what it did', icon: 'check', right: 'Last 28 days', body: body + '<a class="pg-cs-more" href="#/content/calendar">Calendar</a>' });
@@ -178,6 +183,17 @@
 
   Proto.addPages('content', {
     summary: summaryPage,
+    hydrate(root) {
+      const pg = root.querySelector('.pg-cs');
+      if (!pg || pg.dataset.csReady) return;
+      pg.dataset.csReady = '1';
+      pg.addEventListener('click', e => {
+        const b = e.target.closest('[data-cs-open]'); if (!b) return;
+        e.stopPropagation();
+        // A change made in the sheet redraws the summary when the sheet closes.
+        Proto.openSuggestion(b, b.dataset.csOpen, { onClose: changed => { if (changed) { Proto.dropGets('content/summary'); window.dispatchEvent(new HashChangeEvent('hashchange')); } } });
+      });
+    },
     load: page => (page ? null : Proto.get('content/summary'))
   });
 })();

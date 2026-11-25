@@ -139,7 +139,7 @@
         c.card({ title: (isCall ? 'Phone clicks ' : 'Email clicks ') + c.byUnit(d.unit), right: d.label, body: total ? c.bars({ series, unit: d.unit, noun }) : c.empty(`No ${noun}s recorded yet.`) }),
         side),
       c.row('1', c.card({ title: isCall ? 'Pages the call came from' : 'Pages the email came from', icon: 'eye', body: pages.length
-        ? c.table({ cols, rows: pages.map(([pg, v]) => [pg, v].concat(showShare ? [{ html: pct(v, total) + '%', sort: v }] : [])), sort: 1 }) + (showShare ? '' : c.muted(`<span style="display:block;margin-top:10px">Shares show once there are ${SMALL} or more ${noun}s in the period.</span>`))
+        ? c.table({ cols, rows: pages.map(([pg, v]) => [{ html: c.pageLink(pg), sort: pg }, v].concat(showShare ? [{ html: pct(v, total) + '%', sort: v }] : [])), sort: 1 }) + (showShare ? '' : c.muted(`<span style="display:block;margin-top:10px">Shares show once there are ${SMALL} or more ${noun}s in the period.</span>`))
         : c.empty(`No ${noun}s in this period.`) })),
       c.note(isCall
         ? `A phone click is a tap on a <b>${link}</b> link, not a completed call. We can see the tap, not whether the call connected or how long it lasted.`
@@ -205,7 +205,7 @@
         : change < 0 ? `, down ${(-change).toLocaleString('en-US')} from the ${d.label} before.${ks.length > 1 && down[1] < 0 ? ` ${down[0]} fell the most, down ${(-down[1]).toLocaleString('en-US')}.` : ''}`
         : `, the same as the ${d.label} before.`;
       const srcLeads = (T.sources || []).filter(s => s[2] > 0).sort((a, b) => b[2] - a[2]);
-      const pageLeads = (T.pages || []).filter(r => r[5] > 0).sort((a, b) => b[5] - a[5]).map(r => [r[0], r[5], r[2] >= SMALL ? `${Math.round(r[5] / r[2] * 1000) / 10}% of its ${plural(r[2], 'visitor')} became a lead` : `${plural(r[2], 'visitor')}`]);
+      const pageLeads = (T.pages || []).filter(r => r[5] > 0).sort((a, b) => b[5] - a[5]).map(r => [{ html: c.pageLink(r[0]) }, r[5], r[2] >= SMALL ? `${Math.round(r[5] / r[2] * 1000) / 10}% of its ${plural(r[2], 'visitor')} became a lead` : `${plural(r[2], 'visitor')}`]);
       const phone = ((L.byDevice || []).find(r => r[0] === 'Phone') || ['Phone', 0])[1];
       const deviceHead = L.total >= SMALL
         ? `<div class="big2">${pct(phone, L.total)}%<small>of leads came from phones</small></div>`
@@ -222,7 +222,7 @@
         c.tiles([c.tile({ label: 'Leads', icon: 'leads', value: L.total, delta: L.dTotal, spark: L.byDay })]
           .concat(ks.length > 1 ? ks.map(k => c.tile({ label: k.name, icon: k.icon, value: L[k.key], delta: DELTA[k.key], spark: SERIES[k.key], go: k.page }))
             : typeof L.rate === 'number' ? [c.tile({ label: 'Lead rate', icon: 'traffic', value: L.rate, unit: '% of visitors', delta: rateDelta(L) })] : [])),
-        pf ? c.row('21', leadsChart, c.card({ title: 'Target', go: 'traffic/funnels', link: 'Funnels', body: targetCard(c, pf) })) : c.row('1', leadsChart),
+        pf ? c.row('21', leadsChart, c.card({ title: 'Target', go: 'traffic/funnels' + (pf.id ? `?funnel=${encodeURIComponent(pf.id)}` : ''), link: 'Funnels', body: targetCard(c, pf) })) : c.row('1', leadsChart),
         c.row('111',
           c.card({ title: 'Where leads came from', icon: 'traffic', go: 'traffic/sources', link: 'Sources', body: srcLeads.length ? c.list(srcLeads.map(s => [s[0], s[2], `${plural(s[1], 'visitor')}, ${shareOr(s[2], L.total, 'leads')}`]), { max: 5 }) : c.empty('No leads in this period.') }),
           c.card({ title: 'Pages that bring leads', icon: 'eye', go: 'traffic/pages', link: 'Pages', body: pageLeads.length ? c.list(pageLeads, { max: 5 }) : c.empty('No leads in this period.') }),
@@ -239,7 +239,7 @@
         const kw = r => r.keyword ? { html: `${c.esc(r.keyword)}<span class="muted" style="display:block;font-size:12px">${c.esc(r.campaign)}</span>`, sort: r.keyword } : { html: '', sort: '' };
         const tbl = rows => rows.length ? c.table({
           cols: [{ label: 'When' }, { label: 'Type' }, { label: 'Page', strong: true }, { label: 'Source' }, { label: 'Campaign or keyword' }, { label: 'Remove', srOnly: true }],
-          rows: rows.map(r => [{ html: c.esc(r.when), sort: r.t }, { html: c.pill(TYPE[r.type][0], TYPE[r.type][1]), sort: r.type }, r.page, r.source, kw(r), rm(r)]),
+          rows: rows.map(r => [{ html: c.esc(r.when), sort: r.t }, { html: c.pill(TYPE[r.type][0], TYPE[r.type][1]), sort: r.type }, { html: c.pageLink(r.page), sort: r.page }, r.source, kw(r), rm(r)]),
           max: PAGE
         }).replace(/<button class="more" data-showmore>[^<]*<\/button>/, `<button class="more" data-leads-more>Show ${Math.min(PAGE, rows.length - PAGE)} more</button>`) : c.empty('No leads of this type in this period.');
         const count = (shown, of, nouns) => `Showing ${shown.toLocaleString('en-US')} of ${plural(of, nouns[0], nouns[1])}, newest first.`;

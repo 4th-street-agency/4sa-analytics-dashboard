@@ -151,7 +151,7 @@
     return rows.map((r, i) => [r[0], r[1], i ? ((f.steps[i] && f.steps[i].tgt) || sug[i - 1]) : undefined]);
   };
   // The pinned funnel, for the Target cards on Summary and Leads. null when the site has no funnels.
-  Proto.pinnedFunnel = d => { const list = sync(d); const f = list.find(x => x.pinned) || list[0]; return f ? { name: f.name, target: f.target, steps: stepsOf(d, f) } : null; };
+  Proto.pinnedFunnel = d => { const list = sync(d); const f = list.find(x => x.pinned) || list[0]; return f ? { id: f.id, name: f.name, target: f.target, steps: stepsOf(d, f) } : null; };
 
   // Suggested step targets: this funnel's own step rates, scaled by one factor so they multiply to the overall target.
   function suggest(rows, target) {
@@ -485,10 +485,10 @@
       if (T.engaged != null) tiles.push(c.tile({ label: 'Engaged rate', icon: 'eye', value: T.engaged, unit: '%', delta: T.dEngaged }));
       if (T.avgTime != null) tiles.push(c.tile({ label: 'Average time', icon: 'clock', value: none ? '0s' : T.avgTime, delta: T.dAvgTime }));
       const chart = Array.isArray(T.byDay) ? c.card({ title: `Visitors ${c.byUnit(d.unit)}`, icon: 'users', right: d.label, body: none ? c.empty(NONE) : c.bars({ series: T.byDay, unit: d.unit, noun: 'visitor' }) }) : '';
-      const fun = pf ? c.card({ title: 'Pinned funnel', icon: 'cursor', go: 'traffic/funnels', link: 'Funnels', body: none || !pf.steps[0][1] ? `<div class="fname">${c.esc(pf.name)}</div>${c.empty(NONE)}` : pinnedBody(c, pf) }) : '';
+      const fun = pf ? c.card({ title: 'Pinned funnel', icon: 'cursor', go: 'traffic/funnels' + (pf.id ? `?funnel=${encodeURIComponent(pf.id)}` : ''), link: 'Funnels', body: none || !pf.steps[0][1] ? `<div class="fname">${c.esc(pf.name)}</div>${c.empty(NONE)}` : pinnedBody(c, pf) }) : '';
       const lists = [];
       if (T.sources) lists.push(c.card({ title: 'Top sources', icon: 'traffic', go: 'traffic/sources', link: 'Sources', body: any(T.sources) ? c.list(T.sources.slice().sort((a, b) => b[1] - a[1]).filter(s => s[1] > 0).slice(0, 4).map(s => [s[0], s[1], plural(s[2] || 0, 'lead')])) : c.empty(NONE) }));
-      if (T.pages) lists.push(c.card({ title: 'Top pages', icon: 'eye', go: 'traffic/pages', link: 'Pages', body: byViews.length ? c.list(byViews.slice(0, 4).map(p => [p[0], p[1], `views, from ${plural(p[2] || 0, 'visitor')}`])) : c.empty(NONE) }));
+      if (T.pages) lists.push(c.card({ title: 'Top pages', icon: 'eye', go: 'traffic/pages', link: 'Pages', body: byViews.length ? c.list(byViews.slice(0, 4).map(p => [{ html: c.pageLink(p[0]) }, p[1], `views, from ${plural(p[2] || 0, 'visitor')}`])) : c.empty(NONE) }));
       if (T.devices && T.deviceVisitors) lists.push(c.card({ title: 'Devices', icon: 'device', go: 'traffic/audience', link: 'Audience', body: none ? c.empty(NONE) : share(c, deviceRows(T, d.label)) }));
       return wrap([
         c.hl(hl),
@@ -533,18 +533,18 @@
         const most = P.slice().sort((a, b) => b[1] - a[1])[0];
         const leads = P.slice().sort((a, b) => b[5] - a[5])[0];
         const leaky = P.filter(r => r[1] > 0).sort((a, b) => b[4] - a[4])[0];
-        const time = t => ({ html: c.esc(t), sort: secs(t) });
+        const time = t => ({ html: c.esc(t), sort: secs(t) }), pg = r => ({ html: c.pageLink(r[0]), sort: r[0] });
         const all = {
           cols: [{ label: 'Page', strong: true }, { label: 'Views', num: true, bar: true }, { label: 'Visitors', num: true }, { label: 'Average time', num: true }, { label: 'Exit rate', num: true }, { label: 'Leads', num: true }],
-          rows: P.slice().sort((a, b) => b[1] - a[1]).map(r => [r[0], r[1], r[2], time(r[3]), pctCell(r[4]), r[5]]), sort: 1
+          rows: P.slice().sort((a, b) => b[1] - a[1]).map(r => [pg(r), r[1], r[2], time(r[3]), pctCell(r[4]), r[5]]), sort: 1
         };
         const entry = {
           cols: [{ label: 'Page', strong: true }, { label: 'Entries', num: true, bar: true }, { label: 'Views', num: true }, { label: 'Average time', num: true }, { label: 'Exit rate', num: true }, { label: 'Leads', num: true }],
-          rows: P.slice().sort((a, b) => b[6] - a[6]).map(r => [r[0], r[6], r[1], time(r[3]), pctCell(r[4]), r[5]]), sort: 1
+          rows: P.slice().sort((a, b) => b[6] - a[6]).map(r => [pg(r), r[6], r[1], time(r[3]), pctCell(r[4]), r[5]]), sort: 1
         };
         const exit = {
           cols: [{ label: 'Page', strong: true }, { label: 'Exits', num: true, bar: true }, { label: 'Views', num: true }, { label: 'Exit rate', num: true }, { label: 'Average time', num: true }, { label: 'Leads', num: true }],
-          rows: P.slice().sort((a, b) => b[7] - a[7]).map(r => [r[0], r[7], r[1], pctCell(r[4]), time(r[3]), r[5]]), sort: 1
+          rows: P.slice().sort((a, b) => b[7] - a[7]).map(r => [pg(r), r[7], r[1], pctCell(r[4]), time(r[3]), r[5]]), sort: 1
         };
         return wrap([
           c.hl(`${most[0] === '/' ? 'The home page' : `<strong>${c.esc(most[0])}</strong>`} got the most views, <strong>${c.fmt(most[1])}</strong>.` +
@@ -572,6 +572,9 @@
           return wrap([c.hl(NONE), c.card({ ...head, body: c.empty('No visits recorded yet. Funnels fill in as visitors come in.') + quiet })]);
         }
         const pinned = F.find(x => x.pinned) || F[0];
+        // A link to one funnel (?funnel=) picks it, once.
+        const want = Proto.takeQuery ? Proto.takeQuery('funnel') : '';
+        if (want && F.some(x => String(x.id) === want)) store.selected = F.find(x => String(x.id) === want).id;
         const sel = F.find(x => x.id === store.selected) || pinned;
         const w = worstStep({ steps: sel.rows }), rateSel = done(sel);
         const list = `<div class="flist">${F.map(f => {

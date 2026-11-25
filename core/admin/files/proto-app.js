@@ -180,6 +180,14 @@
   }
   const navigate = path => { location.hash = hrefFor(path); };
   P.navigate = navigate;
+  // Reads one key of the address and takes it off, so a link to one item opens it once and a redraw does not open it again.
+  P.takeQuery = key => {
+    const v = P.query && Object.prototype.hasOwnProperty.call(P.query, key) ? String(P.query[key] || '') : '';
+    if (!v) return '';
+    delete P.query[key];
+    history.replaceState(null, '', hrefFor(currentPath()));
+    return v;
+  };
 
   // Who is signed in. Set once at boot from /admin/api/me and cleared on a 401 or Sign out.
   const auth = { signedIn: false, email: '', people: null };

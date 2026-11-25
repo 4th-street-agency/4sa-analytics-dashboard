@@ -2,6 +2,19 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [0.14.3] 2026-11-25: an item opens its own card
+
+### Fixed
+
+- **An item opens its own card, not the page that lists it.** On the AI search summary, a prompt under Target prompts (its text or anywhere on its row) or under Cited instead of you opens that prompt. On the Content summary, a suggestion or a published item opens that suggestion. On Search Console, a query or a mover opens that query. A page in any list opens its card on the Page map (`#/page-map?page=/path`). The Target card opens the pinned funnel (`#/traffic/funnels?funnel=id`).
+- **Review all on the AI search summary is laid out as on the AI audit page.** A finding's sheet had its styles only on the audit page. Sheets that can open from another page now bring their styles with them. Why it matters no longer repeats the finding's own title, and a severity pill is as wide as its text.
+
+### Changed
+
+- **Cited instead of you shows the three sites cited most**, with two prompts each and how many prompts each has. Show all opens every site and prompt in place, on the AI search summary and on Target prompts.
+
+**Action needed:** none beyond the update. No migration.
+
 ## [0.14.2] 2026-11-24: Site health grades only pages
 
 ### Fixed
