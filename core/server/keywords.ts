@@ -25,7 +25,7 @@
 
 import { addDays } from './data.ts';
 import { guardedFollow } from './guarded-fetch.ts';
-import { cachedKeywords, cleanKeyword, keywordData, keywordSuggestions, lastFailure, listedMicro, remaining, spentBetween, usage, type KeywordRow } from './dataforseo.ts';
+import { canLookUp, cleanKeyword, keywordData, keywordSuggestions, lastFailure, listedMicro, remaining, spentBetween, toLookUp, usage, type KeywordRow } from './dataforseo.ts';
 import { configured } from './keys.ts';
 import { canEditKeywords } from './permissions.ts';
 import { isOperatorQuery, keySql, keywordKey, MARKED, OPERATOR, operatorCount, putBack, REMOVE_MAX, removedKeywords, removeKeywords } from './removed.ts';
@@ -84,7 +84,7 @@ export async function gscQueries(q: Query, env: Env): Promise<Gsc[]> {
   if (!start) return [];
   const rows = await q(
     `WITH p AS (
-       SELECT ${keySql('query')} AS keyword, page, sum(impressions)::int AS imp, sum(position * impressions)::float8 AS pw
+       SELECT ${keySql('query')} AS keyword, regexp_replace(page, '[?#].*$', '') AS page, sum(impressions)::int AS imp, sum(position * impressions)::float8 AS pw
        FROM a_gsc_rows WHERE day >= $1::date AND query <> '' GROUP BY 1, 2 HAVING sum(impressions) > 0)
      SELECT keyword, sum(imp)::int AS impressions, (sum(pw) / sum(imp))::float8 AS position, (array_agg(page ORDER BY imp DESC, page))[1] AS page
      FROM p GROUP BY keyword ORDER BY sum(imp) DESC, keyword LIMIT 5000`,
@@ -126,7 +126,7 @@ export function pickSeeds(candidates: Gsc[], brands: string[], count = SEED_COUN
   const seeds: string[] = [], heads = new Set<string>();
   for (const c of candidates) {
     if (seeds.length >= count) break;
-    if (c.keyword.length < 6 || isBrand(c.keyword, brands)) continue;
+    if (c.keyword.length < 6 || !canLookUp(c.keyword) || isBrand(c.keyword, brands)) continue;
     const h = headOf(c.keyword);
     if (heads.has(h)) continue;
     heads.add(h); seeds.push(c.keyword);
@@ -149,8 +149,7 @@ export async function refreshPlan(q: Query, env: Env): Promise<{ seeds: string[]
   const [all, brands, removed] = await Promise.all([gscQueries(q, env), brandTerms(q, env), removedSet(q)]);
   const candidates = candidatesOf(all, removed);
   const seeds = pickSeeds(candidates, brands);
-  const cached = await cachedKeywords(q, env, candidates.map(c => c.keyword));
-  const unknown = candidates.filter(c => !cached.has(c.keyword)).length, lookups = unknown ? 1 : 0;
+  const unknown = (await toLookUp(q, env, candidates.map(c => c.keyword))).missing.length, lookups = unknown ? 1 : 0;
   return { seeds, lookups, calls: seeds.length + lookups, micro: seeds.length * listedMicro(SUGGESTIONS, IDEAS) + lookups * listedMicro(VOLUME, unknown) };
 }
 

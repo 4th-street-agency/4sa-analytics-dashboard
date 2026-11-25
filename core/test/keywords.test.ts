@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { call, keywordData, lastFailure, KEYWORD_TTL_DAYS, LOGIN_WRONG } from '../server/dataforseo.ts';
-import { listTargets, refreshPlan, refreshTargets, research, view } from '../server/keywords.ts';
+import { call, canLookUp, keywordData, lastFailure, KEYWORD_TTL_DAYS, LOGIN_WRONG, LOOKUP_MAX, PHRASE_MAX, WORDS_MAX } from '../server/dataforseo.ts';
+import { gscQueries, listTargets, pickSeeds, refreshPlan, refreshTargets, research, view } from '../server/keywords.ts';
 import { groupTopics, topicsOf } from '../server/topics.ts';
 import { moduleStatus } from '../server/keys.ts';
 import { putBack, removedKeywords, removeKeywords } from '../server/removed.ts';
@@ -506,4 +506,83 @@ test('PUT removes a whole topic, refuses 101 and an empty list, and 404s when no
   assert.deepEqual(await put('?keyword=nothing%20here', { status: 'rejected' }), gone);
   const post = await handle(new Request(`${SITE}/admin/api/content/keywords?action=research`, { method: 'POST', headers: { cookie, origin: SITE, 'content-type': 'application/json' }, body: JSON.stringify({ seed: 'x'.repeat(5000) }) }), env);
   assert.equal(post.status, 413, 'the other bodies stay at 4096');
+});
+
+// ---------- Lookups that cannot be refused whole ----------
+
+const LONG = 'emergency garage door spring replacement and opener installation company open on sundays'; // 88 characters, 12 words
+const WORDY = 'how do i fix a garage door that is too low'; // 11 words, 42 characters
+const FITS = 'a b c d e f g h i j'; // 10 words
+
+test('canLookUp: 1 to 80 characters and at most 10 words', () => {
+  assert.deepEqual([LOOKUP_MAX, PHRASE_MAX, WORDS_MAX], [700, 80, 10]);
+  assert.deepEqual([LONG.length, LONG.split(' ').length, WORDY.split(' ').length], [88, 12, 11]);
+  assert.deepEqual([LONG, WORDY, FITS, 'x'.repeat(80), 'x'.repeat(81), '', '  '].map(canLookUp), [false, false, true, true, false, false, false]);
+});
+
+test('a phrase over 80 characters or 10 words is not sent, and the rest are looked up', async () => {
+  const { q, env, seen } = await setup({ [OVERVIEW]: body => overviewOk(body[0].keywords.map((k: string) => overviewRow(k, 70))) });
+  const r = await keywordData(q, env, [LONG, 'garage door repair', WORDY, FITS, 'x'.repeat(130)]);
+  assert.deepEqual([r.error, r.calls], [null, 1]);
+  assert.deepEqual(seen[0]!.body[0].keywords, ['garage door repair', FITS]);
+  assert.deepEqual([...r.rows.keys()].sort(), [FITS, 'garage door repair'].sort());
+  assert.equal(r.rows.get('garage door repair')!.volume, 70);
+  assert.deepEqual((await q(`SELECT keyword FROM a_keywords ORDER BY keyword`, [])).map(x => x.keyword), [FITS, 'garage door repair'], 'a phrase nobody asked about is not stored as having no number');
+  const none = await keywordData(q, env, [LONG, WORDY]);
+  assert.deepEqual([none.error, none.calls, none.rows.size, seen.length], [null, 0, 0, 1], 'with nothing else to ask, nothing is sent');
+});
+
+test('one long query among the targets does not cost the rest their volume', async () => {
+  const { q, env, seen } = await setup(SCRIPT);
+  await gsc(q, [...GSC_ROWS, [3, LONG, 'https://sample.test/repair', 70, 9], [3, WORDY, 'https://sample.test/repair', 50, 9]]);
+  const r = await refreshTargets(q, env);
+  assert.equal(r.error, null);
+  assert.deepEqual(seen.find(s => s.path === OVERVIEW)!.body[0].keywords, ['opener not working']);
+  const by = new Map((await listTargets(q, env)).map(t => [t.keyword, t]));
+  assert.deepEqual([by.get('opener not working')!.volume, by.get(LONG)!.volume, by.get(LONG)!.action], [70, null, 'improve'], 'the long one is still a target');
+});
+
+test('refreshPlan does not count a lookup when only long phrases are missing a number', async () => {
+  const { q, env } = await setup(SCRIPT, { DATAFORSEO_LOGIN: undefined, DATAFORSEO_PASSWORD: undefined, MONID_API_KEY: 'monid_test_key' });
+  await gsc(q, [[3, LONG, 'https://sample.test/repair', 70, 9], [3, WORDY, 'https://sample.test/repair', 50, 9]]);
+  assert.deepEqual(await refreshPlan(q, env), { seeds: [], lookups: 0, calls: 0, micro: 0 });
+  await gsc(q, [[3, 'opener not working', 'https://sample.test/openers', 20, 9]]);
+  const plan = await refreshPlan(q, env);
+  assert.deepEqual([plan.seeds, plan.lookups, plan.calls, plan.micro], [['opener not working'], 1, 2, 18_000 + 12_120], 'one seed and one lookup of one phrase');
+});
+
+test('refreshPlan counts the lookup a refresh makes for rows stored without a difficulty', async () => {
+  const { q, env, seen, clock } = await setup({ [OVERVIEW]: body => overviewOk(body[0].keywords.map((k: string) => overviewRow(k, 500, 31))) });
+  await gsc(q, [[3, 'neon sign', 'https://sample.test/neon', 70, 9]]);
+  clock.now = new Date('2026-11-20T12:00:00Z');
+  await q(`INSERT INTO a_keywords (keyword, volume, difficulty, fetched_at) VALUES ('neon sign', 5400, NULL, '2026-11-05T12:00:00Z')`, []);
+  const plan = await refreshPlan(q, env);
+  assert.deepEqual([plan.lookups, plan.calls], [1, 2]);
+  assert.equal((await refreshTargets(q, env)).calls, plan.calls);
+  assert.equal(seen.length, 2);
+});
+
+test('701 missing phrases send 700', async () => {
+  const { q, env, seen } = await setup({ [OVERVIEW]: body => overviewOk(body[0].keywords.map((k: string) => overviewRow(k, 70))) });
+  const phrases = Array.from({ length: 701 }, (_, i) => `phrase ${i}`);
+  const r = await keywordData(q, env, [LONG, ...phrases]);
+  assert.equal(seen[0]!.body[0].keywords.length, 700);
+  assert.deepEqual([r.calls, r.rows.size], [1, 700]);
+  await keywordData(q, env, phrases);
+  assert.deepEqual(seen[1]!.body[0].keywords, ['phrase 700'], 'the next lookup takes the rest');
+});
+
+test('a seed longer than 80 characters or 10 words is not picked', () => {
+  const c = (keyword: string) => ({ keyword, impressions: 50, position: 9, page: 'https://sample.test/' });
+  assert.deepEqual(pickSeeds([c(LONG), c(WORDY), c('opener not working')], []), ['opener not working']);
+});
+
+test('a target names its page without the query string or the hash', async () => {
+  const { q, env } = await setup(SCRIPT);
+  await gsc(q, [[3, 'garage door repair', 'https://sample.test/', 30, 8], [4, 'garage door repair', 'https://sample.test/?utm_source=a', 30, 10], [4, 'garage door repair', 'https://sample.test/#top', 5, 9],
+    [3, 'garage door repair', 'https://sample.test/other', 50, 9]]);
+  const g = (await gscQueries(q, env))[0]!;
+  assert.deepEqual([g.keyword, g.impressions, g.page], ['garage door repair', 115, 'https://sample.test/'], 'the three home page addresses sum to 65, past the other page');
+  await refreshTargets(q, env);
+  assert.equal((await listTargets(q, env)).find(t => t.keyword === 'garage door repair')!.page, 'https://sample.test/');
 });

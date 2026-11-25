@@ -438,3 +438,43 @@ test('Keywords and Competitors through Monid: the spend and the estimates are in
   assert.deepEqual([d.spend, d.refreshCost, d.researchCost], [{ calls: 0, cap: 200, via: 'direct' }, null, null]);
   assert.deepEqual([(await go(direct, 'GET', 'content/competitors')).body.refreshCost], [null]);
 });
+
+// ---------- A run Monid refused before it existed ----------
+
+test('a refused run says why', async () => {
+  let reply: Reply = { body: {} };
+  const m = await world({ monid: () => reply }, MONID_ONLY);
+  const ask = async (status: number, body: unknown) => {
+    reply = { status, body };
+    const r = await keywordData(m.q, m.env, ['garage door repair']);
+    assert.equal(r.rows.size, 0);
+    assert.equal((await spent(m.q, m.env, 'monid')).micro, 0, 'the cost is 0');
+    assert.equal(await lastFailure(m.q), r.error);
+    return r.error;
+  };
+  const said = 'Monid refused the request: keywords.3 must be 80 characters or fewer';
+  for (const body of [
+    { error: { message: 'keywords.3 must be 80 characters or fewer' } }, { message: 'keywords.3 must be 80 characters or fewer' }, { error: 'keywords.3 must be 80 characters or fewer' },
+    // The exact shape is not published, so the usual ones are read too.
+    { error: { code: 'BAD_INPUT', details: [{ path: ['keywords', 3], message: 'keywords.3 must be 80 characters or fewer' }] } },
+    { error: 'Bad Request', message: 'keywords.3 must be 80 characters or fewer', statusCode: 422 }, { error: 'Bad Request', message: ['keywords.3 must be 80 characters or fewer'] },
+    { errors: [{ message: 'keywords.3 must be 80 characters or fewer' }] }, { detail: 'keywords.3 must be 80 characters or fewer' }, { status: 'error', message: 'keywords.3 must be 80 characters or fewer' },
+    { success: false, error: { issues: [{ message: 'keywords.3 must be 80 characters or fewer' }] } }
+  ]) assert.equal(await ask(422, body), said + '.', JSON.stringify(body));
+  // A general word and the detail under it are both said.
+  for (const body of [{ message: 'Invalid input', errors: [{ message: 'keywords.3 is too long' }] }, { error: { message: 'Invalid input', details: ['keywords.3 is too long'] } }, { message: 'Invalid input', error: { message: 'keywords.3 is too long' } }])
+    assert.equal(await ask(422, body), 'Monid refused the request: Invalid input: keywords.3 is too long.', JSON.stringify(body));
+  for (const body of [{}, null, [], 5, { error: {} }, { message: '' }, { error: { code: 5 } }]) assert.equal(await ask(422, body), 'Monid refused the request (422).', JSON.stringify(body));
+  assert.equal(await ask(400, { message: '  Two\n lines.  ' }), 'Monid refused the request: Two lines.', 'one line, one full stop');
+  // Redacted before it is cut, and cut to 160 characters.
+  const secret = await ask(400, { message: `no such key monid_test_key for ${'x'.repeat(400)}` });
+  assert.match(secret!, /^Monid refused the request: no such key \[redacted\] for x+\.$/);
+  assert.equal(secret!.length, 'Monid refused the request: '.length + 160 + 1);
+  // What already had its own words keeps them.
+  assert.equal(await ask(200, { runId: 'r1', status: 'FAILED' }), 'Monid could not run it.');
+  assert.equal(await ask(422, { runId: 'r1', status: 'FAILED', message: 'late' }), 'Monid could not run it.', 'a run that exists failed, it was not refused');
+  assert.equal(await ask(422, { status: 'BLOCKED', reason: 'over the limit' }), 'Monid blocked the run: over the limit.');
+  assert.equal(await ask(401, { message: 'no' }), 'Monid refused the key. Check MONID_API_KEY.');
+  assert.equal(await ask(402, { message: 'no' }), 'The Monid wallet is empty. Add funds at app.monid.ai.');
+  assert.equal(await ask(500, { message: 'oops' }), 'Monid could not run it.', 'a server error is not a refusal');
+});

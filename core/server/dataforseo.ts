@@ -33,7 +33,7 @@ export const JOB_ID = 'dataforseo';
 const LOCATION_CODE = 2840;
 const LOCATION_NAME = 'United States';
 const LANGUAGE_CODE = 'en';
-/** DataForSEO takes at most 1000 keywords or targets in one call. */
+/** The Backlinks calls take at most 1000 targets in one. Keyword lookups have their own limits (LOOKUP_MAX). */
 export const BULK_MAX = 1000;
 /** Cached keyword rows older than this came from Google Ads, which carries no difficulty (see keywordData). */
 const LABS_METRICS_FROM = '2026-11-11T16:00:00.000Z';
@@ -264,17 +264,34 @@ export const rowOf = (r: Record<string, unknown>): KeywordRow => ({
 });
 
 /**
- * Metrics for a set of keywords, cache first. Only keywords not cached in the last KEYWORD_TTL_DAYS are fetched, in one
- * bulk call (at most BULK_MAX). Returns what it has: a failed fetch gives the cached rows and the reason, so the page can
- * say the numbers are missing rather than showing zero. calls is how many DataForSEO calls this used (0 or 1).
+ * The published limits of the lookup (Labs keyword_overview): at most 700 phrases, each 1 to 80 characters and up to 10
+ * words. One phrase outside them and the whole request is refused, so no phrase gets a number. They are the only limits
+ * published, so no other character is taken out: a phrase the provider refuses for another reason is named in its own words.
  */
-export async function keywordData(q: Query, env: Env, keywords: string[]): Promise<{ rows: Map<string, KeywordRow>; error: string | null; calls: number }> {
+export const LOOKUP_MAX = 700, PHRASE_MAX = 80, WORDS_MAX = 10;
+export const canLookUp = (k: string): boolean => {
+  const s = k.replace(/\s+/g, ' ').trim();
+  return s.length >= 1 && s.length <= PHRASE_MAX && s.split(' ').length <= WORDS_MAX;
+};
+
+/** What is cached for a set of keywords, and the ones a lookup would be sent for now (free, at most LOOKUP_MAX). */
+export async function toLookUp(q: Query, env: Env, keywords: string[]): Promise<{ rows: Map<string, KeywordRow>; missing: string[] }> {
   const wanted = [...new Set(keywords.map(cleanKeyword).filter(Boolean))];
   const rows = await cachedKeywords(q, env, wanted);
   // A row stored before keyword data came from Labs has no difficulty (Google Ads never sent one), so it is read again once.
   const labs = nowOf(env).toISOString() >= LABS_METRICS_FROM;
   const stale = (r: KeywordRow | undefined) => !r || (labs && r.difficulty === null && r.fetchedAt < LABS_METRICS_FROM);
-  const missing = wanted.filter(k => stale(rows.get(k))).slice(0, BULK_MAX);
+  return { rows, missing: wanted.filter(k => canLookUp(k) && stale(rows.get(k))).slice(0, LOOKUP_MAX) };
+}
+
+/**
+ * Metrics for a set of keywords, cache first. Only keywords not cached in the last KEYWORD_TTL_DAYS are fetched, in one
+ * bulk call (toLookUp says which; a phrase too long to look up is never sent and never stored as having no number). Returns
+ * what it has: a failed fetch gives the cached rows and the reason, so the page can say the numbers are missing rather than
+ * showing zero. calls is how many calls this used (0 or 1).
+ */
+export async function keywordData(q: Query, env: Env, keywords: string[]): Promise<{ rows: Map<string, KeywordRow>; error: string | null; calls: number }> {
+  const { rows, missing } = await toLookUp(q, env, keywords);
   if (!missing.length) return { rows, error: null, calls: 0 };
   // Labs keyword_overview, not Google Ads search volume: Google Ads carries no keyword difficulty at all (Difficulty read
   // "No data" on every row) and sends no number for most niche phrases, where Labs sends both, for a tenth of the price.
