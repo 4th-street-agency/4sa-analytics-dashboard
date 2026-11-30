@@ -568,6 +568,29 @@ test('a handoff link never sends anyone off the site', async () => {
   assert.equal((await open(withQuery.href)).headers.get('location'), '/guides/new?x=1&_4sa_review=1#part', 'a query and fragment are kept');
 });
 
+test('a handoff link with a dot-segment next lands on the review site', async () => {
+  const { mint, open } = await handoffSetup();
+  // Each of these parses to //evil.sample.test (or \\evil.sample.test) once its dot segments are resolved.
+  const tricks = ['/.//evil.sample.test', '/a/..//evil.sample.test', '/%2e//evil.sample.test', '/./\\evil.sample.test', '/%2e%2e//evil.sample.test',
+    '/..//evil.sample.test', '/a/./..//evil.sample.test', '/.\t//evil.sample.test', '/.\n//evil.sample.test', '/%2E//evil.sample.test?x=1#y'];
+  for (const next of tricks) {
+    const { body } = await mint('/new-guide');
+    const u = new URL(body.url);
+    u.searchParams.set('next', next);
+    const res = await open(u.href);
+    assert.equal(res.status, 303, JSON.stringify(next));
+    const location = res.headers.get('location')!;
+    assert.equal(new URL(location, REVIEW_URL).host, 'review.sample.test', `${JSON.stringify(next)} -> ${location}`);
+    assert.ok(!location.startsWith('//') && !location.includes('\\'), `${JSON.stringify(next)} -> ${location}`);
+    // A refused link keeps no such page either.
+    u.searchParams.set('token', 'not-a-real-token');
+    const refused = (await open(u.href)).headers.get('location')!;
+    assert.equal(new URL(refused, REVIEW_URL).host, 'review.sample.test', refused);
+    const kept = new URL(refused, REVIEW_URL).searchParams.get('next');
+    assert.ok(kept === null || new URL(kept, REVIEW_URL).pathname.startsWith('/') && !new URL(kept, REVIEW_URL).pathname.startsWith('//'), `${JSON.stringify(next)} kept ${kept}`);
+  }
+});
+
 test('the review pass follows the session on GET /admin/api/review, on the review deploy only', async () => {
   const { review, env, cookie, clock } = await handoffSetup();
   const ask = (e: Env, c?: string, method = 'GET', body?: string) => reviewRoute(new Request(`${SITE}/admin/api/review?action=queue`, {

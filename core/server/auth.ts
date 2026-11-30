@@ -66,23 +66,39 @@ const NEXT_BASE = 'https://next.invalid';
 /** Clears the review pass. Sent only on the review deploy. */
 export const PASS_CLEAR = `${PASS_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
 
-function sitePath(s: string): boolean {
-  if (!s.startsWith('/') || s.startsWith('//') || s.includes('\\') || /[\u0000-\u001f\u007f]/.test(s)) return false;
-  try { return new URL(s, NEXT_BASE).origin === NEXT_BASE; } catch { return false; }
+/** One leading /, never // or a backslash, no control character, at most NEXT_MAX characters. */
+function plainPath(s: string): boolean {
+  return s.length <= NEXT_MAX && s.startsWith('/') && !s.startsWith('//') && !s.includes('\\') && !/[\u0000-\u001f\u007f]/.test(s);
+}
+/** s resolved against the fixed base: its path, query and hash when it stays on the base, else null. */
+function resolved(s: string): string | null {
+  try {
+    const u = new URL(s, NEXT_BASE);
+    return u.origin === NEXT_BASE ? u.pathname + u.search + u.hash : null;
+  } catch {
+    return null;
+  }
 }
 /**
- * Where to send someone after sign-in or handoff: a path on this site, or / for anything else. It starts with one /,
- * never // or a backslash, has no control character and is at most NEXT_MAX characters, and it still is all that after
- * one round of percent decoding, so an escaped //host or \ is refused too.
+ * Where to send someone after sign-in or handoff: a path on this site, or / for anything else. The value is resolved
+ * first, so its dot segments are gone ('/.//x', '/a/..//x' and '/%2e//x' all become '//x'), and every check is made on
+ * what it resolved to: it passes plainPath, and still does after one round of percent decoding and resolving again, so
+ * an escaped //host or \ is refused too. The raw value must pass plainPath as well, because resolving drops tabs and
+ * newlines and turns a backslash into /. The answer is the resolved path with its query and hash, never the raw string,
+ * so a Location built from it is the path a browser goes to.
  */
 export function safeNext(raw: unknown): string {
-  if (typeof raw !== 'string' || !raw || raw.length > NEXT_MAX || !sitePath(raw)) return '/';
+  if (typeof raw !== 'string' || !raw || !plainPath(raw)) return '/';
+  const out = resolved(raw);
+  if (out === null || !plainPath(out)) return '/';
   let once: string;
-  try { once = decodeURIComponent(raw); } catch { return '/'; }
-  return sitePath(once) ? raw : '/';
+  try { once = decodeURIComponent(out); } catch { return '/'; }
+  const again = plainPath(once) ? resolved(once) : null;
+  return again !== null && plainPath(again) ? out : '/';
 }
-/** A safe next with _4sa_review=1 added, so the review overlay loads on the page. Its query and fragment are kept. */
-function reviewLanding(next: string): string {
+/** A safe next with _4sa_review=1 added, so the review overlay loads on the page. Its query and fragment are kept.
+ * safeNext's answer is already resolved, so its path here is the same path. Exported for the tests. */
+export function reviewLanding(next: string): string {
   const u = new URL(safeNext(next), NEXT_BASE);
   u.searchParams.set('_4sa_review', '1');
   return u.pathname + u.search + u.hash;

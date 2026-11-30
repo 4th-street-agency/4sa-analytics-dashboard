@@ -127,6 +127,27 @@ test('the gate does not wave through case variants, encoded paths, dot segments 
   }
 });
 
+test('the gate never remembers a next that resolves to //host', async () => {
+  const g = on();
+  const tricks = ['/.//evil.sample.test', '/a/..//evil.sample.test', '/%2e//evil.sample.test', '/%2e%2e//evil.sample.test', '/..//evil.sample.test',
+    '/a/./..//evil.sample.test', '/./\\evil.sample.test', '/%2E//evil.sample.test?x=1', '/a/b/../..//evil.sample.test/x'];
+  // A platform that hands the gate an address as sent, without resolving it first, is covered too: the gate parses it.
+  const raw = (path: string) => ({ url: SITE + path, method: 'GET', headers: new Headers() }) as unknown as Request;
+  for (const p of tricks) {
+    for (const r of [await g(req(p)), await g(raw(p))]) {
+      assert.equal(r.status, 307, p);
+      const loc = r.headers.get('location')!;
+      assert.equal(new URL(loc, SITE).host, 'review.sample.test', `${p} -> ${loc}`);
+      const next = new URL(loc, SITE).searchParams.get('next')!;
+      // The next, resolved as the sign-in card and the server resolve it, is a path on this site.
+      const back = new URL(next, SITE);
+      assert.equal(back.host, 'review.sample.test', `${p} next ${next}`);
+      assert.ok(next.startsWith('/') && !next.startsWith('//') && !back.pathname.startsWith('//') && !next.includes('\\'), `${p} next ${next}`);
+      assert.equal(back.pathname + back.search, next, `${p}: the next is already resolved`);
+    }
+  }
+});
+
 test('the gate lets a pass holder in', async () => {
   const pass = await signPass(SECRET, EMAIL, NOW + 12 * HOUR);
   const g = on();

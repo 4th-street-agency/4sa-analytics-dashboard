@@ -1055,18 +1055,34 @@
   const EXPIRED = 'That link has expired or was already used. Send a new one.';
   let expiredNote = new URLSearchParams(location.search).get('signin') === 'expired';
   if (expiredNote) { const u = new URL(location.href); u.searchParams.delete('signin'); history.replaceState(null, '', u.pathname + u.search + u.hash); }
-  // ?next= is the page the review site's gate sent this person from. A path on this site only (one /, no // or \, no
-  // control character, at most 300 characters) goes with the email, so the link brings them back to it; anything else is
-  // dropped. The server checks it again and uses it only on the review site.
+  // ?next= is the page the review site's gate sent this person from. It is resolved on this site first, so its dot
+  // segments are gone ('/.//x' and '/a/..//x' become '//x'), and kept only when the raw value and what it resolved to are
+  // both a plain path (one /, no // or \, no control character, at most 300 characters), and still are after one round
+  // of percent decoding, as the server's safeNext checks. Then the resolved path, never the raw value, goes with the
+  // email, so the link brings them back to it; anything else is dropped. The server checks it again and uses it only on
+  // the review site.
+  const plainPath = s => s.length <= 300 && /^\/(?![/\\])/.test(s) && !/[\\\u0000-\u001f\u007f]/.test(s);
+  const resolvedHere = s => {
+    try { const u = new URL(s, location.origin); return u.origin === location.origin ? u.pathname + u.search + u.hash : null; }
+    catch { return null; }
+  };
   const signinNext = (() => {
     const v = new URLSearchParams(location.search).get('next') || '';
-    return v.length <= 300 && /^\/(?![/\\])/.test(v) && !/[\\\u0000-\u001f\u007f]/.test(v) ? v : '';
+    if (!plainPath(v)) return '';
+    const out = resolvedHere(v);
+    if (out === null || !plainPath(out)) return '';
+    let once;
+    try { once = decodeURIComponent(out); } catch { return ''; }
+    const again = plainPath(once) ? resolvedHere(once) : null;
+    return again !== null && plainPath(again) ? out : '';
   })();
   // signinNext with _4sa_review=1 added, so the review overlay loads. Its query and hash are kept, as the server does.
+  // signinNext is already resolved, so the path here is the same path, and it never starts with //.
   function reviewLanding(next) {
     const u = new URL(next, location.origin);
     u.searchParams.set('_4sa_review', '1');
-    return u.pathname + u.search + u.hash;
+    const to = u.pathname + u.search + u.hash;
+    return plainPath(u.pathname) && u.origin === location.origin ? to : '/admin/';
   }
   function showSignIn() {
     runLeaves(); closePopover(false); hideTip();

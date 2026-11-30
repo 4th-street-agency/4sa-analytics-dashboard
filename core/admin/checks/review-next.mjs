@@ -25,6 +25,32 @@ export async function run({ open, ok, BASE }) {
     ok('review next: a next that is not a site path stays on the dashboard even on the review site', new URL(page.url()).pathname === '/admin', page.url());
     await ctx.close();
   }
+  // Dot segments: '/.//evil.sample.test' resolves to '//evil.sample.test', which a browser reads as another host. The page
+  // must stay on the dashboard, or land on a path on this host; it must never leave it. A stand-in answers for the other
+  // host, so a page that did leave would be caught there instead of on a network error.
+  for (const trick of ['/.//evil.sample.test', '/a/..//evil.sample.test', '/%2e//evil.sample.test']) {
+    const s = { signedIn: true, meExtra: { reviewSite: true } };
+    const away = page => page.route(u => u.hostname === 'evil.sample.test', r => r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>away</title><p>away</p>' }));
+    const { ctx, page } = await open(1440, 900, s, { url: BASE + '?next=' + encodeURIComponent(trick), routes: async p => { await landing(p); await away(p); } });
+    await Promise.race([page.waitForSelector('.tiles .v'), page.waitForURL(u => u.hostname !== new URL(BASE).hostname)]).catch(() => {});
+    await page.waitForTimeout(300);
+    const u = new URL(page.url());
+    ok(`review next: a dot-segment next (${trick}) never leaves the site`, u.host === new URL(BASE).host && u.pathname === '/admin', page.url());
+    await ctx.close();
+  }
+  {
+    // Signed out, the card sends the resolved path, never the raw value, and nothing for a next that resolves to //host.
+    for (const [given, sent] of [['/a/../guide?x=1', '/guide?x=1'], ['/.//evil.sample.test', '']]) {
+      const s = { signedIn: false };
+      const { ctx, page } = await open(1440, 900, s, { url: BASE + '?next=' + encodeURIComponent(given) });
+      await page.waitForSelector('#signin');
+      await page.getByLabel('Email address').fill('owner@sample.test');
+      await page.getByRole('button', { name: 'Email me a sign-in link' }).click();
+      await page.waitForFunction(() => /link is on its way/.test(document.querySelector('#si-msg').textContent));
+      ok(`review next: the sign-in card sends ${JSON.stringify(sent)} for ${given}`, s.logins.length === 1 && (s.logins[0].next || '') === sent, JSON.stringify(s.logins));
+      await ctx.close();
+    }
+  }
   {
     const s = { signedIn: true };
     const { ctx, page } = await open(1440, 900, s, { url: BASE + NEXT, routes: landing });

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { login, logout, me, verify, LOGIN_LIMIT, PASS_COOKIE, PASS_HOURS, safeNext } from '../server/auth.ts';
+import { login, logout, me, verify, LOGIN_LIMIT, PASS_COOKIE, PASS_HOURS, reviewLanding, safeNext } from '../server/auth.ts';
 import { readPass } from '../edge/review-gate.ts';
 import { data } from '../server/data.ts';
 import { status } from '../server/status.ts';
@@ -384,6 +384,66 @@ test('safeNext keeps site paths and refuses everything else', () => {
   for (const raw of bad) assert.equal(safeNext(raw), '/', JSON.stringify(String(raw)));
   // Whatever it is given, the answer resolves on this site.
   for (const raw of [...bad, '/guides/new?x=1']) assert.equal(new URL(safeNext(raw), 'https://review.sample.test').origin, 'https://review.sample.test');
+});
+
+// Dot segments: '/.//evil.sample.test' parses to the path '//evil.sample.test', which a browser reads as another host.
+// Every next is resolved first and checked as the path it becomes, so none of these leaves the site.
+const REVIEW_HOST = 'https://review.sample.test';
+const DOT_TRICKS = [
+  '/.//evil.sample.test', '/a/..//evil.sample.test', '/%2e//evil.sample.test', '/./\\evil.sample.test', '/%2e%2e//evil.sample.test',
+  '/..//evil.sample.test', '/a/./..//evil.sample.test', '/.\t//evil.sample.test', '/.\n//evil.sample.test', '/\t.//evil.sample.test',
+  '/%2E//evil.sample.test', '/.%2e//evil.sample.test', '/%2e./evil.sample.test/..//evil.sample.test', '/a/b/../..//evil.sample.test',
+  '/./%2F/evil.sample.test', '/././/evil.sample.test', '/a/.././/evil.sample.test?x=1#y', '/.//evil.sample.test/x?y=1'
+];
+/** Where a Location built from x takes a browser on the review site. */
+const lands = (location: string) => new URL(location, REVIEW_HOST);
+
+test('safeNext resolves dot segments, so no next becomes //host', () => {
+  for (const raw of DOT_TRICKS) {
+    const next = safeNext(raw);
+    assert.ok(next.startsWith('/') && !next.startsWith('//') && !next.includes('\\'), `${JSON.stringify(raw)} -> ${next}`);
+    assert.equal(lands(next).host, 'review.sample.test', JSON.stringify(raw));
+    const landing = reviewLanding(raw);
+    assert.equal(lands(landing).host, 'review.sample.test', `${JSON.stringify(raw)} -> ${landing}`);
+    assert.ok(!landing.startsWith('//'), `${JSON.stringify(raw)} -> ${landing}`);
+  }
+  // What comes back is the resolved path, never the raw string, and resolving it again changes nothing.
+  assert.equal(safeNext('/a/b/../c?x=1#y'), '/a/c?x=1#y');
+  assert.equal(safeNext('/./guides/new'), '/guides/new');
+  for (const raw of [...DOT_TRICKS, '/a/b/../c', '/guides/new?x=1#part']) assert.equal(safeNext(safeNext(raw)), safeNext(raw), JSON.stringify(raw));
+});
+
+test('reviewLanding(safeNext(x)) stays on the site for every mix of tricky parts', () => {
+  const heads = ['', '/', '/a', '/a/b', '/.', '/..', '/%2e', '/%2E%2E', '/.%2e', '/a/.', '/a/..', '/./.', '/\t.', '/.\n'];
+  const joins = ['/', '//', '/./', '/../', '\\', '/\\', '/%2f', '/%5c', '/%2e/', '/%2e%2e/', '/./\\'];
+  const tails = ['evil.sample.test', 'evil.sample.test/x', 'evil.sample.test?x=1', 'evil.sample.test#y', '@evil.sample.test', ''];
+  let n = 0;
+  for (const h of heads) for (const j of joins) for (const t of tails) {
+    const raw = h + j + t;
+    const landing = reviewLanding(safeNext(raw));
+    n++;
+    assert.equal(lands(landing).host, 'review.sample.test', `${JSON.stringify(raw)} -> ${landing}`);
+    assert.ok(landing.startsWith('/') && !landing.startsWith('//') && !landing.includes('\\'), `${JSON.stringify(raw)} -> ${landing}`);
+  }
+  assert.ok(n > 900, `${n} inputs`);
+});
+
+test('verify on the review deploy never sends a dot-segment next off the site', async () => {
+  const { q } = await newDb();
+  const review = reviewEnv(makeEnv(q));
+  let n = 0;
+  for (const bad of DOT_TRICKS) {
+    // Carried in by the sign-in card, and edited into a link by hand.
+    const carried = await loggedLink(review, { email: `d${++n}@team.sample.test`, next: bad });
+    const edited = (await loggedLink(review, { email: `d${++n}@team.sample.test` })) + `&next=${encodeURIComponent(bad)}`;
+    for (const link of [carried, edited]) {
+      const res = await verify(new Request(link), review);
+      assert.equal(res.status, 303);
+      const location = res.headers.get('location')!;
+      assert.equal(lands(location).host, 'review.sample.test', `${JSON.stringify(bad)} -> ${location}`);
+      assert.ok(!location.startsWith('//'), `${JSON.stringify(bad)} -> ${location}`);
+    }
+  }
 });
 
 test('the review pass follows the session on the review deploy', async () => {
