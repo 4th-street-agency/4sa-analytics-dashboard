@@ -8,6 +8,7 @@ import { handle } from '../server/router.ts';
 import { MAX_PROMPTS } from '../server/prompts.ts';
 import type { Env } from '../server/shared.ts';
 import { makeEnv, newDb, signIn, SITE } from './helpers.ts';
+import { coreToolProblems } from './core-tools.mjs';
 
 const MASTER = 'mcp-key-for-tests-0123456789-abcdefgh';
 const WRITE_TOOLS = ['add_target_prompts', 'update_target_prompt', 'delete_target_prompt', 'set_prompt_settings'];
@@ -34,10 +35,10 @@ async function agentKey(env: Env, label: string, scope: 'full' | 'read') {
   return ((await res.json()) as any).secret as string;
 }
 
-test('tools/list has 54 tools; the four prompt writes are not read only, and the two deletes are marked destructive', async () => {
+test('tools/list has every core tool; the four prompt writes are not read only, and the two deletes are marked destructive', async () => {
   const { env } = await setup();
   const tools = (await rpc(env, MASTER, 'tools/list')).result.tools as any[];
-  assert.equal(tools.length, 54);
+  assert.deepEqual(coreToolProblems(tools.map(t => t.name)), { missing: [], twice: [] });
   for (const name of WRITE_TOOLS) {
     const t = tools.find(x => x.name === name);
     assert.ok(t, name);
@@ -46,7 +47,7 @@ test('tools/list has 54 tools; the four prompt writes are not read only, and the
     assert.ok(!/[\u2013\u2014]/.test(t.description + JSON.stringify(t.inputSchema)), `${name}: no dashes`);
   }
   assert.equal(tools.find(x => x.name === 'delete_target_prompt').annotations.destructiveHint, true);
-  assert.deepEqual(tools.filter(x => x.annotations.destructiveHint).map(x => x.name), ['delete_target_prompt', 'delete_ab_draft'], 'only the deletes are destructive');
+  assert.deepEqual(tools.filter(x => x.annotations.destructiveHint).map(x => x.name), ['remove_competitor', 'delete_target_prompt', 'delete_ab_draft'], 'only the deletes are destructive');
   assert.match(tools.find(x => x.name === 'add_target_prompts').description, /never runs a check and spends nothing/);
   assert.match(tools.find(x => x.name === 'delete_target_prompt').description, /stops being checked and leaves the Target prompts page\. Its checks still count toward this month's spend\./, 'the page confirm words');
 });

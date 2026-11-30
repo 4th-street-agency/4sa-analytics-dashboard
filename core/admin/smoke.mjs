@@ -272,7 +272,9 @@ for (const f of fs.readdirSync(FIX).filter(f => f.endsWith('.mjs')).sort()) {
   const res = await mcp(new Request('https://site.test/admin/api/mcp', { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) }), { ANALYTICS_MCP_KEY: key });
   const list = (await res.json()).result.tools;
   runs++;
-  if (!Array.isArray(list) || list.length !== 54) { console.log(`FAIL tools/list: ${list && list.length} tools, not 54`); fail++; }
+  const { coreToolProblems } = await import(pathToFileURL(path.join(dir, '..', 'test', 'core-tools.mjs')).href);
+  const problems = Array.isArray(list) ? coreToolProblems(list.map(t => t.name)) : { missing: ['(no list)'], twice: [] };
+  if (problems.missing.length || problems.twice.length) { console.log(`FAIL tools/list: missing ${problems.missing.join(', ') || 'none'}; listed twice ${problems.twice.join(', ') || 'none'}`); fail++; }
   for (const t of list || []) wording(`${t.name} ${t.title} ${t.description}`, `tool ${t.name}`);
   console.log(`${fail > failTools ? 'FAIL' : 'ok  '} tools/list: ${list.length} tools, none names a vendor or Claude`);
 }

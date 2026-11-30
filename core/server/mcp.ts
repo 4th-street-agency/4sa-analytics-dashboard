@@ -28,7 +28,7 @@ import { anyKey, findKey, touchKey, type Scope } from './agent-keys.ts';
 import { divergence, latestOk, competitorsIn } from './answers.ts';
 import { auditMarkdown, createAudit, getAudit, listAudits, suggestAuditPrompts } from './audit.ts';
 import { addDays, timezone, windowOf } from './data.ts';
-import { AUTHORITY_CALLS, capMessage, cleanKeyword, remaining, usage, type KeywordRow } from './dataforseo.ts';
+import { AUTHORITY_CALLS, bareHost, capMessage, cleanKeyword, remaining, usage, type KeywordRow } from './dataforseo.ts';
 import { detectLowClickRate } from './detect.ts';
 import { siteHealth, runSiteAudit } from './health.ts';
 import { calendarMonth, createGap, getGap, listGaps, scheduleGap, siteOrigin, updateGap, briefOf, type Fail, type Result } from './gaps.ts';
@@ -42,7 +42,7 @@ import { runJobNow } from './jobs.ts';
 import { isMarked, putBack, removeKeywords } from './removed.ts';
 import { clientIp, ConfigError, db, hit, keyedHash, nowOf, redactSecrets, empty, json, type Env, type Query, type Row } from './shared.ts';
 import { canSpend, spent } from './spend.ts';
-import { domainAuthority, listCompetitors, refreshAuthority, refreshWarRoom, siteDomain, storedAuthority, suggestCompetitors, warRoom } from './competitors.ts';
+import { addCompetitor, domainAuthority, listCompetitors, MAX_COMPETITORS, refreshAuthority, removeCompetitor, refreshWarRoom, siteDomain, storedAuthority, suggestCompetitors, warRoom } from './competitors.ts';
 import { topicsOf } from './topics.ts';
 import { checkTest, createTest, declareWinner, deleteDraft, getTest, listTests, siteSetup, startTest, stopTest, updateDraft, type Test } from './ab.ts';
 import { cleanHeatPath, DEVICES, readHeat } from './heat.ts';
@@ -399,6 +399,34 @@ tool('get_topic_map', true, 'The open keyword targets grouped by the subject the
 tool('suggest_competitors', true, 'Domains that AI answers cite across at least 2 of the site\'s target prompts, with directories and already tracked rivals left out. Suggestions only: nothing is tracked until a person adds it. Free.', schema(), async c => done({ suggested: await suggestCompetitors(c.q, c.env, c.request) }));
 
 tool('get_war_room', true, 'Head to head with every tracked competitor: how often AI answers name or cite each, their organic footprint, authority, and the keywords they hold in the top 10 that the site has no Search Console impressions for. Reads stored data only. Free.', schema(), async c => done({ ...(await warRoom(c.q, c.env, c.request)) }));
+
+tool('add_competitors', false, `Add rivals to track, as the Competitors page's Add competitor does. Up to ${MAX_COMPETITORS} can be tracked in all. Each one is a website (a pasted address is reduced to its bare host), an optional name and up to 8 other names AI answers may use for it. To accept a suggestion, pass a domain from suggest_competitors, or a brand named in AI answers. Adding pulls no keyword data and spends nothing: that is a separate paid refresh, refresh_war_room. Answers what was added and what was skipped, with why: duplicate (already tracked, including the same site written two ways in one call), limit (the list is full; the ones before it are still added), own-site, or invalid. Free.`, schema({
+  competitors: { type: 'array', description: `The rivals to add, 1 to ${MAX_COMPETITORS}.`, items: { type: 'object', properties: {
+    domain: str('The rival\'s website, such as rival.example. A full address is reduced to its host.', { maxLength: 200 }),
+    name: str('The name to show. Defaults to the domain without its ending.', { maxLength: 60 }),
+    aliases: list('Other names AI answers may use for it, up to 8.', { maxItems: 8 })
+  }, required: ['domain'] }, minItems: 1, maxItems: MAX_COMPETITORS }
+}, ['competitors']), async (c, a) => {
+  const added: unknown[] = [], skipped: Array<Record<string, unknown>> = [];
+  const items = a.competitors as Array<Record<string, unknown>>;
+  for (let i = 0; i < items.length; i++) {
+    const raw = items[i]!;
+    const r = await addCompetitor(c.q, c.env, c.by, raw, c.request);
+    const domain = typeof raw.domain === 'string' ? raw.domain : null;
+    if (r.ok) { added.push(r.competitor); continue; }
+    const reason = r.status === 409 ? (r.field === 'domain' ? 'duplicate' : 'limit') : r.message === 'That is your own site.' ? 'own-site' : 'invalid';
+    skipped.push({ index: i, domain, reason, message: r.message, ...(r.field ? { field: r.field } : {}) });
+  }
+  const tracked = (await listCompetitors(c.q)).length;
+  const out = { added, skipped, tracked, most: MAX_COMPETITORS };
+  return added.length ? done(out) : fail('Nothing was added.', out);
+});
+
+tool('remove_competitor', false, 'Remove one tracked competitor, as the Competitors page\'s Remove does. It also deletes that competitor\'s keyword data and authority numbers, which cost money to pull and are not kept anywhere else; adding it again starts with none. Other competitors are not touched. Free.', schema({
+  domain: str('The tracked rival\'s domain, as listed by get_war_room.', { maxLength: 200 })
+}, ['domain']), async (c, a) => {
+  return (await removeCompetitor(c.q, String(a.domain))) ? done({ removed: bareHost(String(a.domain)) }) : fail('That competitor is not on the list.');
+});
 
 tool('refresh_war_room', false, 'Re-pull competitor organic footprint and top keywords. Costs 2 keyword lookups per competitor against the monthly limit; a competitor is only started when both lookups fit, so none is half paid for.', schema({
   domain: str('One competitor\'s domain. Omit to refresh all of them.')
@@ -890,7 +918,7 @@ export const OPEN_WORLD = new Set(['sync_gsc', 'push_to_notion', 'inspect_notion
   'refresh_keyword_targets', 'refresh_war_room', 'get_domain_authority', 'refresh_domain_authority', 'run_site_audit', 'run_ai_platform_prompts',
   'get_client_content', 'index_client_site', 'create_audit', 'suggest_audit_prompts', 'start_ab_test']);
 /** Tools that remove something a person made. */
-export const DESTRUCTIVE = new Set(['delete_target_prompt', 'delete_ab_draft']);
+export const DESTRUCTIVE = new Set(['delete_target_prompt', 'delete_ab_draft', 'remove_competitor']);
 const listing = (scope: Scope) => TOOLS.filter(t => scope === 'full' || t.readOnly).map(t => ({
   name: t.name, title: t.name.replace(/_/g, ' ').replace(/^./, ch => ch.toUpperCase()), description: t.description, inputSchema: t.input,
   annotations: { readOnlyHint: t.readOnly, openWorldHint: OPEN_WORLD.has(t.name), ...(DESTRUCTIVE.has(t.name) ? { destructiveHint: true } : {}) }

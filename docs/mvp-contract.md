@@ -102,7 +102,7 @@ Routes, all through the catch-all `handle()` in `core/server/router.ts` (one sit
 - `GET, POST, PUT, DELETE /admin/api/content/suggestions` and `GET /admin/api/content/calendar?month=` (`gaps.ts`).
 - `GET, POST, PUT /admin/api/content/keywords` (`keywords.ts`; `GET ?keyword=` is one target's card, `PUT` with `{ status, keywords }` removes keywords or puts them back, and `GET content/search?view=map` answers `removed` and `operators`), `GET, POST, DELETE /admin/api/content/competitors` (`competitors.ts`).
 - `GET, POST /admin/api/content/health` (`health.ts`), `GET, POST /admin/api/ai/audit` (`audit.ts`), `GET /admin/api/ai/answers?view=divergence|ideas` (`answers.ts`).
-- `POST /admin/api/mcp` (Bearer an agent key from `a_mcp_keys` or `ANALYTICS_MCP_KEY`; 503 only when neither exists): MCP over Streamable HTTP, 54 tools (`mcp.ts`), among them `list_review_comments` (read only) and `resolve_review_comment`. A read only agent key sees and calls only the read only tools.
+- `POST /admin/api/mcp` (Bearer an agent key from `a_mcp_keys` or `ANALYTICS_MCP_KEY`; 503 only when neither exists): MCP over Streamable HTTP, 56 tools (`mcp.ts`), among them `list_review_comments` (read only), `resolve_review_comment`, `add_competitors` and `remove_competitor`. A read only agent key sees and calls only the read only tools.
 - `GET, POST, DELETE /admin/api/agent-keys` (`agent-keys.ts`): list, create (the key is answered once) and revoke agent keys.
 
 Write permissions, all in `core/server/permissions.ts`, each true for anyone signed in: `canEditPrompts`, `canEditSuggestions`, `canEditKeywords` (and `canEditCompetitors`, the same rule), `canManageAgentKeys`.
