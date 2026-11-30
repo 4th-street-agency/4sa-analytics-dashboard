@@ -8,8 +8,10 @@ import { approveQueued, listQueue, queuePage, recordBuild, unqueuePage, type Bui
 import type { Query } from '../server/shared.ts';
 import { newDb, NOW } from './helpers.ts';
 
+// Each page is queued a second after the last, so "oldest first" has a defined order.
+let tick = 0;
 const add = (q: Query, path: string, branch: string, title = 'A page', kind = 'new') =>
-  queuePage(q, 'person@sample.test', NOW, { path, title, kind, branch });
+  queuePage(q, 'person@sample.test', new Date(NOW.getTime() + 1000 * ++tick), { path, title, kind, branch });
 const report = (over: Partial<BuildReport> = {}): BuildReport => ({ sha: 'sha1', branches: [], heads: {}, clashes: [], shipped: [], deployed: true, ...over });
 
 test('migrate twice creates the queue tables and on_review once', async () => {
