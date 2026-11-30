@@ -5,7 +5,7 @@
 // focus, and the route answering 503 (no review UI, no console error). Contrast of the chip and the count in both schemes.
 import path from 'node:path';
 import { mapFull } from '../fixtures/page-map.mjs';
-import { reviewData, stateOf } from '../fixtures/review.mjs';
+import { reviewData, stateOf, queueData } from '../fixtures/review.mjs';
 
 const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'];
 const axeRun = async page => { await page.waitForTimeout(450); return page.evaluate(async tags => (await axe.run(document, { runOnly: { type: 'tag', values: tags } })).violations.map(x => `${x.id}: ${x.nodes.map(n => n.target.join(' ')).slice(0, 3).join(' | ')}`), AXE_TAGS); };
@@ -21,7 +21,9 @@ export function mock(ep, req, url, s, answer) {
     if (action === 'state') s.rvStateGets = (s.rvStateGets || 0) + 1;
     if (s.review.down) return answer(s.review.down, { ok: false, message: 'The review tables are not there yet. Run the database migration.' });
     if (action === 'state') return answer(200, stateOf(s.rv));
+    if (action === 'queue' && s.rq) return answer(200, { ok: true, rows: s.rq.rows, site: s.rq.site, reviewUrl: s.rq.reviewUrl });
     const page = url.searchParams.get('page');
+    if (!page) return answer(200, { ok: true, comments: Object.values(s.rv.comments).flat() });
     return answer(200, { ok: true, comments: s.rv.comments[keyOf(page)] || [] });
   }
   const b = req.postDataJSON() || {};
@@ -31,6 +33,16 @@ export function mock(ep, req, url, s, answer) {
   if (action === 'status') { const k = keyOf(b.page); s.rv.status[k] = { page: k, status: b.status, author: 'owner', created_at: now }; return answer(201, { ok: true, row: s.rv.status[k] }); }
   if (action === 'signoff') { const k = String(b.page).startsWith('/open-item/') ? b.page : keyOf(b.page); s.rv.signoff[k] = { page: k, approved: !!b.approved, author: 'owner', created_at: now }; return answer(201, { ok: true, row: s.rv.signoff[k] }); }
   if (action === 'resolve') { for (const k of Object.keys(s.rv.comments)) s.rv.comments[k] = s.rv.comments[k].filter(c => c.id !== b.id); return answer(200, { ok: true, id: b.id, resolved: true }); }
+  if (action === 'approve' && s.rq) {
+    const r = s.rq.rows.find(x => keyOf(x.path) === keyOf(b.path));
+    if (!r) return answer(404, { ok: false, message: 'That page is not in the review queue.' });
+    Object.assign(r, { approved: !!b.approved, approvedBy: b.approved ? 'owner' : null, approvedAt: b.approved ? now : null, approvedEarlier: false });
+    return answer(200, { ok: true, row: r });
+  }
+  if (action === 'handoff' && s.rq) {
+    if (s.rq.noSite) return answer(409, { ok: false, message: 'No review address is set.' });
+    return answer(200, { ok: true, url: `https://review.sample.test/admin/api/handoff?token=t1&next=${encodeURIComponent(b.page)}` });
+  }
   return answer(400, { ok: false, message: 'Unknown action.' });
 }
 
@@ -359,4 +371,190 @@ export async function run({ open: openAny, ok, BASE, OUT, AXE, errors }) {
     await page.screenshot({ path: path.join(OUT, `page-map-review-down-${code}.png`) });
     await ctx.close();
   }
+
+  await queueChecks({ open, ready, ok, BASE, OUT, AXE, errors, writes });
+}
+
+// The review queue on the Page map: the strip, the cards of new pages, the flag on live ones, the queued sheet.
+async function queueChecks({ open, ready, ok, BASE, OUT, AXE, errors, writes }) {
+  const qstate = mut => { const s = { ...stat(), rq: queueData() }; if (mut) mut(s); return s; };
+  const rowOf = (page, p) => page.locator(`[data-pm-q-row="${p}"]`);
+  const rowInfo = (page, p) => rowOf(page, p).evaluate(n => ({ text: n.innerText, title: n.querySelector('.pm-q-t').textContent, kind: n.querySelector('.pill').textContent, btn: n.querySelector('[data-pm-q-comment]').textContent }));
+  const e0 = errors.length;
+
+  // ---- 1440 light: the strip ----
+  {
+    const s = qstate();
+    const { ctx, page } = await open(1440, 900, s, { url: BASE + '#/page-map' });
+    await ready(page);
+    const strip = await page.evaluate(() => {
+      const q = document.querySelector('[data-pm-q]'), bar = document.querySelector('.pm-bar');
+      return { head: q.querySelector('h2').textContent.trim(), rows: [...q.querySelectorAll('[data-pm-q-row]')].map(r => r.dataset.pmQRow), site: q.querySelector('[data-pm-q-site]').textContent, above: q.getBoundingClientRect().bottom <= bar.getBoundingClientRect().top + 1 };
+    });
+    ok('page map review: queue strip lists queued pages first: "Waiting for review" with the count, one row per page, above the toolbar',
+      /^Waiting for review\s+5$/.test(strip.head) && strip.rows.length === 5 && strip.rows[0] === '/guides/sample-new-guide' && strip.above, JSON.stringify(strip));
+    ok('page map review: the strip says when the review site was updated', strip.site === 'Review site updated 3 hours ago', strip.site);
+    const a = await rowInfo(page, '/guides/sample-new-guide'), b = await rowInfo(page, '/services');
+    ok('page map review: a row has title, kind, state, open comments, approval and an "Open to comment" button',
+      a.title === 'Sample new guide' && a.kind === 'New page' && /Waiting for the review site/.test(a.text) && /2 open comments/.test(a.text) && a.btn === 'Open to comment'
+      && b.kind === 'Change to a live page' && /On the review site/.test(b.text) && /1 open comment\b/.test(b.text) && /Approved by sam/.test(b.text), JSON.stringify({ a, b }));
+    const clash = (await rowInfo(page, '/pricing-preview')).text, build = (await rowInfo(page, '/team-page')).text, miss = (await rowInfo(page, '/faq-draft')).text;
+    ok('page map review: clash row names the other page', clash.includes('Not on the review site yet: it changes the same files as Sample new guide.'), clash);
+    ok('page map review: the build and missing clashes say their reasons', build.includes('Not on the review site yet: the review site does not build with this page.') && miss.includes('Not on the review site yet: its branch was not found.'), build + ' | ' + miss);
+    ok('page map review: approved earlier version is said', /Approved an earlier version/.test(clash) && !/Approved an earlier version/.test(a.text), clash);
+    await page.screenshot({ path: path.join(OUT, 'page-map-queue-strip-1440.png') });
+    await page.addScriptTag({ content: AXE });
+    const v = await axeRun(page);
+    ok('page map review: axe, light, the queue strip and the map: 0 violations', v.length === 0, v.join('; '));
+    const tabs = await page.evaluate(() => [...document.querySelectorAll('[data-pm-q] button')].every(b => b.tabIndex >= 0 && b.getBoundingClientRect().height >= 24));
+    ok('page map review: the strip buttons are keyboard reachable and at least 24px tall', tabs);
+
+    // The cards: new pages in the group, the flag on the live page.
+    const grp = await page.evaluate(() => {
+      const heads = [...document.querySelectorAll('.pm-head')].map(h => h.dataset.pmGroup);
+      return { first: heads[0], cards: [...document.querySelectorAll('.pm-card[data-pm-in="Waiting for review"]')].map(n => n.dataset.pmCard + ' | ' + n.innerText.replace(/\n+/g, ' / ')), n: document.querySelector('.pm-head[data-pm-group="Waiting for review"] [data-pm-n]').textContent,
+        flag: (document.querySelector('.pm-card[data-pm-card="/services"] .pm-flags') || {}).innerText || '', other: (document.querySelector('.pm-card[data-pm-card="/about"] .pm-flags') || {}).innerText || '', all: document.querySelectorAll('.pm-card').length };
+    });
+    ok('page map review: new queued page has a card in Waiting for review (the group comes first, four cards, none for the live page)',
+      grp.first === 'Waiting for review' && grp.n === '4' && grp.cards.length === 4 && grp.cards.some(c => c.startsWith('/guides/sample-new-guide | ') && /Sample new guide/.test(c) && /2 comments/.test(c)) && !grp.cards.some(c => c.startsWith('/services')) && grp.all === 15, JSON.stringify(grp));
+    ok('page map review: a live page with a queued change has the flag "Change waiting for review", and other live pages do not', /Change waiting for review/.test(grp.flag) && !/Change waiting for review/.test(grp.other), JSON.stringify(grp));
+    const overlap = await page.evaluate(() => { const r = [...document.querySelectorAll('.pm-card')].map(n => n.getBoundingClientRect()); let o = 0; for (let i = 0; i < r.length; i++) for (let j = i + 1; j < r.length; j++) if (r[i].left < r[j].right - 1 && r[j].left < r[i].right - 1 && r[i].top < r[j].bottom - 1 && r[j].top < r[i].bottom - 1) o++; return o; });
+    ok('page map review: the cards of queued pages do not overlap the others', overlap === 0, String(overlap));
+
+    // The title opens the sheet; the sheet has the queue part, the approval switch and the comments.
+    s.rv.comments['/services'] = s.rv.comments['/services'].concat([{ id: 'c4', page: '/services', anchor: { type: 'pin', ctx: {} }, body: 'Check the new price table', author: 'riley', mine: false, created_at: '2026-11-30T09:00:00.000Z', onReview: true }]);
+    s.rv.comments['/guides/sample-new-guide'] = [{ id: 'c5', page: '/guides/sample-new-guide', anchor: { type: 'pin', ctx: {} }, body: 'Shorter intro please', author: 'jo', mine: false, created_at: '2026-11-30T10:00:00.000Z', onReview: true }];
+    await page.click('[data-pm-q-title="/services"]');
+    await page.waitForSelector('.fx-host.fx-open .pm-qs');
+    await page.waitForSelector('.fx-host .pm-rc');
+    const sh = await page.evaluate(() => {
+      const f = document.querySelector('.fx-host'), cs = [...f.querySelectorAll('.pm-rc')];
+      return { q: f.querySelector('.pm-qs').innerText, sw: f.querySelector('[data-qv-approve]').getAttribute('aria-checked'), label: f.querySelector('#pm-qv-apl').textContent, n: cs.length,
+        labelled: cs.filter(c => c.querySelector('[data-rc-review]')).map(c => c.dataset.rc), ids: cs.map(c => c.dataset.rc) };
+    });
+    ok('page map review: review comments are labelled "On the review site", live ones are not', sh.n === 3 && sh.labelled.join() === 'c4' && sh.ids.join() === 'c1,c2,c4', JSON.stringify(sh));
+    ok('page map review: the queued sheet shows queue details and the approval switch, on for an approved row', /Change to a live page/.test(sh.q) && /page\/services-rewrite/.test(sh.q) && /Approved by sam/.test(sh.q) && sh.sw === 'true' && sh.label === 'Approved by Alex', JSON.stringify(sh));
+    await page.waitForTimeout(700);
+    await page.screenshot({ path: path.join(OUT, 'page-map-queue-sheet-1440.png') });
+    await page.addScriptTag({ content: AXE });
+    const vs = await axeRun(page);
+    ok('page map review: axe, light, the queued sheet: 0 violations', vs.length === 0, vs.join('; '));
+    // The approval switch writes to the queue row.
+    await page.click('[data-qv-approve]');
+    await page.waitForFunction(() => document.querySelector('[data-qv-approve]').getAttribute('aria-checked') === 'false');
+    ok('page map review: the approval switch writes action=approve with the path', writes(s).pop() === 'approve:{"path":"/services","approved":false}' && s.rq.rows[2].approved === false, writes(s).join(' | '));
+    await page.waitForFunction(() => !/Approved by/.test(document.querySelector('[data-pm-q-row="/services"]').innerText));
+    s.rvFail = 500;
+    await page.click('[data-qv-approve]');
+    await page.waitForFunction(() => /Could not save/.test(document.querySelector('[data-qv-note]').textContent));
+    ok('page map review: a failed approval rolls the switch back and says "Could not save"', (await page.locator('[data-qv-approve]').getAttribute('aria-checked')) === 'false', '');
+    s.rvFail = 0;
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('.fx-host'));
+    // A new page's sheet: no status select, its comments.
+    await page.click('[data-pm-q-title="/guides/sample-new-guide"]');
+    await page.waitForSelector('.fx-host.fx-open .pm-qs');
+    await page.waitForSelector('.fx-host .pm-rc');
+    const ns = await page.evaluate(() => ({ status: !!document.querySelector('.fx-host [data-rv-status]'), n: document.querySelectorAll('.fx-host .pm-rc').length, lab: document.querySelectorAll('.fx-host [data-rc-review]').length, head: document.querySelector('.fx-host [data-rv-head]').textContent }));
+    ok('page map review: the sheet of a new queued page has its review comments and no status select', !ns.status && ns.n === 1 && ns.lab === 1 && ns.head === 'Open comments (1)', JSON.stringify(ns));
+    await ctx.close();
+  }
+
+  // ---- Open to comment: a blank tab at once, then the handoff url ----
+  {
+    const s = qstate();
+    const { ctx, page } = await open(1440, 900, s, { url: BASE + '#/page-map' });
+    await ctx.route('https://review.sample.test/**', r => r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>Review</title><p>Review site</p>' }));
+    await ready(page);
+    const popup = page.waitForEvent('popup');
+    await rowOf(page, '/guides/sample-new-guide').locator('[data-pm-q-comment]').click();
+    const tab = await popup;
+    await tab.waitForURL(/review\.sample\.test/);
+    ok('page map review: open to comment asks for a handoff and opens its url', writes(s).pop() === 'handoff:{"page":"/guides/sample-new-guide"}' && tab.url() === 'https://review.sample.test/admin/api/handoff?token=t1&next=%2Fguides%2Fsample-new-guide', tab.url() + ' ' + writes(s).join(' | '));
+    ok('page map review: the new tab cannot reach the dashboard', await tab.evaluate(() => window.opener === null), '');
+    await tab.close();
+    // The same from the sheet.
+    await page.click('[data-pm-q-title="/services"]');
+    await page.waitForSelector('.fx-host.fx-open [data-qv-comment]');
+    const p2 = page.waitForEvent('popup');
+    await page.click('.fx-host [data-qv-comment]');
+    const t2 = await p2;
+    await t2.waitForURL(/review\.sample\.test/);
+    ok('page map review: the sheet has the same button and it opens the url for that page', t2.url().endsWith('next=%2Fservices'), t2.url());
+    await t2.close();
+    await ctx.close();
+  }
+
+  // ---- No review site set: the tab is closed and the row says so ----
+  {
+    const s = qstate(x => { x.rq.noSite = true; });
+    const { ctx, page } = await open(1440, 900, s, { url: BASE + '#/page-map' });
+    await ready(page);
+    const popup = page.waitForEvent('popup');
+    await rowOf(page, '/guides/sample-new-guide').locator('[data-pm-q-comment]').click();
+    const tab = await popup;
+    await page.waitForFunction(() => /^No review site is set for this site yet\.$/.test(document.querySelector('[data-pm-q-row="/guides/sample-new-guide"] .pm-q-say').textContent));
+    await page.waitForTimeout(200);
+    const live = await rowOf(page, '/guides/sample-new-guide').locator('.pm-q-say').getAttribute('aria-live');
+    ok('page map review: no review site set says so, and the blank tab is closed', tab.isClosed() && live === 'polite', `closed ${tab.isClosed()} ${live}`);
+    await ctx.close();
+  }
+
+  // ---- The site line, and the screenshots ----
+  for (const [name, mut, want] of [
+    ['not built', x => { x.rq.site = { sha: null, builtAt: null, branches: [], deployed: false, note: null }; }, 'Review site not built yet'],
+    ['not deployed', x => { x.rq.site = { sha: 'abc1234', builtAt: '2026-11-30T12:00:00.000Z', branches: [], deployed: false, note: 'the build timed out after 15 minutes' }; }, 'The last review build did not deploy: the build timed out after 15 minutes']
+  ]) {
+    const s = qstate(mut);
+    const { ctx, page } = await open(1440, 900, s, { url: BASE + '#/page-map' });
+    await ready(page);
+    const t = await page.locator('[data-pm-q-site]').innerText();
+    ok(`page map review: the strip line when the review site is ${name}`, t === want, t);
+    await ctx.close();
+  }
+  {
+    const s = qstate(x => { x.rq.rows = x.rq.rows.filter(r => r.path === '/pricing-preview' || r.path === '/services'); });
+    const { ctx, page } = await open(1440, 700, s, { url: BASE + '#/page-map' });
+    await ready(page);
+    await page.locator('[data-pm-q]').screenshot({ path: path.join(OUT, 'page-map-queue-strip-approved-earlier.png') });
+    await ctx.close();
+  }
+  {
+    const s = qstate(x => { x.rq.rows = x.rq.rows.filter(r => r.path !== '/services'); });
+    const { ctx, page } = await open(1440, 700, s, { url: BASE + '#/page-map' });
+    await ready(page);
+    await page.locator('[data-pm-q]').screenshot({ path: path.join(OUT, 'page-map-queue-strip-clash.png') });
+    await ctx.close();
+  }
+
+  // ---- Dark, and the narrow widths ----
+  {
+    const s = qstate();
+    const { ctx, page } = await open(1440, 900, s, { scheme: 'dark', url: BASE + '#/page-map' });
+    await ready(page);
+    await page.addScriptTag({ content: AXE });
+    const v = await axeRun(page);
+    ok('page map review: axe, dark, the queue strip and the map: 0 violations', v.length === 0, v.join('; '));
+    await ctx.close();
+  }
+  for (const w of [390, 320]) {
+    const s = qstate();
+    const { ctx, page } = await open(w, 800, s, { url: BASE + '#/page-map' });
+    await ready(page);
+    const m = await page.evaluate(() => { const q = document.querySelector('[data-pm-q]'); return { doc: document.documentElement.scrollWidth, vw: innerWidth, q: q.scrollWidth, qw: q.clientWidth, h: q.getBoundingClientRect().height, vh: innerHeight }; });
+    ok(`page map review: at ${w} the strip has no sideways scroll and leaves room for the map`, m.doc <= m.vw && m.q <= m.qw + 1 && m.h <= m.vh * 0.45, JSON.stringify(m));
+    if (w === 390) await page.screenshot({ path: path.join(OUT, 'page-map-queue-strip-390.png') });
+    await ctx.close();
+  }
+
+  // ---- An empty queue and a failing queue read leave the map as it was ----
+  for (const [name, mut] of [['empty', x => { x.rq.rows = []; }], ['failing', x => { x.rq = null; }]]) {
+    const s = qstate(mut);
+    const { ctx, page } = await open(1440, 900, s, { url: BASE + '#/page-map' });
+    await ready(page);
+    const has = await page.evaluate(() => ({ strip: !!document.querySelector('[data-pm-q]'), group: !!document.querySelector('.pm-head[data-pm-group="Waiting for review"]'), cards: document.querySelectorAll('.pm-card').length }));
+    ok(`page map review: a ${name} queue shows no strip and no group, and the map has its 11 cards`, !has.strip && !has.group && has.cards === 11, JSON.stringify(has));
+    await ctx.close();
+  }
+  ok('page map review: the queue checks raised no page or console error', errors.length === e0, errors.slice(e0).join(' | '));
 }
