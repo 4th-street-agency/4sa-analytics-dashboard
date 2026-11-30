@@ -484,3 +484,11 @@ test('the review pass is signed with this deploy\'s secret', async () => {
   assert.equal(await readPass(Buffer.alloc(32, 7).toString('base64'), value, NOW.getTime()), null, 'another secret does not read it');
   assert.ok(!value.includes(SECRET), 'the secret is not in the pass');
 });
+
+test('me says whether this deploy is the review site', async () => {
+  const { q } = await newDb();
+  const { env, sent } = withMail(makeEnv(q, {}, { now: new Date(NOW) }));
+  const { cookie } = await signedIn(env, sent);
+  assert.equal((await (await me(get('/admin/api/me', cookie), env)).json()).reviewSite, false, 'the live site says false');
+  assert.equal((await (await me(get('/admin/api/me', cookie), reviewEnv(env))).json()).reviewSite, true, 'the review site says true');
+});

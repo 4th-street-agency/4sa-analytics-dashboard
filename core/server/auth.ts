@@ -10,7 +10,7 @@
 //                                /admin/?signin=expired when the token is expired, used, unknown or its person is no
 //                                longer allowed.
 //   POST /admin/api/logout       ends the session and clears the cookie
-//   GET  /admin/api/me           { signedIn: true, email, env, canEditFunnels, people: [{ email, lastSignIn }] } or 401 { signedIn: false }
+//   GET  /admin/api/me           { signedIn: true, email, env, canEditFunnels, reviewSite, people: [{ email, lastSignIn }] } or 401 { signedIn: false }
 //                                env is this deploy (production, preview or development), so the dashboard reads its events
 // Tokens and sessions are stored only as keyed hashes (HMAC with ANALYTICS_SECRET). A sign-in token is hashed under the
 // label token and a handoff token under handoff, so neither can be used as the other. Each is used in one UPDATE, so two
@@ -330,7 +330,7 @@ export async function me(request: Request, env: Env): Promise<Response> {
     if (request.method !== 'GET') return text('Use GET.', 405, { allow: 'GET' });
     const email = await sessionEmail(request, env);
     if (!email) return withCookies(signedOut(), MARKER_CLEAR, ...passClear(env));
-    const body = { signedIn: true, email, env: eventEnv(env), canEditFunnels: canEditFunnels(email), people: await people(env), sessionDays: sessionDays(env) };
+    const body = { signedIn: true, email, env: eventEnv(env), canEditFunnels: canEditFunnels(email), people: await people(env), sessionDays: sessionDays(env), reviewSite: isReviewSite(env) };
     const renewed = await renew(request, env);
     const res = json(body, 200, renewed);
     // The marker follows the session: set when this browser lacks it (signed in before the marker existed, or it was
