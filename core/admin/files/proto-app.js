@@ -1055,6 +1055,20 @@
   const EXPIRED = 'That link has expired or was already used. Send a new one.';
   let expiredNote = new URLSearchParams(location.search).get('signin') === 'expired';
   if (expiredNote) { const u = new URL(location.href); u.searchParams.delete('signin'); history.replaceState(null, '', u.pathname + u.search + u.hash); }
+  // ?next= is the page the review site's gate sent this person from. A path on this site only (one /, no // or \, no
+  // control character, at most 300 characters) goes with the email, so the link brings them back to it; anything else is
+  // dropped. The server checks it again and uses it only on the review site.
+  const signinNext = (() => {
+    const v = new URLSearchParams(location.search).get('next') || '';
+    return v.length <= 300 && /^\/(?![/\\])/.test(v) && !/[\\\u0000-\u001f\u007f]/.test(v) ? v : '';
+  })();
+  async function sendLogin(email) {
+    if (!signinNext) return P.login(email);
+    try {
+      const r = await fetch(`${CFG.api || '/admin/api'}/login`, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, next: signinNext }) });
+      return { ok: r.ok, status: r.status };
+    } catch (err) { return { ok: false, status: 0 }; }
+  }
   function showSignIn() {
     runLeaves(); closePopover(false); hideTip();
     closeSheets(); closeDrawer(false); unmountSite();
@@ -1080,7 +1094,7 @@
       if (!v || !email.checkValidity()) { say('Enter your email address.', true); email.setAttribute('aria-invalid', 'true'); email.focus(); return; }
       email.removeAttribute('aria-invalid');
       go.setAttribute('aria-disabled', 'true');
-      const r = await P.login(v);
+      const r = await sendLogin(v);
       go.removeAttribute('aria-disabled');
       if (r.status === 0) say('Could not reach the server. Try again.', true);
       else if (r.status === 429) say('Too many tries. Wait a few minutes and try again.', true);

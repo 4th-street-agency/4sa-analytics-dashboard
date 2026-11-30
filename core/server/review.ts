@@ -44,11 +44,17 @@
 //   POST ?action=approve    { path, approved: boolean }. 200 { ok, row }: the client's approval of the queued version, kept
 //                            with the branch commit it was given on. 400 for a non boolean approved; 404 with no open row.
 //   POST ?action=comment    also stores on_review, true on the review deploy.
+//   POST ?action=handoff    { page }. 200 { ok, url }: a one-time link, url = <ANALYTICS_REVIEW_URL's origin>/admin/api/
+//                            handoff?token=<t>&next=<page's path>, that signs this person in on the review site and opens
+//                            the page there (auth.ts mintHandoff and handoff). 409 when ANALYTICS_REVIEW_URL is unset, or
+//                            is not an https address without a user or password; 400 for a page pathOf refuses.
 // A second route, reviewSite below, is mounted at /admin/api/review/site: public, review deploy only, { ok, sha }.
 // Every request: signed out is 401 { ok: false, message: 'Sign in to review.' }; before the migration, 503 (42P01).
+// On the review deploy only: every 200 GET sets a fresh review pass (auth.ts passCookies), and every 401 clears it.
 // Every POST: same origin, else 403. Every POST except part: more than WRITES_PER_MINUTE writes a minute for the site, 429.
 // Resolved and deleted comments keep their row and are never returned. The latest status or sign-off row per key wins:
 // created_at, then id, so two changes in the same millisecond still give every reader the same answer.
+import { mintHandoff, passClear, passCookies, reviewOrigin, withCookies } from './auth.ts';
 import { keyOf, pathOf } from './page-map.ts';
 import { FILE_BYTES, FILE_TYPES, FILES_PER_COMMENT, PART_BYTES, SITE_FILE_BYTES, sniffType } from './review-files.ts';
 import { approveQueued, listQueue, queuePage, unqueuePage } from './review-queue.ts';
@@ -370,21 +376,39 @@ async function postSignoff(q: Query, email: string, now: Date, b: Body): Promise
   return json({ ok: true, row: { id: String(r.id), page: String(r.page), approved: r.approved === true, author: str(r.author), created_at: iso(r.created_at) } }, 201);
 }
 
+async function read(q: Query, env: Env, email: string, params: URLSearchParams, action: string): Promise<Response> {
+  const file = params.get('file');
+  if (file !== null) return serveFile(q, file);
+  if (action === 'state') return json({ ok: true, ...(await reviewState(q)) });
+  if (action === 'queue') return json({ ok: true, ...(await listQueue(q)), reviewUrl: String(env.ANALYTICS_REVIEW_URL ?? '').trim() || null });
+  // A page's overlay shows the comments of the deploy it is on: review comments on the review site, live ones elsewhere.
+  const page = params.get('page') || undefined;
+  return json({ ok: true, comments: await openComments(q, page, email, page ? (isReviewSite(env) ? 'review' : 'live') : 'all') });
+}
+
+/** A one-time link that signs this person in on the review site and opens page there (auth.ts mintHandoff). */
+async function postHandoff(q: Query, env: Env, email: string, now: Date, b: Body): Promise<Response> {
+  const raw = String(env.ANALYTICS_REVIEW_URL ?? '').trim();
+  if (!raw) return refuse(409, 'No review site is set for this site.');
+  const origin = reviewOrigin(env);
+  if (!origin) return refuse(409, 'The review site address is not an https address. Check ANALYTICS_REVIEW_URL in the site settings.');
+  const page = typeof b.page === 'string' ? pathOf(b.page) : null;
+  if (!page) return refuse(400, 'That is not a page of the site.');
+  return json({ ok: true, url: await mintHandoff(q, env, origin, email, page, now) });
+}
+
 async function route(request: Request, env: Env): Promise<Response> {
   const method = request.method, params = new URL(request.url).searchParams, action = params.get('action') || '';
   if (method !== 'GET' && method !== 'POST') return refuse(405, 'Use GET or POST.', { allow: 'GET, POST' });
   if (method === 'POST' && !sameOrigin(request)) return refuse(403, 'Review from the site itself.');
   const email = await sessionEmail(request, env);
-  if (!email) return refuse(401, 'Sign in to review.');
+  // On the review site the pass ends with the session: a 401 here clears it (passClear is empty elsewhere).
+  if (!email) return withCookies(refuse(401, 'Sign in to review.'), ...passClear(env));
   const q = db(env);
   if (method === 'GET') {
-    const file = params.get('file');
-    if (file !== null) return serveFile(q, file);
-    if (action === 'state') return json({ ok: true, ...(await reviewState(q)) });
-    if (action === 'queue') return json({ ok: true, ...(await listQueue(q)), reviewUrl: String(env.ANALYTICS_REVIEW_URL ?? '').trim() || null });
-    // A page's overlay shows the comments of the deploy it is on: review comments on the review site, live ones elsewhere.
-    const page = params.get('page') || undefined;
-    return json({ ok: true, comments: await openComments(q, page, email, page ? (isReviewSite(env) ? 'review' : 'live') : 'all') });
+    // On the review site every 200 read renews the pass, as me does (passCookies is empty elsewhere).
+    const res = await read(q, env, email, params, action);
+    return res.status === 200 ? withCookies(res, ...await passCookies(env, email, nowOf(env))) : res;
   }
   // A part is not a write of its own: its upload was counted, and a 10 MB file takes four parts.
   if (action === 'part') return receivePart(q, email, request, params);
@@ -414,6 +438,7 @@ async function route(request: Request, env: Env): Promise<Response> {
       const row = typeof b.path === 'string' ? await approveQueued(q, b.path, b.approved, email, now) : null;
       return row ? json({ ok: true, row }) : refuse(404, 'That page is not in the review queue.');
     }
+    case 'handoff': return postHandoff(q, env, email, now, b);
     default: return refuse(400, 'That is not a review request.');
   }
 }

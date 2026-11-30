@@ -46,6 +46,7 @@ import { pageMapRoute } from './page-map.ts';
 
 // Review imports.
 import { reviewRoute, reviewSite } from './review.ts';
+import { handoff } from './auth.ts';
 
 // Optimize imports (heatmaps; the heat-retention job registers on import).
 import { heatmaps } from './heat.ts';
@@ -92,6 +93,8 @@ export const ROUTES: Record<string, Handler> = {
   review: reviewRoute,
   // Public, review deploy only: the commit it was built from, so the rebuild script can tell its deploy is up.
   'review/site': reviewSite,
+  // Review deploy only (404 elsewhere): a one-time link from the live dashboard that signs in and opens a page.
+  handoff,
 
   // Optimize
   heatmaps,

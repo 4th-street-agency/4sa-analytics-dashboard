@@ -1,19 +1,34 @@
 // Magic link sign-in for /admin.
-//   POST /admin/api/login        { "email": "..." }  always the same answer for allowed and unknown addresses
+//   POST /admin/api/login        { "email": "...", "next"?: "/path" }  always the same answer for allowed and unknown
+//                                addresses. On the review deploy a next is checked (safeNext) and carried in the link.
 //   GET  /admin/api/verify?token= single use, 15 minutes; sets the session cookie and redirects to /admin/,
-//                                or to /admin/?signin=expired when the link is expired, used or unknown
+//                                or to /admin/?signin=expired when the link is expired, used or unknown. On the review
+//                                deploy a link with &next= goes to safeNext(next) with _4sa_review=1 instead.
+//   GET  /admin/api/handoff?token=&next=  the review deploy only, 404 elsewhere. A handoff link minted on the live
+//                                dashboard (POST /admin/api/review?action=handoff, review.ts): single use, HANDOFF_MINUTES;
+//                                starts a session like verify and redirects to safeNext(next) with _4sa_review=1, or to
+//                                /admin/?signin=expired when the token is expired, used, unknown or its person is no
+//                                longer allowed.
 //   POST /admin/api/logout       ends the session and clears the cookie
 //   GET  /admin/api/me           { signedIn: true, email, env, canEditFunnels, people: [{ email, lastSignIn }] } or 401 { signedIn: false }
 //                                env is this deploy (production, preview or development), so the dashboard reads its events
-// Tokens and sessions are stored only as keyed hashes (HMAC with ANALYTICS_SECRET).
+// Tokens and sessions are stored only as keyed hashes (HMAC with ANALYTICS_SECRET). A sign-in token is hashed under the
+// label token and a handoff token under handoff, so neither can be used as the other. Each is used in one UPDATE, so two
+// clicks at once cannot both sign in, and the allowlist is checked again when it is used.
+// The review pass: on the review deploy (ANALYTICS_REVIEW_SITE=1) only, verify, handoff and every 200 from me (and from
+// GET /admin/api/review) set a_review_pass on Path=/, HttpOnly, for PASS_HOURS: the email and an expiry signed with
+// ANALYTICS_SECRET (core/edge/review-gate.ts signPass), which the edge gate reads without the database. Every 401 from
+// them clears it, so signing out or leaving the allowlist ends review access in that browser at once, and everywhere
+// within PASS_HOURS. It is never set or cleared on any other deploy.
 // The review marker: sign-in also sets a_review=1 on Path=/ for as long as the session cookie lasts. It is not HttpOnly,
 // because the site's inline loader reads it to decide whether to load the review overlay (review.ts). It holds no
 // secret and signs nobody in. A 200 from me sets it again, for the session's max age, when the request lacks a_review=1
 // or the session was renewed, so it lasts as long as the session. Logout clears it, and so does me whenever it answers
 // 401.
+import { signPass } from '../edge/review-gate.ts';
 import {
-  allowed, clientIp, cookieValue, db, eventEnv, guard, hit, isProduction, json, keyedHash, normalEmail, nowOf, randomToken,
-  sameOrigin, sessionDays, sessionEmail, SESSION_COOKIE, signedOut, text, type Env
+  allowed, clientIp, cookieValue, db, eventEnv, guard, hit, isProduction, isReviewSite, json, keyedHash, normalEmail, nowOf, randomToken,
+  sameOrigin, sessionDays, sessionEmail, SESSION_COOKIE, signedOut, text, type Env, type Query
 } from './shared.ts';
 import { canEditFunnels } from './permissions.ts';
 
@@ -33,17 +48,91 @@ const markerCookie = (maxAge: number) => `${REVIEW_MARKER}=1; Path=/; Secure; Sa
 const MARKER_CLEAR = `${REVIEW_MARKER}=; Path=/; Max-Age=0; Secure; SameSite=Lax`;
 
 /** The same response with more set-cookie headers. Appended to a fresh Headers, so every cookie is its own header. */
-function withCookies(res: Response, ...cookies: string[]): Response {
+export function withCookies(res: Response, ...cookies: string[]): Response {
+  if (!cookies.length) return res;
   const headers = new Headers(res.headers);
   for (const c of cookies) headers.append('set-cookie', c);
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
-async function readEmail(request: Request): Promise<unknown> {
+// ---------- The review site ----------
+
+export const PASS_COOKIE = 'a_review_pass';
+export const PASS_HOURS = 12;
+export const HANDOFF_MINUTES = 2;
+const NEXT_MAX = 300;
+const NEXT_BASE = 'https://next.invalid';
+/** Clears the review pass. Sent only on the review deploy. */
+export const PASS_CLEAR = `${PASS_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
+
+function sitePath(s: string): boolean {
+  if (!s.startsWith('/') || s.startsWith('//') || s.includes('\\') || /[\u0000-\u001f\u007f]/.test(s)) return false;
+  try { return new URL(s, NEXT_BASE).origin === NEXT_BASE; } catch { return false; }
+}
+/**
+ * Where to send someone after sign-in or handoff: a path on this site, or / for anything else. It starts with one /,
+ * never // or a backslash, has no control character and is at most NEXT_MAX characters, and it still is all that after
+ * one round of percent decoding, so an escaped //host or \ is refused too.
+ */
+export function safeNext(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw || raw.length > NEXT_MAX || !sitePath(raw)) return '/';
+  let once: string;
+  try { once = decodeURIComponent(raw); } catch { return '/'; }
+  return sitePath(once) ? raw : '/';
+}
+/** A safe next with _4sa_review=1 added, so the review overlay loads on the page. Its query and fragment are kept. */
+function reviewLanding(next: string): string {
+  const u = new URL(safeNext(next), NEXT_BASE);
+  u.searchParams.set('_4sa_review', '1');
+  return u.pathname + u.search + u.hash;
+}
+
+/** The review pass for email, from now for PASS_HOURS, on the review deploy only; none elsewhere. Signed with the
+ * deploy's ANALYTICS_SECRET as it is set, the value the edge gate reads. */
+export async function passCookies(env: Env, email: string, now: Date): Promise<string[]> {
+  if (!isReviewSite(env)) return [];
+  const value = await signPass(String(env.ANALYTICS_SECRET ?? ''), email, now.getTime() + PASS_HOURS * 3_600_000);
+  return [`${PASS_COOKIE}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${PASS_HOURS * 3600}`];
+}
+/** The pass clear, on the review deploy only. */
+export const passClear = (env: Env): string[] => (isReviewSite(env) ? [PASS_CLEAR] : []);
+
+/** The review site's root from ANALYTICS_REVIEW_URL: an https address with no user or password, or null. */
+export function reviewOrigin(env: Env): string | null {
+  const raw = String(env.ANALYTICS_REVIEW_URL ?? '').trim();
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'https:' || !u.hostname || u.username || u.password) return null;
+    return u.origin;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A handoff link for email to the review site, landing on next. The token is random, works once, for HANDOFF_MINUTES,
+ * and is stored only as keyedHash(env, 'handoff', token), so a sign-in token can never be used as one and the other way
+ * round. The caller has checked the review address (reviewOrigin) and the session.
+ */
+export async function mintHandoff(q: Query, env: Env, origin: string, email: string, next: string, now: Date): Promise<string> {
+  const token = randomToken();
+  await q(`INSERT INTO a_tokens (hash, email, expires_at) VALUES ($1::text, $2::text, $3::timestamptz)`,
+    [keyedHash(env, 'handoff', token), email, new Date(now.getTime() + HANDOFF_MINUTES * 60_000).toISOString()]);
+  return `${origin}/admin/api/handoff?token=${encodeURIComponent(token)}&next=${encodeURIComponent(safeNext(next))}`;
+}
+
+async function readLogin(request: Request): Promise<{ email: unknown; next: unknown }> {
   const raw = (await request.text()).slice(0, 2000);
   const type = (request.headers.get('content-type') || '').toLowerCase();
-  if (type.includes('application/x-www-form-urlencoded')) return new URLSearchParams(raw).get('email');
-  try { return (JSON.parse(raw) as { email?: unknown }).email; } catch { return null; }
+  if (type.includes('application/x-www-form-urlencoded')) {
+    const p = new URLSearchParams(raw);
+    return { email: p.get('email'), next: p.get('next') };
+  }
+  try {
+    const b = JSON.parse(raw) as { email?: unknown; next?: unknown };
+    return { email: b?.email, next: b?.next };
+  } catch { return { email: null, next: null }; }
 }
 
 async function sendLink(env: Env, email: string, link: string): Promise<void> {
@@ -77,8 +166,8 @@ export async function login(request: Request, env: Env): Promise<Response> {
     }
     if (!sameOrigin(request)) return json({ ok: false, message: 'Sign in from the dashboard page.' }, 403);
     const q = db(env), now = nowOf(env);
-    const raw = await readEmail(request);
-    const email = normalEmail(raw);
+    const body = await readLogin(request);
+    const email = normalEmail(body.email);
     if (!email) return json({ ok: false, message: 'Enter a valid email address.' }, 400);
 
     // 5 per 15 minutes per IP (refused) and per address (answered as sent, but no email goes). The address is hashed, so
@@ -98,7 +187,9 @@ export async function login(request: Request, env: Env): Promise<Response> {
       const token = randomToken();
       await q(`INSERT INTO a_tokens (hash, email, expires_at) VALUES ($1::text, $2::text, $3::timestamptz)`,
         [keyedHash(env, 'token', token), email, new Date(now.getTime() + TOKEN_MINUTES * 60_000).toISOString()]);
-      const link = `${new URL(request.url).origin}/admin/api/verify?token=${encodeURIComponent(token)}`;
+      // On the review site the link carries the page the person came from (the sign-in card sends it), checked here.
+      const back = isReviewSite(env) && typeof body.next === 'string' && body.next ? `&next=${encodeURIComponent(safeNext(body.next))}` : '';
+      const link = `${new URL(request.url).origin}/admin/api/verify?token=${encodeURIComponent(token)}${back}`;
       await sendLink(env, email, link);
       // Housekeeping: drop tokens and sessions that ended more than a day ago.
       const old = new Date(now.getTime() - 86_400_000).toISOString();
@@ -119,31 +210,64 @@ const redirect = (location: string, headers: Record<string, string> = {}) => new
 // The sign-in card reads ?signin=expired and says the link expired or was already used.
 const failed = () => redirect('/admin/?signin=expired');
 
+/**
+ * Uses a token in one statement, so two clicks at once cannot both sign in: the email when the token, hashed under
+ * label, is unused, unexpired and its person is still allowed; else null.
+ */
+async function useToken(q: Query, env: Env, label: 'token' | 'handoff', token: string, now: Date): Promise<string | null> {
+  if (!token || token.length > 100) return null;
+  const rows = await q(
+    `UPDATE a_tokens SET used_at = $2::timestamptz
+     WHERE hash = $1::text AND used_at IS NULL AND expires_at > $2::timestamptz
+     RETURNING email`,
+    [keyedHash(env, label, token), now.toISOString()]
+  );
+  const email = rows[0]?.email;
+  return typeof email === 'string' && allowed(env, email) ? email : null;
+}
+
+/** Starts a session for email: the session row and last sign-in, then the set-cookie values to send: the session, the
+ * review marker, and on the review deploy the review pass. */
+export async function startSession(q: Query, env: Env, email: string, now: Date): Promise<string[]> {
+  const session = randomToken();
+  await q(`INSERT INTO a_sessions (hash, email, created_at, expires_at) VALUES ($1::text, $2::text, $3::timestamptz, $4::timestamptz)`,
+    [keyedHash(env, 'session', session), email, now.toISOString(), new Date(now.getTime() + sessionDays(env) * DAY_MS).toISOString()]);
+  await q(
+    `INSERT INTO a_people (email, added_at, added_by, last_sign_in) VALUES ($1::text, $2::timestamptz, 'allowlist', $2::timestamptz)
+     ON CONFLICT (email) DO UPDATE SET last_sign_in = EXCLUDED.last_sign_in`,
+    [email, now.toISOString()]
+  );
+  const maxAge = sessionDays(env) * 86400;
+  return [sessionCookie(session, maxAge), markerCookie(maxAge), ...await passCookies(env, email, now)];
+}
+
 export async function verify(request: Request, env: Env): Promise<Response> {
   return guard(async () => {
     if (request.method !== 'GET') return text('Use GET.', 405, { allow: 'GET' });
-    const token = new URL(request.url).searchParams.get('token') || '';
-    if (!token || token.length > 100) return failed();
+    const params = new URL(request.url).searchParams;
     const q = db(env), now = nowOf(env);
-    // One statement marks the token used, so two clicks at once cannot both sign in.
-    const rows = await q(
-      `UPDATE a_tokens SET used_at = $2::timestamptz
-       WHERE hash = $1::text AND used_at IS NULL AND expires_at > $2::timestamptz
-       RETURNING email`,
-      [keyedHash(env, 'token', token), now.toISOString()]
-    );
-    const email = rows[0]?.email;
-    if (typeof email !== 'string' || !allowed(env, email)) return failed();
-    const session = randomToken();
-    await q(`INSERT INTO a_sessions (hash, email, created_at, expires_at) VALUES ($1::text, $2::text, $3::timestamptz, $4::timestamptz)`,
-      [keyedHash(env, 'session', session), email, now.toISOString(), new Date(now.getTime() + sessionDays(env) * DAY_MS).toISOString()]);
-    await q(
-      `INSERT INTO a_people (email, added_at, added_by, last_sign_in) VALUES ($1::text, $2::timestamptz, 'allowlist', $2::timestamptz)
-       ON CONFLICT (email) DO UPDATE SET last_sign_in = EXCLUDED.last_sign_in`,
-      [email, now.toISOString()]
-    );
-    const maxAge = sessionDays(env) * 86400;
-    return withCookies(redirect('/admin/', { 'set-cookie': sessionCookie(session, maxAge) }), markerCookie(maxAge));
+    const email = await useToken(q, env, 'token', params.get('token') || '', now);
+    if (!email) return failed();
+    // On the review site a link that carries next goes back to that page with the overlay on; any other goes to /admin/.
+    const next = isReviewSite(env) ? params.get('next') : null;
+    return withCookies(redirect(next !== null ? reviewLanding(next) : '/admin/'), ...await startSession(q, env, email, now));
+  });
+}
+
+/**
+ * GET /admin/api/handoff?token=&next= on the review deploy only (404 elsewhere, and the token is left alone). Uses a
+ * handoff token like verify uses a sign-in token, starts a session with the review pass, and sends the person to next
+ * with the overlay on. A used, expired or unknown token, or a person no longer allowed, goes to the sign-in card.
+ */
+export async function handoff(request: Request, env: Env): Promise<Response> {
+  return guard(async () => {
+    if (!isReviewSite(env)) return json({ ok: false, message: 'No such route.' }, 404);
+    if (request.method !== 'GET') return text('Use GET.', 405, { allow: 'GET' });
+    const params = new URL(request.url).searchParams;
+    const q = db(env), now = nowOf(env);
+    const email = await useToken(q, env, 'handoff', params.get('token') || '', now);
+    if (!email) return failed();
+    return withCookies(redirect(reviewLanding(params.get('next') ?? '/')), ...await startSession(q, env, email, now));
   });
 }
 
@@ -205,13 +329,15 @@ export async function me(request: Request, env: Env): Promise<Response> {
   return guard(async () => {
     if (request.method !== 'GET') return text('Use GET.', 405, { allow: 'GET' });
     const email = await sessionEmail(request, env);
-    if (!email) return withCookies(signedOut(), MARKER_CLEAR);
+    if (!email) return withCookies(signedOut(), MARKER_CLEAR, ...passClear(env));
     const body = { signedIn: true, email, env: eventEnv(env), canEditFunnels: canEditFunnels(email), people: await people(env), sessionDays: sessionDays(env) };
     const renewed = await renew(request, env);
     const res = json(body, 200, renewed);
     // The marker follows the session: set when this browser lacks it (signed in before the marker existed, or it was
     // cleared), and set again with each renewal, so it never ends before the session does.
     const hasMarker = cookieValue(request, REVIEW_MARKER) === '1';
-    return renewed['set-cookie'] || !hasMarker ? withCookies(res, markerCookie(sessionDays(env) * 86400)) : res;
+    const marked = renewed['set-cookie'] || !hasMarker ? withCookies(res, markerCookie(sessionDays(env) * 86400)) : res;
+    // On the review site the pass is set again on every 200, so it lasts PASS_HOURS from the last time the overlay asked.
+    return withCookies(marked, ...await passCookies(env, email, nowOf(env)));
   });
 }

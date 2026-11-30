@@ -5,10 +5,12 @@ import assert from 'node:assert/strict';
 import { PGlite } from '@electric-sql/pglite';
 // @ts-ignore: plain JS module without types
 import { migrate } from '../db/migrate.mjs';
+import { readPass } from '../edge/review-gate.ts';
+import { HANDOFF_MINUTES, login, me, verify } from '../server/auth.ts';
 import { openComments, resolveComment, reviewRoute, reviewState } from '../server/review.ts';
 import { handle } from '../server/router.ts';
-import type { Env, Query } from '../server/shared.ts';
-import { makeEnv, newDb, NOW, signIn, SITE } from './helpers.ts';
+import { keyedHash, type Env, type Query } from '../server/shared.ts';
+import { makeEnv, newDb, NOW, SECRET, signIn, SITE } from './helpers.ts';
 
 const REVIEW_TABLES = ['a_review_comments', 'a_review_files', 'a_review_status', 'a_review_signoff', 'a_review_queue', 'a_review_site'];
 
@@ -385,6 +387,212 @@ test('review/site answers only on the review deploy', async () => {
   const res = await ask(asReview(env, { VERCEL_GIT_COMMIT_SHA: 'abc123' }));
   assert.deepEqual([res.status, await res.json()], [200, { ok: true, sha: 'abc123' }]);
   assert.equal(res.headers.get('cache-control'), 'no-store');
+});
+
+// ---------- Handoff: from the live dashboard to the review site, signed in ----------
+
+const REVIEW_URL = 'https://review.sample.test';
+const PASS_RE = /^a_review_pass=([A-Za-z0-9._-]+); Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=43200$/;
+const PASS_CLEAR = 'a_review_pass=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax';
+const passIn = (res: Response) => res.headers.getSetCookie().find(c => c.startsWith('a_review_pass='));
+
+async function handoffSetup() {
+  const s = await setup();
+  const live: Env = { ...s.env, ANALYTICS_REVIEW_URL: REVIEW_URL };
+  const review = asReview(s.env);
+  const mint = async (page: unknown = '/new-guide', env: Env = live, h: Record<string, string> = {}) => {
+    const res = await reviewRoute(new Request(`${SITE}/admin/api/review?action=handoff`, {
+      method: 'POST', headers: { origin: SITE, cookie: s.cookie, 'content-type': 'application/json', ...h }, body: JSON.stringify({ page }) }), env);
+    return { status: res.status, body: await res.json() as any };
+  };
+  const open = (url: string, env: Env = review) => handle(new Request(url), env);
+  const tokens = async () => Number((await s.q(`SELECT count(*)::int AS n FROM a_tokens`))[0]!.n);
+  return { ...s, live, review, mint, open, tokens };
+}
+
+test('handoff mints a link to the review site', async () => {
+  const { mint, q, env, tokens } = await handoffSetup();
+  const before = await tokens();
+  const r = await mint('/new-guide');
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.ok, true);
+  assert.ok(r.body.url.startsWith(`${REVIEW_URL}/admin/api/handoff?token=`), r.body.url);
+  assert.ok(r.body.url.endsWith('&next=%2Fnew-guide'), r.body.url);
+  const token = new URL(r.body.url).searchParams.get('token')!;
+  assert.match(token, /^[A-Za-z0-9_-]{40,}$/);
+  const row = (await q(`SELECT hash, email, expires_at, used_at FROM a_tokens WHERE hash = $1::text`, [keyedHash(env, 'handoff', token)]))[0];
+  assert.ok(row, 'stored as a keyed hash under its own label');
+  assert.equal(row!.email, 'person@sample.test');
+  assert.equal(new Date(String(row!.expires_at)).getTime(), NOW.getTime() + HANDOFF_MINUTES * 60_000);
+  assert.equal(HANDOFF_MINUTES, 2);
+  assert.ok((await q(`SELECT t::text AS s FROM a_tokens t`)).every(x => !String(x.s).includes(token)), 'the raw token is not stored');
+  assert.equal(await tokens(), before + 1);
+
+  // The address with a trailing slash or a path still gives one link at the root.
+  const slash = await mint('/new-guide', { ...env, ANALYTICS_REVIEW_URL: ' https://review.sample.test/ ' });
+  assert.ok(slash.body.url.startsWith(`${REVIEW_URL}/admin/api/handoff?token=`), slash.body.url);
+  // A page given as a full address or with a query becomes its path on this site.
+  for (const [page, next] of [['https://evil.sample.test/steal', '%2Fsteal'], ['//evil.sample.test/x', '%2Fx'], ['/Guides/New/?x=1#y', '%2FGuides%2FNew']]) {
+    const m = await mint(page);
+    assert.equal(m.status, 200, page);
+    assert.ok(m.body.url.startsWith(`${REVIEW_URL}/admin/api/handoff?token=`), m.body.url);
+    assert.ok(m.body.url.endsWith(`&next=${next}`), `${page}: ${m.body.url}`);
+  }
+});
+
+test('handoff minting refuses without a usable review address, a page, a session or the same origin', async () => {
+  const { mint, env, tokens } = await handoffSetup();
+  const before = await tokens();
+  const none = await mint('/new-guide', env);
+  assert.deepEqual([none.status, none.body], [409, { ok: false, message: 'No review site is set for this site.' }]);
+  for (const bad of ['', '   ', 'http://review.sample.test', 'review.sample.test', 'javascript:alert(1)', 'https://person:pw@review.sample.test', 'ftp://review.sample.test', '//review.sample.test', 'https://']) {
+    const r = await mint('/new-guide', { ...env, ANALYTICS_REVIEW_URL: bad });
+    assert.equal(r.status, 409, `${JSON.stringify(bad)}: ${JSON.stringify(r.body)}`);
+    assert.equal(r.body.ok, false);
+  }
+  for (const page of ['', 'mailto:person@sample.test', 42, null, '/logo.png']) {
+    assert.equal((await mint(page)).status, 400, JSON.stringify(page));
+  }
+  assert.equal((await mint('/new-guide', undefined, { origin: 'https://evil.sample.test' })).status, 403);
+  const anon = await reviewRoute(new Request(`${SITE}/admin/api/review?action=handoff`, { method: 'POST', headers: { origin: SITE, 'content-type': 'application/json' }, body: '{"page":"/new-guide"}' }), { ...env, ANALYTICS_REVIEW_URL: REVIEW_URL });
+  assert.equal(anon.status, 401);
+  assert.equal(await tokens(), before, 'no token was stored by any refusal');
+});
+
+test('handoff signs in once on the review deploy', async () => {
+  const { mint, open, review, q } = await handoffSetup();
+  const { body } = await mint('/new-guide');
+  const res = await open(body.url);
+  assert.equal(res.status, 303);
+  assert.equal(res.headers.get('location'), '/new-guide?_4sa_review=1');
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+  assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
+  const cookies = res.headers.getSetCookie();
+  assert.equal(cookies.length, 3, JSON.stringify(cookies));
+  assert.match(cookies[0]!, /^a_session=[A-Za-z0-9_-]+; Path=\/admin; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000$/);
+  assert.equal(cookies[1], 'a_review=1; Path=/; Secure; SameSite=Lax; Max-Age=2592000');
+  const pass = PASS_RE.exec(cookies[2]!);
+  assert.ok(pass, cookies[2]);
+  assert.equal(await readPass(SECRET, pass![1]!, NOW.getTime()), 'person@sample.test');
+  // The session it started is a real one on the review site.
+  const session = cookies[0]!.split(';')[0]!;
+  const who = await me(new Request(`${SITE}/admin/api/me`, { headers: { cookie: session } }), review);
+  assert.equal((await who.json() as any).email, 'person@sample.test');
+  assert.ok((await q(`SELECT last_sign_in FROM a_people WHERE email = 'person@sample.test'`))[0]!.last_sign_in);
+
+  const again = await open(body.url);
+  assert.equal(again.status, 303);
+  assert.equal(again.headers.get('location'), '/admin/?signin=expired');
+  assert.deepEqual(again.headers.getSetCookie(), [], 'a used link sets no cookie');
+});
+
+test('two clicks on one handoff link at once sign in once', async () => {
+  const { mint, open, q } = await handoffSetup();
+  const { body } = await mint('/new-guide');
+  const sessions = async () => Number((await q(`SELECT count(*)::int AS n FROM a_sessions`))[0]!.n);
+  const before = await sessions();
+  const both = await Promise.all([open(body.url), open(body.url)]);
+  assert.deepEqual(both.map(r => r.headers.get('location')).sort(), ['/admin/?signin=expired', '/new-guide?_4sa_review=1']);
+  assert.equal(await sessions(), before + 1);
+});
+
+test('handoff refuses an old token, a plain deploy and a removed person', async () => {
+  const { mint, open, clock, review, env, live } = await handoffSetup();
+
+  const old = await mint('/new-guide');
+  clock.now = new Date(NOW.getTime() + HANDOFF_MINUTES * 60_000 + 1000);
+  const late = await open(old.body.url);
+  assert.deepEqual([late.headers.get('location'), late.headers.getSetCookie()], ['/admin/?signin=expired', []], 'older than 2 minutes');
+  clock.now = new Date(NOW);
+
+  const t = await mint('/new-guide');
+  for (const plain of [env, live, { ...env, ANALYTICS_REVIEW_SITE: 'true' }, { ...env, ANALYTICS_REVIEW_SITE: '0' }]) {
+    const res = await open(t.body.url, plain);
+    assert.deepEqual([res.status, await res.json()], [404, { ok: false, message: 'No such route.' }]);
+    assert.deepEqual(res.headers.getSetCookie(), [], 'a plain deploy sets no cookie');
+  }
+  assert.equal((await open(t.body.url)).headers.get('location'), '/new-guide?_4sa_review=1', 'the 404 did not use the token up');
+
+  const gone = await mint('/new-guide');
+  const removed = await open(gone.body.url, { ...review, ANALYTICS_ALLOWLIST: '@team.sample.test' });
+  assert.deepEqual([removed.headers.get('location'), removed.headers.getSetCookie()], ['/admin/?signin=expired', []], 'taken off the allowlist after minting');
+
+  for (const bad of ['', 'x'.repeat(101), 'not-a-real-token']) {
+    const res = await open(`${REVIEW_URL}/admin/api/handoff?token=${bad}&next=%2Fnew-guide`);
+    assert.equal(res.headers.get('location'), '/admin/?signin=expired', bad);
+  }
+  const post = await handle(new Request(`${REVIEW_URL}/admin/api/handoff?token=x`, { method: 'POST' }), review);
+  assert.equal(post.status, 405);
+});
+
+test('a sign-in token is not a handoff token, and a handoff token is not a sign-in token', async () => {
+  const { mint, open, review, env } = await handoffSetup();
+  let link = '';
+  await login(new Request(`${SITE}/admin/api/login`, { method: 'POST', headers: { 'content-type': 'application/json', origin: SITE, 'x-forwarded-for': '198.51.100.77' }, body: '{"email":"person@sample.test"}' }),
+    { ...env, VERCEL_ENV: 'preview', log: m => { link = m.slice(m.indexOf('http')); } });
+  const signinToken = new URL(link).searchParams.get('token')!;
+  const asHandoff = await open(`${REVIEW_URL}/admin/api/handoff?token=${encodeURIComponent(signinToken)}&next=%2Fnew-guide`);
+  assert.deepEqual([asHandoff.headers.get('location'), asHandoff.headers.getSetCookie()], ['/admin/?signin=expired', []]);
+  assert.equal((await verify(new Request(link), env)).headers.get('location'), '/admin/', 'the sign-in token still signs in where it belongs');
+
+  const h = await mint('/new-guide');
+  const handoffToken = new URL(h.body.url).searchParams.get('token')!;
+  for (const e of [env, review]) {
+    const asSignin = await verify(new Request(`${SITE}/admin/api/verify?token=${encodeURIComponent(handoffToken)}`), e);
+    assert.deepEqual([asSignin.headers.get('location'), asSignin.headers.getSetCookie()], ['/admin/?signin=expired', []]);
+  }
+  assert.equal((await open(h.body.url)).headers.get('location'), '/new-guide?_4sa_review=1', 'and still works as a handoff');
+});
+
+test('a handoff link never sends anyone off the site', async () => {
+  const { mint, open } = await handoffSetup();
+  const bad = ['//evil.sample.test', '/\\evil.sample.test', 'https://evil.sample.test', '%2F%2Fevil.sample.test', '/%2F%2Fevil.sample.test',
+    '/%5Cevil.sample.test', '', 'javascript:alert(1)', '/\t/evil.sample.test', '/' + 'a'.repeat(300)];
+  for (const next of bad) {
+    const { body } = await mint('/new-guide');
+    const u = new URL(body.url);
+    u.searchParams.set('next', next);
+    const res = await open(u.href);
+    assert.equal(res.status, 303);
+    const location = res.headers.get('location')!;
+    assert.equal(location, '/?_4sa_review=1', JSON.stringify(next));
+    assert.equal(new URL(location, REVIEW_URL).origin, REVIEW_URL);
+  }
+  const { body } = await mint('/new-guide');
+  const noNext = new URL(body.url);
+  noNext.searchParams.delete('next');
+  assert.equal((await open(noNext.href)).headers.get('location'), '/?_4sa_review=1', 'no next goes home');
+  const { body: b2 } = await mint('/new-guide');
+  const withQuery = new URL(b2.url);
+  withQuery.searchParams.set('next', '/guides/new?x=1#part');
+  assert.equal((await open(withQuery.href)).headers.get('location'), '/guides/new?x=1&_4sa_review=1#part', 'a query and fragment are kept');
+});
+
+test('the review pass follows the session on GET /admin/api/review, on the review deploy only', async () => {
+  const { review, env, cookie, clock } = await handoffSetup();
+  const ask = (e: Env, c?: string, method = 'GET', body?: string) => reviewRoute(new Request(`${SITE}/admin/api/review?action=queue`, {
+    method, headers: { origin: SITE, 'content-type': 'application/json', ...(c ? { cookie: c } : {}) }, body }), e);
+  const ok = await ask(review, cookie);
+  assert.equal(ok.status, 200);
+  const pass = PASS_RE.exec(passIn(ok) || '');
+  assert.ok(pass, JSON.stringify(ok.headers.getSetCookie()));
+  assert.equal(await readPass(SECRET, pass![1]!, NOW.getTime()), 'person@sample.test');
+  const page = await reviewRoute(new Request(`${SITE}/admin/api/review?page=/new-guide`, { headers: { cookie } }), review);
+  assert.ok(PASS_RE.test(passIn(page) || ''), 'the overlay\'s page read renews it');
+
+  for (const c of [undefined, 'a_session=forged-token-value']) {
+    const out = await ask(review, c);
+    assert.equal(out.status, 401);
+    assert.deepEqual(out.headers.getSetCookie(), [PASS_CLEAR], String(c));
+  }
+  const removed = await ask({ ...review, ANALYTICS_ALLOWLIST: '@team.sample.test' }, cookie);
+  assert.deepEqual([removed.status, removed.headers.getSetCookie()], [401, [PASS_CLEAR]]);
+  clock.now = new Date(NOW.getTime() + 31 * 86_400_000);
+  assert.deepEqual((await ask(review, cookie)).headers.getSetCookie(), [PASS_CLEAR], 'an ended session clears it');
+  clock.now = new Date(NOW);
+
+  assert.deepEqual((await ask(env, cookie)).headers.getSetCookie(), [], 'no pass on a plain deploy');
+  assert.deepEqual((await ask(env)).headers.getSetCookie(), [], 'and no clear');
 });
 
 test('the catch-all reaches the review route', async () => {
