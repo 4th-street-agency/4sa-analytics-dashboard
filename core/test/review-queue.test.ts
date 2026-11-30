@@ -12,7 +12,7 @@ import { newDb, NOW } from './helpers.ts';
 let tick = 0;
 const add = (q: Query, path: string, branch: string, title = 'A page', kind = 'new') =>
   queuePage(q, 'person@sample.test', new Date(NOW.getTime() + 1000 * ++tick), { path, title, kind, branch });
-const report = (over: Partial<BuildReport> = {}): BuildReport => ({ sha: 'sha1', branches: [], heads: {}, clashes: [], shipped: [], deployed: true, ...over });
+const report = (over: Partial<BuildReport> = {}): BuildReport => ({ sha: 'sha1', branches: [], heads: {}, clashes: [], shipped: [], shippedHeads: {}, deployed: true, ...over });
 
 test('migrate twice creates the queue tables and on_review once', async () => {
   const { q } = await newDb();
@@ -117,7 +117,7 @@ test('recordBuild moves rows', async () => {
   await recordBuild(q, report({ branches: ['page/c'], heads: { 'page/c': 'ccc' } }), NOW);
   await approveQueued(q, '/c', true, 'person@sample.test', NOW);
   const clash = { branch: 'page/b', with: 'page/a', files: ['src/nav.astro'], reason: 'conflict' as const };
-  const r = await recordBuild(q, report({ sha: 'built1', branches: ['page/a'], heads: { 'page/a': 'aaa' }, clashes: [clash], shipped: ['page/c'] }), NOW);
+  const r = await recordBuild(q, report({ sha: 'built1', branches: ['page/a'], heads: { 'page/a': 'aaa' }, clashes: [clash], shipped: ['page/c'], shippedHeads: { 'page/c': 'ccc' } }), NOW);
   assert.equal(r.moved, 3);
   const states = Object.fromEntries((await q(`SELECT path, state, clash FROM a_review_queue ORDER BY path`)).map(x => [x.path, x]));
   assert.equal(states['/a']!.state, 'on_review_site');
@@ -134,6 +134,23 @@ test('recordBuild moves rows', async () => {
   assert.equal(site.sha, 'built1');
   assert.deepEqual(site.branches, ['page/a']);
   assert.equal(site.deployed, true);
+});
+
+test('an approval is copied on ship only when the merged commit is the approved one', async () => {
+  const { q } = await newDb();
+  for (const x of ['a', 'b', 'c']) {
+    await add(q, `/${x}`, `page/${x}`);
+    await recordBuild(q, report({ branches: [`page/${x}`], heads: { [`page/${x}`]: `${x}${x}${x}` } }), NOW);
+    await approveQueued(q, `/${x}`, true, 'person@sample.test', NOW);
+  }
+  // a: merged at the approved commit. b: a later commit was merged. c: the report says nothing about the merged commit.
+  const r = await recordBuild(q, report({ shipped: ['page/a', 'page/b', 'page/c'], shippedHeads: { 'page/a': 'aaa', 'page/b': 'zzz' } }), NOW);
+  assert.equal(r.moved, 3);
+  const signed = (await q(`SELECT page FROM a_review_signoff ORDER BY page`)).map(x => String(x.page));
+  assert.deepEqual(signed, ['/a']);
+  const live = (await q(`SELECT page FROM a_review_status WHERE status = 'live' ORDER BY page`)).map(x => String(x.page));
+  assert.deepEqual(live, ['/a', '/b', '/c'], 'every shipped page is still set live');
+  assert.equal((await listQueue(q)).rows.length, 0);
 });
 
 test('recordBuild with deployed false leaves states alone', async () => {

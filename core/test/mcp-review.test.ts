@@ -2,6 +2,7 @@
 // openComments and resolveComment in review.ts, as the review route does.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { approveQueued } from '../server/review-queue.ts';
 import { handle } from '../server/router.ts';
 import { hashKey, newKey, prefixOf } from '../server/agent-keys.ts';
 import type { Env, Query } from '../server/shared.ts';
@@ -172,6 +173,21 @@ test('report_review_build moves a row to on_review_site', async () => {
   assert.equal(bad.isError, true);
   const many = await tool(env, 'report_review_build', { sha: 'abc', branches: Array.from({ length: 101 }, (_, i) => `page/p${i}`), deployed: true });
   assert.equal(many.isError, true);
+});
+
+test('report_review_build checks shippedHeads like heads, and copies an approval only for the approved commit', async () => {
+  const { q, env } = await setup();
+  await tool(env, 'queue_page_for_review', PAGE);
+  await tool(env, 'report_review_build', { sha: 'abc123', branches: ['page/new-guide'], heads: { 'page/new-guide': 'def456' }, deployed: true });
+  await approveQueued(q, PAGE.path, true, 'person@sample.test', new Date());
+  for (const bad of [{ 'page/new-guide': 'not hex!' }, { '../x': 'def456' }, { 'page/new-guide': 'a'.repeat(65) }]) {
+    const r = await tool(env, 'report_review_build', { sha: 'abc', branches: [], shipped: ['page/new-guide'], shippedHeads: bad, deployed: true });
+    assert.equal(r.isError, true, JSON.stringify(bad));
+  }
+  assert.equal((await tool(env, 'list_review_queue')).data.rows.length, 1, 'a refused report moves nothing');
+  const ok = await tool(env, 'report_review_build', { sha: 'abc', branches: [], shipped: ['page/new-guide'], shippedHeads: { 'page/new-guide': 'def456' }, deployed: true });
+  assert.deepEqual([ok.isError, ok.data.moved], [false, 1]);
+  assert.equal((await q(`SELECT count(*)::int AS n FROM a_review_signoff`))[0]!.n, 1);
 });
 
 test('the read-only key sees list_review_queue and not the three writers', async () => {

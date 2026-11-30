@@ -943,7 +943,7 @@ tool('remove_from_review_queue', false, 'Take a page off the review queue, as th
   path: str('The page\'s path, as list_review_queue gives it.', { maxLength: 300 })
 }, ['path']), async (c, a) => (await unqueuePage(c.q, a.path, nowOf(c.env))) ? done({ removed: true, path: a.path }) : fail('That page is not in the review queue.'));
 
-tool('report_review_build', false, 'Report a finished review site rebuild, as the rebuild script does after it pushes the review branch and its deploy is ready: the commit it was built from, the branches it holds, each branch\'s head commit, the branches left out because they clash, the branches whose pull request is merged, and whether the deploy was confirmed ready. Only a deployed build moves rows; a build that did not deploy is recorded and changes no row. Free.', schema({
+tool('report_review_build', false, 'Report a finished review site rebuild, as the rebuild script does after it pushes the review branch and its deploy is ready: the commit it was built from, the branches it holds, each branch\'s head commit, the branches left out because they clash, the branches whose pull request is merged with the head commit that merged, and whether the deploy was confirmed ready. Only a deployed build moves rows; a build that did not deploy is recorded and changes no row. Free.', schema({
   sha: str('The commit the review site was built from.', { maxLength: 64, pattern: SHA.source }),
   branches: list(`The branches on the review site, at most ${QUEUE_LIST_MAX}.`, { maxItems: QUEUE_LIST_MAX }),
   heads: record('Each branch on the site mapped to its head commit.'),
@@ -952,6 +952,7 @@ tool('report_review_build', false, 'Report a finished review site rebuild, as th
     files: list('The files that conflicted.', { maxItems: 50 }), reason: oneOf('conflict, build or missing.', ['conflict', 'build', 'missing'])
   }, required: ['branch', 'reason'] } },
   shipped: list(`The branches whose pull request is merged, at most ${QUEUE_LIST_MAX}.`, { maxItems: QUEUE_LIST_MAX }),
+  shippedHeads: record('Each shipped branch mapped to the head commit of its merged pull request. Optional, but without it no approval is copied to the live sign-off.'),
   deployed: bool('True when the deploy of this commit was confirmed ready.'),
   note: str('Why it did not deploy, when it did not.', { maxLength: 300 })
 }, ['sha', 'branches', 'deployed']), async (c, a) => {
@@ -959,6 +960,13 @@ tool('report_review_build', false, 'Report a finished review site rebuild, as th
   for (const [b, h] of Object.entries((a.heads ?? {}) as Record<string, unknown>)) {
     if (!isBranch(b) || typeof h !== 'string' || !SHA.test(h)) return fail('heads must map each branch name to its head commit.');
     heads[b] = h;
+  }
+  const shippedHeads: Record<string, string> = {};
+  const sh = Object.entries((a.shippedHeads ?? {}) as Record<string, unknown>);
+  if (sh.length > QUEUE_LIST_MAX) return fail(`shippedHeads can name at most ${QUEUE_LIST_MAX} branches.`);
+  for (const [b, h] of sh) {
+    if (!isBranch(b) || typeof h !== 'string' || !SHA.test(h)) return fail('shippedHeads must map each shipped branch name to its merged head commit.');
+    shippedHeads[b] = h;
   }
   const clashes: Clash[] = [];
   for (const x of (a.clashes ?? []) as Array<Record<string, unknown>>) {
@@ -969,7 +977,7 @@ tool('report_review_build', false, 'Report a finished review site rebuild, as th
   }
   const shipped = (a.shipped ?? []) as string[];
   if (!(a.branches as string[]).every(isBranch) || !shipped.every(isBranch)) return fail('Every branch must be a valid branch name.');
-  const r = await recordBuild(c.q, { sha: a.sha, branches: a.branches, heads, clashes, shipped, deployed: a.deployed, ...(a.note ? { note: String(a.note) } : {}) }, nowOf(c.env));
+  const r = await recordBuild(c.q, { sha: a.sha, branches: a.branches, heads, clashes, shipped, shippedHeads, deployed: a.deployed, ...(a.note ? { note: String(a.note) } : {}) }, nowOf(c.env));
   return done({ moved: r.moved });
 });
 

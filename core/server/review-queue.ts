@@ -24,7 +24,9 @@ export interface QueueRow {
   openComments: number; addedBy: string | null; addedAt: string; updatedAt: string;
 }
 export interface ReviewSite { sha: string | null; builtAt: string | null; branches: string[]; deployed: boolean; note: string | null }
-export interface BuildReport { sha: string; branches: string[]; heads: Record<string, string>; clashes: Clash[]; shipped: string[]; deployed: boolean; note?: string }
+export interface BuildReport { sha: string; branches: string[]; heads: Record<string, string>; clashes: Clash[]; shipped: string[];
+  /** Each shipped branch mapped to the head commit of the pull request that merged it. */
+  shippedHeads: Record<string, string>; deployed: boolean; note?: string }
 
 /** Letters, digits and . _ / - only, 1 to 120 long. isBranch also refuses "..", a leading dash and a trailing slash. */
 export const BRANCH = /^[A-Za-z0-9._\/-]{1,120}$/;
@@ -154,7 +156,8 @@ export async function approveQueued(q: Query, path: string, approved: boolean, b
 
 /** The rebuild script's report. The build is always recorded. When it was deployed, rows on the branches it holds become
  * on_review_site (with the branch commit), clashed branches become clash, and shipped branches become shipped: the page's
- * live status is set, and an approval on the version that shipped is copied to the live sign-off. A build that did not
+ * live status is set, and an approval is copied to the live sign-off only when shippedHeads[branch] is the commit that was
+ * approved (a commit merged after the approval, or a report without shippedHeads, ships with no sign-off). A build that did not
  * deploy changes no row. moved is how many rows changed state. */
 export async function recordBuild(q: Query, report: BuildReport, now: Date): Promise<{ moved: number }> {
   const at = now.toISOString();
@@ -183,7 +186,9 @@ export async function recordBuild(q: Query, report: BuildReport, now: Date): Pro
       moved++;
       await q(`INSERT INTO a_review_status (page, status, author, created_at) VALUES ($1::text, 'live', $2::text, $3::timestamptz)`, [String(r.path), textOrNull(r.approved_by) ?? 'review queue', at]);
       const row = rowOf({ ...r, state: 'shipped', id: '', title: '', kind: 'new', branch, added_at: at, updated_at: at }, 0);
-      if (row.approved) {
+      // The approval is copied only when the commit that merged is the one the client approved.
+      const merged = report.shippedHeads?.[branch];
+      if (row.approved && merged !== undefined && merged === textOrNull(r.approved_head)) {
         await q(`INSERT INTO a_review_signoff (page, approved, author, created_at) VALUES ($1::text, true, $2::text, $3::timestamptz)`, [String(r.path), row.approvedBy, at]);
       }
     }

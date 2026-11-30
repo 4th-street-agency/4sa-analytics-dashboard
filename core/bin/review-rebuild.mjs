@@ -30,7 +30,7 @@ const tail = (text, n = 600) => String(text ?? '').trim().slice(-n);
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 function outcome(base, pushed, message, extra = {}) {
-  return { sha: '', branches: [], heads: {}, clashes: [], shipped: [], deployed: false, ...base, ...extra, pushed, message };
+  return { sha: '', branches: [], heads: {}, clashes: [], shipped: [], shippedHeads: {}, deployed: false, ...base, ...extra, pushed, message };
 }
 
 /**
@@ -100,13 +100,15 @@ async function run(o, deps, track) {
 
   // 2. Shipped by merged pull request, then branches that are gone.
   const shipped = [];
+  const shippedHeads = {};
   const clashes = [];
   const candidates = [];
   for (const r of rows) {
     const branch = r?.branch;
     if (candidates.includes(branch) || shipped.includes(branch)) continue;
     if (!safeBranch(branch)) { clashes.push({ branch: String(branch), with: null, files: [], reason: 'missing' }); continue; }
-    if ((await deps.prState(branch)) === 'merged') { shipped.push(branch); continue; }
+    const pr = await deps.prState(branch);
+    if (pr?.state === 'merged') { shipped.push(branch); if (pr.head) shippedHeads[branch] = pr.head; continue; }
     const there = await git(['rev-parse', '--verify', '--quiet', `refs/remotes/${o.remote}/${branch}`], o.repo);
     if (there.code !== 0) { clashes.push({ branch, with: null, files: [], reason: 'missing' }); log(`Branch ${branch} is not on ${o.remote}.`); continue; }
     candidates.push(branch);
@@ -187,7 +189,7 @@ async function run(o, deps, track) {
   const sha = (await git(['rev-parse', 'HEAD'], wt)).out.trim();
   const heads = {};
   for (const branch of merged) heads[branch] = (await git(['rev-parse', `refs/remotes/${o.remote}/${branch}`], o.repo)).out.trim();
-  const base_ = { sha, branches: merged, heads, clashes, shipped };
+  const base_ = { sha, branches: merged, heads, clashes, shipped, shippedHeads };
 
   // 6. Push the review branch only, with a lease on what it was when this run fetched.
   const pushed = await git(['push', `--force-with-lease=${REVIEW}:${reviewAtFetch}`, o.remote, `HEAD:refs/heads/${REVIEW}`], wt);
@@ -292,15 +294,17 @@ function realDeps(cli, env) {
   const reviewUrl = cli['review-url'].replace(/\/+$/, '');
   return {
     git: (args, cwd) => runProc('git', args, cwd),
+    // The state of the most recent pull request from this branch name, and its head commit.
     prState: async (branch) => {
-      const r = await runProc('gh', ['pr', 'list', '--head', branch, '--state', 'all', '--json', 'state', '--limit', '30'], process.cwd());
+      const r = await runProc('gh', ['pr', 'list', '--head', branch, '--state', 'all', '--json', 'state,headRefOid,mergedAt,createdAt', '--limit', '30'], process.cwd());
       if (r.code !== 0) throw new Error(`gh could not read pull requests for ${branch}: ${tail(r.out)}`);
-      let states;
-      try { states = JSON.parse(r.out).map(p => String(p.state).toUpperCase()); } catch { throw new Error(`gh gave an answer this script could not read for ${branch}.`); }
-      if (states.includes('MERGED')) return 'merged';
-      if (states.includes('OPEN')) return 'open';
-      if (states.includes('CLOSED')) return 'closed';
-      return 'none';
+      let prs;
+      try { prs = JSON.parse(r.out); if (!Array.isArray(prs)) throw new Error('not a list'); } catch { throw new Error(`gh gave an answer this script could not read for ${branch}.`); }
+      const latest = [...prs].sort((a, b) => String(b?.createdAt ?? '').localeCompare(String(a?.createdAt ?? '')))[0];
+      if (!latest) return { state: 'none', head: null };
+      const state = String(latest.state).toUpperCase();
+      const head = typeof latest.headRefOid === 'string' && latest.headRefOid ? latest.headRefOid : null;
+      return { state: state === 'MERGED' ? 'merged' : state === 'OPEN' ? 'open' : state === 'CLOSED' ? 'closed' : 'none', head };
     },
     build: async (cwd) => {
       const r = await runProc(cli.build, [], cwd, true);

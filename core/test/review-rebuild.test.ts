@@ -91,12 +91,15 @@ const row = (branch: string): Row => ({ path: `/${branch.split('/').pop()}`, tit
 
 interface Harness { deps: Dep; calls: { name: string; args: any }[]; logs: string[]; builds: number; probed: string[] }
 
-function harness(f: Fixture, rows: Row[], over: Dep = {}, o: { prs?: Record<string, string>; sha?: (calls: number) => string | null } = {}): Harness {
+function harness(f: Fixture, rows: Row[], over: Dep = {}, o: { prs?: Record<string, string | { state: string; head: string | null }>; sha?: (calls: number) => string | null } = {}): Harness {
   const h: Harness = { deps: {}, calls: [], logs: [], builds: 0, probed: [] };
   let polls = 0;
   h.deps = {
     git: async (args: string[], cwd: string) => git(args, cwd),
-    prState: async (branch: string) => o.prs?.[branch] ?? 'open',
+    prState: async (branch: string) => {
+      const p = o.prs?.[branch];
+      return typeof p === 'string' ? { state: p, head: null } : p ?? { state: 'open', head: null };
+    },
     build: async (cwd: string) => { h.builds++; return { ok: true, out: '' }; },
     callTool: async (name: string, args: any) => {
       h.calls.push({ name, args });
@@ -218,12 +221,14 @@ test('a branch that breaks the build is found and left out', async () => {
 test('a merged pull request is reported shipped and not merged again', async () => {
   const { rebuild } = await load();
   const f = fixture();
-  pageBranch(f, 'page/a', { 'a.txt': 'a\n' });
+  const a = pageBranch(f, 'page/a', { 'a.txt': 'a\n' });
   pageBranch(f, 'page/b', { 'b.txt': 'b\n' });
-  const h = harness(f, [row('page/a'), row('page/b')], {}, { prs: { 'page/a': 'merged' }, sha: deployFollowsRemote(f) });
+  const h = harness(f, [row('page/a'), row('page/b')], {}, { prs: { 'page/a': { state: 'merged', head: a } }, sha: deployFollowsRemote(f) });
   const r = await rebuild(opts(f), h.deps);
   assert.equal(r.pushed, true, r.message);
   assert.deepEqual(r.shipped, ['page/a']);
+  assert.deepEqual(r.shippedHeads, { 'page/a': a });
+  assert.deepEqual(h.calls.find(c => c.name === 'report_review_build')!.args.shippedHeads, { 'page/a': a });
   assert.deepEqual(r.branches, ['page/b']);
   assert.equal(remoteFile(f, 'review', 'a.txt'), null);
   assert.equal(remoteFile(f, 'review', 'b.txt'), 'b\n');
