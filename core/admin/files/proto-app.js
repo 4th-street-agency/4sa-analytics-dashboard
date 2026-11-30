@@ -1062,6 +1062,12 @@
     const v = new URLSearchParams(location.search).get('next') || '';
     return v.length <= 300 && /^\/(?![/\\])/.test(v) && !/[\\\u0000-\u001f\u007f]/.test(v) ? v : '';
   })();
+  // signinNext with _4sa_review=1 added, so the review overlay loads. Its query and hash are kept, as the server does.
+  function reviewLanding(next) {
+    const u = new URL(next, location.origin);
+    u.searchParams.set('_4sa_review', '1');
+    return u.pathname + u.search + u.hash;
+  }
   async function sendLogin(email) {
     if (!signinNext) return P.login(email);
     try {
@@ -1112,8 +1118,12 @@
 
   async function boot() {
     syncInert();
-    try { const me = await P.me(); auth.signedIn = me.signedIn; auth.email = me.email; auth.people = me.people; }
+    let reviewSite = false;
+    try { const me = await P.me(); auth.signedIn = me.signedIn; auth.email = me.email; auth.people = me.people; reviewSite = me.reviewSite === true; }
     catch (err) { showMeError(); return; }
+    // The review site's gate sends someone whose review pass ran out to /admin/?next=<page>. If they are still signed in
+    // they go straight back to the page, with the overlay on. Only on the review site: elsewhere ?next= is ignored here.
+    if (auth.signedIn && reviewSite && signinNext) { location.replace(reviewLanding(signinNext)); return; }
     // Someone who signs in here is on the team or at the client, so this browser's visits to the site are internal.
     if (auth.signedIn && P.tagDevice) P.tagDevice();
     fillWho(); markEnv();

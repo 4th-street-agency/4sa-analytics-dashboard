@@ -139,7 +139,7 @@
     b = b || {};
     const email = b.email || (b.user && b.user.email) || '';
     const signedIn = b.signedIn !== undefined ? !!b.signedIn : !!email;
-    lastMe = { signedIn, email, env: ENVS.includes(b.env) ? b.env : 'production', people: Array.isArray(b.people) ? b.people : null, canEditFunnels: signedIn && b.canEditFunnels === true, sessionDays: Number(b.sessionDays) || 30 };
+    lastMe = { signedIn, email, env: ENVS.includes(b.env) ? b.env : 'production', people: Array.isArray(b.people) ? b.people : null, canEditFunnels: signedIn && b.canEditFunnels === true, sessionDays: Number(b.sessionDays) || 30, reviewSite: signedIn && b.reviewSite === true };
     return lastMe;
   };
   P.meNow = () => lastMe;
