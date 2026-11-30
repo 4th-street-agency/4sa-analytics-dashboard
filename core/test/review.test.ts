@@ -482,7 +482,7 @@ test('handoff signs in once on the review deploy', async () => {
 
   const again = await open(body.url);
   assert.equal(again.status, 303);
-  assert.equal(again.headers.get('location'), '/admin/?signin=expired');
+  assert.equal(again.headers.get('location'), '/admin/?signin=expired&next=%2Fnew-guide');
   assert.deepEqual(again.headers.getSetCookie(), [], 'a used link sets no cookie');
 });
 
@@ -492,7 +492,7 @@ test('two clicks on one handoff link at once sign in once', async () => {
   const sessions = async () => Number((await q(`SELECT count(*)::int AS n FROM a_sessions`))[0]!.n);
   const before = await sessions();
   const both = await Promise.all([open(body.url), open(body.url)]);
-  assert.deepEqual(both.map(r => r.headers.get('location')).sort(), ['/admin/?signin=expired', '/new-guide?_4sa_review=1']);
+  assert.deepEqual(both.map(r => r.headers.get('location')).sort(), ['/admin/?signin=expired&next=%2Fnew-guide', '/new-guide?_4sa_review=1']);
   assert.equal(await sessions(), before + 1);
 });
 
@@ -502,7 +502,7 @@ test('handoff refuses an old token, a plain deploy and a removed person', async 
   const old = await mint('/new-guide');
   clock.now = new Date(NOW.getTime() + HANDOFF_MINUTES * 60_000 + 1000);
   const late = await open(old.body.url);
-  assert.deepEqual([late.headers.get('location'), late.headers.getSetCookie()], ['/admin/?signin=expired', []], 'older than 2 minutes');
+  assert.deepEqual([late.headers.get('location'), late.headers.getSetCookie()], ['/admin/?signin=expired&next=%2Fnew-guide', []], 'older than 2 minutes');
   clock.now = new Date(NOW);
 
   const t = await mint('/new-guide');
@@ -515,11 +515,11 @@ test('handoff refuses an old token, a plain deploy and a removed person', async 
 
   const gone = await mint('/new-guide');
   const removed = await open(gone.body.url, { ...review, ANALYTICS_ALLOWLIST: '@team.sample.test' });
-  assert.deepEqual([removed.headers.get('location'), removed.headers.getSetCookie()], ['/admin/?signin=expired', []], 'taken off the allowlist after minting');
+  assert.deepEqual([removed.headers.get('location'), removed.headers.getSetCookie()], ['/admin/?signin=expired&next=%2Fnew-guide', []], 'taken off the allowlist after minting');
 
   for (const bad of ['', 'x'.repeat(101), 'not-a-real-token']) {
     const res = await open(`${REVIEW_URL}/admin/api/handoff?token=${bad}&next=%2Fnew-guide`);
-    assert.equal(res.headers.get('location'), '/admin/?signin=expired', bad);
+    assert.equal(res.headers.get('location'), '/admin/?signin=expired&next=%2Fnew-guide', bad);
   }
   const post = await handle(new Request(`${REVIEW_URL}/admin/api/handoff?token=x`, { method: 'POST' }), review);
   assert.equal(post.status, 405);
@@ -532,7 +532,7 @@ test('a sign-in token is not a handoff token, and a handoff token is not a sign-
     { ...env, VERCEL_ENV: 'preview', log: m => { link = m.slice(m.indexOf('http')); } });
   const signinToken = new URL(link).searchParams.get('token')!;
   const asHandoff = await open(`${REVIEW_URL}/admin/api/handoff?token=${encodeURIComponent(signinToken)}&next=%2Fnew-guide`);
-  assert.deepEqual([asHandoff.headers.get('location'), asHandoff.headers.getSetCookie()], ['/admin/?signin=expired', []]);
+  assert.deepEqual([asHandoff.headers.get('location'), asHandoff.headers.getSetCookie()], ['/admin/?signin=expired&next=%2Fnew-guide', []]);
   assert.equal((await verify(new Request(link), env)).headers.get('location'), '/admin/', 'the sign-in token still signs in where it belongs');
 
   const h = await mint('/new-guide');
@@ -600,4 +600,24 @@ test('the catch-all reaches the review route', async () => {
   const res = await handle(new Request(`${SITE}/admin/api/review?page=/services/repair`, { headers: { cookie } }), env);
   assert.deepEqual([res.status, await res.json()], [200, { ok: true, comments: [] }]);
   assert.equal((await handle(new Request(`${SITE}/admin/api/review`), env)).status, 401);
+});
+
+test('a refused handoff sends the person to sign in and keeps the page', async () => {
+  const { open, review, mint } = await handoffSetup();
+  const refused = async (url: string, env: Env = review) => { const res = await open(url, env); assert.equal(res.status, 303); assert.deepEqual(res.headers.getSetCookie(), []); return res.headers.get('location'); };
+  const link = (token: string, next: string | null) => `${REVIEW_URL}/admin/api/handoff?token=${token}${next === null ? '' : `&next=${encodeURIComponent(next)}`}`;
+
+  assert.equal(await refused(link('not-a-real-token', '/new-guide')), '/admin/?signin=expired&next=%2Fnew-guide', 'a page is kept');
+  assert.equal(await refused(link('not-a-real-token', '/guides/new?x=1#part')), '/admin/?signin=expired&next=%2Fguides%2Fnew%3Fx%3D1%23part', 'with its query and fragment, encoded');
+  const used = await mint('/new-guide');
+  assert.equal((await open(used.body.url)).status, 303);
+  assert.equal(await refused(used.body.url), '/admin/?signin=expired&next=%2Fnew-guide', 'a used link keeps the page too');
+
+  // Nothing safe to keep: no next parameter at all.
+  for (const bad of [null, '', '/', '//evil.sample.test', '/\\evil.sample.test', 'https://evil.sample.test', '%2F%2Fevil.sample.test', '/' + 'a'.repeat(300)]) {
+    assert.equal(await refused(link('not-a-real-token', bad)), '/admin/?signin=expired', JSON.stringify(bad));
+  }
+  // A sign-in link that is refused still goes to the card without a page.
+  const verifyRefused = await verify(new Request(`${SITE}/admin/api/verify?token=not-a-real-token&next=%2Fnew-guide`), review);
+  assert.equal(verifyRefused.headers.get('location'), '/admin/?signin=expired');
 });

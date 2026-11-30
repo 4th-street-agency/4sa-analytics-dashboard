@@ -8,8 +8,9 @@
 //                                dashboard (POST /admin/api/review?action=handoff, review.ts): single use, HANDOFF_MINUTES;
 //                                starts a session like verify and redirects to safeNext(next) with _4sa_review=1, or to
 //                                /admin/?signin=expired when the token is expired, used, unknown or its person is no
-//                                longer allowed.
-//   POST /admin/api/logout       ends the session and clears the cookie
+//                                longer allowed. A refused link keeps its page: /admin/?signin=expired&next=<page> when
+//                                safeNext(next) is not /.
+//   POST /admin/api/logout      ends the session and clears the cookie
 //   GET  /admin/api/me           { signedIn: true, email, env, canEditFunnels, reviewSite, people: [{ email, lastSignIn }] } or 401 { signedIn: false }
 //                                env is this deploy (production, preview or development), so the dashboard reads its events
 // Tokens and sessions are stored only as keyed hashes (HMAC with ANALYTICS_SECRET). A sign-in token is hashed under the
@@ -209,6 +210,11 @@ const redirect = (location: string, headers: Record<string, string> = {}) => new
 });
 // The sign-in card reads ?signin=expired and says the link expired or was already used.
 const failed = () => redirect('/admin/?signin=expired');
+// A refused handoff keeps the page the person was going to, when it is a page (not /), so the card can bring them back.
+const failedHandoff = (next: string | null) => {
+  const page = safeNext(next);
+  return redirect(page === '/' ? '/admin/?signin=expired' : `/admin/?signin=expired&next=${encodeURIComponent(page)}`);
+};
 
 /**
  * Uses a token in one statement, so two clicks at once cannot both sign in: the email when the token, hashed under
@@ -266,7 +272,7 @@ export async function handoff(request: Request, env: Env): Promise<Response> {
     const params = new URL(request.url).searchParams;
     const q = db(env), now = nowOf(env);
     const email = await useToken(q, env, 'handoff', params.get('token') || '', now);
-    if (!email) return failed();
+    if (!email) return failedHandoff(params.get('next'));
     return withCookies(redirect(reviewLanding(params.get('next') ?? '/')), ...await startSession(q, env, email, now));
   });
 }
