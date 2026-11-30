@@ -98,7 +98,7 @@ async function run(o, deps, track) {
   const rows = Array.isArray(queue?.rows) ? queue.rows : [];
   log(`Queue: ${plural(rows.length, 'page')} waiting.`);
 
-  // 2. Shipped by merged pull request, then branches that are gone.
+  // 2. Shipped by the latest merged pull request, then branches that are gone.
   const shipped = [];
   const shippedHeads = {};
   const clashes = [];
@@ -108,8 +108,14 @@ async function run(o, deps, track) {
     if (candidates.includes(branch) || shipped.includes(branch)) continue;
     if (!safeBranch(branch)) { clashes.push({ branch: String(branch), with: null, files: [], reason: 'missing' }); continue; }
     const pr = await deps.prState(branch);
-    if (pr?.state === 'merged') { shipped.push(branch); if (pr.head) shippedHeads[branch] = pr.head; continue; }
     const there = await git(['rev-parse', '--verify', '--quiet', `refs/remotes/${o.remote}/${branch}`], o.repo);
+    // Shipped: the latest pull request from this branch name merged, and the branch is gone or still at that pull request's
+    // head. A branch that moved on since is a new version of the page, so it is built.
+    if (pr?.state === 'merged' && (there.code !== 0 || (pr.head && there.out.trim() === pr.head))) {
+      shipped.push(branch);
+      if (pr.head) shippedHeads[branch] = pr.head;
+      continue;
+    }
     if (there.code !== 0) { clashes.push({ branch, with: null, files: [], reason: 'missing' }); log(`Branch ${branch} is not on ${o.remote}.`); continue; }
     candidates.push(branch);
   }

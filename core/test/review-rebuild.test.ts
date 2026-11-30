@@ -234,6 +234,31 @@ test('a merged pull request is reported shipped and not merged again', async () 
   assert.equal(remoteFile(f, 'review', 'b.txt'), 'b\n');
 });
 
+test('a reused branch name whose old PR merged is built, not shipped', async () => {
+  const { rebuild } = await load();
+  const f = fixture();
+  const old = pageBranch(f, 'page/a', { 'a.txt': 'a\n' });
+  // The branch name is reused: it moved on after the old pull request merged.
+  const next = pageBranch(f, 'page/a', { 'a.txt': 'a2\n' }, old);
+  assert.notEqual(old, next);
+  const h = harness(f, [row('page/a')], {}, { prs: { 'page/a': { state: 'merged', head: old } }, sha: deployFollowsRemote(f) });
+  const r = await rebuild(opts(f), h.deps);
+  assert.equal(r.pushed, true, r.message);
+  assert.deepEqual(r.shipped, []);
+  assert.deepEqual(r.shippedHeads, {});
+  assert.deepEqual(r.branches, ['page/a']);
+  assert.deepEqual(r.heads, { 'page/a': next });
+  assert.equal(remoteFile(f, 'review', 'a.txt'), 'a2\n');
+  // A merged pull request whose branch is gone from the remote is shipped.
+  const g = fixture();
+  const gone = pageBranch(g, 'page/a', { 'a.txt': 'a\n' });
+  must(['push', 'origin', ':refs/heads/page/a'], g.other);
+  const hg = harness(g, [row('page/a')], {}, { prs: { 'page/a': { state: 'merged', head: gone } }, sha: deployFollowsRemote(g) });
+  const rg = await rebuild(opts(g), hg.deps);
+  assert.deepEqual(rg.shipped, ['page/a']);
+  assert.deepEqual(rg.shippedHeads, { 'page/a': gone });
+});
+
 test('a missing branch is a missing clash', async () => {
   const { rebuild } = await load();
   const f = fixture();
