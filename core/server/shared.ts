@@ -56,6 +56,12 @@ export interface Env {
   /** Optional: a random value; agents send it as a bearer to the per-site MCP endpoint. Refused when unset. */
   ANALYTICS_MCP_KEY?: string;
   VERCEL_ENV?: string;
+  /** Set to 1 on the review deploy only (the site's review branch): it is how the core knows it is the review site. See isReviewSite(). */
+  ANALYTICS_REVIEW_SITE?: string;
+  /** Optional, on Production: the review site's address, where the dashboard sends people to comment on a queued page. */
+  ANALYTICS_REVIEW_URL?: string;
+  /** Set by Vercel on a deploy: the commit it was built from. The review site reports it at /admin/api/review/site. */
+  VERCEL_GIT_COMMIT_SHA?: string;
   /** Site name and domain for settings.site. The domain falls back to the request host. */
   site?: SiteConfig;
   /** A query function to use instead of connecting to DATABASE_URL (tests use PGlite). */
@@ -196,6 +202,8 @@ export function eventEnv(env: Env): string {
   return v === 'production' || v === 'preview' ? v : 'development';
 }
 export const isProduction = (env: Env): boolean => env.VERCEL_ENV === 'production';
+/** This deploy is the site's review site: ANALYTICS_REVIEW_SITE=1, never decided by host name. */
+export const isReviewSite = (env: Env): boolean => env.ANALYTICS_REVIEW_SITE === '1';
 
 const BASE_HEADERS = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
 export function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {

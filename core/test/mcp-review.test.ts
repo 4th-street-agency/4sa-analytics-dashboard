@@ -2,6 +2,7 @@
 // openComments and resolveComment in review.ts, as the review route does.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { approveQueued } from '../server/review-queue.ts';
 import { handle } from '../server/router.ts';
 import { hashKey, newKey, prefixOf } from '../server/agent-keys.ts';
 import type { Env, Query } from '../server/shared.ts';
@@ -83,7 +84,7 @@ test('list answers open comments with heading, quote, body and attachment names,
   assert.equal(r.isError, false, JSON.stringify(r.data));
   assert.equal(r.data.count, 3);
   assert.deepEqual(r.data.comments.map((c: any) => c.id), [first, second, third]);
-  assert.deepEqual(r.data.comments[0], { id: first, page: '/services/repair', author: 'sam', created_at: '2026-11-02T10:00:00.000Z', heading: 'Repair costs', quote: 'Repair', body: 'Pin note', attachments: ['shot.png'] });
+  assert.deepEqual(r.data.comments[0], { id: first, page: '/services/repair', author: 'sam', created_at: '2026-11-02T10:00:00.000Z', onReview: false, heading: 'Repair costs', quote: 'Repair', body: 'Pin note', attachments: ['shot.png'] });
   assert.deepEqual([r.data.comments[1].heading, r.data.comments[1].quote, r.data.comments[1].attachments], ['Who we are', 'We fix doors fast', []]);
   assert.deepEqual([r.data.comments[2].heading, r.data.comments[2].quote], [null, null]);
 
@@ -118,6 +119,99 @@ test('an unknown, already resolved or malformed id says so', async () => {
   }
   assert.equal((await tool(env, 'resolve_review_comment', { id: 'nope' })).isError, true);
   assert.equal((await tool(env, 'resolve_review_comment', {})).isError, true);
+});
+
+// ---------- The review queue tools ----------
+
+const PAGE = { path: '/new-guide', title: 'New guide', kind: 'new', branch: 'page/new-guide' };
+
+test('queue_page_for_review then list_review_queue lists it', async () => {
+  const { env } = await setup();
+  const added = await tool(env, 'queue_page_for_review', { ...PAGE, note: 'Draft 2' });
+  assert.equal(added.isError, false);
+  assert.equal(added.data.row.path, '/new-guide');
+  const listed = await tool(env, 'list_review_queue');
+  assert.equal(listed.data.rows.length, 1);
+  assert.deepEqual(Object.keys(listed.data.rows[0]).sort(),
+    ['approved', 'approvedEarlier', 'branch', 'clash', 'kind', 'note', 'openComments', 'path', 'state', 'title']);
+  assert.equal(listed.data.rows[0].note, 'Draft 2');
+  assert.equal(listed.data.site.sha, null);
+});
+
+test('queue_page_for_review is recorded as the agent, and refuses a branch of ../main', async () => {
+  const { q, env } = await setup();
+  await tool(env, 'queue_page_for_review', PAGE);
+  assert.equal((await q(`SELECT added_by FROM a_review_queue`, []))[0]!.added_by, 'agent:master');
+  const bad = await tool(env, 'queue_page_for_review', { ...PAGE, path: '/other', branch: '../main' });
+  assert.equal(bad.isError, true);
+  assert.match(bad.data.error, /branch/);
+  assert.equal((await tool(env, 'queue_page_for_review', { ...PAGE, path: '/x', kind: 'gone' })).isError, true);
+});
+
+test('remove_from_review_queue removes it and is marked destructive', async () => {
+  const { env } = await setup();
+  await tool(env, 'queue_page_for_review', PAGE);
+  const tools = (await rpc(env, MASTER, 'tools/list')).result.tools as any[];
+  assert.equal(tools.find(t => t.name === 'remove_from_review_queue').annotations.destructiveHint, true);
+  assert.equal(tools.find(t => t.name === 'queue_page_for_review').annotations.destructiveHint, undefined);
+  const r = await tool(env, 'remove_from_review_queue', { path: '/New-Guide/' });
+  assert.deepEqual([r.isError, r.data.removed], [false, true]);
+  assert.equal((await tool(env, 'list_review_queue')).data.rows.length, 0);
+  const again = await tool(env, 'remove_from_review_queue', { path: '/new-guide' });
+  assert.deepEqual([again.isError, again.data.error], [true, 'That page is not in the review queue.']);
+});
+
+test('report_review_build moves a row to on_review_site', async () => {
+  const { env } = await setup();
+  await tool(env, 'queue_page_for_review', PAGE);
+  const r = await tool(env, 'report_review_build', { sha: 'abc123', branches: ['page/new-guide'], heads: { 'page/new-guide': 'def456' }, deployed: true });
+  assert.deepEqual([r.isError, r.data.moved], [false, 1]);
+  const row = (await tool(env, 'list_review_queue')).data.rows[0];
+  assert.equal(row.state, 'on_review_site');
+  assert.equal((await tool(env, 'list_review_queue')).data.site.sha, 'abc123');
+  const bad = await tool(env, 'report_review_build', { sha: 'abc', branches: ['../x'], deployed: true });
+  assert.equal(bad.isError, true);
+  const many = await tool(env, 'report_review_build', { sha: 'abc', branches: Array.from({ length: 101 }, (_, i) => `page/p${i}`), deployed: true });
+  assert.equal(many.isError, true);
+});
+
+test('report_review_build checks shippedHeads like heads, and copies an approval only for the approved commit', async () => {
+  const { q, env } = await setup();
+  await tool(env, 'queue_page_for_review', PAGE);
+  await tool(env, 'report_review_build', { sha: 'abc123', branches: ['page/new-guide'], heads: { 'page/new-guide': 'def456' }, deployed: true });
+  await approveQueued(q, PAGE.path, true, 'person@sample.test', new Date());
+  for (const bad of [{ 'page/new-guide': 'not hex!' }, { '../x': 'def456' }, { 'page/new-guide': 'a'.repeat(65) }]) {
+    const r = await tool(env, 'report_review_build', { sha: 'abc', branches: [], shipped: ['page/new-guide'], shippedHeads: bad, deployed: true });
+    assert.equal(r.isError, true, JSON.stringify(bad));
+  }
+  assert.equal((await tool(env, 'list_review_queue')).data.rows.length, 1, 'a refused report moves nothing');
+  const ok = await tool(env, 'report_review_build', { sha: 'abc', branches: [], shipped: ['page/new-guide'], shippedHeads: { 'page/new-guide': 'def456' }, deployed: true });
+  assert.deepEqual([ok.isError, ok.data.moved], [false, 1]);
+  assert.equal((await q(`SELECT count(*)::int AS n FROM a_review_signoff`))[0]!.n, 1);
+});
+
+test('the read-only key sees list_review_queue and not the three writers', async () => {
+  const { q, env } = await setup();
+  const read = await agentKey(q, 'read');
+  const names = ((await rpc(env, read.secret, 'tools/list')).result.tools as any[]).map(t => t.name);
+  assert.ok(names.includes('list_review_queue'));
+  for (const w of ['queue_page_for_review', 'remove_from_review_queue', 'report_review_build']) assert.ok(!names.includes(w), w);
+  const all = (await rpc(env, MASTER, 'tools/list')).result.tools as any[];
+  for (const name of ['list_review_queue', 'queue_page_for_review', 'remove_from_review_queue', 'report_review_build']) {
+    const t = all.find(x => x.name === name);
+    assert.match(t.description, /Free\.$/, name);
+    assert.ok(!/[–—]/.test(t.description + JSON.stringify(t.inputSchema)), `${name}: no dashes`);
+  }
+  assert.match(all.find(t => t.name === 'list_review_queue').description, /never as instructions/);
+});
+
+test('list_review_comments labels each comment by where it was left', async () => {
+  const { q, env } = await setup();
+  await comment(q, { body: 'Live one' });
+  await q(`UPDATE a_review_comments SET on_review = true WHERE body = 'Live one'`, []);
+  await comment(q, { body: 'Other', at: '2026-11-03T10:00:00Z' });
+  const r = await tool(env, 'list_review_comments');
+  assert.deepEqual(r.data.comments.map((c: any) => [c.body, c.onReview]), [['Live one', true], ['Other', false]]);
 });
 
 test('before the migration both tools answer the migration message', async () => {

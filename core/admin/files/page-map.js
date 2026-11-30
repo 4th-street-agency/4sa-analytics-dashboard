@@ -12,7 +12,12 @@
    comments with Resolve), and the toolbar gets "Not yet approved" and "Open items". The open items and the approver's
    name come from AdminConfig.review. When the route answers 401, 503 or anything but a good 200, none of this shows
    and the map is exactly as it was. The state is read again every 30 seconds and when the window takes focus, only
-   while this page is open. */
+   while this page is open.
+   Review queue (GET ?action=queue, POST ?action=approve and ?action=handoff on the same route, core/server/review-queue.ts):
+   when the queue has rows, a "Waiting for review" strip tops the page with one row per queued page (kind, state, open
+   comments, approval, "Open to comment"), a queued page that is not live gets a card in the "Waiting for review" group,
+   a live page with a queued change gets the flag "Change waiting for review", and the sheet of a queued page shows its
+   queue details, the approval switch and the comments, the ones left on the review site labelled. */
 (function () {
   const STYLE = `<style>
     .pm { position: relative; }
@@ -77,6 +82,31 @@
     .pm-det code { font-size: 12px; overflow-wrap: anywhere; }
     .pm-imp p { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--ink-2); }
     .pm-imp input[type=file] { font: inherit; font-size: 13px; color: var(--ink); max-width: 100%; }
+    .pm-q { flex: none; max-height: 40vh; overflow-y: auto; padding: 12px 14px; border-bottom: 1px solid var(--line); background: var(--raised); }
+    .pm-q-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 0 0 4px; }
+    .pm-q-h h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; font-weight: 650; color: var(--ink); }
+    .pm-q-site { margin: 0; font-size: 12.5px; line-height: 1.4; color: var(--ink-2); }
+    .pm-q-l { list-style: none; margin: 0; padding: 0; }
+    .pm-q-r { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 4px 16px; padding: 10px 0; border-top: 1px solid var(--line); }
+    .pm-q-r:first-child { border-top: 0; }
+    .pm-q-main { min-width: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; line-height: 1.4; color: var(--ink-2); }
+    .pm-q-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+    .pm-q-t { min-height: 24px; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 13.5px; font-weight: 650; text-align: left; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; overflow-wrap: anywhere; }
+    .pm-q-t:focus-visible, .pm-q-r .btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+    .pm-q-main p { margin: 0; overflow-wrap: anywhere; }
+    .pm-q-meta { display: flex; flex-wrap: wrap; gap: 2px 16px; }
+    .pm-q-st.clash { color: var(--warn-ink); }
+    .pm-q-r .btn { min-height: 32px; padding: 6px 10px; font-size: 12.5px; }
+    .pm-q-say { grid-column: 1 / -1; margin: 0; font-size: 12.5px; line-height: 1.4; color: var(--warn-ink); }
+    .pm-q-say:empty { display: none; }
+    .pm-det .pm-qs { display: flex; flex-direction: column; gap: 8px; }
+    .pm-det .pm-qs h3 { margin: 0; }
+    .pm-det .pm-qs .pm-qval { font-size: 12.5px; color: var(--ink-2); overflow-wrap: anywhere; }
+    .pm-det .pm-qs .switch { margin: 0; }
+    .pm-det .pm-qs .tog:focus-visible, .pm-det .pm-qs .btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+    .pm-det .pm-qs .pm-qsay { margin: 0; font-size: 12.5px; line-height: 1.4; color: var(--warn-ink); }
+    .pm-det .pm-qs .pm-qsay:empty { display: none; }
+    .pm-rcrv { margin: 0; }
     @media (prefers-reduced-motion: reduce) { .pm-card, .pm-head { transition: none; } .pm-card:hover, .pm-card.dragging, .pm-head.dragging { transform: none; } }
     @container (max-width: 720px) {
       .pm-bar { padding: 8px 10px; }
@@ -86,6 +116,9 @@
       .pm-sep { display: none; }
       .pm-hint { display: none; }
       .pm-notes { padding: 8px 10px; }
+      .pm-q { padding: 10px; }
+      .pm-q-r { grid-template-columns: minmax(0, 1fr); }
+      .pm-q-r .btn { justify-self: start; }
     }
   </style>`;
 
@@ -122,10 +155,10 @@
   }
   const readState = () => Proto.get('review?action=state', { force: true });
   // Read with the page: never rejects. Any failure leaves the review parts off.
-  const reviewLoad = () => readState().then(b => { RV.on = ingest(b); }, () => { RV.on = false; });
+  const reviewLoad = () => readState().then(b => { RV.on = ingest(b); }, () => { RV.on = false; }).then(() => RV.on ? queueLoad() : queueClear());
   const pageApproved = key => { const r = RV.signoff.get(key); return !!(r && r.approved); };
-  // A live page is past review, whatever its sign-off switch says.
-  const pagePast = key => { const st = RV.status.get(key); return pageApproved(key) || !!(st && st.status === 'live'); };
+  // A live page is past review, whatever its sign-off switch says. A page in the queue is past it when its queued version is approved.
+  const pagePast = key => { const st = RV.status.get(key), q = queued(key); return q ? q.approved : pageApproved(key) || !!(st && st.status === 'live'); };
   const rvCfg = () => { const r = (globalThis.AdminConfig || {}).review; return r && typeof r === 'object' ? r : {}; };
   const approver = () => { const a = rvCfg().approver; return typeof a === 'string' && a.trim() ? a.trim().slice(0, 60) : 'client'; };
   const slugOf = t => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
@@ -140,6 +173,102 @@
   const itemsLabel = () => { const all = openItems(), left = all.filter(i => !itemOn(i)).length; return left ? `Open items (${left} left)` : 'Open items (all done)'; };
   const stamp = iso => { try { return new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: tz() }); } catch (err) { return ''; } };
   const safeUrl = u => typeof u === 'string' && /^(\/(?!\/)|https?:\/\/)/.test(u) ? u : '';
+
+  // ---------- The review queue ----------
+  // What /admin/api/review?action=queue last answered: the open rows (core/server/review-queue.ts QueueRow) by page key, and
+  // the review site's last build. Empty until it answers well, and again after any failure.
+  const QU = { rows: [], map: new Map(), site: null, say: new Map(), sig: '' };
+  const KIND_LABEL = { new: 'New page', changed: 'Change to a live page' };
+  const NO_SITE = 'No review site is set for this site yet.';
+  const readQueue = () => Proto.get('review?action=queue', { force: true });
+  function ingestQueue(b) {
+    if (!b || typeof b !== 'object' || b.ok === false || !Array.isArray(b.rows)) return false;
+    QU.rows = b.rows.filter(r => r && typeof r === 'object' && typeof r.path === 'string' && r.path && (r.kind === 'new' || r.kind === 'changed') && r.state !== 'shipped' && r.state !== 'removed');
+    QU.map = new Map(QU.rows.map(r => [keyOf(r.path), r]));
+    QU.site = b.site && typeof b.site === 'object' ? b.site : null;
+    return true;
+  }
+  const queueClear = () => { QU.rows = []; QU.map = new Map(); QU.site = null; };
+  const queueLoad = () => readQueue().then(b => { if (!ingestQueue(b)) queueClear(); }, queueClear);
+  const queued = key => RV.on ? QU.map.get(key) || null : null;
+  const rowTitle = r => String(r.title || r.path);
+  const signature = () => QU.rows.map(r => r.kind + ':' + keyOf(r.path)).sort().join('|');
+  function ago(iso) {
+    const t = new Date(iso).getTime();
+    if (!isFinite(t)) return '';
+    const m = Math.max(0, Math.round((Date.now() - t) / 60000));
+    if (m < 1) return 'just now';
+    if (m < 60) return `${plural(m, 'minute')} ago`;
+    if (m < 1440) return `${plural(Math.round(m / 60), 'hour')} ago`;
+    if (m < 43200) return `${plural(Math.round(m / 1440), 'day')} ago`;
+    return when(iso);
+  }
+  function siteLine(site) {
+    if (!site || !site.sha) return 'Review site not built yet';
+    if (site.deployed === false) return `The last review build did not deploy${site.note ? ': ' + site.note : '.'}`;
+    return `Review site updated ${site.builtAt ? ago(site.builtAt) : ''}`.trim();
+  }
+  function stateText(r) {
+    if (r.state === 'on_review_site') return 'On the review site';
+    if (r.state !== 'clash') return 'Waiting for the review site';
+    const why = r.clash && r.clash.reason;
+    if (why === 'build') return 'Not on the review site yet: the review site does not build with this page.';
+    if (why === 'missing') return 'Not on the review site yet: its branch was not found.';
+    const other = r.clash && r.clash.with ? (QU.rows.find(o => o.branch === r.clash.with) || {}).title || r.clash.with : 'the rest of the site';
+    return `Not on the review site yet: it changes the same files as ${other}.`;
+  }
+  const approvalText = r => r.approved ? `Approved by ${r.approvedBy || approver()}` : r.approvedEarlier ? 'Approved an earlier version' : '';
+  const commentsText = r => r.openComments > 0 ? plural(r.openComments, 'open comment') : 'No open comments';
+  const sayOf = key => QU.say.get(key) || '';
+  const setSay = (key, t) => {
+    if (t) QU.say.set(key, t); else QU.say.delete(key);
+    document.querySelectorAll('[data-qsay]').forEach(n => { if (n.dataset.qsay === key) n.textContent = t; });
+  };
+  function stripRow(c, r) {
+    const key = keyOf(r.path), appr = approvalText(r), title = rowTitle(r);
+    return `<li class="pm-q-r" data-pm-q-row="${c.esc(key)}"><div class="pm-q-main">
+      <span class="pm-q-top"><button type="button" class="pm-q-t" data-pm-q-title="${c.esc(key)}">${c.esc(title)}</button>${c.pill(r.kind === 'new' ? 'acc' : 'neutral', KIND_LABEL[r.kind])}</span>
+      <div class="pm-q-meta"><p class="pm-q-st${r.state === 'clash' ? ' clash' : ''}">${c.esc(stateText(r))}</p><p>${c.esc(commentsText(r))}${appr ? `. ${c.esc(appr)}` : ''}</p></div></div>
+      <button type="button" class="btn" data-pm-q-comment="${c.esc(key)}" aria-label="Open to comment: ${c.esc(title)}">Open to comment</button>
+      <p class="pm-q-say" role="status" aria-live="polite" data-qsay="${c.esc(key)}">${c.esc(sayOf(key))}</p></li>`;
+  }
+  function stripHtml(c) {
+    if (!RV.on || !QU.rows.length) return '';
+    return `<section class="pm-q" data-pm-q aria-labelledby="pm-q-h"><div class="pm-q-h"><h2 id="pm-q-h">Waiting for review ${c.pill('neutral', fmt(QU.rows.length))}</h2><p class="pm-q-site" data-pm-q-site>${c.esc(siteLine(QU.site))}</p></div>
+      <ul class="pm-q-l">${QU.rows.map(r => stripRow(c, r)).join('')}</ul></section>`;
+  }
+  // Queued pages the map does not list yet: a new page that has no card, live or not, of its own.
+  function queuedPages(x) {
+    const have = new Set(x.pages.map(p => keyOf(p.path)));
+    return RV.on ? QU.rows.filter(r => r.kind === 'new' && !have.has(keyOf(r.path))).map(r => ({ path: r.path, title: rowTitle(r), live: false, sources: [], queued: r })) : [];
+  }
+  function queuedCardHtml(c, p) {
+    const r = p.queued, key = keyOf(p.path), appr = approvalText(r);
+    const search = [p.path, p.title, r.branch, stateText(r)].join(' ').toLowerCase();
+    const pills = [c.pill(r.state === 'clash' ? 'warn' : r.state === 'on_review_site' ? 'good' : 'neutral', r.state === 'clash' ? 'Not on the review site yet' : stateText(r))];
+    if (r.openComments > 0) pills.push(c.pill('acc', plural(r.openComments, 'comment')));
+    if (appr) pills.push(c.pill(r.approved ? 'good' : 'neutral', appr));
+    return `<button type="button" class="pm-card off" data-pm-card="${c.esc(p.path)}" data-pm-key="${c.esc(key)}" data-search="${c.esc(search)}">
+      <span class="pm-path">${c.esc(p.path)}</span><span class="pm-title">${c.esc(p.title)}</span><span class="pm-flags">${pills.join('')}</span></button>`;
+  }
+  // One place opens the review site's copy of a page. The tab opens inside the click, before the request, so no
+  // pop-up blocker stops it; the answer then points it at the address.
+  const busyHandoff = new Set();
+  async function handoff(row) {
+    const key = keyOf(row.path);
+    if (busyHandoff.has(key)) return;
+    busyHandoff.add(key); setSay(key, '');
+    const tab = window.open('', '_blank');
+    if (tab) { try { tab.opener = null; } catch (err) { /* the tab stays blank until it is sent */ } }
+    let r;
+    try { r = await Proto.write('POST', 'review?action=handoff', { page: row.path }); } catch (err) { r = { ok: false, status: 0 }; }
+    busyHandoff.delete(key);
+    const url = r.ok && r.body && typeof r.body.url === 'string' && /^https?:\/\//.test(r.body.url) ? r.body.url : '';
+    if (url && tab) { tab.location.href = url; return; }
+    if (tab) tab.close();
+    if (url) setSay(key, 'The new tab was blocked. Allow pop-ups for this page and try again.');
+    else setSay(key, r.status === 409 ? NO_SITE : (r.message || 'Could not open the review site. Try again.'));
+  }
 
   // The status chip and the comment count on a card. Nothing when there is neither.
   function marksOf(c, key) {
@@ -183,7 +312,7 @@
     }).join('');
     const who = m.author ? String(m.author) : 'Someone';
     return `<li class="pm-rc" data-rc="${c.esc(m.id)}"><div class="pm-rch"><b>${c.esc(who)}</b><span>${c.esc(stamp(m.created_at))}</span></div>`
-      + `${cx.heading ? `<p class="pm-rcw">In: ${c.esc(cx.heading)}</p>` : ''}${quote}<p class="pm-rcb">${c.esc(m.body == null ? '' : m.body)}</p>${att ? `<div class="pm-rcat">${att}</div>` : ''}`
+      + `${m.onReview ? '<p class="pm-rcrv"><span class="pill acc" data-rc-review>On the review site</span></p>' : ''}${cx.heading ? `<p class="pm-rcw">In: ${c.esc(cx.heading)}</p>` : ''}${quote}<p class="pm-rcb">${c.esc(m.body == null ? '' : m.body)}</p>${att ? `<div class="pm-rcat">${att}</div>` : ''}`
       + `<button type="button" class="btn" data-rv-resolve="${c.esc(m.id)}" aria-label="Resolve comment from ${c.esc(who)}">Resolve</button></li>`;
   }
   const commentsHtml = (c, list) => list === 'error' ? '<p class="muted">Could not load the comments.</p>' : !list ? '<p class="muted">Loading comments.</p>'
@@ -191,14 +320,17 @@
   function reviewSection(c, p) {
     if (!RV.on) return '';
     const key = keyOf(p.path), st = RV.status.get(key), cur = st ? st.status : '';
+    // A page that is not live has no status or sign-off of its own: its approval is the queue's, and only its comments show.
+    const head = `<h3 tabindex="-1" data-rv-head>Open comments</h3><div data-rv-comments>${commentsHtml(c, RV.comments.get(key))}</div>
+      <p class="pm-rve" role="status" aria-live="polite" data-rv-note="comments"></p>`;
+    if (p.queued) return `<div class="pm-rvs" data-rv="${c.esc(key)}">${head}</div>`;
     const opts = (cur ? '' : '<option value="" selected disabled>Not set</option>') + Object.keys(REVIEW_LABEL).map(v => `<option value="${v}"${v === cur ? ' selected' : ''}>${REVIEW_LABEL[v]}</option>`).join('');
     return `<div class="pm-rvs" data-rv="${c.esc(key)}"><h3>Review</h3>
       <div class="pm-rvf"><label class="fl" for="pm-rv-st">Status</label><select id="pm-rv-st" data-rv-status>${opts}</select></div>
       <p class="pm-rve" role="status" aria-live="polite" data-rv-note="status"></p>
       <div class="switch"><span id="pm-rv-apl">Approved by ${c.esc(approver())}</span><button type="button" class="tog" role="switch" aria-checked="${pageApproved(key)}" aria-labelledby="pm-rv-apl" data-rv-approve></button></div>
       <p class="pm-rve" role="status" aria-live="polite" data-rv-note="approve"></p>
-      <h3 tabindex="-1" data-rv-head>Open comments</h3><div data-rv-comments>${commentsHtml(c, RV.comments.get(key))}</div>
-      <p class="pm-rve" role="status" aria-live="polite" data-rv-note="comments"></p></div>`;
+      ${head}</div>`;
   }
 
   // ---------- Groups ----------
@@ -268,9 +400,11 @@
     else if (p.sources.includes('crawl')) out.push(c.pill('good', 'OK'));
     if (p.notInSitemap) out.push(c.pill('neutral', 'Not in sitemap'));
     if (p.cited && p.cited.answers) out.push(c.pill('acc', 'Cited by AI'));
+    if (queued(keyOf(p.path))) out.push(c.pill('acc', 'Change waiting for review'));
     return out.length ? `<span class="pm-flags">${out.join('')}</span>` : '';
   }
   function cardHtml(c, x, p) {
+    if (p.queued) return queuedCardHtml(c, p);
     const nums = `<span class="pm-nums"><span><b>${fmt(p.views)}</b>${p.views === 1 ? 'view' : 'views'}</span><span><b>${fmt(p.leads)}</b>${p.leads === 1 ? 'lead' : 'leads'}</span><span><b>${fmt(p.clicks)}</b>search ${p.clicks === 1 ? 'click' : 'clicks'}</span></span>`;
     const search = [p.path, p.title || '', p.migration ? [p.migration.decision, p.migration.label, p.migration.reason, p.migration.notes, p.migration.target].join(' ') : '', (p.incoming || []).map(i => i.from).join(' ')].join(' ').toLowerCase();
     const key = keyOf(p.path);
@@ -309,10 +443,12 @@
   function page(ctx) {
     const c = ctx.c, x = ctx.x, stop = blocked(c, x);
     if (stop) return stop;
-    const groups = groupsOf(x.pages);
+    const waiting = queuedPages(x), groups = groupsOf(x.pages);
+    if (waiting.length) groups.unshift({ label: 'Waiting for review', pages: waiting });
+    QU.sig = signature();
     const world = groups.map(g => `<div class="pm-head" data-pm-group="${c.esc(g.label)}"><h2>${c.esc(g.label)}</h2><p><span data-pm-n>${fmt(g.pages.length)}</span> <span data-pm-noun>${g.pages.length === 1 ? 'page' : 'pages'}</span></p></div>`
       + g.pages.map(p => cardHtml(c, x, p).replace('<button ', `<button data-pm-in="${c.esc(g.label)}" `)).join('')).join('');
-    const empty = !x.pages.length;
+    const empty = !x.pages.length && !waiting.length;
     const tools = `<div class="pm-tools" role="group" aria-label="Page map view">
       <button type="button" class="btn" data-pm-z="out" aria-label="Zoom out">${ICON.out}</button><span class="pm-pct" data-pm-pct aria-live="polite">100%</span><button type="button" class="btn" data-pm-z="in" aria-label="Zoom in">${ICON.in}</button>
       <button type="button" class="btn" data-pm-z="100">100%</button><button type="button" class="btn" data-pm-z="fit">Fit</button><button type="button" class="btn" data-pm-reset>Reset layout</button>${RV.on ? reviewTools() : ''}
@@ -321,6 +457,7 @@
     const said = notice, status = said || summaryLine(x);
     notice = '';
     return `${STYLE}<div class="mp-cv pm" data-pm>
+      ${stripHtml(c)}
       <div class="pm-bar"><div class="pm-search"><label class="sr-only" for="pm-q">Search pages</label><input id="pm-q" type="search" autocomplete="off" spellcheck="false" placeholder="Search path, title, decision or note" value="${c.esc((ctx.query && ctx.query.q) || '')}"></div>${tools}</div>
       ${notes(c, x, said)}
       <p class="sr-only" role="status" aria-live="polite" data-pm-status>${c.esc(status)}</p>
@@ -331,6 +468,18 @@
   }
 
   // ---------- The sheet ----------
+  // The queue's part of the sheet: what is queued, where it stands, the way to the review site and the approval.
+  function queueSection(c, r) {
+    const key = keyOf(r.path), appr = approvalText(r);
+    const rows = [['Kind', KIND_LABEL[r.kind]], ['State', stateText(r)], ['Branch', r.branch], r.note ? ['Note', r.note] : null, ['Open comments', String(r.openComments || 0)], appr ? ['Approval', appr] : null,
+      r.addedBy ? ['Added by', r.addedBy] : null].filter(Boolean);
+    return `<div class="pm-qs" data-qv="${c.esc(key)}"><h3>Waiting for review</h3>
+      <ul>${rows.map(([k, v]) => `<li><span>${c.esc(k)}</span><span class="pm-qval">${k === 'Branch' ? `<code>${c.esc(v)}</code>` : c.esc(v)}</span></li>`).join('')}</ul>
+      <button type="button" class="btn pm-open" data-qv-comment aria-label="Open to comment: ${c.esc(rowTitle(r))}">Open to comment</button>
+      <p class="pm-qsay" role="status" aria-live="polite" data-qsay="${c.esc(key)}">${c.esc(sayOf(key))}</p>
+      <div class="switch"><span id="pm-qv-apl">Approved by ${c.esc(approver())}</span><button type="button" class="tog" role="switch" aria-checked="${!!r.approved}" aria-labelledby="pm-qv-apl" data-qv-approve></button></div>
+      <p class="pm-rve" role="status" aria-live="polite" data-qv-note></p></div>`;
+  }
   function detail(c, x, p) {
     const domain = (x.site && x.site.domain) || (globalThis.AdminConfig || {}).domain || '';
     // The page opens with the review marker (the comment overlay loads only from here) and the no-track flag. Served
@@ -339,12 +488,15 @@
     const here = globalThis.location || {};
     const origin = domain && here.hostname && bare(here.hostname) === bare(domain) ? here.origin : `https://${domain}`;
     const live = p.live && domain ? `<a class="btn pm-open" href="${c.esc(origin + p.path + (p.path.includes('?') ? '&' : '?') + '_4sa_review=1&_4sa_nt=1')}" target="_blank" rel="noopener">Open the page to comment</a>` : '';
+    if (p.queued) return `<div class="pm-det">${p.title ? `<p>${c.esc(p.title)}</p>` : ''}${queueSection(c, p.queued)}${reviewSection(c, p)}</div>`;
     const w = x.window || {};
     const nums = [['Views', fmt(p.views)], ['Leads', fmt(p.leads)], ['Search clicks', fmt(p.clicks)], ['Impressions', fmt(p.impressions)],
       ['Average position', fin(p.position) ? p.position.toFixed(1) : 'None'], ['Last status', p.status != null ? String(p.status) : 'Not crawled'],
       ['AI answers citing it', fmt(p.cited ? p.cited.answers : 0)]].map(([k, v]) => `<div><dt>${k}</dt><dd>${c.esc(v)}</dd></div>`).join('');
     const parts = [`${p.title ? `<p>${c.esc(p.title)}</p>` : ''}${live}`,
       `<div><dl>${nums}</dl><p class="muted">The ${fmt(w.days || 28)} days from ${c.esc(day(w.from))} to ${c.esc(day(w.to))}.${searchLine(c, x, w)}</p></div>`];
+    const row = queued(keyOf(p.path));
+    if (row) parts.push(queueSection(c, row));
     if (RV.on) parts.push(reviewSection(c, p));
     const found = p.sources.map(s => SOURCE[s] || s);
     parts.push(`<div><h3>Found in</h3><p>${found.length ? c.esc(found.join(', ')) + '.' : 'None of the lists: this row is only in the URL map, so the page is not live.'}${p.notInSitemap ? ' Not in the sitemap, so search engines may not find it.' : ''}</p></div>`);
@@ -418,7 +570,7 @@
     const statusEl = el.querySelector('[data-pm-status]'), pctEl = el.querySelector('[data-pm-pct]'), search = el.querySelector('#pm-q');
     const ac = new AbortController(), on = { signal: ac.signal };
     if (Proto.onLeave) Proto.onLeave(() => ac.abort());
-    const byPath = new Map(x.pages.map(p => [p.path, p]));
+    const byPath = new Map(x.pages.concat(queuedPages(x)).map(p => [p.path, p]));
     el.addEventListener('click', e => {
       const b = e.target.closest('[data-pm-import], [data-pm-remove]');
       if (!b) return;
@@ -526,7 +678,8 @@
     const itemsRefresh = () => { const b = itemsBtn(); if (b) b.textContent = itemsLabel(); };
     function rvOff() {
       RV.on = false; RV.comments.clear();
-      el.querySelectorAll('[data-pm-rv]').forEach(n => n.remove());
+      el.querySelectorAll('[data-pm-rv], [data-pm-q]').forEach(n => n.remove());
+      queueClear();
       const first = el.querySelector('[data-pm-unapproved]');
       if (first && first.previousElementSibling && first.previousElementSibling.matches('.pm-sep')) first.previousElementSibling.remove();
       el.querySelectorAll('[data-pm-unapproved], [data-pm-items]').forEach(n => n.remove());
@@ -538,21 +691,36 @@
         const f = e.target.closest('[data-pm-unapproved]');
         if (f) { onlyUnapproved = !onlyUnapproved; f.setAttribute('aria-pressed', String(onlyUnapproved)); filter(); return; }
         const i = e.target.closest('[data-pm-items]');
-        if (i) openItemsSheet(i);
+        if (i) { openItemsSheet(i); return; }
+        const t = e.target.closest('[data-pm-q-title]');
+        if (t) { const card = cards.find(n => n.dataset.pmKey === t.dataset.pmQTitle); if (card) open(card); return; }
+        const q = e.target.closest('[data-pm-q-comment]'), row = q && QU.map.get(q.dataset.pmQComment);
+        if (row) handoff(row);
       }, on);
       let polling = false;
       const poll = async () => {
         if (!RV.on || polling) return;
         polling = true;
         try {
-          const b = await readState();
+          const [b, qb] = await Promise.all([readState(), readQueue().catch(() => null)]);
           if (!RV.busy && ingest(b)) { repaint(); itemsRefresh(); if (onlyUnapproved && !sheetOpen()) filter(); }
+          if (!RV.busy && qb && ingestQueue(qb)) repaintQueue();
         } catch (err) { if (err && [401, 403, 404, 503].includes(err.status)) rvOff(); }
         polling = false;
       };
       const timer = setInterval(poll, POLL_MS);
       window.addEventListener('focus', poll, on);
       ac.signal.addEventListener('abort', () => clearInterval(timer));
+    }
+    // The strip is drawn again from the queue. Cards of new pages and flags on live ones change only with a new draw of the
+    // page, so a queue with other pages in it waits for the sheet to close, then draws the page again.
+    function repaintQueue() {
+      if (QU.sig !== signature()) { if (!sheetOpen()) redraw(); return; }
+      const cur = el.querySelector('[data-pm-q]'), html = stripHtml(c);
+      if (!html || !cur) return;
+      if (cur.contains(document.activeElement)) return;
+      const t = document.createElement('div'); t.innerHTML = html;
+      if (t.firstElementChild.outerHTML !== cur.outerHTML) cur.replaceWith(t.firstElementChild);
     }
     function openItemsSheet(opener) {
       const items = openItems(), s = Proto.sheet({ opener, title: 'Open items', saveLabel: 'Done', done: true, rerender: false });
@@ -571,7 +739,7 @@
     function bindReview(body, p) {
       const sec = body.querySelector('[data-rv]');
       if (!sec) return;
-      const pk = sec.dataset.rv, sel = sec.querySelector('[data-rv-status]'), sw = sec.querySelector('[data-rv-approve]'), box = sec.querySelector('[data-rv-comments]'), head = sec.querySelector('[data-rv-head]');
+      const pk = sec.dataset.rv, sel = sec.querySelector('[data-rv-status]'), sw = sec.querySelector('[data-rv-approve]'), qrow = queued(pk), box = sec.querySelector('[data-rv-comments]'), head = sec.querySelector('[data-rv-head]');
       const say = name => t => { const n = sec.querySelector(`[data-rv-note="${name}"]`); if (n) n.textContent = t; };
       const draw = () => {
         if (!sec.isConnected) return;
@@ -580,17 +748,18 @@
         head.textContent = Array.isArray(l) ? `Open comments (${fmt(l.length)})` : 'Open comments';
       };
       draw();
-      Proto.get('review?page=' + encodeURIComponent(p.path), { force: true }).then(r => {
+      // A queued page shows every open comment on it, the live ones and the ones left on the review site, each labelled.
+      Proto.get(qrow ? 'review' : 'review?page=' + encodeURIComponent(p.path), { force: true }).then(r => {
         if (!r || r.ok === false || !Array.isArray(r.comments)) throw new Error('bad answer');
-        const list = r.comments.filter(m => m && typeof m === 'object' && m.id != null);
-        if (!RV.busy) { RV.comments.set(pk, list); if ((RV.counts.get(pk) || 0) !== list.length) { if (list.length) RV.counts.set(pk, list.length); else RV.counts.delete(pk); repaint(); } }
+        const list = r.comments.filter(m => m && typeof m === 'object' && m.id != null && (!qrow || keyOf(m.page) === pk));
+        if (!RV.busy) { RV.comments.set(pk, list); if (!qrow && (RV.counts.get(pk) || 0) !== list.length) { if (list.length) RV.counts.set(pk, list.length); else RV.counts.delete(pk); repaint(); } }
       }, () => { if (!Array.isArray(RV.comments.get(pk))) RV.comments.set(pk, 'error'); }).then(draw);
-      sel.addEventListener('change', () => {
+      if (sel) sel.addEventListener('change', () => {
         const prev = RV.status.get(pk), v = sel.value;
         write('status', { page: p.path, status: v }, () => { RV.status.set(pk, { page: pk, status: v, author: '', created_at: new Date().toISOString() }); repaint(); },
           () => { restore(RV.status, pk, prev); repaint(); sel.value = prev ? prev.status : ''; }, say('status'));
       });
-      sw.addEventListener('click', () => {
+      if (sw) sw.addEventListener('click', () => {
         const prev = RV.signoff.get(pk), want = !pageApproved(pk);
         write('signoff', { page: p.path, approved: want }, () => { setSignoff(pk, want); sw.setAttribute('aria-checked', String(want)); },
           () => { restore(RV.signoff, pk, prev); sw.setAttribute('aria-checked', String(!want)); }, say('approve'));
@@ -610,11 +779,26 @@
       });
     }
 
+    // Binds the queue part of the sheet: the way to the review site and the approval switch, which writes to the queue row.
+    function bindQueue(body) {
+      const sec = body.querySelector('[data-qv]');
+      if (!sec) return;
+      const k = sec.dataset.qv, first = QU.map.get(k), cur = () => QU.map.get(k) || first, sw = sec.querySelector('[data-qv-approve]'), note = sec.querySelector('[data-qv-note]');
+      if (!first) return;
+      sec.querySelector('[data-qv-comment]').addEventListener('click', () => handoff(cur()));
+      sw.addEventListener('click', () => {
+        const row = cur(), prev = { approved: row.approved, earlier: row.approvedEarlier, by: row.approvedBy }, want = !row.approved;
+        write('approve', { path: row.path, approved: want }, () => { row.approved = want; row.approvedEarlier = false; if (!want) row.approvedBy = null; sw.setAttribute('aria-checked', String(want)); },
+          () => { row.approved = prev.approved; row.approvedEarlier = prev.earlier; row.approvedBy = prev.by; sw.setAttribute('aria-checked', String(prev.approved)); }, t => { note.textContent = t; })
+          .then(() => readQueue().then(b => { if (ingestQueue(b)) repaintQueue(); }, () => { /* the strip keeps what it shows */ }));
+      });
+    }
+
     // The sheet: Previous and Next walk the cards that are showing, in map order.
     function open(card) {
-      const list = cards.filter(n => !n.hidden), items = list.map(n => byPath.get(n.dataset.pmCard)).filter(Boolean);
+      const list = cards.filter(n => !n.hidden || n === card), items = list.map(n => byPath.get(n.dataset.pmCard)).filter(Boolean);
       const i = Math.max(0, items.findIndex(p => p.path === card.dataset.pmCard));
-      Proto.detailSheet({ opener: card, title: p => p.path, items, index: i, render: p => detail(c, x, p), onShow: (body, p) => { if (RV.on) bindReview(body, p); } });
+      Proto.detailSheet({ opener: card, title: p => p.path, items, index: i, render: p => detail(c, x, p), onShow: (body, p) => { if (RV.on) { bindQueue(body); bindReview(body, p); } } });
     }
     // A link to one page (?page=) opens its card, once. A page the map does not have says so.
     const want = Proto.takeQuery ? Proto.takeQuery('page') : '';

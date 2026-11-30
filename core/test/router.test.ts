@@ -7,7 +7,7 @@ import { makeEnv, newDb, signIn, SITE } from './helpers.ts';
 // The paths each workstream fills in. Until then each answers 503 Not built yet. BUILT are the ones that have landed:
 // signed out, each answers 401 from its own handler. mcp has no browser session: with no ANALYTICS_MCP_KEY set it answers 503.
 const BUILT = ['google/connect', 'google/callback', 'content/search', 'content/health', 'ai/audit', 'content/keywords', 'content/competitors',
-  'content/suggestions', 'content/calendar', 'mcp', 'agent-keys', 'page-map', 'review',
+  'content/suggestions', 'content/calendar', 'mcp', 'agent-keys', 'page-map', 'review', 'review/site', 'handoff',
   'heatmaps', 'ab', 'ab/active'];
 const STUBS: string[] = [];
 
@@ -20,8 +20,8 @@ test('known paths reach their handler, unknown paths are 404, and a nested path 
     return { status: res.status, body: await res.json() as any };
   };
   assert.deepEqual(Object.keys(ROUTES).sort(), ['cron', 'prompts', 'ai/answers', 'content/summary', ...BUILT, ...STUBS].sort(), 'every route the plan names, and no others');
-  // ab/active is public on purpose: the edge middleware reads it with no session.
-  for (const p of BUILT) assert.equal((await call(`/admin/api/${p}?x=1`)).status, p === 'mcp' ? 503 : p === 'ab/active' ? 200 : 401, p);
+  // ab/active is public on purpose: the edge middleware reads it with no session. review/site and handoff are public too, but answer 404 off the review deploy.
+  for (const p of BUILT) assert.equal((await call(`/admin/api/${p}?x=1`)).status, p === 'mcp' ? 503 : p === 'ab/active' ? 200 : p === 'review/site' || p === 'handoff' ? 404 : 401, p);
   for (const p of STUBS) {
     const r = await call(`/admin/api/${p}?x=1`);
     assert.deepEqual([r.status, r.body], [503, { ok: false, message: 'Not built yet.' }], p);

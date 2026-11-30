@@ -46,4 +46,23 @@ export function stateOf(d) {
   return { ok: true, status: d.status, signoff: d.signoff, counts };
 }
 
+const QT = '2026-11-30T14:00:00.000Z';
+const qrow = o => ({ id: 'q-' + o.path, path: o.path, title: o.title, kind: o.kind || 'new', branch: o.branch, note: null, state: 'waiting', clash: null, approved: false, approvedBy: null, approvedAt: null, approvedEarlier: false, openComments: 0, addedBy: 'jo', addedAt: QT, updatedAt: QT, ...o });
+
+/** The review queue as GET /admin/api/review?action=queue answers it (core/server/review-queue.ts): a fresh, mutable copy.
+ * Neutral paths and titles only. The clash rows name each reason. */
+export function queueData() {
+  return {
+    rows: [
+      qrow({ path: '/guides/sample-new-guide', title: 'Sample new guide', branch: 'page/sample-new-guide', state: 'waiting', openComments: 2 }),
+      qrow({ path: '/pricing-preview', title: 'Pricing preview', branch: 'page/pricing-preview', state: 'clash', clash: { branch: 'page/pricing-preview', with: 'page/sample-new-guide', files: ['nav.txt'], reason: 'conflict' }, approvedEarlier: true }),
+      qrow({ path: '/services', title: 'Services rewrite', kind: 'changed', branch: 'page/services-rewrite', state: 'on_review_site', approved: true, approvedBy: 'sam', approvedAt: QT, openComments: 1 }),
+      qrow({ path: '/team-page', title: 'Team page', branch: 'page/team-page', state: 'clash', clash: { branch: 'page/team-page', with: null, files: [], reason: 'build' } }),
+      qrow({ path: '/faq-draft', title: 'FAQ draft', branch: 'page/faq-draft', state: 'clash', clash: { branch: 'page/faq-draft', with: null, files: [], reason: 'missing' } })
+    ],
+    site: { sha: 'abc1234', builtAt: new Date(Date.now() - 3 * 3600 * 1000).toISOString(), branches: ['page/sample-new-guide', 'page/services-rewrite'], deployed: true, note: null },
+    reviewUrl: 'https://review.sample.test'
+  };
+}
+
 export const shapes = () => [['page map, the pages the review fixture names', { group: 'page-map', x: mapFull() }]];

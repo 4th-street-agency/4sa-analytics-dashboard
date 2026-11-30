@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { login, logout, me, verify, LOGIN_LIMIT } from '../server/auth.ts';
+import { login, logout, me, verify, LOGIN_LIMIT, PASS_COOKIE, PASS_HOURS, reviewLanding, safeNext } from '../server/auth.ts';
+import { readPass } from '../edge/review-gate.ts';
 import { data } from '../server/data.ts';
 import { status } from '../server/status.ts';
 import type { Env } from '../server/shared.ts';
-import { makeEnv, newDb, NOW, SITE, type Clock } from './helpers.ts';
+import { makeEnv, newDb, NOW, SECRET, SITE, type Clock } from './helpers.ts';
 
 let ipN = 0;
 const loginReq = (email: string, ip = `198.51.100.${++ipN % 250}`) => new Request(`${SITE}/admin/api/login`, {
@@ -352,4 +353,202 @@ test('a 200 from me with the marker and no renewal writes no cookie', async () =
     assert.equal(res.status, 200);
     assert.deepEqual(res.headers.getSetCookie(), [], sentCookie);
   }
+});
+
+// ---------- The review site: where sign-in returns to, and the review pass ----------
+// The review deploy is the one with ANALYTICS_REVIEW_SITE=1. There, sign-in carries the page the person came from and
+// sets the review pass (a_review_pass) the edge gate reads; everywhere else nothing changes.
+
+const PASS_SET = /^a_review_pass=([A-Za-z0-9._-]+); Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=43200$/;
+const PASS_CLEAR = 'a_review_pass=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax';
+const passOf = (res: Response) => res.headers.getSetCookie().find(c => c.startsWith(`${PASS_COOKIE}=`));
+const reviewEnv = (env: Env, over: Partial<Env> = {}): Env => ({ ...env, ANALYTICS_REVIEW_SITE: '1', ...over });
+/** A login whose link is logged (preview, no email key), with the body as given. */
+async function loggedLink(env: Env, body: Record<string, unknown>): Promise<string> {
+  let link = '';
+  const e = { ...env, VERCEL_ENV: 'preview', log: (m: string) => { link = m.slice(m.indexOf('http')); } };
+  const res = await login(new Request(`${SITE}/admin/api/login`, {
+    method: 'POST', headers: { 'content-type': 'application/json', origin: SITE, 'x-forwarded-for': `198.51.100.${++ipN % 250}` }, body: JSON.stringify(body)
+  }), e);
+  assert.equal(res.status, 200);
+  return link;
+}
+
+test('safeNext keeps site paths and refuses everything else', () => {
+  for (const ok of ['/', '/guides/new?x=1', '/guides/new#part', '/a/b/c', '/' + 'a'.repeat(299)]) assert.equal(safeNext(ok), ok, ok);
+  const bad: unknown[] = [
+    '//evil.sample.test', '/\\evil.sample.test', 'https://evil.sample.test', 'http://evil.sample.test/x', '%2F%2Fevil.sample.test',
+    '/%2F%2Fevil.sample.test', '/%5Cevil.sample.test', '/%2f%5cevil.sample.test', '', 'guides', 'javascript:alert(1)', '/' + 'a'.repeat(300),
+    '/a\u0000b', '/\t/evil.sample.test', '/\n/evil.sample.test', '/a\\b', '/%E0%A4%A', ' /guides', null, undefined, 42, { toString: () => '/x' }
+  ];
+  for (const raw of bad) assert.equal(safeNext(raw), '/', JSON.stringify(String(raw)));
+  // Whatever it is given, the answer resolves on this site.
+  for (const raw of [...bad, '/guides/new?x=1']) assert.equal(new URL(safeNext(raw), 'https://review.sample.test').origin, 'https://review.sample.test');
+});
+
+// Dot segments: '/.//evil.sample.test' parses to the path '//evil.sample.test', which a browser reads as another host.
+// Every next is resolved first and checked as the path it becomes, so none of these leaves the site.
+const REVIEW_HOST = 'https://review.sample.test';
+const DOT_TRICKS = [
+  '/.//evil.sample.test', '/a/..//evil.sample.test', '/%2e//evil.sample.test', '/./\\evil.sample.test', '/%2e%2e//evil.sample.test',
+  '/..//evil.sample.test', '/a/./..//evil.sample.test', '/.\t//evil.sample.test', '/.\n//evil.sample.test', '/\t.//evil.sample.test',
+  '/%2E//evil.sample.test', '/.%2e//evil.sample.test', '/%2e./evil.sample.test/..//evil.sample.test', '/a/b/../..//evil.sample.test',
+  '/./%2F/evil.sample.test', '/././/evil.sample.test', '/a/.././/evil.sample.test?x=1#y', '/.//evil.sample.test/x?y=1'
+];
+/** Where a Location built from x takes a browser on the review site. */
+const lands = (location: string) => new URL(location, REVIEW_HOST);
+
+test('safeNext resolves dot segments, so no next becomes //host', () => {
+  for (const raw of DOT_TRICKS) {
+    const next = safeNext(raw);
+    assert.ok(next.startsWith('/') && !next.startsWith('//') && !next.includes('\\'), `${JSON.stringify(raw)} -> ${next}`);
+    assert.equal(lands(next).host, 'review.sample.test', JSON.stringify(raw));
+    const landing = reviewLanding(raw);
+    assert.equal(lands(landing).host, 'review.sample.test', `${JSON.stringify(raw)} -> ${landing}`);
+    assert.ok(!landing.startsWith('//'), `${JSON.stringify(raw)} -> ${landing}`);
+  }
+  // What comes back is the resolved path, never the raw string, and resolving it again changes nothing.
+  assert.equal(safeNext('/a/b/../c?x=1#y'), '/a/c?x=1#y');
+  assert.equal(safeNext('/./guides/new'), '/guides/new');
+  for (const raw of [...DOT_TRICKS, '/a/b/../c', '/guides/new?x=1#part']) assert.equal(safeNext(safeNext(raw)), safeNext(raw), JSON.stringify(raw));
+});
+
+test('reviewLanding(safeNext(x)) stays on the site for every mix of tricky parts', () => {
+  const heads = ['', '/', '/a', '/a/b', '/.', '/..', '/%2e', '/%2E%2E', '/.%2e', '/a/.', '/a/..', '/./.', '/\t.', '/.\n'];
+  const joins = ['/', '//', '/./', '/../', '\\', '/\\', '/%2f', '/%5c', '/%2e/', '/%2e%2e/', '/./\\'];
+  const tails = ['evil.sample.test', 'evil.sample.test/x', 'evil.sample.test?x=1', 'evil.sample.test#y', '@evil.sample.test', ''];
+  let n = 0;
+  for (const h of heads) for (const j of joins) for (const t of tails) {
+    const raw = h + j + t;
+    const landing = reviewLanding(safeNext(raw));
+    n++;
+    assert.equal(lands(landing).host, 'review.sample.test', `${JSON.stringify(raw)} -> ${landing}`);
+    assert.ok(landing.startsWith('/') && !landing.startsWith('//') && !landing.includes('\\'), `${JSON.stringify(raw)} -> ${landing}`);
+  }
+  assert.ok(n > 900, `${n} inputs`);
+});
+
+test('verify on the review deploy never sends a dot-segment next off the site', async () => {
+  const { q } = await newDb();
+  const review = reviewEnv(makeEnv(q));
+  let n = 0;
+  for (const bad of DOT_TRICKS) {
+    // Carried in by the sign-in card, and edited into a link by hand.
+    const carried = await loggedLink(review, { email: `d${++n}@team.sample.test`, next: bad });
+    const edited = (await loggedLink(review, { email: `d${++n}@team.sample.test` })) + `&next=${encodeURIComponent(bad)}`;
+    for (const link of [carried, edited]) {
+      const res = await verify(new Request(link), review);
+      assert.equal(res.status, 303);
+      const location = res.headers.get('location')!;
+      assert.equal(lands(location).host, 'review.sample.test', `${JSON.stringify(bad)} -> ${location}`);
+      assert.ok(!location.startsWith('//'), `${JSON.stringify(bad)} -> ${location}`);
+    }
+  }
+});
+
+test('the review pass follows the session on the review deploy', async () => {
+  const { q } = await newDb();
+  const clock: Clock = { now: new Date(NOW) };
+  const { env, sent } = withMail(makeEnv(q, {}, clock));
+  const { cookie } = await signedIn(env, sent);
+  const review = reviewEnv(env);
+
+  const ok = await me(get('/admin/api/me', `${cookie}; a_review=1`), review);
+  assert.equal(ok.status, 200);
+  const set = PASS_SET.exec(passOf(ok) || '');
+  assert.ok(set, `me sets the pass: ${JSON.stringify(ok.headers.getSetCookie())}`);
+  assert.equal(PASS_HOURS, 12);
+  assert.equal(await readPass(SECRET, set![1]!, NOW.getTime()), 'person@sample.test', 'the gate reads it back as the email');
+  assert.equal(Number(set![1]!.split('.')[2]), NOW.getTime() + 12 * 3_600_000, 'it lasts 12 hours from now');
+  assert.equal(await readPass(SECRET, set![1]!, NOW.getTime() + 12 * 3_600_000), null, 'and not a moment longer');
+
+  clock.now = new Date(NOW.getTime() + 3_600_000);
+  const later = PASS_SET.exec(passOf(await me(get('/admin/api/me', `${cookie}; a_review=1`), review)) || '');
+  assert.equal(Number(later![1]!.split('.')[2]), NOW.getTime() + 13 * 3_600_000, 'each 200 renews it');
+
+  for (const c of [undefined, 'a_review_pass=anything', `a_session=forged-token-value; a_review=1`]) {
+    const out = await me(get('/admin/api/me', c), review);
+    assert.equal(out.status, 401);
+    assert.deepEqual(out.headers.getSetCookie(), [MARKER_CLEAR, PASS_CLEAR], `signed out clears the pass: ${c}`);
+  }
+  clock.now = new Date(NOW.getTime() + 31 * DAY);
+  assert.deepEqual((await me(get('/admin/api/me', cookie), review)).headers.getSetCookie(), [MARKER_CLEAR, PASS_CLEAR], 'an ended session clears it');
+  clock.now = new Date(NOW);
+  const gone = await me(get('/admin/api/me', cookie), reviewEnv(env, { ANALYTICS_ALLOWLIST: '@team.sample.test' }));
+  assert.deepEqual([gone.status, gone.headers.getSetCookie()], [401, [MARKER_CLEAR, PASS_CLEAR]], 'leaving the allowlist clears it');
+
+  for (const flag of [undefined, '', '0', 'true', ' 1']) {
+    const plain = { ...env, ANALYTICS_REVIEW_SITE: flag };
+    assert.equal(passOf(await me(get('/admin/api/me', cookie), plain)), undefined, `no pass with ANALYTICS_REVIEW_SITE=${JSON.stringify(flag)}`);
+    assert.equal(passOf(await me(get('/admin/api/me'), plain)), undefined, `and no clear either: ${JSON.stringify(flag)}`);
+  }
+});
+
+test('login on the review deploy carries next into the link, and verify returns to it with the pass', async () => {
+  const { q } = await newDb();
+  const env = makeEnv(q);
+  const review = reviewEnv(env);
+
+  const link = await loggedLink(review, { email: 'person@sample.test', next: '/new-guide' });
+  assert.match(link, /^https:\/\/sample\.test\/admin\/api\/verify\?token=[A-Za-z0-9_-]+&next=%2Fnew-guide$/);
+  const v = await verify(new Request(link), review);
+  assert.equal(v.status, 303);
+  assert.equal(v.headers.get('location'), '/new-guide?_4sa_review=1');
+  const cookies = v.headers.getSetCookie();
+  assert.equal(cookies.length, 3, JSON.stringify(cookies));
+  assert.ok(SESSION_SET.test(cookies[0]!), cookies[0]);
+  assert.equal(cookies[1], 'a_review=1; Path=/; Secure; SameSite=Lax; Max-Age=2592000');
+  const pass = PASS_SET.exec(cookies[2]!);
+  assert.ok(pass, cookies[2]);
+  assert.equal(await readPass(SECRET, pass![1]!, NOW.getTime()), 'person@sample.test');
+
+  // A next that is not a site path is carried as /, and lands on the home page. Each try is its own team address, so the
+  // per-address sign-in limit does not stop the links.
+  let n = 0;
+  for (const bad of ['//evil.sample.test', 'https://evil.sample.test', '/\\evil.sample.test', '%2F%2Fevil.sample.test', '/%2F%2Fevil.sample.test', 'javascript:alert(1)']) {
+    const l = await loggedLink(review, { email: `p${++n}@team.sample.test`, next: bad });
+    assert.ok(l.endsWith('&next=%2F'), l);
+    assert.equal((await verify(new Request(l), review)).headers.get('location'), '/?_4sa_review=1', bad);
+    // And a link edited by hand to carry one is sent home too.
+    const edited = (await loggedLink(review, { email: `p${++n}@team.sample.test` })) + `&next=${encodeURIComponent(bad)}`;
+    assert.equal((await verify(new Request(edited), review)).headers.get('location'), '/?_4sa_review=1', `edited ${bad}`);
+  }
+
+  // A form post carries next too.
+  let formLink = '';
+  await login(new Request(`${SITE}/admin/api/login`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: SITE, 'x-forwarded-for': '198.51.100.251' },
+    body: 'email=person%40sample.test&next=%2Fguides%2Fnew' }), { ...review, VERCEL_ENV: 'preview', log: m => { formLink = m.slice(m.indexOf('http')); } });
+  assert.ok(formLink.endsWith('&next=%2Fguides%2Fnew'), formLink);
+
+  // Without next, sign-in on the review site opens the dashboard as before, with the pass.
+  const plainLink = await loggedLink(review, { email: `p${++n}@team.sample.test` });
+  assert.ok(!plainLink.includes('next='), plainLink);
+  const home = await verify(new Request(plainLink), review);
+  assert.equal(home.headers.get('location'), '/admin/');
+  assert.ok(PASS_SET.test(passOf(home) || ''), 'the pass is set');
+
+  // Off the review deploy: next is neither carried nor followed, and there is no pass.
+  const live = await loggedLink(env, { email: `p${++n}@team.sample.test`, next: '/new-guide' });
+  assert.ok(!live.includes('next='), live);
+  const lv = await verify(new Request(`${live}&next=%2Fnew-guide`), env);
+  assert.equal(lv.headers.get('location'), '/admin/');
+  assert.equal(passOf(lv), undefined);
+  assert.equal(lv.headers.getSetCookie().length, 2);
+});
+
+test('the review pass is signed with this deploy\'s secret', async () => {
+  const { q } = await newDb();
+  const review = reviewEnv(makeEnv(q));
+  const v = await verify(new Request(await loggedLink(review, { email: 'person@sample.test', next: '/x' })), review);
+  const value = PASS_SET.exec(passOf(v) || '')![1]!;
+  assert.equal(await readPass(Buffer.alloc(32, 7).toString('base64'), value, NOW.getTime()), null, 'another secret does not read it');
+  assert.ok(!value.includes(SECRET), 'the secret is not in the pass');
+});
+
+test('me says whether this deploy is the review site', async () => {
+  const { q } = await newDb();
+  const { env, sent } = withMail(makeEnv(q, {}, { now: new Date(NOW) }));
+  const { cookie } = await signedIn(env, sent);
+  assert.equal((await (await me(get('/admin/api/me', cookie), env)).json()).reviewSite, false, 'the live site says false');
+  assert.equal((await (await me(get('/admin/api/me', cookie), reviewEnv(env))).json()).reviewSite, true, 'the review site says true');
 });
