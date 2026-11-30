@@ -49,7 +49,8 @@
 //                            the page there (auth.ts mintHandoff and handoff). 409 when ANALYTICS_REVIEW_URL is unset, or
 //                            is not an https address without a user or password; 400 for a page pathOf refuses.
 // A second route, reviewSite below, is mounted at /admin/api/review/site: public, review deploy only, { ok, sha }.
-// Every request: signed out is 401 { ok: false, message: 'Sign in to review.' }; before the migration, 503 (42P01).
+// Every request: signed out is 401 { ok: false, message: 'Sign in to review.' }; before the migration, 503: a missing table (42P01),
+// or a missing column (42703), as on a 0.16.0 database that has not added on_review yet.
 // On the review deploy only: every 200 GET sets a fresh review pass (auth.ts passCookies), and every 401 clears it.
 // Every POST: same origin, else 403. Every POST except part: more than WRITES_PER_MINUTE writes a minute for the site, 429.
 // Resolved and deleted comments keep their row and are never returned. The latest status or sign-off row per key wins:
@@ -90,7 +91,7 @@ export interface ReviewState {
 }
 
 const refuse = (status: number, message: string, headers: Record<string, string> = {}) => json({ ok: false, message }, status, headers);
-const NOT_MIGRATED = (err: unknown) => !!err && typeof err === 'object' && (err as { code?: string }).code === '42P01';
+const NOT_MIGRATED = (err: unknown) => !!err && typeof err === 'object' && ['42P01', '42703'].includes(String((err as { code?: string }).code));
 const MIGRATE = 'The review needs the database migration. Run it (INSTALL.md step 3), then reload.';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const idOf = (v: unknown): string | null => (typeof v === 'string' && UUID.test(v.trim()) ? v.trim().toLowerCase() : null);

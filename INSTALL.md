@@ -385,7 +385,7 @@ A review site lets the client open pages that are not live yet, and changes to l
 
 Every change to a setting below needs the Owner's yes, as in step 7. Refer to settings by name and never print a value.
 
-1. **Run the migration** (step 3) on the live site. It adds the review queue tables. Until it runs the queue is empty and the dashboard works as before.
+1. **Run the migration** (step 3) on the live site, before or with the update that brings this release. It adds the review queue tables and a column on review comments. Until it runs, review comments do not load on the overlay, on the page map or through `list_review_comments`: the review route answers 503 and the agent tool fails, each asking for the migration. The dashboard does not work as before without it.
 2. **Push the `review` branch once**, so Vercel gives it its fixed branch address, `<project>-git-review-<team>.vercel.app`. The default is that address: it needs no DNS. Open it in a signed-out browser (a private window). If it loads, even to a 404, it is reachable. If Vercel's own sign-in protection stops it, the Owner chooses between a custom subdomain (the domain owner adds a DNS record, then assign the subdomain to the `review` branch in Vercel) and turning that protection off for the project. The review site's own gate protects the pages either way. Vercel Authentication needs a Vercel account, so do not leave it on in front of a client.
 3. **Branch-scoped settings on `review`.** In Vercel, project Settings, Environment Variables, add each of these for the Preview environment and the git branch `review` only, with the same value as Production, so that sessions, sign-in links and sealed settings work across both deploys:
    - `DATABASE_URL`

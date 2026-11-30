@@ -56,6 +56,30 @@ test('a database migrated with the old status check takes live, and migrating ag
 const ANCHOR = { type: 'pin', path: 'main > h1', xPct: 12.5, yPct: 40, text: 'Repair', ctx: 'Repair' };
 const OTHER = 'other@team.sample.test';
 
+// A 0.16.0 database: the review tables as they were, before on_review and the queue tables. The code can reach a site
+// before its migration runs; the review route then says to run it, as it does before the first review migration.
+test('on a 0.16.0 database the review reads answer 503 with the migrate message, not 500', async () => {
+  const s = await setup();
+  await s.post('comment', say('/services/repair', 'Before the update'));
+  await s.q(`DROP TABLE a_review_site`);
+  await s.q(`DROP TABLE a_review_queue`);
+  await s.q(`ALTER TABLE a_review_comments DROP COLUMN on_review`);
+  const migrate = { ok: false, message: 'The review needs the database migration. Run it (INSTALL.md step 3), then reload.' };
+  for (const query of ['', '?page=/services/repair', '?page=%2Fservices%2Frepair', '?action=queue']) {
+    const r = await s.get(query);
+    assert.deepEqual([r.status, r.body], [503, migrate], `GET /admin/api/review${query}`);
+    const onReview = await reviewRoute(new Request(`${SITE}/admin/api/review${query}`, { headers: { cookie: s.cookie } }), asReview(s.env));
+    assert.equal(onReview.status, 503, `review deploy: GET /admin/api/review${query}`);
+  }
+  // The agent tool that reads the same comments says to migrate too, instead of that something went wrong.
+  const key = 'mcp-key-for-tests-0123456789-abcdefgh';
+  const res = await handle(new Request(`${SITE}/admin/api/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_review_comments', arguments: {} } }) }), { ...s.env, ANALYTICS_MCP_KEY: key } as Env);
+  const out = await res.json() as any;
+  assert.equal(out.result?.isError, true, JSON.stringify(out));
+  assert.match(out.result.content[0].text, /needs the database migration/, out.result.content[0].text);
+});
+
 async function setup() {
   const { q } = await newDb();
   const clock = { now: new Date(NOW) };

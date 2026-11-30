@@ -732,6 +732,8 @@ const authorityCap = () => `The monthly limit of keyword lookups is too close to
 // ---------- The request ----------
 
 const missingTable = (err: unknown) => !!err && typeof err === 'object' && (err as { code?: string }).code === '42P01';
+/** A table or a column the migration adds is not there yet (42P01, 42703): the code reached the site before its migration. */
+const notMigrated = (err: unknown) => missingTable(err) || (!!err && typeof err === 'object' && (err as { code?: string }).code === '42703');
 
 export const READ_ONLY = 'This key is read only.';
 async function runTool(c: Ctx, t: Tool, raw: unknown): Promise<ToolResult> {
@@ -743,7 +745,7 @@ async function runTool(c: Ctx, t: Tool, raw: unknown): Promise<ToolResult> {
     try {
       result = await t.run(c, checked.args);
     } catch (err) {
-      if (missingTable(err)) result = fail('This needs the database migration. Run it (INSTALL.md step 3).');
+      if (notMigrated(err)) result = fail('This needs the database migration. Run it (INSTALL.md step 3).');
       else if (err instanceof NotionError) result = fail(err.message);
       else if (err instanceof ConfigError) result = fail(err.message);
       else {
