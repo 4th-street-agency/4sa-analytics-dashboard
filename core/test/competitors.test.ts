@@ -315,6 +315,14 @@ test('keyword gaps keep the trade words rivals share and leave out each business
   assert.deepEqual(gaps, ['window repair mesa', 'window opener fix', 'emergency spring repair', 'best window repair']);
 });
 
+test('a site named only with trade words is never offered as its own rival', async () => {
+  const { q, env } = await setup(SCRIPT, { site: { name: 'Same Day Window Services', domain: 'samedaywindowservices.test' } });
+  await competitor(q, 'z9window.example', 'Z9 Window Service');
+  await competitor(q, 'lumenwindow.example', 'Lumen Window Service');
+  await run(q, { brands: ['Same Day Window Services', 'Same Day Window Service', 'SameDay Window Services LLC', 'Corvid Window Services'] });
+  assert.deepEqual((await warRoom(q, env)).namedBrands.map(b => b.name), ['Corvid Window Services']);
+});
+
 test('a rival named in AI answers that shares the site\'s trade words is offered; the site\'s own name is not', async () => {
   const { q, env } = await setup(SCRIPT, TRADE_SITE);
   await run(q, { brands: ['A1 Window Repair Service', 'Sample Day Window Repair Services', 'Sample Day Window Repair', 'SampleDayWindowRepair'] });

@@ -2,6 +2,15 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [0.15.1] 2026-11-30: rivals' own searches stay theirs
+
+### Fixed
+
+- **A rival's searches for its own name no longer show as keyword gaps.** 0.15.0 let them through two ways. A site often shows low in Google for a rival's name, which made the rival's own word look like a trade word; a word only one rival's names hold now stays that rival's. And a short search of a long name ("lumen windows" for Lumen Window Service) was not "most of the name"; once a name's trade words are known, its own words with one more word of the name are enough. Trade phrases rivals share are still shown, and a name of trade words alone still hides nothing until there is search data.
+- **A site named only with trade words is no longer offered as its own rival** under the brands named in AI answers, whatever its spacing, plurals or closing words ("LLC", "Services").
+
+**Action needed:** none beyond the update. No migration. The war room reads the stored rival keywords again, so nothing is paid for.
+
 ## [0.15.0] 2026-11-25: remove keywords, a card for every keyword, any agent
 
 ### Added

@@ -20,7 +20,7 @@
 // A refresh checks that it can afford each competitor (2 calls) before it starts it, and stops at the monthly limit
 // (ANALYTICS_DATAFORSEO_MONTHLY_CALLS), so a competitor is never half paid for. A wrong login ends the pull at the first refusal.
 
-import { commonWords, domainLabel, isBranded, nameGroups, WEAK } from './brand-match.ts';
+import { commonWords, domainLabel, isBranded, isOwnName, nameGroups, WEAK } from './brand-match.ts';
 import { AUTHORITY_CALLS, bareHost, bulkAuthority, domainOverview, lastFailure, listedMicro, rankedKeywords, spentBetween, usage, type Authority, type Ranked } from './dataforseo.ts';
 import { canEditKeywords, gscQueries, windowStart } from './keywords.ts';
 import { configured } from './keys.ts';
@@ -202,7 +202,8 @@ export async function namedBrands(q: Query, env: Env, request?: Request, known: 
     for (const name of new Set(brands)) {
       const key = squash(name);
       // A name seen already was checked then: answers repeat the same few brands, so each is matched once.
-      if (key.length < 3 || have.has(key) || (!by.has(key) && isBranded(name, mine, common))) continue;
+      // The site's own name is never its own rival, even when it is made only of trade words and so brands nothing.
+      if (key.length < 3 || have.has(key) || (!by.has(key) && (isOwnName(name, mine) || isBranded(name, mine, common)))) continue;
       const e = by.get(key) || { name, answers: 0, prompts: new Set<string>(), domains: new Map<string, number>() };
       e.answers++; e.prompts.add(String(r.prompt_id));
       for (const src of sources) if (ownsBrand(src, name)) e.domains.set(src.domain, (e.domains.get(src.domain) || 0) + 1);

@@ -127,6 +127,22 @@ test('a name with its own word brands a phrase only when that word is there: its
   assert.deepEqual(pickSeeds(all.filter(g => g.position >= 3), names, common), ['garage door repair', 'opener installation garage door', 'new garage door cost']);
 });
 
+test('a rival\'s brand searches stay its own, even when the site shows low for them and the name is long', () => {
+  // Found on a live site: the site showed at position 15 or so for searches of a rival's name, which made the rival's own
+  // word look like a trade word, and a two word search of a four word name ("lumen windows") was not "most of the name".
+  const site = ['Same Day Window Services', 'samedaywindowservices'];
+  const rivals = [['Z9 Window Service', 'z9window', 'Z9', 'Z9 Window'], ['Lumen Window Service', 'lumenwindow'], ['Corvid Window Services', 'corvidwindowservices'],
+    ['MasterLite Window Service', 'masterlitewindowservice'], ['On Point Window Service', 'onpointwindowservice']];
+  const names = rivals.flat();
+  const qs = at(15, 'z9 window repair', 'z9 window', 'z9 windows', 'z9 window service', 'z9 window cost', 'lumen window reviews', 'lumen windows', 'lumen window service',
+    'lumen window phoenix', 'lumen window cost', 'window repair', 'window installation cost', 'emergency window repair', 'window repair near me', 'broken window repair');
+  for (const common of [commonWords([site, ...rivals], []), commonWords([site, ...rivals], qs)]) {
+    yes(['z9 window service', 'z9 windows', 'z9 window careers', 'tommy owner z9 window', 'z9window.com', 'lumen windows', 'lumen window service phoenix', 'corvid window',
+      'masterlite window installation', 'on point windows', 'onpoint windows', 'on point window service'], names, common);
+    no(['window repair', 'window installation cost', 'emergency window repair', 'window service near me', 'point of sale window'], names, common);
+  }
+});
+
 test('words a search puts in front of any trade are not a brand', () => {
   const cases: Array<[string, string]> = [['Affordable Dental', 'affordable dental implants'], ['24/7 Plumbing', '24 7 plumbing near me'], ['Family Law Group', 'family law attorney'],
     ['Same Day Garage Door Services', 'same day garage door repair'], ['Emergency Plumbing Pros', 'emergency plumbing near me']];

@@ -77,8 +77,8 @@ export async function siteNames(q: Query, env: Env): Promise<string[]> {
 }
 
 export function commonWords(groups: string[][], queries: { keyword: string; impressions: number; position: number }[]): Set<string> {
-  const out = new Set(FILLER), businesses = new Map<string, number>(), names = new Set<string>();
-  for (const group of groups) {
+  const out = new Set(FILLER), businesses = new Map<string, number>(), names = new Set<string>(), onlyRival = new Map<string, boolean>();
+  for (const [g, group] of groups.entries()) {
     const mine = new Set<string>();
     for (const name of group) {
       const words = wordsOf(name);
@@ -89,7 +89,7 @@ export function commonWords(groups: string[][], queries: { keyword: string; impr
         if (isPlace(span.join(' '))) for (const w of span) out.add(stem(w));
       }
     }
-    for (const w of mine) businesses.set(w, (businesses.get(w) || 0) + 1);
+    for (const w of mine) { businesses.set(w, (businesses.get(w) || 0) + 1); onlyRival.set(w, g > 0 && !onlyRival.has(w)); }
   }
   for (const [w, n] of businesses) if (n >= 2) out.add(w);
   const seen = new Map<string, { queries: number; impressions: number; weighted: number }>();
@@ -104,7 +104,9 @@ export function commonWords(groups: string[][], queries: { keyword: string; impr
       seen.set(w, e);
     }
   }
-  for (const [w, e] of seen) if (e.queries >= TRADE_QUERIES && e.impressions > 0 && e.weighted / e.impressions > WINNING_AT) out.add(w);
+  // A word only one rival's names hold is that rival's own. The site often shows low for searches of a rival's name, which
+  // must not make the rival's word look like a trade word (groups[0] is the site, the rest are rivals).
+  for (const [w, e] of seen) if (e.queries >= TRADE_QUERIES && e.impressions > 0 && e.weighted / e.impressions > WINNING_AT && !(onlyRival.get(w) && businesses.get(w) === 1)) out.add(w);
   return out;
 }
 
@@ -132,6 +134,13 @@ function read(name: string): Name | null {
   };
 }
 
+/** Whether two names are the same name, whatever their spacing, plurals and closing business words ("LLC", "Services"). */
+export function isOwnName(name: string, names: string[]): boolean {
+  const key = (v: string) => { const w = wordsOf(v).map(stem); while (w.length > 1 && CLOSING.has(w[w.length - 1]!)) w.pop(); return w.join(''); };
+  const a = key(name);
+  return !!a && names.some(m => key(m) === a);
+}
+
 export function isBranded(phrase: string, names: string[], common: Set<string>): boolean {
   const p = wordsOf(phrase);
   if (!p.length) return false;
@@ -152,13 +161,17 @@ export function isBranded(phrase: string, names: string[], common: Set<string>):
     if (!n) continue;
     const own = n.own.filter(rare);
     // Run together, the name counts by a word of its own: one the phrase has as a word, or the name typed as one word.
-    const ownRun = (run: string | null) => !!run && own.length > 0 && (words.has(run) || own.some(w => words.has(w)));
+    const ownRun = (run: string | null) => !!run && own.length > 0 && (n.words.length > 1 || words.has(run) || own.some(w => words.has(w)));
     if (whole === n.run && ownRun(n.run)) return true;
     if (n.strong && ((n.run.length >= RUN_MIN && runs.has(n.run) && ownRun(n.run)) || (!!n.trimmed && n.trimmed.length >= RUN_MIN && runs.has(n.trimmed) && ownRun(n.trimmed)))) return true;
     if (n.words.length === 1) { if (n.own.length && words.has(n.own[0]!) && rare(n.own[0]!)) return true; continue; }
     // Its trade words alone are the trade, not the name: every own word must be there, not one of them.
     const hits = n.own.filter(w => words.has(w));
-    if (own.length && own.every(w => words.has(w)) && hits.length * 2 > n.words.length) return true;
+    // Every own word must be there. When some of the name's words are known trade words, the rest are its own, and two
+    // words of the name are enough: "lumen windows" is Lumen Window Service. With nothing known yet, more than half of
+    // the name is needed, so a name of trade words alone does not hide its trade before there is evidence.
+    const known = own.length < n.own.length;
+    if (own.length && own.every(w => words.has(w)) && (known ? hits.length >= 2 : hits.length * 2 > n.words.length)) return true;
   }
   return false;
 }
