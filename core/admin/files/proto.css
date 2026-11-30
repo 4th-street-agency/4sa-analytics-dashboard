@@ -314,7 +314,8 @@ a.btn { text-decoration: none; }
 
 /* Bare mode: the dashboard alone at full viewport, for the inspector and for embedding. */
 body.bare { padding: 0; }
-.bare .q, .bare .sub, .bare .controls { display: none; }
+/* .q here is the prototype's page title, a direct child of .wrap; other .q elements (the page map sheet's values) show. */
+.bare .wrap > .q, .bare .sub, .bare .controls { display: none; }
 .bare .wrap, .bare .frame { max-width: none !important; }
 .bare .app { height: 100vh; border-radius: 0 !important; box-shadow: none; }
 .card > .cbody { flex: 1; display: flex; flex-direction: column; }

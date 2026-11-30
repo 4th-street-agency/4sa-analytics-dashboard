@@ -313,4 +313,31 @@ export async function run({ open: openAny, ok, BASE, OUT, AXE }) {
       heads[0] === 'Home' && heads[1] === 'Offer' && heads[2] === 'Company' && !heads.includes('Services'), heads.join());
     await ctx.close();
   }
+
+  // The sheet's values (.pm-det .q): the query numbers, the URL map values and the "Sent here by" values. The dashboard's
+  // body is .bare, whose rule hides the prototype's title (.wrap > .q); it must not hide these.
+  {
+    const { ctx, page } = await open(1440, 900, { signedIn: true, pageMap: true }, { url: BASE + '#/page-map' });
+    await ready(page);
+    const values = async p => {
+      await card(page, p).click();
+      await page.waitForSelector('.fx-host.fx-open .pm-det');
+      const v = await page.evaluate(() => [...document.querySelectorAll('.fx-host .pm-det .q')].map(n => {
+        const r = n.getBoundingClientRect();
+        return { text: n.innerText.trim(), display: getComputedStyle(n).display, shown: r.width > 0 && r.height > 0 && n.checkVisibility() };
+      }));
+      if (p === '/old-services') await page.screenshot({ path: path.join(OUT, 'page-map-sheet-values.png') });
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('.fx-host'));
+      return v;
+    };
+    const seen = v => v.length > 0 && v.every(x => x.display !== 'none' && x.shown && x.text);
+    const home = await values('/'), old = await values('/old-services'), services = await values('/services');
+    ok('page map sheet shows query numbers and URL map values',
+      seen(home) && home.some(x => x.text === '210 clicks, 1,200 impressions, position 1.4') &&
+      seen(old) && old.some(x => x.text === 'Retire') && old.some(x => /^\/services \(301\)$/.test(x.text)) &&
+      seen(services) && services.some(x => x.text === 'Retire, 301'),
+      JSON.stringify({ home, old, services }));
+    await ctx.close();
+  }
 }
