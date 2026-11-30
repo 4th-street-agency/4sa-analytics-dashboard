@@ -609,6 +609,9 @@ CREATE TABLE IF NOT EXISTS a_review_queue (
 
 CREATE UNIQUE INDEX IF NOT EXISTS a_review_queue_open_path ON a_review_queue (lower(path)) WHERE state NOT IN ('shipped', 'removed');
 
+-- seq breaks a tie between rows queued at the same moment, so the queue order is always insertion order.
+ALTER TABLE a_review_queue ADD COLUMN IF NOT EXISTS seq bigserial;
+
 -- The review site's last build, one row (id 1): the commit it was built from, when, the branches in it, whether its
 -- deploy was confirmed ready, and a note when it was not.
 CREATE TABLE IF NOT EXISTS a_review_site (

@@ -141,3 +141,15 @@ test('openComments counts review comments only', async () => {
   await q(`INSERT INTO a_review_comments (page, anchor, body, on_review) VALUES ('/guide', '{}', 'Live note', false), ('/Guide/', '{}', 'Review note', true)`);
   assert.equal((await listQueue(q)).rows[0]!.openComments, 1);
 });
+
+test('queue order follows insertion even when two rows share added_at', async () => {
+  const { q } = await newDb();
+  // The same clock for every row, so only insertion order can tell them apart. Eight rows make a lucky uuid order
+  // very unlikely to pass by chance.
+  const paths = ['/p1', '/p2', '/p3', '/p4', '/p5', '/p6', '/p7', '/p8'];
+  for (const p of paths) await queuePage(q, 'person@sample.test', NOW, { path: p, title: 'A page', kind: 'new', branch: `page${p}` });
+  assert.deepEqual((await listQueue(q)).rows.map(r => r.path), paths);
+  await migrate(q);
+  await migrate(q);
+  assert.deepEqual((await listQueue(q)).rows.map(r => r.path), paths, 'migrating again leaves the order alone');
+});

@@ -93,7 +93,7 @@ async function siteOf(q: Query): Promise<ReviewSite> {
 /** The open rows, oldest first, and the review site's last build. */
 export async function listQueue(q: Query): Promise<{ rows: QueueRow[]; site: ReviewSite }> {
   const [rows, counts, site] = await Promise.all([
-    q(`SELECT ${COLS} FROM a_review_queue WHERE ${OPEN} ORDER BY added_at, id`, []), reviewCounts(q), siteOf(q)
+    q(`SELECT ${COLS} FROM a_review_queue WHERE ${OPEN} ORDER BY added_at, seq`, []), reviewCounts(q), siteOf(q)
   ]);
   return { rows: rows.map(r => rowOf(r, counts.get(pageKey(r.path)) ?? 0)), site };
 }
