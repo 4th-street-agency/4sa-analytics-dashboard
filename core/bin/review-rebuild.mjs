@@ -6,7 +6,8 @@
 //
 // Run it inside the site's repo, after a page branch is pushed or merged. It reads the open queue through the
 // agent endpoint (ANALYTICS_AGENT_KEY), merges each queued branch onto origin/main in a temporary worktree, builds,
-// pushes the result to the `review` branch only, waits for the deploy of that commit, then reports back.
+// pushes the result to the `review` branch only, waits for the deploy of that commit, checks that a signed-out
+// visitor is turned away (the gate is on), then reports back.
 // It never touches main and never pushes any other branch. Plain Node, no dependency.
 
 import { spawn } from 'node:child_process';
@@ -21,6 +22,7 @@ const DEFAULT_GATE = join(HERE, '..', 'edge', 'review-gate.ts');
 const REVIEW = 'review';
 const POLL_MS = 10_000;
 const NO_HOOKS = ['-c', 'core.hooksPath=/dev/null'];
+const GATE_OFF = 'The review site showed a page to a signed-out visitor, so its gate is not on. Check ANALYTICS_REVIEW_SITE on the review branch.';
 
 const BRANCH = /^[A-Za-z0-9._\/-]{1,120}$/;
 const safeBranch = (b) => typeof b === 'string' && BRANCH.test(b) && !b.includes('..') && !b.startsWith('-');
@@ -210,14 +212,30 @@ async function run(o, deps, track) {
     await deps.sleep(o.pollMs);
     waited += o.pollMs;
   }
-  const note = deployed ? undefined : `Timed out after ${plural(o.timeoutMin, 'minute')} waiting for the review deploy of ${sha.slice(0, 7)} to be live.`;
+  let note = deployed ? undefined : `Timed out after ${plural(o.timeoutMin, 'minute')} waiting for the review deploy of ${sha.slice(0, 7)} to be live.`;
+
+  // 8. With the deploy live, ask it for a page as a signed-out visitor. Redirected to sign in (307) or refused (401) means
+  // the gate is on. Anything else means a page was shown to anyone, or the gate could not be asked.
+  let gateOk = true;
+  if (deployed) {
+    const first = rows.find(r => merged.includes(r?.branch));
+    const path = typeof first?.path === 'string' && first.path.startsWith('/') ? first.path : '/';
+    try {
+      const status = await deps.probe(path);
+      if (status !== 307 && status !== 401) { gateOk = false; note = GATE_OFF; }
+    } catch (err) {
+      gateOk = false;
+      note = `Could not check the review site's gate: ${err instanceof Error ? err.message : String(err)}.`;
+    }
+  }
+
   const report = { ...base_, deployed, ...(note ? { note } : {}) };
   await deps.callTool('report_review_build', report);
-  const message = deployed
+  const message = deployed && gateOk
     ? `Review site rebuilt at ${sha.slice(0, 7)}: ${plural(merged.length, 'page')} on it, ${plural(clashes.length, 'clash')}, ${shipped.length} shipped.`
     : note;
   log(message);
-  return outcome(report, true, message);
+  return { ...outcome(report, true, message), gateOk };
 }
 
 function ownMiddleware(root) {
@@ -239,7 +257,9 @@ Usage:
 
 Run it inside the site's repo. Needs ANALYTICS_AGENT_KEY (an agent key for the live dashboard),
 ANALYTICS_GIT_EMAIL and ANALYTICS_GIT_NAME (the deploy git identity, which must match git config),
-and the git and gh command line tools.
+and the git and gh command line tools. When the deploy is live it asks the review site for a page as a
+signed-out visitor; if that page is shown instead of sending the visitor to sign in, it says the gate is
+not on and exits with an error.
 
 Options:
   --site <url>         The live dashboard's address (where the agent endpoint is)
@@ -297,6 +317,11 @@ function realDeps(cli, env) {
       if (body.result?.isError) throw new Error(`The tool ${name} failed: ${tail(text, 300)}`);
       try { return JSON.parse(text); } catch { throw new Error(`The tool ${name} gave an answer this script could not read.`); }
     },
+    // The status of a signed-out GET of one review page, redirects not followed. The gate answers 307 or 401.
+    probe: async (path) => {
+      const res = await fetch(`${reviewUrl}${path}`, { redirect: 'manual', headers: { 'cache-control': 'no-cache' } });
+      return res.status;
+    },
     deployedSha: async () => {
       try {
         const res = await fetch(`${reviewUrl}/admin/api/review/site`, { headers: { 'cache-control': 'no-cache' } });
@@ -343,7 +368,7 @@ async function main(argv, env) {
     realDeps(cli, env),
   );
   if (!result.pushed) { console.error(result.message); return 1; }
-  return result.deployed ? 0 : 1;
+  return result.deployed && result.gateOk !== false ? 0 : 1;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

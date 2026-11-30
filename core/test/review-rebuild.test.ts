@@ -89,10 +89,10 @@ function remoteRef(f: Fixture, ref: string): string | null {
 interface Row { path: string; title: string; kind: 'new' | 'changed'; branch: string; state: string }
 const row = (branch: string): Row => ({ path: `/${branch.split('/').pop()}`, title: branch, kind: 'new', branch, state: 'waiting' });
 
-interface Harness { deps: Dep; calls: { name: string; args: any }[]; logs: string[]; builds: number }
+interface Harness { deps: Dep; calls: { name: string; args: any }[]; logs: string[]; builds: number; probed: string[] }
 
 function harness(f: Fixture, rows: Row[], over: Dep = {}, o: { prs?: Record<string, string>; sha?: (calls: number) => string | null } = {}): Harness {
-  const h: Harness = { deps: {}, calls: [], logs: [], builds: 0 };
+  const h: Harness = { deps: {}, calls: [], logs: [], builds: 0, probed: [] };
   let polls = 0;
   h.deps = {
     git: async (args: string[], cwd: string) => git(args, cwd),
@@ -107,6 +107,8 @@ function harness(f: Fixture, rows: Row[], over: Dep = {}, o: { prs?: Record<stri
       polls++;
       return o.sha ? o.sha(polls) : 'old';
     },
+    // A signed-out visitor to the review site is redirected to sign in, unless a test says otherwise.
+    probe: async (path: string) => { h.probed.push(path); return 307; },
     sleep: async () => {},
     log: (line: string) => { h.logs.push(line); },
     env: { ANALYTICS_GIT_EMAIL: EMAIL, ANALYTICS_GIT_NAME: NAME },
@@ -366,4 +368,56 @@ test('a main that does not build stops before pushing', async () => {
   assert.match(r.message, /main/);
   assert.equal(remoteRef(f, 'review'), null);
   assert.equal(h.calls.some(c => c.name === 'report_review_build'), false);
+});
+
+const GATE_OFF = 'The review site showed a page to a signed-out visitor, so its gate is not on. Check ANALYTICS_REVIEW_SITE on the review branch.';
+
+test('a review site that shows pages to a signed-out visitor is reported', async () => {
+  const { rebuild } = await load();
+  const f = fixture();
+  pageBranch(f, 'page/a', { 'a.txt': 'a\n' });
+  const asked = async (status: number | Error) => {
+    const h = harness(f, [row('page/a')], { probe: async (path: string) => { h.probed.push(path); if (status instanceof Error) throw status; return status; } }, { sha: deployFollowsRemote(f) });
+    const r = await rebuild(opts(f), h.deps);
+    return { r, h, report: h.calls.find(c => c.name === 'report_review_build') };
+  };
+  for (const status of [200, 404, 302, 500]) {
+    const { r, h, report } = await asked(status);
+    assert.equal(r.pushed, true, r.message);
+    assert.equal(r.deployed, true, 'the deploy still counts');
+    assert.equal(r.gateOk, false, `status ${status}`);
+    assert.equal(r.note, GATE_OFF);
+    assert.equal(report.args.deployed, true);
+    assert.equal(report.args.note, GATE_OFF);
+    assert.ok(h.logs.includes(GATE_OFF), 'the log says the same');
+  }
+  const threw = await asked(new Error('connect refused'));
+  assert.equal(threw.r.deployed, true);
+  assert.equal(threw.r.gateOk, false);
+  assert.equal(threw.r.note, "Could not check the review site's gate: connect refused.");
+  assert.equal(threw.report.args.note, "Could not check the review site's gate: connect refused.");
+});
+
+test('a gated review site passes the check', async () => {
+  const { rebuild } = await load();
+  const f = fixture();
+  pageBranch(f, 'page/a', { 'a.txt': 'a\n' });
+  for (const status of [307, 401]) {
+    const h = harness(f, [row('page/a')], { probe: async (path: string) => { h.probed.push(path); return status; } }, { sha: deployFollowsRemote(f) });
+    const r = await rebuild(opts(f), h.deps);
+    assert.equal(r.deployed, true, r.message);
+    assert.notEqual(r.gateOk, false, `status ${status}`);
+    assert.equal(r.note, undefined);
+    assert.deepEqual(h.probed, ['/a'], 'it asks for the first queued page on the review site');
+    assert.equal(h.calls.find(c => c.name === 'report_review_build')!.args.note, undefined);
+  }
+  // No page on the review site (the only branch is missing): it asks for the home page.
+  const h = harness(f, [row('page/gone')], {}, { sha: deployFollowsRemote(f) });
+  const r = await rebuild(opts(f), h.deps);
+  assert.equal(r.deployed, true, r.message);
+  assert.deepEqual(h.probed, ['/']);
+  // A deploy that never shows is not probed: there is nothing live to ask.
+  const late = harness(f, [row('page/a')], {}, { sha: () => 'old' });
+  await rebuild(opts(f, { timeoutMin: 1 }), late.deps);
+  assert.deepEqual(late.probed, []);
 });
