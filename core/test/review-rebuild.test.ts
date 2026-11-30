@@ -379,7 +379,7 @@ test('a review site that shows pages to a signed-out visitor is reported', async
   const asked = async (status: number | Error) => {
     const h = harness(f, [row('page/a')], { probe: async (path: string) => { h.probed.push(path); if (status instanceof Error) throw status; return status; } }, { sha: deployFollowsRemote(f) });
     const r = await rebuild(opts(f), h.deps);
-    return { r, h, report: h.calls.find(c => c.name === 'report_review_build') };
+    return { r, h, report: h.calls.find(c => c.name === 'report_review_build')! };
   };
   for (const status of [200, 404, 302, 500]) {
     const { r, h, report } = await asked(status);
