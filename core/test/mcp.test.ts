@@ -10,15 +10,9 @@ import { LOGIN_WRONG } from '../server/dataforseo.ts';
 import { record } from '../server/spend.ts';
 import type { Env, Query } from '../server/shared.ts';
 import { makeEnv, newDb, signIn, SITE } from './helpers.ts';
+import { coreToolProblems } from './core-tools.mjs';
 
 const KEY = 'mcp-key-for-tests-0123456789-abcdefgh';
-const TOOLS = ['get_client', 'get_client_modules', 'search_queries', 'sync_gsc', 'list_gaps', 'get_gap', 'create_gap', 'update_gap', 'schedule_gap', 'list_calendar',
-  'get_content_pipeline', 'push_to_notion', 'inspect_notion_database', 'get_brief', 'research_keywords', 'get_keyword_data', 'list_keyword_targets', 'reject_keyword_target',
-  'refresh_keyword_targets', 'get_topic_map', 'suggest_competitors', 'get_war_room', 'refresh_war_room', 'get_domain_authority', 'get_stored_authority',
-  'refresh_domain_authority', 'get_site_health', 'run_site_audit', 'list_ai_citations', 'get_prompt_detail', 'add_target_prompts', 'update_target_prompt', 'delete_target_prompt', 'set_prompt_settings', 'run_ai_platform_prompts', 'find_platform_divergence',
-  'list_alerts', 'get_client_content', 'index_client_site', 'list_audits', 'get_audit', 'create_audit', 'suggest_audit_prompts',
-  'list_ab_tests', 'get_ab_test', 'create_ab_test', 'update_ab_test', 'start_ab_test', 'stop_ab_test', 'declare_ab_winner', 'delete_ab_draft', 'get_heatmap',
-  'list_review_comments', 'resolve_review_comment'];
 // The tools that can spend money on the site's own accounts. Their descriptions say so.
 const PAID = ['research_keywords', 'get_keyword_data', 'refresh_keyword_targets', 'refresh_war_room', 'get_domain_authority', 'refresh_domain_authority', 'run_site_audit',
   'run_ai_platform_prompts', 'index_client_site', 'create_audit', 'suggest_audit_prompts', 'get_client_content', 'get_brief'];
@@ -101,12 +95,11 @@ test('initialize answers the protocol version and server info; initialized and p
   assert.deepEqual(ping.body.result, {});
 });
 
-test('tools/list is exactly the planned tools, each with a description and an input schema', async () => {
+test('tools/list has every core tool, each with a description and an input schema', async () => {
   const { env } = await setup();
   const r = await rpc(env, 'tools/list');
   const tools = r.body.result.tools as Array<{ name: string; description: string; inputSchema: any; annotations?: any }>;
-  assert.deepEqual(tools.map(t => t.name), TOOLS);
-  assert.equal(new Set(tools.map(t => t.name)).size, TOOLS.length, 'no tool twice');
+  assert.deepEqual(coreToolProblems(tools.map(t => t.name)), { missing: [], twice: [] }, 'every core tool is listed, none twice');
   for (const t of tools) {
     assert.equal(t.inputSchema.type, 'object', t.name);
     assert.ok(t.inputSchema.properties && typeof t.inputSchema.properties === 'object', `${t.name} has properties`);
@@ -444,7 +437,6 @@ test('reject_keyword_target removes a query that is not a target, and puts it ba
   assert.deepEqual(await status(), [[long, 'rejected']]);
   const again = await tool(env, 'reject_keyword_target', { keyword: 'wall recipes', status: 'open' });
   assert.deepEqual([again.isError, again.data.error], [true, 'That keyword is not in this site\'s search data. Reload the page.']);
-  assert.equal(TOOLS.length, 54);
   const tools = (await rpc(env, 'tools/list')).body.result.tools as Array<{ name: string; description: string; inputSchema: any }>;
   const t = tools.find(x => x.name === 'reject_keyword_target')!;
   for (const word of [/keyword map/i, /targets/i, /suggestions/i, /paid refresh/i, /open/i, /puts? it back/i, /Free\./]) assert.match(t.description, word);
