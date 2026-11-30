@@ -104,7 +104,7 @@ async function openRow(q: Query, path: string): Promise<QueueRow | null> {
 }
 
 /** Adds a page to the queue, or updates the open row of the same path. A string is why it was refused. A changed branch
- * puts the row back to waiting, since the review site does not hold that branch yet. */
+ * puts the row back to waiting, since the review site does not hold that branch yet, and drops the old branch's commit and approval. */
 export async function queuePage(q: Query, by: string, now: Date, input: { path: string; title: string; kind: string; branch: string; note?: string }): Promise<QueueRow | string> {
   const path = pagePath(input.path);
   if (!path) return 'path must be a page path that starts with /, such as /guides/new-page.';
@@ -122,6 +122,10 @@ export async function queuePage(q: Query, by: string, now: Date, input: { path: 
        path = EXCLUDED.path, title = EXCLUDED.title, kind = EXCLUDED.kind, note = EXCLUDED.note, updated_at = EXCLUDED.updated_at,
        state = CASE WHEN a_review_queue.branch = EXCLUDED.branch THEN a_review_queue.state ELSE 'waiting' END,
        clash = CASE WHEN a_review_queue.branch = EXCLUDED.branch THEN a_review_queue.clash ELSE NULL END,
+       head_sha = CASE WHEN a_review_queue.branch = EXCLUDED.branch THEN a_review_queue.head_sha ELSE NULL END,
+       approved_by = CASE WHEN a_review_queue.branch = EXCLUDED.branch THEN a_review_queue.approved_by ELSE NULL END,
+       approved_at = CASE WHEN a_review_queue.branch = EXCLUDED.branch THEN a_review_queue.approved_at ELSE NULL END,
+       approved_head = CASE WHEN a_review_queue.branch = EXCLUDED.branch THEN a_review_queue.approved_head ELSE NULL END,
        branch = EXCLUDED.branch`,
     [path, title, input.kind, input.branch, note, by, now.toISOString()]);
   return (await openRow(q, path))!;

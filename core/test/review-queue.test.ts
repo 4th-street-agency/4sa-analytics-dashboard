@@ -50,6 +50,26 @@ test('queuePage adds a row and the same path again updates it', async () => {
   assert.equal(rows[0]!.state, 'waiting');
 });
 
+test('re-queuing a page on another branch drops its approval', async () => {
+  const { q } = await newDb();
+  await add(q, '/guide', 'page/a');
+  await recordBuild(q, report({ branches: ['page/a'], heads: { 'page/a': 'aaa' } }), NOW);
+  assert.equal((await approveQueued(q, '/guide', true, 'person@sample.test', NOW))?.approved, true);
+  const same = await add(q, '/guide', 'page/a', 'A page again');
+  assert.equal(typeof same, 'object');
+  assert.equal((same as any).approved, true, 'the same branch keeps its approval');
+  const moved = await add(q, '/guide', 'page/b');
+  assert.equal(typeof moved, 'object');
+  const row = (await listQueue(q)).rows[0]!;
+  assert.equal(row.state, 'waiting');
+  assert.equal(row.approved, false);
+  assert.equal(row.approvedEarlier, false);
+  assert.equal(row.approvedBy, null);
+  assert.equal(row.approvedAt, null);
+  const raw = (await q(`SELECT head_sha, approved_by, approved_at, approved_head FROM a_review_queue WHERE lower(path) = '/guide'`))[0]!;
+  assert.deepEqual([raw.head_sha, raw.approved_by, raw.approved_at, raw.approved_head], [null, null, null, null]);
+});
+
 test('queuePage refuses bad input', async () => {
   const { q } = await newDb();
   const good = { path: '/guide', title: 'Guide', kind: 'new', branch: 'page/guide' };
