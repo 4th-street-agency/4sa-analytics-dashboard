@@ -41,8 +41,9 @@
   - `tools/list marks remove_competitor destructive and both not read only`.
 - [ ] **Step 2:** `cd core && node --test test/mcp-competitors.test.ts`. Expected: FAIL, unknown tool.
 - [ ] **Step 3:** Implement. `add_competitors` schema: `competitors` array of `{ domain (required, maxLength 200), name (maxLength 60), aliases (array of strings, maxItems 8) }`, `minItems 1`, `maxItems MAX_COMPETITORS`. Descriptions say free, full key, what is skipped and why, and for remove what is deleted. Pass `c.request` so the own site is known.
-- [ ] **Step 4:** Same command PASS, then `npm test` in `core`. Update the counts to 56 and the TOOLS list.
-- [ ] **Step 5:** Commit.
+- [ ] **Step 4:** Same command PASS, then `npm test` in `core`.
+- [ ] **Step 5: The tool count stops being a count.** A site may add tools of its own (one site adds 2 for a lead service), and the exact 54 in `core/admin/smoke.mjs` (around line 275) and in `core/test/mcp.test.ts` and `core/test/mcp-prompts.test.ts` failed on that site. Replace each exact count with: every one of the 56 core tool names (one list, `CORE_TOOLS`, kept in `core/test/core-tools.mjs` and imported by the three) is listed, no name twice, and the vendor and Claude wording check still runs over every listed tool, the site's own included. Test: a list with the 56 plus 2 extra names passes; a list missing one core name fails naming it.
+- [ ] **Step 6:** Commit.
 
 ### Task 2: Release
 
