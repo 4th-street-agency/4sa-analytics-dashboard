@@ -1,0 +1,141 @@
+// The review queue store (core/server/review-queue.ts): the tables, queuing a page, the client's approval of one version
+// and the rebuild script's report. Pages and branches here are invented.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+// @ts-ignore: plain JS module without types
+import { migrate } from '../db/migrate.mjs';
+import { approveQueued, listQueue, queuePage, recordBuild, unqueuePage, type BuildReport } from '../server/review-queue.ts';
+import type { Query } from '../server/shared.ts';
+import { newDb, NOW } from './helpers.ts';
+
+const add = (q: Query, path: string, branch: string, title = 'A page', kind = 'new') =>
+  queuePage(q, 'person@sample.test', NOW, { path, title, kind, branch });
+const report = (over: Partial<BuildReport> = {}): BuildReport => ({ sha: 'sha1', branches: [], heads: {}, clashes: [], shipped: [], deployed: true, ...over });
+
+test('migrate twice creates the queue tables and on_review once', async () => {
+  const { q } = await newDb();
+  await migrate(q);
+  const names = (await q(`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('a_review_queue', 'a_review_site') ORDER BY table_name`)).map(r => String(r.table_name));
+  assert.deepEqual(names, ['a_review_queue', 'a_review_site']);
+  const col = (await q(`SELECT column_default, is_nullable FROM information_schema.columns WHERE table_name = 'a_review_comments' AND column_name = 'on_review'`))[0]!;
+  assert.equal(col.is_nullable, 'NO');
+  assert.match(String(col.column_default), /false/);
+  const c = (await q(`INSERT INTO a_review_comments (page, anchor, body) VALUES ('/x', '{}', 'Hi') RETURNING on_review`))[0]!;
+  assert.equal(c.on_review, false);
+  const ins = (path: string, state = 'waiting') => q(`INSERT INTO a_review_queue (path, title, kind, branch, state) VALUES ($1::text, 'T', 'new', 'page/x', $2::text)`, [path, state]);
+  await ins('/About');
+  await assert.rejects(ins('/about'), 'a second open row for the same path is refused');
+  await ins('/about', 'shipped');
+  await ins('/about', 'removed');
+  assert.equal(Number((await q(`SELECT count(*)::int AS n FROM a_review_queue WHERE lower(path) = '/about'`))[0]!.n), 3, 'shipped and removed rows sit beside one open row');
+  await assert.rejects(q(`INSERT INTO a_review_queue (path, title, kind, branch) VALUES ('/k', 'T', 'gone', 'b')`), 'the kind check');
+  await q(`INSERT INTO a_review_site (id) VALUES (1)`);
+  await assert.rejects(q(`INSERT INTO a_review_site (id) VALUES (2)`), 'one site row only');
+});
+
+test('queuePage adds a row and the same path again updates it', async () => {
+  const { q } = await newDb();
+  const first = await add(q, '/About/', 'page/about', 'About us');
+  assert.equal(typeof first, 'object');
+  const second = await add(q, '/about', 'page/about-2', 'About the team', 'changed');
+  assert.equal(typeof second, 'object');
+  const { rows } = await listQueue(q);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!.path, '/about');
+  assert.equal(rows[0]!.title, 'About the team');
+  assert.equal(rows[0]!.kind, 'changed');
+  assert.equal(rows[0]!.branch, 'page/about-2');
+  assert.equal(rows[0]!.state, 'waiting');
+});
+
+test('queuePage refuses bad input', async () => {
+  const { q } = await newDb();
+  const good = { path: '/guide', title: 'Guide', kind: 'new', branch: 'page/guide' };
+  const cases: Array<[string, Record<string, unknown>]> = [
+    ['an address that is not a path', { path: 'https://other.sample.test/x' }],
+    ['a protocol relative address', { path: '//other.sample.test/x' }],
+    ['a kind that is not new or changed', { kind: 'gone' }],
+    ['a branch that climbs', { branch: '../main' }],
+    ['a branch that starts with a dash', { branch: '-x' }],
+    ['a title over 200', { title: 'x'.repeat(201) }],
+    ['a note over 300', { note: 'x'.repeat(301) }],
+    ['an empty title', { title: '  ' }]
+  ];
+  for (const [name, over] of cases) {
+    const r = await queuePage(q, 'person@sample.test', NOW, { ...good, ...over } as any);
+    assert.equal(typeof r, 'string', name);
+  }
+  assert.equal((await listQueue(q)).rows.length, 0, 'nothing was stored');
+});
+
+test('approveQueued records approval, and a new head makes it earlier', async () => {
+  const { q } = await newDb();
+  await add(q, '/guide', 'page/a');
+  await recordBuild(q, report({ branches: ['page/a'], heads: { 'page/a': 'aaa' } }), NOW);
+  const row = await approveQueued(q, '/guide', true, 'person@sample.test', NOW);
+  assert.equal(row?.approved, true);
+  assert.equal(row?.approvedEarlier, false);
+  assert.equal(row?.approvedBy, 'person');
+  await recordBuild(q, report({ sha: 'sha2', branches: ['page/a'], heads: { 'page/a': 'bbb' } }), NOW);
+  const after = (await listQueue(q)).rows[0]!;
+  assert.equal(after.approved, false);
+  assert.equal(after.approvedEarlier, true);
+  assert.equal(await approveQueued(q, '/nothing', true, 'person@sample.test', NOW), null, 'no open row');
+  const off = await approveQueued(q, '/guide', false, 'person@sample.test', NOW);
+  assert.equal(off?.approved, false);
+  assert.equal(off?.approvedEarlier, false, 'taking approval back leaves nothing earlier');
+});
+
+test('recordBuild moves rows', async () => {
+  const { q } = await newDb();
+  await add(q, '/a', 'page/a');
+  await add(q, '/b', 'page/b');
+  const c = await add(q, '/c', 'page/c');
+  assert.equal(typeof c, 'object');
+  await recordBuild(q, report({ branches: ['page/c'], heads: { 'page/c': 'ccc' } }), NOW);
+  await approveQueued(q, '/c', true, 'person@sample.test', NOW);
+  const clash = { branch: 'page/b', with: 'page/a', files: ['src/nav.astro'], reason: 'conflict' as const };
+  const r = await recordBuild(q, report({ sha: 'built1', branches: ['page/a'], heads: { 'page/a': 'aaa' }, clashes: [clash], shipped: ['page/c'] }), NOW);
+  assert.equal(r.moved, 3);
+  const states = Object.fromEntries((await q(`SELECT path, state, clash FROM a_review_queue ORDER BY path`)).map(x => [x.path, x]));
+  assert.equal(states['/a']!.state, 'on_review_site');
+  assert.equal(states['/b']!.state, 'clash');
+  assert.deepEqual(states['/b']!.clash, clash);
+  assert.equal(states['/c']!.state, 'shipped');
+  const status = (await q(`SELECT status FROM a_review_status WHERE page = '/c' ORDER BY created_at DESC, id DESC LIMIT 1`))[0];
+  assert.equal(status?.status, 'live');
+  const sign = (await q(`SELECT approved, author FROM a_review_signoff WHERE page = '/c'`))[0];
+  assert.equal(sign?.approved, true);
+  assert.equal(sign?.author, 'person');
+  const { rows, site } = await listQueue(q);
+  assert.deepEqual(rows.map(x => x.path), ['/a', '/b']);
+  assert.equal(site.sha, 'built1');
+  assert.deepEqual(site.branches, ['page/a']);
+  assert.equal(site.deployed, true);
+});
+
+test('recordBuild with deployed false leaves states alone', async () => {
+  const { q } = await newDb();
+  await add(q, '/a', 'page/a');
+  const r = await recordBuild(q, report({ branches: ['page/a'], heads: { 'page/a': 'aaa' }, deployed: false, note: 'The deploy did not finish in 15 minutes.' }), NOW);
+  assert.equal(r.moved, 0);
+  const { rows, site } = await listQueue(q);
+  assert.equal(rows[0]!.state, 'waiting');
+  assert.equal(site.deployed, false);
+  assert.equal(site.note, 'The deploy did not finish in 15 minutes.');
+});
+
+test('unqueuePage marks an open row removed', async () => {
+  const { q } = await newDb();
+  await add(q, '/a', 'page/a');
+  assert.equal(await unqueuePage(q, '/A/', NOW), true);
+  assert.equal(await unqueuePage(q, '/a', NOW), false);
+  assert.equal((await listQueue(q)).rows.length, 0);
+});
+
+test('openComments counts review comments only', async () => {
+  const { q } = await newDb();
+  await add(q, '/guide', 'page/a');
+  await q(`INSERT INTO a_review_comments (page, anchor, body, on_review) VALUES ('/guide', '{}', 'Live note', false), ('/Guide/', '{}', 'Review note', true)`);
+  assert.equal((await listQueue(q)).rows[0]!.openComments, 1);
+});

@@ -580,3 +580,45 @@ CREATE TABLE IF NOT EXISTS a_review_signoff (
 );
 
 CREATE INDEX IF NOT EXISTS a_review_signoff_page ON a_review_signoff (page, created_at DESC);
+
+-- ---------- Review queue ----------
+
+-- Pages waiting for the client's review (core/server/review-queue.ts), one open row per page. path is the page's path as
+-- the site means it, matched case-insensitively by the unique index below. branch is the page's own git branch. state:
+-- waiting (queued, not on the review site yet), on_review_site, clash (left out of the review build, see clash), shipped
+-- or removed. clash is { branch, with, files, reason } as JSON. head_sha is the page branch's commit in the last review
+-- build. The approval is of one version: approved_head is the branch commit it was given on, so a newer commit makes it
+-- an earlier version's approval. A shipped or removed row is kept, and the same path can be queued again.
+CREATE TABLE IF NOT EXISTS a_review_queue (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  path text NOT NULL,
+  title text NOT NULL,
+  kind text NOT NULL CHECK (kind IN ('new', 'changed')),
+  branch text NOT NULL,
+  note text,
+  state text NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting', 'on_review_site', 'clash', 'shipped', 'removed')),
+  clash jsonb,
+  head_sha text,
+  approved_by text,
+  approved_at timestamptz,
+  approved_head text,
+  added_by text,
+  added_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS a_review_queue_open_path ON a_review_queue (lower(path)) WHERE state NOT IN ('shipped', 'removed');
+
+-- The review site's last build, one row (id 1): the commit it was built from, when, the branches in it, whether its
+-- deploy was confirmed ready, and a note when it was not.
+CREATE TABLE IF NOT EXISTS a_review_site (
+  id int PRIMARY KEY CHECK (id = 1),
+  sha text,
+  built_at timestamptz,
+  branches jsonb NOT NULL DEFAULT '[]'::jsonb,
+  deployed boolean NOT NULL DEFAULT false,
+  note text
+);
+
+-- A comment left on the review site is marked, so the live overlay and the review overlay each show their own. A site migrated before this gets the column, and running it twice is safe.
+ALTER TABLE a_review_comments ADD COLUMN IF NOT EXISTS on_review boolean NOT NULL DEFAULT false;
