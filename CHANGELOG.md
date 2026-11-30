@@ -21,7 +21,12 @@ All notable changes to this package are documented here. The format follows [Kee
 - **`/admin/api/me` says whether this deploy is the review site** (`reviewSite`). Someone who is still signed in and is sent to `/admin/?next=<page>` on the review site, because their 12-hour pass ran out, now goes straight back to the page with the overlay on instead of staying on the dashboard. On the live site the same address stays on the dashboard.
 - **The queue keeps its order when two pages are queued at the same moment**: oldest first, and by insertion within the same second.
 
-**Action needed:** run the migration (INSTALL step 3). It adds the review queue tables, a column that marks review comments, and the queue's order column. It is safe to run twice. Nothing else changes for a site that does not use a review site; to set one up, follow INSTALL step 13 with the Owner's yes for the settings.
+### Fixed
+
+- **The page map's sheet shows its query numbers, URL map values and "Sent here by" values again.** A style rule meant for an old page title hid them on every site since 0.2.0.
+- **An agent tool that reads a column the migration has not added yet says the migration is needed**, instead of "Something went wrong".
+
+**Action needed:** run the migration (INSTALL step 3) before or with the update. Until it runs, review comments do not load (the review route answers that the migration is needed). It adds the review queue tables, a column that marks review comments, and the queue's order column. It is safe to run twice. Nothing else changes for a site that does not use a review site; to set one up, follow INSTALL step 13 with the Owner's yes for the settings.
 
 ## [0.16.0] 2026-11-30: agents can add and remove competitors
 
