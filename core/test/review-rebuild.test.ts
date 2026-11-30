@@ -384,15 +384,16 @@ test('a review site that shows pages to a signed-out visitor is reported', async
   for (const status of [200, 404, 302, 500]) {
     const { r, h, report } = await asked(status);
     assert.equal(r.pushed, true, r.message);
-    assert.equal(r.deployed, true, 'the deploy still counts');
+    assert.equal(r.deployed, false, 'an ungated build is not reported as deployed');
     assert.equal(r.gateOk, false, `status ${status}`);
     assert.equal(r.note, GATE_OFF);
-    assert.equal(report.args.deployed, true);
+    assert.equal(report.args.deployed, false);
     assert.equal(report.args.note, GATE_OFF);
     assert.ok(h.logs.includes(GATE_OFF), 'the log says the same');
   }
   const threw = await asked(new Error('connect refused'));
-  assert.equal(threw.r.deployed, true);
+  assert.equal(threw.r.deployed, false);
+  assert.equal(threw.report.args.deployed, false);
   assert.equal(threw.r.gateOk, false);
   assert.equal(threw.r.note, "Could not check the review site's gate: connect refused.");
   assert.equal(threw.report.args.note, "Could not check the review site's gate: connect refused.");

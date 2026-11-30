@@ -127,6 +127,18 @@ test('recordBuild with deployed false leaves states alone', async () => {
   assert.equal(site.note, 'The deploy did not finish in 15 minutes.');
 });
 
+test('a failed gate probe leaves the queue rows where they were', async () => {
+  const { q } = await newDb();
+  await add(q, '/a', 'page/a');
+  // The rebuild script reports deployed false, with the gate note, when the gate probe fails.
+  const r = await recordBuild(q, report({ branches: ['page/a'], heads: { 'page/a': 'aaa' }, deployed: false, note: 'The review site showed a page to a signed-out visitor, so its gate is not on.' }), NOW);
+  assert.equal(r.moved, 0);
+  const { rows, site } = await listQueue(q);
+  assert.equal(rows[0]!.state, 'waiting');
+  assert.equal(site.deployed, false);
+  assert.match(site.note ?? '', /gate is not on/);
+});
+
 test('unqueuePage marks an open row removed', async () => {
   const { q } = await newDb();
   await add(q, '/a', 'page/a');

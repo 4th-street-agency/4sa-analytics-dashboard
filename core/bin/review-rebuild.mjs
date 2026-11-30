@@ -229,7 +229,9 @@ async function run(o, deps, track) {
     }
   }
 
-  const report = { ...base_, deployed, ...(note ? { note } : {}) };
+  // Only a deploy whose gate was confirmed counts as deployed: otherwise the rows keep their state and the dashboard
+  // does not offer a public, ungated build for comments.
+  const report = { ...base_, deployed: deployed && gateOk, ...(note ? { note } : {}) };
   await deps.callTool('report_review_build', report);
   const message = deployed && gateOk
     ? `Review site rebuilt at ${sha.slice(0, 7)}: ${plural(merged.length, 'page')} on it, ${plural(clashes.length, 'clash')}, ${shipped.length} shipped.`
