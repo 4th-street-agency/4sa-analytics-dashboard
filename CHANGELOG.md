@@ -2,6 +2,18 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [0.16.0] 2026-11-30: agents can add and remove competitors
+
+### Added
+
+- **Two agent tools, `add_competitors` and `remove_competitor`.** An agent can now keep the Competitors list itself. `add_competitors` takes 1 to 20 rivals (a domain, with an optional name and other names) and answers what was added and what was skipped, with why: `duplicate`, `limit`, `own-site` or `invalid`. A domain from `suggest_competitors`, or a brand named in AI answers, is accepted the same way. `remove_competitor` removes one, as the page's Remove does, and also deletes that rival's keyword data and authority numbers. Both need a full agent key, are free, and use the page's own checks and its limit of 20. Adding pulls no keyword data; that stays the separate paid refresh. There are now 56 tools.
+
+### Changed
+
+- **Tests and the smoke check no longer count tools.** A site may add tools of its own, so they now check that every core tool is listed once (`core/test/core-tools.mjs`) and that no tool names a vendor.
+
+**Action needed:** none beyond the update. No migration.
+
 ## [0.15.1] 2026-11-30: rivals' own searches stay theirs
 
 ### Fixed
