@@ -2,6 +2,27 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [0.17.0] 2026-11-30: a review queue and a review site
+
+### Added
+
+- **A review queue on the page map.** Pages waiting for the client's review sit in a "Waiting for review" strip at the top of the page map: the count, then one row per page with its title, whether it is new or a change to a live page, its status, its open comments and an "Open to comment" button. A page that is not live yet also gets a card on the map, in its own group. The strip says when the review site was last rebuilt, and says plainly when a page is not on it yet and why ("it changes the same files as another page"). Approval belongs to the queued version of a page, not to its path: when the page's branch moves on after the client approved it, the row says "Approved an earlier version" until they approve again. A page that ships has its approval copied to the live record and its status set to live.
+- **A review site.** Each site can have a `review` branch, deployed on its own address, that holds the live site plus every page waiting for review, one branch per page. A page ships by merging its own branch, so an approved page never waits on another. Setting `ANALYTICS_REVIEW_SITE=1` on that branch (and nowhere else) makes the dashboard treat that deploy as the review site, never by its host name.
+- **A gate that keeps the review site private.** On the review site only, every answer says `noindex, nofollow`, `/robots.txt` disallows everything, and a page asked for without a review pass is sent to the sign-in card, which brings the person back to the page after they sign in. The pass is a signed cookie that lasts 12 hours, is checked at the edge with no database call, and is renewed while the person's session is good. Nothing changes on the live site. A site with no middleware gets the gate copied into the review build; a site that already has one calls it from there (`core/edge/README.md`).
+- **A handoff from the dashboard to a review page.** "Open to comment" asks the live dashboard for a one-use link that lasts 2 minutes. It signs the person in on the review site with no second email, and lands them on the page with the comment overlay on. A link that is used twice, is too old, or is opened on a deploy that is not the review site signs nobody in. A refused link sends the person to the sign-in card and keeps the page they wanted.
+- **Comments left on the review site are kept apart.** The overlay on the review site shows the review comments for the page, and the live overlay shows the live ones. The page map's sheet and `list_review_comments` show both, each labelled. The queue's comment count counts review comments only. A new page's comments keep their path, so they are still on its record after it ships.
+- **Four agent tools:** `queue_page_for_review`, `list_review_queue`, `remove_from_review_queue` and `report_review_build`. An agent that builds a page can put it in the queue as part of the same work, and take it off again. All four are free and need a full agent key, and the removal is marked as destructive. There are now 60 tools.
+- **A rebuild script**, `analytics/bin/review-rebuild.mjs`, run on the site's own machine after a page branch is pushed or merged. It merges each queued branch onto the live site in a temporary copy, leaves out and names any page that clashes or breaks the build, builds, pushes the result to the `review` branch only, waits for that deploy, and reports back. It never touches the main branch, never merges a page, and stops when the git identity is not the deploy identity. When the deploy is live it asks the review site for a page as a signed-out visitor and exits with an error if the page is shown instead of the sign-in redirect, so a gate that is not on is caught at once. `--gate wired` is for a site that already has a middleware.
+- **Two new settings.** `ANALYTICS_REVIEW_SITE` (`1`, on the `review` branch only) and `ANALYTICS_REVIEW_URL` (the review site's address, on Production, so the dashboard knows where to send people). The machine that runs the rebuild script also sets `ANALYTICS_GIT_EMAIL` and `ANALYTICS_GIT_NAME` to the deploy identity. These are settings for the site's own accounts and hold no secret.
+- **A new install section, "13. Review site"**, with the setup, the settings and a scripted check to run before telling the client.
+
+### Changed
+
+- **`/admin/api/me` says whether this deploy is the review site** (`reviewSite`). Someone who is still signed in and is sent to `/admin/?next=<page>` on the review site, because their 12-hour pass ran out, now goes straight back to the page with the overlay on instead of staying on the dashboard. On the live site the same address stays on the dashboard.
+- **The queue keeps its order when two pages are queued at the same moment**: oldest first, and by insertion within the same second.
+
+**Action needed:** run the migration (INSTALL step 3). It adds the review queue tables, a column that marks review comments, and the queue's order column. It is safe to run twice. Nothing else changes for a site that does not use a review site; to set one up, follow INSTALL step 13 with the Owner's yes for the settings.
+
 ## [0.16.0] 2026-11-30: agents can add and remove competitors
 
 ### Added
