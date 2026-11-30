@@ -31,13 +31,28 @@
 //                            The last part checks the whole: a total other than the declared size is 400, bytes that
 //                            are not an image or PDF we accept are 415, and both remove the row. Otherwise the file is
 //                            complete: 200 { ok, id, received, complete: true, type, size }, type from the first bytes.
+//   GET ?action=queue       200 { ok, rows, site, reviewUrl }: the open review queue rows (review-queue.ts QueueRow, oldest
+//                            first, each with its open review comment count and its approval), the review site's last build,
+//                            and ANALYTICS_REVIEW_URL or null.
+//   A comment carries onReview: true when it was left on the review site. GET ?page=/x on the review deploy
+//                            (ANALYTICS_REVIEW_SITE=1) returns only the comments left on the review site, elsewhere only
+//                            the live ones. Without page, every open comment, each with onReview.
+//   POST ?action=queue      { path, title, kind: new | changed, branch, note? }. 201 { ok, row }: adds the page, or updates its
+//                            open row (one per path). 400 says what is wrong: a path that is not a page path, an empty or
+//                            over long title or note, a kind that is not new or changed, or a branch name that is not valid.
+//   POST ?action=unqueue    { path }. 200 { ok, removed: true }; 404 when the page has no open row.
+//   POST ?action=approve    { path, approved: boolean }. 200 { ok, row }: the client's approval of the queued version, kept
+//                            with the branch commit it was given on. 400 for a non boolean approved; 404 with no open row.
+//   POST ?action=comment    also stores on_review, true on the review deploy.
+// A second route, reviewSite below, is mounted at /admin/api/review/site: public, review deploy only, { ok, sha }.
 // Every request: signed out is 401 { ok: false, message: 'Sign in to review.' }; before the migration, 503 (42P01).
 // Every POST: same origin, else 403. Every POST except part: more than WRITES_PER_MINUTE writes a minute for the site, 429.
 // Resolved and deleted comments keep their row and are never returned. The latest status or sign-off row per key wins:
 // created_at, then id, so two changes in the same millisecond still give every reader the same answer.
 import { keyOf, pathOf } from './page-map.ts';
 import { FILE_BYTES, FILE_TYPES, FILES_PER_COMMENT, PART_BYTES, SITE_FILE_BYTES, sniffType } from './review-files.ts';
-import { db, guard, hit, json, nowOf, sameOrigin, sessionEmail, type Env, type Query, type Row } from './shared.ts';
+import { approveQueued, listQueue, queuePage, unqueuePage } from './review-queue.ts';
+import { db, guard, hit, isReviewSite, json, nowOf, sameOrigin, sessionEmail, type Env, type Query, type Row } from './shared.ts';
 
 export const BODY_MAX = 5_000;
 export const ANCHOR_BYTES = 8_192;
@@ -52,6 +67,8 @@ export type ReviewStatus = typeof STATUSES[number];
 export interface AttachmentMeta { id: string; filename: string; type: string; size: number; url: string }
 export interface ReviewComment {
   id: string; page: string; anchor: Record<string, unknown>; body: string; author: string | null; mine: boolean; created_at: string;
+  /** Left on the review site (true) or on the live site (false). */
+  onReview: boolean;
   /** Only when the comment has complete files. */
   attachments?: AttachmentMeta[];
 }
@@ -83,7 +100,7 @@ const fileUrl = (id: string) => `/admin/api/review?file=${id}`;
 // Sorts as created_at does, to the microsecond, whatever the driver makes of a timestamp.
 const SORT_KEY = `to_char(created_at AT TIME ZONE 'UTC', 'YYYYMMDDHH24MISSUS') AS sk`;
 const OPEN = 'NOT resolved AND deleted_at IS NULL';
-const COMMENT_COLS = 'id::text AS id, page, anchor, body, author, author_email, created_at';
+const COMMENT_COLS = 'id::text AS id, page, anchor, body, author, author_email, on_review, created_at';
 
 function attachmentOf(r: Row): AttachmentMeta {
   const id = String(r.id);
@@ -94,18 +111,18 @@ function commentOf(r: Row, email: string | null | undefined, files: AttachmentMe
   const anchor = r.anchor && typeof r.anchor === 'object' ? r.anchor as Record<string, unknown> : {};
   const c: ReviewComment = {
     id: String(r.id), page: String(r.page), anchor, body: String(r.body), author: str(r.author),
-    mine: !!email && r.author_email === email, created_at: iso(r.created_at)
+    mine: !!email && r.author_email === email, created_at: iso(r.created_at), onReview: r.on_review === true
   };
   if (files.length) c.attachments = files;
   return c;
 }
 
 /** The open comments, oldest first: of one page (matched by keyOf(pathOf(page))) when page is given, else all. mine is
- * true for the ones email posted. */
-export async function openComments(q: Query, page?: string, email?: string | null): Promise<ReviewComment[]> {
+ * true for the ones email posted. where narrows to the comments left on the review site, on the live site, or all. */
+export async function openComments(q: Query, page?: string, email?: string | null, where: 'review' | 'live' | 'all' = 'all'): Promise<ReviewComment[]> {
   const rows = await q(`SELECT ${COMMENT_COLS} FROM a_review_comments WHERE ${OPEN} ORDER BY created_at, id`, []);
   const key = page ? pageKey(page) : null;
-  const picked = key === null ? rows : rows.filter(r => pageKey(r.page) === key);
+  const picked = rows.filter(r => (key === null || pageKey(r.page) === key) && (where === 'all' || (r.on_review === true) === (where === 'review')));
   if (!picked.length) return [];
   const files = await q(
     `SELECT f.id::text AS id, f.comment_id::text AS comment_id, f.filename, f.type, f.size
@@ -271,7 +288,7 @@ async function readBody(request: Request): Promise<Body | string> {
   return 'Send the change as JSON.';
 }
 
-async function postComment(q: Query, email: string, now: Date, b: Body): Promise<Response> {
+async function postComment(q: Query, email: string, now: Date, b: Body, onReview: boolean): Promise<Response> {
   const body = typeof b.body === 'string' ? b.body.trim() : '';
   if (!body) return refuse(400, 'Write the comment first.');
   if (body.length > BODY_MAX) return refuse(400, `A comment can be at most ${BODY_MAX} characters.`);
@@ -294,9 +311,9 @@ async function postComment(q: Query, email: string, now: Date, b: Body): Promise
     }
   }
   const author = email.split('@')[0] || email;
-  const params: unknown[] = [page, anchorJson, body, author, email, viewport, now.toISOString()];
-  const cols = 'page, anchor, body, author, author_email, viewport_width, created_at';
-  const vals = '$1::text, $2::jsonb, $3::text, $4::text, $5::text, $6::int, $7::timestamptz';
+  const params: unknown[] = [page, anchorJson, body, author, email, viewport, now.toISOString(), onReview];
+  const cols = 'page, anchor, body, author, author_email, viewport_width, created_at, on_review';
+  const vals = '$1::text, $2::jsonb, $3::text, $4::text, $5::text, $6::int, $7::timestamptz, $8::bool';
   let rows: Row[];
   if (!ids.length) {
     rows = await q(`INSERT INTO a_review_comments (${cols}) VALUES (${vals}) RETURNING ${COMMENT_COLS}`, params);
@@ -364,7 +381,10 @@ async function route(request: Request, env: Env): Promise<Response> {
     const file = params.get('file');
     if (file !== null) return serveFile(q, file);
     if (action === 'state') return json({ ok: true, ...(await reviewState(q)) });
-    return json({ ok: true, comments: await openComments(q, params.get('page') || undefined, email) });
+    if (action === 'queue') return json({ ok: true, ...(await listQueue(q)), reviewUrl: String(env.ANALYTICS_REVIEW_URL ?? '').trim() || null });
+    // A page's overlay shows the comments of the deploy it is on: review comments on the review site, live ones elsewhere.
+    const page = params.get('page') || undefined;
+    return json({ ok: true, comments: await openComments(q, page, email, page ? (isReviewSite(env) ? 'review' : 'live') : 'all') });
   }
   // A part is not a write of its own: its upload was counted, and a 10 MB file takes four parts.
   if (action === 'part') return receivePart(q, email, request, params);
@@ -374,7 +394,7 @@ async function route(request: Request, env: Env): Promise<Response> {
   const b = await readBody(request);
   if (typeof b === 'string') return refuse(400, b);
   switch (action) {
-    case 'comment': return postComment(q, email, now, b);
+    case 'comment': return postComment(q, email, now, b, isReviewSite(env));
     case 'delete': return deleteComment(q, email, now, b);
     case 'resolve': {
       const id = idOf(b.id);
@@ -383,6 +403,17 @@ async function route(request: Request, env: Env): Promise<Response> {
     }
     case 'status': return postStatus(q, email, now, b);
     case 'signoff': return postSignoff(q, email, now, b);
+    case 'queue': {
+      const r = await queuePage(q, email, now, { path: b.path as string, title: b.title as string, kind: b.kind as string, branch: b.branch as string, note: b.note as string | undefined });
+      return typeof r === 'string' ? refuse(400, r) : json({ ok: true, row: r }, 201);
+    }
+    case 'unqueue':
+      return typeof b.path === 'string' && await unqueuePage(q, b.path, now) ? json({ ok: true, removed: true }) : refuse(404, 'That page is not in the review queue.');
+    case 'approve': {
+      if (typeof b.approved !== 'boolean') return refuse(400, 'approved must be true or false.');
+      const row = typeof b.path === 'string' ? await approveQueued(q, b.path, b.approved, email, now) : null;
+      return row ? json({ ok: true, row }) : refuse(404, 'That page is not in the review queue.');
+    }
     default: return refuse(400, 'That is not a review request.');
   }
 }
@@ -396,6 +427,15 @@ export async function reviewRoute(request: Request, env: Env): Promise<Response>
       throw err;
     }
   });
+}
+
+/** GET /admin/api/review/site: public, review deploy only. 200 { ok: true, sha }, the commit this deploy was built from
+ * (null when the host does not say), so the rebuild script can tell its push is the one being served. No session. 404 on
+ * any other deploy, so the live site never answers it. */
+export async function reviewSite(request: Request, env: Env): Promise<Response> {
+  if (!isReviewSite(env)) return refuse(404, 'No such route.');
+  if (request.method !== 'GET' && request.method !== 'HEAD') return refuse(405, 'Use GET.', { allow: 'GET, HEAD' });
+  return json({ ok: true, sha: String(env.VERCEL_GIT_COMMIT_SHA ?? '').trim() || null }, 200, { 'cache-control': 'no-store' });
 }
 
 export default reviewRoute;

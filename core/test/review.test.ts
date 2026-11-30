@@ -7,10 +7,10 @@ import { PGlite } from '@electric-sql/pglite';
 import { migrate } from '../db/migrate.mjs';
 import { openComments, resolveComment, reviewRoute, reviewState } from '../server/review.ts';
 import { handle } from '../server/router.ts';
-import type { Query } from '../server/shared.ts';
+import type { Env, Query } from '../server/shared.ts';
 import { makeEnv, newDb, NOW, signIn, SITE } from './helpers.ts';
 
-const REVIEW_TABLES = ['a_review_comments', 'a_review_files', 'a_review_status', 'a_review_signoff'];
+const REVIEW_TABLES = ['a_review_comments', 'a_review_files', 'a_review_status', 'a_review_signoff', 'a_review_queue', 'a_review_site'];
 
 test('migrate twice creates the review tables once', async () => {
   const { q } = await newDb();
@@ -100,7 +100,7 @@ test('POST comment stores it and answers 201 with the comment; GET lists the ope
   assert.equal(r.body.ok, true);
   const c = r.body.comment;
   assert.match(c.id, /^[0-9a-f-]{36}$/);
-  assert.deepEqual({ ...c, id: 'x' }, { id: 'x', page: '/services/repair', anchor: ANCHOR, body: 'Make the heading bigger', author: 'person', mine: true, created_at: NOW.toISOString() });
+  assert.deepEqual({ ...c, id: 'x' }, { id: 'x', page: '/services/repair', anchor: ANCHOR, body: 'Make the heading bigger', author: 'person', mine: true, created_at: NOW.toISOString(), onReview: false });
   tick();
   await post('comment', say('/services/repair', 'Second'));
   tick();
@@ -307,6 +307,84 @@ test('before the migration the route answers 503, never a 500', async () => {
     assert.deepEqual([r.status, r.body.ok], [503, false]);
     assert.match(r.body.message, /needs the database migration/);
   }
+});
+
+// ---------- The review queue, and comments on the review site ----------
+
+const REVIEW_SITE = { ANALYTICS_REVIEW_SITE: '1' };
+const asReview = (env: Env, over: Partial<Env> = {}): Env => ({ ...env, ...REVIEW_SITE, ...over });
+
+test('a comment posted on the review deploy is marked on_review and only the review overlay sees it', async () => {
+  const { env, cookie, q } = await setup();
+  const review = asReview(env);
+  const send = (e: Env, query: string, body?: unknown) => reviewRoute(new Request(`${SITE}/admin/api/review${query}`, {
+    method: body === undefined ? 'GET' : 'POST', headers: { origin: SITE, cookie, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }), e);
+  assert.equal((await send(review, '?action=comment', say('/new-guide', 'On the review site'))).status, 201);
+  assert.equal((await send(env, '?action=comment', say('/new-guide', 'On the live site'))).status, 201);
+  const stored = await q(`SELECT body, on_review FROM a_review_comments ORDER BY body`);
+  assert.deepEqual(stored.map(r => [r.body, r.on_review]), [['On the live site', false], ['On the review site', true]]);
+  const onReview = await (await send(review, '?page=/new-guide')).json() as any;
+  assert.deepEqual(onReview.comments.map((c: any) => c.body), ['On the review site']);
+  const onLive = await (await send(env, '?page=/new-guide')).json() as any;
+  assert.deepEqual(onLive.comments.map((c: any) => c.body), ['On the live site']);
+  const all = await (await send(env, '')).json() as any;
+  assert.deepEqual(all.comments.map((c: any) => [c.body, c.onReview]), [['On the review site', true], ['On the live site', false]]);
+});
+
+test('queue, unqueue and approve through the route', async () => {
+  const { env, get } = await setup();
+  const env2 = { ...env, ANALYTICS_REVIEW_URL: 'https://review.sample.test' } as Env;
+  const cookie = await signIn(env2);
+  const call = async (method: string, query: string, body?: unknown) => {
+    const res = await reviewRoute(new Request(`${SITE}/admin/api/review${query}`, { method, headers: { origin: SITE, cookie, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }), env2);
+    return { status: res.status, body: await res.json() as any };
+  };
+  const added = await call('POST', '?action=queue', { path: '/new-guide', title: 'New guide', kind: 'new', branch: 'page/new-guide' });
+  assert.equal(added.status, 201, JSON.stringify(added.body));
+  assert.equal(added.body.row.path, '/new-guide');
+  assert.equal(added.body.row.state, 'waiting');
+  const listed = await call('GET', '?action=queue');
+  assert.equal(listed.status, 200);
+  assert.deepEqual(listed.body.rows.map((r: any) => r.path), ['/new-guide']);
+  assert.equal(listed.body.reviewUrl, 'https://review.sample.test');
+  assert.equal(listed.body.site.sha, null);
+  assert.equal((await get('?action=queue')).body.reviewUrl, null, 'no review address set');
+  assert.equal((await call('POST', '?action=queue', { path: 'https://other.sample.test/x', title: 'T', kind: 'new', branch: 'page/x' })).status, 400);
+  const approved = await call('POST', '?action=approve', { path: '/New-Guide/', approved: true });
+  assert.equal(approved.status, 200);
+  assert.equal(approved.body.row.approved, true);
+  assert.equal((await call('POST', '?action=approve', { path: '/new-guide', approved: 'yes' })).status, 400);
+  const gone = await call('POST', '?action=unqueue', { path: '/new-guide' });
+  assert.deepEqual([gone.status, gone.body], [200, { ok: true, removed: true }]);
+  assert.deepEqual((await call('GET', '?action=queue')).body.rows, []);
+  assert.equal((await call('POST', '?action=approve', { path: '/new-guide', approved: true })).status, 404);
+  assert.equal((await call('POST', '?action=unqueue', { path: '/new-guide' })).status, 404);
+});
+
+test('queue actions need a session and the same origin', async () => {
+  const { env, post } = await setup();
+  const anon = async (method: string, query: string, body?: unknown) => {
+    const res = await reviewRoute(new Request(`${SITE}/admin/api/review${query}`, { method, headers: { origin: SITE, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }), env);
+    return res.status;
+  };
+  const page = { path: '/new-guide', title: 'New guide', kind: 'new', branch: 'page/new-guide' };
+  assert.equal(await anon('GET', '?action=queue'), 401);
+  assert.equal(await anon('POST', '?action=queue', page), 401);
+  assert.equal(await anon('POST', '?action=unqueue', { path: '/new-guide' }), 401);
+  assert.equal(await anon('POST', '?action=approve', { path: '/new-guide', approved: true }), 401);
+  assert.equal((await post('queue', page, { origin: 'https://evil.test' })).status, 403);
+  assert.equal((await post('approve', { path: '/new-guide', approved: true }, { 'sec-fetch-site': 'cross-site' })).status, 403);
+  assert.equal(Number((await env.db!(`SELECT count(*)::int AS n FROM a_review_queue`))[0]!.n), 0, 'nothing was stored');
+});
+
+test('review/site answers only on the review deploy', async () => {
+  const { env } = await setup();
+  const ask = (e: Env) => handle(new Request(`${SITE}/admin/api/review/site`), e);
+  const plain = await ask(env);
+  assert.deepEqual([plain.status, await plain.json()], [404, { ok: false, message: 'No such route.' }]);
+  const res = await ask(asReview(env, { VERCEL_GIT_COMMIT_SHA: 'abc123' }));
+  assert.deepEqual([res.status, await res.json()], [200, { ok: true, sha: 'abc123' }]);
+  assert.equal(res.headers.get('cache-control'), 'no-store');
 });
 
 test('the catch-all reaches the review route', async () => {
