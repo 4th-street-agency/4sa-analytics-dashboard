@@ -89,10 +89,10 @@ function remoteRef(f: Fixture, ref: string): string | null {
 interface Row { path: string; title: string; kind: 'new' | 'changed'; branch: string; state: string }
 const row = (branch: string): Row => ({ path: `/${branch.split('/').pop()}`, title: branch, kind: 'new', branch, state: 'waiting' });
 
-interface Harness { deps: Dep; calls: { name: string; args: any }[]; logs: string[]; builds: number; probed: string[] }
+interface Harness { deps: Dep; calls: { name: string; args: any }[]; logs: string[]; builds: number; probed: string[]; steps: { step: string; cwd: string; command?: string }[] }
 
 function harness(f: Fixture, rows: Row[], over: Dep = {}, o: { prs?: Record<string, string | { state: string; head: string | null }>; sha?: (calls: number) => string | null } = {}): Harness {
-  const h: Harness = { deps: {}, calls: [], logs: [], builds: 0, probed: [] };
+  const h: Harness = { deps: {}, calls: [], logs: [], builds: 0, probed: [], steps: [] };
   let polls = 0;
   h.deps = {
     git: async (args: string[], cwd: string) => git(args, cwd),
@@ -100,7 +100,8 @@ function harness(f: Fixture, rows: Row[], over: Dep = {}, o: { prs?: Record<stri
       const p = o.prs?.[branch];
       return typeof p === 'string' ? { state: p, head: null } : p ?? { state: 'open', head: null };
     },
-    build: async (cwd: string) => { h.builds++; return { ok: true, out: '' }; },
+    install: async (cwd: string, command: string) => { h.steps.push({ step: 'install', cwd, command }); return { ok: true, out: '' }; },
+    build: async (cwd: string) => { h.builds++; h.steps.push({ step: 'build', cwd }); return { ok: true, out: '' }; },
     callTool: async (name: string, args: any) => {
       h.calls.push({ name, args });
       if (name === 'list_review_queue') return { rows, site: {} };
@@ -386,6 +387,43 @@ test('the temp worktree is removed after a failure', async () => {
   assert.match(r.message, /disk went away/);
   assert.equal(worktreeCount(f), 1);
   assert.equal(remoteRef(f, 'review'), null);
+});
+
+test('the install command runs in the temp worktree before the build', async () => {
+  const { rebuild } = await load();
+  const f = fixture();
+  pageBranch(f, 'page/a', { 'a.txt': 'a\n' });
+  const h = harness(f, [row('page/a')], {}, { sha: deployFollowsRemote(f) });
+  const r = await rebuild(opts(f), h.deps);
+  assert.equal(r.pushed, true, r.message);
+  assert.deepEqual(h.steps.map(x => x.step), ['install', 'build'], 'once, then the build');
+  assert.equal(h.steps[0]!.command, 'npm ci', 'npm ci is the default');
+  assert.equal(h.steps[0]!.cwd, h.steps[1]!.cwd, 'the same temporary worktree as the build');
+  assert.notEqual(h.steps[0]!.cwd, f.site, 'never the site repo itself');
+  const custom = harness(f, [row('page/a')], {}, { sha: deployFollowsRemote(f) });
+  await rebuild(opts(f, { install: 'pnpm install --frozen-lockfile' }), custom.deps);
+  assert.equal(custom.steps[0]!.command, 'pnpm install --frozen-lockfile');
+  // A failed install stops before any build or push, with its output in the message.
+  const g = fixture();
+  pageBranch(g, 'page/a', { 'a.txt': 'a\n' });
+  const bad = harness(g, [row('page/a')], { install: async () => ({ ok: false, out: 'registry unreachable' }) });
+  const failed = await rebuild(opts(g), bad.deps);
+  assert.equal(failed.pushed, false);
+  assert.match(failed.message, /install/i);
+  assert.match(failed.message, /registry unreachable/);
+  assert.equal(bad.builds, 0);
+  assert.equal(remoteRef(g, 'review'), null);
+  assert.equal(worktreeCount(g), 1);
+});
+
+test('--install none skips it', async () => {
+  const { rebuild } = await load();
+  const f = fixture();
+  pageBranch(f, 'page/a', { 'a.txt': 'a\n' });
+  const h = harness(f, [row('page/a')], {}, { sha: deployFollowsRemote(f) });
+  const r = await rebuild(opts(f, { install: 'none' }), h.deps);
+  assert.equal(r.pushed, true, r.message);
+  assert.deepEqual(h.steps.map(x => x.step), ['build']);
 });
 
 test('a main that does not build stops before pushing', async () => {

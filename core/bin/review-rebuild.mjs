@@ -2,10 +2,10 @@
 // Rebuild a site's review branch: main plus every page branch waiting in the review queue.
 //
 //   node analytics/bin/review-rebuild.mjs --site <production url> --review-url <review url>
-//        [--build "npm run build"] [--remote origin] [--main main] [--gate copy|wired] [--timeout-min 15]
+//        [--install "npm ci"] [--build "npm run build"] [--remote origin] [--main main] [--gate copy|wired] [--timeout-min 15]
 //
 // Run it inside the site's repo, after a page branch is pushed or merged. It reads the open queue through the
-// agent endpoint (ANALYTICS_AGENT_KEY), merges each queued branch onto origin/main in a temporary worktree, builds,
+// agent endpoint (ANALYTICS_AGENT_KEY), merges each queued branch onto origin/main in a temporary worktree, installs its dependencies, builds,
 // pushes the result to the `review` branch only, waits for the deploy of that commit, checks that a signed-out
 // visitor is turned away (the gate is on), then reports back.
 // It never touches main and never pushes any other branch. Plain Node, no dependency.
@@ -40,7 +40,7 @@ function outcome(base, pushed, message, extra = {}) {
  */
 export async function rebuild(opts, deps) {
   const o = {
-    remote: 'origin', main: 'main', gate: 'copy', gateFile: DEFAULT_GATE, timeoutMin: 15, pollMs: POLL_MS, ...opts,
+    remote: 'origin', main: 'main', gate: 'copy', install: 'npm ci', gateFile: DEFAULT_GATE, timeoutMin: 15, pollMs: POLL_MS, ...opts,
   };
   let tmp = null;
   let worktree = null;
@@ -155,6 +155,15 @@ async function run(o, deps, track) {
     await git(['reset', '--hard', before], wt);
     clashes.push({ branch, with: conflictWith(res.files), files: res.files, reason: 'conflict' });
     log(`Left out ${branch}: it conflicts${res.files.length ? ` in ${res.files.join(', ')}` : ''}.`);
+  }
+
+  // The temporary worktree has no dependencies yet, so install them once before the first build. The build below, and
+  // the one-by-one rebuild if it fails, reuse that install.
+  const install = typeof o.install === 'string' ? o.install.trim() : '';
+  if (install && install !== 'none') {
+    log(`Installing: ${install}`);
+    const installed = await deps.install(wt, install);
+    if (!installed.ok) return stop(`The install command failed (${install}), so no review build was made. Nothing was pushed.\n${tail(installed.out)}`);
   }
 
   // 4. Build. On failure, rebuild from main adding branches one at a time to find the one that breaks it.
@@ -274,6 +283,8 @@ not on and exits with an error.
 Options:
   --site <url>         The live dashboard's address (where the agent endpoint is)
   --review-url <url>   The review site's address
+  --install <command>  Installs dependencies in the temporary worktree before the first build (default: npm ci).
+                       Use --install none to skip it, for a site that needs no install.
   --build <command>    The site's build command (default: npm run build)
   --remote <name>      Git remote (default: origin)
   --main <branch>      Main branch (default: main)
@@ -311,6 +322,10 @@ function realDeps(cli, env) {
       const state = String(latest.state).toUpperCase();
       const head = typeof latest.headRefOid === 'string' && latest.headRefOid ? latest.headRefOid : null;
       return { state: state === 'MERGED' ? 'merged' : state === 'OPEN' ? 'open' : state === 'CLOSED' ? 'closed' : 'none', head };
+    },
+    install: async (cwd, command) => {
+      const r = await runProc(command, [], cwd, true);
+      return { ok: r.code === 0, out: r.out };
     },
     build: async (cwd) => {
       const r = await runProc(cli.build, [], cwd, true);
@@ -354,7 +369,7 @@ async function main(argv, env) {
     parsed = parseArgs({
       args: argv,
       options: {
-        site: { type: 'string' }, 'review-url': { type: 'string' }, build: { type: 'string', default: 'npm run build' },
+        site: { type: 'string' }, 'review-url': { type: 'string' }, install: { type: 'string', default: 'npm ci' }, build: { type: 'string', default: 'npm run build' },
         remote: { type: 'string', default: 'origin' }, main: { type: 'string', default: 'main' },
         gate: { type: 'string', default: 'copy' }, 'timeout-min': { type: 'string', default: '15' }, help: { type: 'boolean' },
       },
@@ -371,12 +386,13 @@ async function main(argv, env) {
   if (!cli.site || !/^https?:\/\//.test(cli.site)) problems.push('--site must be the live dashboard address, starting with https://');
   if (!cli['review-url'] || !/^https?:\/\//.test(cli['review-url'])) problems.push('--review-url must be the review site address, starting with https://');
   if (cli.gate !== 'copy' && cli.gate !== 'wired') problems.push('--gate must be copy or wired');
+  if (!cli.install || !cli.install.trim()) problems.push('--install must be a command, or none');
   if (!Number.isFinite(timeoutMin) || timeoutMin <= 0) problems.push('--timeout-min must be a number above zero');
   if (!env.ANALYTICS_AGENT_KEY) problems.push('ANALYTICS_AGENT_KEY is not set in the environment');
   if (problems.length) { console.error(`${problems.join('\n')}\n\n${USAGE}`); return 2; }
 
   const result = await rebuild(
-    { repo: process.cwd(), remote: cli.remote, main: cli.main, gate: cli.gate, timeoutMin },
+    { repo: process.cwd(), remote: cli.remote, main: cli.main, gate: cli.gate, install: cli.install, timeoutMin },
     realDeps(cli, env),
   );
   if (!result.pushed) { console.error(result.message); return 1; }
