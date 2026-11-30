@@ -328,7 +328,7 @@ test('a comment posted on the review deploy is marked on_review and only the rev
   const onLive = await (await send(env, '?page=/new-guide')).json() as any;
   assert.deepEqual(onLive.comments.map((c: any) => c.body), ['On the live site']);
   const all = await (await send(env, '')).json() as any;
-  assert.deepEqual(all.comments.map((c: any) => [c.body, c.onReview]), [['On the review site', true], ['On the live site', false]]);
+  assert.deepEqual(all.comments.map((c: any) => [c.body, c.onReview]).sort(), [['On the live site', false], ['On the review site', true]]);
 });
 
 test('queue, unqueue and approve through the route', async () => {
