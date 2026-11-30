@@ -123,7 +123,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     const l = await open(1440, 900, { signedIn: true, u2: { platforms: one } }, { url: BASE + '#/settings/platforms' });
     await l.page.waitForSelector('.pgs-plat');
     await l.page.locator('[data-eng="chatgpt"]').click();
-    await l.page.waitForFunction(() => /Keep at least one platform on/.test(document.querySelector('.pg-settings').innerText));
+    await l.page.waitForFunction(() => /Keep at least one platform on/.test((document.querySelector('.pg-settings') || {}).innerText || ''));
     ok('r2 pages: turning off the last platform says why and leaves it on', await l.page.locator('[data-eng="chatgpt"]').getAttribute('aria-checked') === 'true');
     await l.ctx.close();
     for (const [w, scheme] of [[390, 'light'], [320, 'light'], [1440, 'dark']]) {
@@ -165,25 +165,25 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     await ctx.close();
   }
 
-  // ---------- U2-3: Keywords Improve sheet ----------
+  // ---------- U2-3: the keyword card from an Improve row (checks/keywords.mjs has the rest) ----------
   {
     const s = { signedIn: true, u2: {} };
     const { ctx, page } = await open(1440, 1000, s, { url: BASE + '#/content/keywords' });
     await page.waitForSelector('.pg-kw table');
     ok('r2 pages: keywords links to the keyword map and has no topic card', await page.locator('a[data-go="content/map"]').count() >= 1 && !/Topic map/.test(await page.locator('.pg-kw').innerText()));
     await page.locator('[data-kw-improve]').first().focus(); await page.keyboard.press('Enter');
-    const dlg = page.getByRole('dialog', { name: 'sample service cost' }); await dlg.waitFor(); await page.waitForTimeout(450);
+    const dlg = page.getByRole('dialog', { name: 'sample service cost' }); await dlg.waitFor(); await dlg.locator('[data-copy]').waitFor(); await page.waitForTimeout(450);
     const t = await dlg.innerText();
-    ok('r2 pages: an Improve row opens a sheet with the page, position, volume and what the page lacks', /pricing/.test(t) && /Position/.test(t) && /1,900/.test(t) && /What the page lacks/.test(t), t);
+    ok('r2 pages: an Improve row opens its card with the page, traffic, volume and why it is here', /pricing/.test(t) && /Position/.test(t) && /1,900/.test(t) && /Why it is here/.test(t), t);
     const copy = dlg.locator('[data-copy]');
     const brief = await copy.getAttribute('data-copy');
-    ok('r2 pages: the sheet has Copy prompt for Claude, naming the keyword and the page and ending with the hand-off line',
-      await copy.count() === 1 && /Copy prompt for Claude/.test(await copy.innerText()) && /sample service cost/.test(brief) && /\/pricing/.test(brief) && /Make the change in the site code, then list the files you changed\.$/.test(brief), brief);
+    ok('r2 pages: the card has Copy prompt for agent, naming the keyword and the page and ending with the hand-off line',
+      await copy.count() === 1 && (await copy.innerText()) === 'Copy prompt for agent' && /sample service cost/.test(brief) && /\/pricing/.test(brief) && /Make the change in the site code, then list the files you changed\.$/.test(brief), brief);
     await page.screenshot({ path: path.join(OUT, 'r2-keywords-improve-1440.png') });
     const v = await axeOn(page, '.fx');
-    ok('r2 pages: axe on the Improve sheet: 0 violations', v.length === 0, v.join('; '));
+    ok('r2 pages: axe on the keyword card: 0 violations', v.length === 0, v.join('; '));
     await page.keyboard.press('Escape'); await page.waitForTimeout(400);
-    ok('r2 pages: Escape closes the Improve sheet and focus returns to its row', await dlg.count() === 0 && await page.evaluate(() => document.activeElement && document.activeElement.hasAttribute('data-kw-improve')));
+    ok('r2 pages: Escape closes the keyword card and focus returns to its row', await dlg.count() === 0 && await page.evaluate(() => document.activeElement && document.activeElement.hasAttribute('data-kw-improve')));
     await ctx.close();
   }
 
@@ -197,7 +197,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     const t = await dlg.innerText();
     ok('r2 pages: a site health issue opens a sheet with the why, the fix and the page', /Hidden from search/.test(t) && /Fix\./.test(t) && /services/.test(t) && /1 of 6/.test(t), t);
     const brief = await dlg.locator('[data-copy]').getAttribute('data-copy');
-    ok('r2 pages: the issue sheet has Copy prompt for Claude with the page and the hand-off line', /services/.test(brief) && /Make the change in the site code, then list the files you changed\.$/.test(brief), brief);
+    ok('r2 pages: the issue sheet has Copy prompt for agent with the page and the hand-off line', /services/.test(brief) && /Make the change in the site code, then list the files you changed\.$/.test(brief), brief);
     await dlg.getByRole('button', { name: 'Next' }).click();
     ok('r2 pages: Next moves to the next open issue', /2 of 6/.test(await dlg.innerText()));
     await page.screenshot({ path: path.join(OUT, 'r2-health-sheet-1440.png') });
@@ -261,7 +261,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     await page.waitForSelector('.pz-win-chips .chip');
     ok('r2 pages: how to win runs a compare and shows the gaps and the change', await page.locator('.pz-win-chips .chip').count() === 2 && /Answer the question in the FAQ/.test(await page.locator('.pz-win').innerText()) && await page.locator('[data-win-find]').count() === 0 && s.winWrites[1].body.winnerUrl === 'https://rival.test/page', JSON.stringify(s.winWrites));
     const brief = await page.locator('.pz-win [data-copy]').getAttribute('data-copy');
-    ok('r2 pages: the card has Copy prompt for Claude with the compare and the hand-off line', /FAQ answers the question/.test(brief) && /Make the change in the site code, then list the files you changed\.$/.test(brief), brief);
+    ok('r2 pages: the card has Copy prompt for agent with the compare and the hand-off line', /FAQ answers the question/.test(brief) && /Make the change in the site code, then list the files you changed\.$/.test(brief), brief);
     await page.locator('[data-win-view][data-win-target="row"]').click();
     await page.waitForTimeout(900);
     ok('r2 pages: view in results brings the row into view', await page.evaluate(() => { const r = document.querySelector('#row-pm1n2o3p4q').getBoundingClientRect(), m = document.querySelector('#main').getBoundingClientRect(); return r.top >= m.top - 1 && r.bottom <= m.bottom + 1; }));
@@ -391,10 +391,10 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     await page.screenshot({ path: path.join(OUT, 'r2-finding-sheet-1440.png') });
     v = await axeOn(page, '.fx');
     ok('r2 pages: axe on the finding sheet: 0 violations', v.length === 0, v.join('; '));
-    await dlg.getByRole('button', { name: 'Copy prompt for Claude' }).click();
+    await dlg.getByRole('button', { name: 'Copy prompt for agent' }).click();
     await page.waitForTimeout(300);
     const clip = await page.evaluate(() => navigator.clipboard.readText());
-    ok('r2 pages: copy prompt for Claude writes the finding brief to the clipboard', /the AI audit found/.test(clip) && /sample\.test\/faq/.test(clip) && /Make the change in the site code, then list the files you changed\.$/.test(clip), clip);
+    ok('r2 pages: copy prompt for agent writes the finding brief to the clipboard', /the AI audit found/.test(clip) && /sample\.test\/faq/.test(clip) && /Make the change in the site code, then list the files you changed\.$/.test(clip), clip);
     await dlg.getByRole('button', { name: 'Mark as intended' }).click();
     await page.waitForFunction(() => /Marked as intended/.test(document.querySelector('[data-au-intended]').textContent));
     ok('r2 pages: mark as intended posts and the button says so', s.intendedWrites.length === 1 && s.intendedWrites[0].kind === 'thin-pages' && s.intendedWrites[0].intended === true && s.intendedWrites[0].domain === 'sample.test', JSON.stringify(s.intendedWrites));

@@ -48,7 +48,12 @@
      c.scoreRing(score)                           small 0 to 100 ring: green from 40, amber 20 to 39, red under 20, None for null
      c.dot(state) c.resultPill(state, position)   cited | named | absent | none | unchecked, as a dot or a pill ("Cited, #2")
      c.propLabel(id)                              a Search Console property as people read it
-     c.copyBtn(text, {kind})                      "Copy prompt for Claude"; the app copies text to the clipboard
+     c.copyBtn(text, {kind})                      "Copy prompt for agent"; the app copies text to the clipboard
+     c.removedList({removed, operators})          the removed keywords with Put back (data-kw-restore), 12 and the rest on request,
+                                                  and the count of operator queries left out; empty string for none
+     c.sourceBar(counts, {check, counts})         visits by source as one bar and Google's share; counts in the order of
+                                                  c.SOURCES (Google, Bing, AI, Direct, Other); counts: true lists them too
+     c.posLine(weeks)                             position by week as a line, better is higher; empty string for no weeks
      c.posDelta(cur, prev) c.numDelta(cur, prev)  position change (a smaller number is up) and count change
      c.groupTable({cls, cols, groups, sort})      grouped table with a sticky header and sticky group bands (see below)
      c.funnel(steps)                              steps = [[name, count, targetPct?]]
@@ -231,8 +236,34 @@
     },
     // A Search Console property as people read it: the stored id keeps its format, the label drops it.
     propLabel: id => { const s = String(id || ''); return s.startsWith('sc-domain:') ? s.slice(10) : `${s.replace(/^https?:\/\//, '').replace(/\/$/, '')} (URL prefix)`; },
-    // Copy prompt for Claude: the app's hydrate copies data-copy to the clipboard.
-    copyBtn: (text, { kind = '' } = {}) => `<button type="button" class="btn${kind ? ' ' + esc(kind) : ''}" data-copy="${esc(text)}">${c.icon('copy', '')}<span>Copy prompt for Claude</span></button>`,
+    // Copy prompt for agent: the app's hydrate copies data-copy to the clipboard.
+    copyBtn: (text, { kind = '' } = {}) => `<button type="button" class="btn${kind ? ' ' + esc(kind) : ''}" data-copy="${esc(text)}">${c.icon('copy', '')}<span>Copy prompt for agent</span></button>`,
+    // The removed keywords, the same on Keywords and the Keyword map. The page binds data-kw-restore.
+    removedList: ({ removed, operators } = {}) => {
+      const list = Array.isArray(removed) ? removed : [], ops = Number(operators) || 0, MAX = 12;
+      const ul = l => `<ul class="kw-removed">${l.map(k => `<li><span>${esc(k)}</span>${c.btn('Put back', { kind: 'quiet', attrs: `type="button" data-kw-restore="${esc(k)}" aria-label="${esc('Put back ' + k)}"` })}</li>`).join('')}</ul>`;
+      return (list.length ? ul(list.slice(0, MAX)) : '')
+        + (list.length > MAX ? `<details class="kw-more"><summary>Show ${fmt(list.length - MAX)} more</summary>${ul(list.slice(MAX))}</details>` : '')
+        + (ops > 0 ? c.muted(ops === 1 ? '1 search operator query is left out automatically.' : `${fmt(ops)} search operator queries are left out automatically.`) : '');
+    },
+    // Visits by source and position by week, the same on the Keyword map and the keyword card.
+    SOURCES: [['google', 'Google'], ['bing', 'Bing'], ['ai', 'AI'], ['direct', 'Direct'], ['other', 'Other']],
+    sourceBar: (v, { check = '', counts = false } = {}) => {
+      const total = v.reduce((a, b) => a + b, 0), share = total ? Math.round(v[0] / total * 100) : 0;
+      const tip = total ? c.SOURCES.map(([, l], i) => `${l} ${v[i]}`).join(', ') : 'No tracked visits';
+      const bar = total ? `<span class="kw-sbar" role="img" aria-label="${esc(tip)}" data-tip="${esc(esc(tip))}">${c.SOURCES.map(([k], i) => v[i] ? `<i class="kw-s-${k}" style="flex:${v[i]}"></i>` : '').join('')}</span>` : `<span class="kw-sbar none" role="img" aria-label="No tracked visits" data-tip="No tracked visits"></span>`;
+      const chk = check ? `<span class="pill warn kw-chk" tabindex="0" aria-label="${esc('Check: ' + check)}" data-tip="${esc(esc(check))}">Check</span>` : '';
+      const list = counts ? `<ul class="kw-slist">${c.SOURCES.map(([k, l], i) => `<li><i class="kw-s-${k}"></i>${l}<b>${v[i]}</b></li>`).join('')}</ul>` : '';
+      return `<span class="kw-src">${bar}<span class="kw-sg">Google ${share}%</span>${chk}</span>${list}`;
+    },
+    posLine: vals => {
+      const fin = v => typeof v === 'number' && isFinite(v), pts = (Array.isArray(vals) ? vals : []).map((v, i) => [i, v]).filter(p => fin(p[1]));
+      if (!pts.length) return '';
+      const W = 260, H = 64, n = Math.max(vals.length - 1, 1), lo = Math.min(...pts.map(p => p[1])), hi = Math.max(...pts.map(p => p[1])), span = Math.max(hi - lo, 4);
+      const X = i => 6 + i / n * (W - 12), Y = v => 6 + (v - lo) / span * (H - 12);
+      const d = pts.map((p, k) => `${k ? 'L' : 'M'} ${X(p[0]).toFixed(1)} ${Y(p[1]).toFixed(1)}`).join(' '), lp = pts[pts.length - 1];
+      return `<svg class="kw-spark" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc('Average position by week: ' + vals.map(v => fin(v) ? v : 'none').join(', '))}"><path d="${d}"/><circle cx="${X(lp[0]).toFixed(1)}" cy="${Y(lp[1]).toFixed(1)}" r="3.5"/></svg>`;
+    },
     // Position change: a smaller number is better, so a drop in the number is up and green. No earlier position: "New".
     posDelta: (cur, prev) => {
       if (cur == null || prev == null || isNaN(cur) || isNaN(prev)) return c.delta(['flat', 'New', 'small']);

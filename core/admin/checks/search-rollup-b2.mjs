@@ -29,7 +29,7 @@ const mod = (key, name, settings, o) => ({ key, name, settings, uses: `What ${na
 const modules = google => [
   mod('monid', 'Monid', 'MONID_API_KEY', { ok: true, configured: true, set: true, detail: 'Set.' }),
   mod('google', 'Google Search Console', 'GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET', google),
-  mod('dataforseo', 'DataForSEO', 'DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD', { ok: true, configured: true, detail: 'Uses Monid.' })
+  mod('dataforseo', 'Keyword data', 'MONID_API_KEY', { ok: true, configured: true, detail: 'Uses Monid.' })
 ];
 const GOOGLE_OFF = { ok: false, configured: true, set: true, connected: true, property: null, account: 'owner@sample.test', lastSyncAt: null,
   detail: `${OFF_TEXT} ${ACTIVATE}`, fix: { text: OFF_TEXT, url: ACTIVATE }, reconnect: false, properties: [], siteFromHost: false };
@@ -207,7 +207,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     const { ctx, page } = await open(1440, 900, { signedIn: true, b2: { keywords: kw } }, { url: BASE + '#/content/keywords' });
     await page.waitForSelector('[data-kw-refresh]');
     const t = await page.locator('.pg-kw').innerText();
-    ok('b2 F: through Monid the tile is the month\'s Monid spend against the cap, not DataForSEO calls', /Monid spend\s*\$0\.42\s*of \$5\.00 this month/.test(t) && !/DataForSEO calls/.test(t), t.slice(0, 300));
+    ok('b2 F: through Monid the tile is the month\'s Monid spend against the cap, not the lookup count', /Monid spend\s*\$0\.42\s*of \$5\.00 this month/.test(t) && !/Keyword lookups/.test(t), t.slice(0, 300));
     await page.locator('[data-kw-refresh]').click();
     await page.getByRole('dialog', { name: 'Refresh keyword targets?' }).waitFor(); await page.waitForTimeout(450);
     const d = await page.locator('.fx-host:last-child .fx').innerText();

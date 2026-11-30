@@ -1,4 +1,4 @@
-// DataForSEO, through Monid on MONID_API_KEY by default, or on the client's own login (DATAFORSEO_LOGIN and
+// Keyword data: the DataForSEO endpoints, through Monid on MONID_API_KEY by default, or on the client's own login (DATAFORSEO_LOGIN and
 // DATAFORSEO_PASSWORD) when that is set, which then wins. Every call costs money, so the caps and the cache come before
 // the features.
 //   call(q, env, path, body)            direct: one POST to https://api.dataforseo.com/v3 with Basic auth. Refused before it
@@ -10,7 +10,7 @@
 //   keywordData(q, env, keywords)       volume, cost per click and difficulty per keyword, from a_keywords when it is under
 //                                       KEYWORD_TTL_DAYS old, else one bulk call for the rest
 //   keywordSuggestions / rankedKeywords / domainOverview / bulkAuthority   the Labs and Backlinks calls the features use
-//   lastFailure(q)                      the last failure, which the Connections row shows
+//   lastFailure(q)                      the last failure, which the Connections row and Keywords show, in the pages' words
 //   usage(q, env)                       { calls, cap, via } for the pages; through Monid also { month, monthCap }: this
 //                                       month's Monid spend and the shared cap, in dollars, since the call count is not used
 //   listedMicro(path, results)          Monid's listed price for one call, so a page can say what an action costs first
@@ -20,7 +20,7 @@
 import { route } from './keys.ts';
 import { capMicro } from './prompts.ts';
 import { dataforseoCap, reserve, spent } from './spend.ts';
-import { nowOf, type Env, type Query } from './shared.ts';
+import { nowOf, ourNames, type Env, type Query } from './shared.ts';
 import { paidRun } from './via-monid.ts';
 
 export const BASE = 'https://api.dataforseo.com/v3';
@@ -33,18 +33,19 @@ export const JOB_ID = 'dataforseo';
 const LOCATION_CODE = 2840;
 const LOCATION_NAME = 'United States';
 const LANGUAGE_CODE = 'en';
-/** DataForSEO takes at most 1000 keywords or targets in one call. */
+/** The Backlinks calls take at most 1000 targets in one. Keyword lookups have their own limits (LOOKUP_MAX). */
 export const BULK_MAX = 1000;
 /** Cached keyword rows older than this came from Google Ads, which carries no difficulty (see keywordData). */
 const LABS_METRICS_FROM = '2026-11-11T16:00:00.000Z';
 
-export const LOGIN_WRONG = 'DataForSEO did not accept the login. Check DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in your hosting settings.';
-export const NOT_SET = 'Add MONID_API_KEY in your hosting settings to turn this on, or DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD to use your own DataForSEO account.';
+export const LOGIN_WRONG = 'Keyword data did not accept the login. Check its settings in your hosting.';
+export const NOT_SET = 'Add MONID_API_KEY in your hosting settings to turn this on.';
 
 export interface Task { status_code?: number; status_message?: string; result?: unknown }
 export type Called = { ok: true; tasks: Task[] } | { ok: false; error: string; capped?: boolean; login?: boolean };
 
-const capMessage = (env: Env) => `The monthly limit of ${dataforseoCap(env).toLocaleString('en-US')} DataForSEO calls is reached. Calls start again on the 1st.`;
+/** Said when the month's lookups are used up, on the pages and to an agent. The pages read "monthly limit" as capped. */
+export const capMessage = (env: Env): string => { const n = dataforseoCap(env); return `The monthly limit of ${n.toLocaleString('en-US')} keyword ${n === 1 ? 'lookup' : 'lookups'} is reached. They start again on the 1st.`; };
 
 /** Records the failure (message) or clears it (null). A write that fails here never hides the call's own answer. */
 async function setFailure(q: Query, env: Env, message: string | null): Promise<void> {
@@ -55,16 +56,16 @@ async function setFailure(q: Query, env: Env, message: string | null): Promise<v
        ON CONFLICT (id) DO UPDATE SET last_run_at = EXCLUDED.last_run_at, last_ok_at = COALESCE(EXCLUDED.last_ok_at, a_jobs.last_ok_at), error = EXCLUDED.error`,
       [JOB_ID, at, message === null ? at : null, message]
     );
-  } catch { console.error('analytics: could not record the DataForSEO status'); }
+  } catch { console.error('analytics: could not record the keyword data status'); }
 }
 
 export async function lastFailure(q: Query): Promise<string | null> {
   const r = (await q(`SELECT error FROM a_jobs WHERE id = $1::text`, [JOB_ID]))[0];
-  return r?.error ? String(r.error) : null;
+  return r?.error ? ourNames(String(r.error)) : null;
 }
 
 const MSG_MAX = 200;
-const plain = (v: unknown) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MSG_MAX);
+const plain = (v: unknown) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MSG_MAX).replace(/\.$/, '');
 // DataForSEO answers 200 with an error code in the body, so the HTTP status alone says nothing. 40100 and 40101 are
 // its codes for a login it does not know.
 const LOGIN_CODES = new Set([40100, 40101]);
@@ -76,12 +77,12 @@ function readBody(json: Body, viaMonid: boolean): { ok: true; tasks: Task[] } | 
   // Through Monid the login is Monid's own, so a login code is Monid's problem, not a setting to check here.
   const login = (code: unknown) => !viaMonid && LOGIN_CODES.has(Number(code));
   if (login(json.status_code)) return { ok: false, error: LOGIN_WRONG, login: true };
-  if (json.status_code && json.status_code !== 20000) return { ok: false, error: `DataForSEO error ${json.status_code}: ${plain(json.status_message) || 'unknown'}.` };
+  if (json.status_code && json.status_code !== 20000) return { ok: false, error: `Keyword data answered with an error (${json.status_code}): ${plain(json.status_message) || 'unknown'}.` };
   // Only objects are tasks: a null or a number in the list is left out instead of throwing after the call was paid for.
   const tasks = (Array.isArray(json.tasks) ? json.tasks : []).filter((t): t is Task => !!t && typeof t === 'object' && !Array.isArray(t));
   for (const t of tasks) {
     if (login(t.status_code)) return { ok: false, error: LOGIN_WRONG, login: true };
-    if (t.status_code && t.status_code !== 20000) return { ok: false, error: `DataForSEO task error ${t.status_code}: ${plain(t.status_message) || 'unknown'}.` };
+    if (t.status_code && t.status_code !== 20000) return { ok: false, error: `Keyword data answered with a task error (${t.status_code}): ${plain(t.status_message) || 'unknown'}.` };
   }
   return { ok: true, tasks };
 }
@@ -145,14 +146,14 @@ function resultCount(tasks: Task[], shape: 'list' | 'items'): number {
 /** One Monid run per task, under the shared Monid cap. The DataForSEO call count is not used on this route. */
 async function viaMonid(q: Query, env: Env, path: string, body: unknown[]): Promise<Called> {
   const m = MONID_DATAFORSEO[path];
-  if (!m) return { ok: false, error: `This DataForSEO call (${path}) is not available through Monid. Add DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD to use it.` };
+  if (!m) return { ok: false, error: 'This keyword lookup is not available through Monid.' };
   const fail = async (error: string, login = false): Promise<Called> => { await setFailure(q, env, error); return { ok: false, error, ...(login ? { login: true } : {}) }; };
   const tasks: Task[] = [];
   for (const task of body) {
     const input = isObj(task) ? task : {};
     const asked = Array.isArray(input.targets) ? input.targets.length : Array.isArray(input.keywords) ? input.keywords.length : Math.max(1, Number(input.limit) || 1);
     const r = await paidRun(env, {
-      q, provider: 'dataforseo', endpoint: m.endpoint, input, label: 'DataForSEO', timeoutMs: TIMEOUT_MS,
+      q, provider: 'dataforseo', endpoint: m.endpoint, input, label: 'Keyword data', timeoutMs: TIMEOUT_MS,
       holdMicro: m.flatMicro + m.perMicro * asked,
       priceMicro: out => { const b = monidBody(out, m.shape); return m.flatMicro + m.perMicro * (b ? resultCount(b.tasks || [], m.shape) : asked); }
     });
@@ -162,7 +163,7 @@ async function viaMonid(q: Query, env: Env, path: string, body: unknown[]): Prom
       return fail(r.error, r.kind === 'key');
     }
     const json = monidBody(r.output, m.shape);
-    if (!json) return fail('DataForSEO sent an answer through Monid that could not be read.');
+    if (!json) return fail('Keyword data sent an answer that could not be read.');
     const read = readBody(json, true);
     if (!read.ok) return fail(read.error);
     tasks.push(...read.tasks);
@@ -186,7 +187,7 @@ export async function call(q: Query, env: Env, path: string, body: unknown[]): P
     res = await f(`${BASE}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Basic ${auth}` }, body: JSON.stringify(body), signal: ac.signal });
   } catch {
     // The call may have reached DataForSEO, so it stays counted against the month.
-    const error = ac.signal.aborted ? `DataForSEO did not answer within ${TIMEOUT_MS / 1000} seconds.` : 'DataForSEO could not be reached.';
+    const error = ac.signal.aborted ? `Keyword data did not answer within ${TIMEOUT_MS / 1000} seconds.` : 'Keyword data could not be reached.';
     await setFailure(q, env, error);
     return { ok: false, error };
   } finally { clearTimeout(timer); }
@@ -194,8 +195,8 @@ export async function call(q: Query, env: Env, path: string, body: unknown[]): P
   if (res.status === 401) return fail(LOGIN_WRONG, true);
   let json = null as Body | null;
   try { json = (await res.json()) as Body; } catch { /* handled below */ }
-  if (!res.ok) return fail(`DataForSEO answered ${res.status}${json?.status_message ? `: ${plain(json.status_message)}` : ''}.`);
-  if (!json) return fail('DataForSEO sent an answer that could not be read.');
+  if (!res.ok) return fail(`Keyword data answered ${res.status}${json?.status_message ? `: ${plain(json.status_message)}` : ''}.`);
+  if (!json) return fail('Keyword data sent an answer that could not be read.');
   const read = readBody(json, false);
   if (!read.ok) return fail(read.error, !!read.login);
   await setFailure(q, env, null);
@@ -264,17 +265,34 @@ export const rowOf = (r: Record<string, unknown>): KeywordRow => ({
 });
 
 /**
- * Metrics for a set of keywords, cache first. Only keywords not cached in the last KEYWORD_TTL_DAYS are fetched, in one
- * bulk call (at most BULK_MAX). Returns what it has: a failed fetch gives the cached rows and the reason, so the page can
- * say the numbers are missing rather than showing zero. calls is how many DataForSEO calls this used (0 or 1).
+ * The published limits of the lookup (Labs keyword_overview): at most 700 phrases, each 1 to 80 characters and up to 10
+ * words. One phrase outside them and the whole request is refused, so no phrase gets a number. They are the only limits
+ * published, so no other character is taken out: a phrase the provider refuses for another reason is named in its own words.
  */
-export async function keywordData(q: Query, env: Env, keywords: string[]): Promise<{ rows: Map<string, KeywordRow>; error: string | null; calls: number }> {
+export const LOOKUP_MAX = 700, PHRASE_MAX = 80, WORDS_MAX = 10;
+export const canLookUp = (k: string): boolean => {
+  const s = k.replace(/\s+/g, ' ').trim();
+  return s.length >= 1 && s.length <= PHRASE_MAX && s.split(' ').length <= WORDS_MAX;
+};
+
+/** What is cached for a set of keywords, and the ones a lookup would be sent for now (free, at most LOOKUP_MAX). */
+export async function toLookUp(q: Query, env: Env, keywords: string[]): Promise<{ rows: Map<string, KeywordRow>; missing: string[] }> {
   const wanted = [...new Set(keywords.map(cleanKeyword).filter(Boolean))];
   const rows = await cachedKeywords(q, env, wanted);
   // A row stored before keyword data came from Labs has no difficulty (Google Ads never sent one), so it is read again once.
   const labs = nowOf(env).toISOString() >= LABS_METRICS_FROM;
   const stale = (r: KeywordRow | undefined) => !r || (labs && r.difficulty === null && r.fetchedAt < LABS_METRICS_FROM);
-  const missing = wanted.filter(k => stale(rows.get(k))).slice(0, BULK_MAX);
+  return { rows, missing: wanted.filter(k => canLookUp(k) && stale(rows.get(k))).slice(0, LOOKUP_MAX) };
+}
+
+/**
+ * Metrics for a set of keywords, cache first. Only keywords not cached in the last KEYWORD_TTL_DAYS are fetched, in one
+ * bulk call (toLookUp says which; a phrase too long to look up is never sent and never stored as having no number). Returns
+ * what it has: a failed fetch gives the cached rows and the reason, so the page can say the numbers are missing rather than
+ * showing zero. calls is how many calls this used (0 or 1).
+ */
+export async function keywordData(q: Query, env: Env, keywords: string[]): Promise<{ rows: Map<string, KeywordRow>; error: string | null; calls: number }> {
+  const { rows, missing } = await toLookUp(q, env, keywords);
   if (!missing.length) return { rows, error: null, calls: 0 };
   // Labs keyword_overview, not Google Ads search volume: Google Ads carries no keyword difficulty at all (Difficulty read
   // "No data" on every row) and sends no number for most niche phrases, where Labs sends both, for a tenth of the price.

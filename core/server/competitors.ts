@@ -20,8 +20,9 @@
 // A refresh checks that it can afford each competitor (2 calls) before it starts it, and stops at the monthly limit
 // (ANALYTICS_DATAFORSEO_MONTHLY_CALLS), so a competitor is never half paid for. A wrong login ends the pull at the first refusal.
 
+import { commonWords, domainLabel, isBranded, nameGroups, WEAK } from './brand-match.ts';
 import { AUTHORITY_CALLS, bareHost, bulkAuthority, domainOverview, lastFailure, listedMicro, rankedKeywords, spentBetween, usage, type Authority, type Ranked } from './dataforseo.ts';
-import { brandTerms, canEditKeywords, windowStart } from './keywords.ts';
+import { canEditKeywords, gscQueries, windowStart } from './keywords.ts';
 import { configured } from './keys.ts';
 import { citedAt, namedIn, type Source } from './monid.ts';
 import { db, guard, json, nowOf, requestHosts, sameOrigin, sessionEmail, signedOut, text, type Env, type Query } from './shared.ts';
@@ -154,6 +155,16 @@ export async function suggestCompetitors(q: Query, env: Env, request?: Request):
     .sort((a, b) => b.prompts - a.prompts || b.answers - a.answers || a.domain.localeCompare(b.domain)).slice(0, SUGGESTED_SHOWN);
 }
 
+/**
+ * Every business's names (the site's first, then one list per tracked competitor) and the words that are a trade, not a
+ * name (brand-match.ts), from the site's Search Console queries. One read each, shared by the war room's parts.
+ */
+export interface Brands { groups: string[][]; common: Set<string> }
+export async function brandsOf(q: Query, env: Env): Promise<Brands> {
+  const [groups, queries] = await Promise.all([nameGroups(q, env), gscQueries(q, env)]);
+  return { groups, common: commonWords(groups, queries) };
+}
+
 export interface NamedBrand { name: string; domain: string | null; answers: number; prompts: number }
 const squash = (v: string) => v.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
 const labelOf = (domain: string) => squash(domain.replace(/\.[a-z.]{2,}$/, ''));
@@ -172,14 +183,16 @@ function ownsBrand(src: Source, brand: string): boolean {
  * team has not added: the businesses an answer recommends next to or instead of the site. Each carries the website of
  * the cited source that looks like that brand's own, when one is among the answer's sources, so a click can add it; with
  * none it is offered by name only. Free: read from answers already paid for. The site's own names, a directory and the
- * competitors already tracked are left out.
+ * competitors already tracked are left out. A rival that shares the site's trade words is not the site's name: "A1 Window
+ * Repair Service" is offered on a site named "Sample Day Window Repair Services".
  */
-export async function namedBrands(q: Query, env: Env, request?: Request): Promise<NamedBrand[]> {
+export async function namedBrands(q: Query, env: Env, request?: Request, known: Promise<Brands> = brandsOf(q, env)): Promise<NamedBrand[]> {
   const since = new Date(nowOf(env).getTime() - AI_WINDOW_DAYS * 86_400_000).toISOString();
-  const [rows, tracked, own, mine] = await Promise.all([
+  const [rows, tracked, own, { groups, common }] = await Promise.all([
     q(`SELECT prompt_id, sources, brands FROM a_prompt_runs WHERE ok = true AND checked_at >= $1::timestamptz ORDER BY checked_at DESC LIMIT ${RUNS_MAX}`, [since]),
-    listCompetitors(q), siteDomain(q, env, request), brandTerms(q, env)
+    listCompetitors(q), siteDomain(q, env, request), known
   ]);
+  const mine = [...groups[0]!, domainLabel(own)];
   const have = new Set(tracked.flatMap(c => [c.domain, squash(c.name), ...c.aliases.map(squash)]));
   const by = new Map<string, { name: string; answers: number; prompts: Set<string>; domains: Map<string, number> }>();
   for (const r of rows) {
@@ -188,7 +201,8 @@ export async function namedBrands(q: Query, env: Env, request?: Request): Promis
     const sources = parsed<Source[]>(r.sources, []).map(x => ({ ...x, domain: bareHost(String(x.domain || '')) })).filter(x => x.domain);
     for (const name of new Set(brands)) {
       const key = squash(name);
-      if (key.length < 3 || have.has(key) || isBrandedTerm(name, [...mine, own])) continue;
+      // A name seen already was checked then: answers repeat the same few brands, so each is matched once.
+      if (key.length < 3 || have.has(key) || (!by.has(key) && isBranded(name, mine, common))) continue;
       const e = by.get(key) || { name, answers: 0, prompts: new Set<string>(), domains: new Map<string, number>() };
       e.answers++; e.prompts.add(String(r.prompt_id));
       for (const src of sources) if (ownsBrand(src, name)) e.domains.set(src.domain, (e.domains.get(src.domain) || 0) + 1);
@@ -206,30 +220,20 @@ export async function namedBrands(q: Query, env: Env, request?: Request): Promis
 
 // ---------- Keyword gaps ----------
 
-const WEAK = new Set(['the', 'and', 'inc', 'llc', 'ltd', 'group', 'agency', 'studio', 'media', 'digital', 'marketing', 'design', 'web', 'solutions', 'services', 'company', 'creative', 'consulting', 'partners', 'labs', 'works', 'online']);
+// The distinctive words of a name, for telling a brand's own site among the cited ones (ownsBrand), not for matching phrases.
 const brandTokens = (v: string) => v.toLowerCase().replace(/\.[a-z.]{2,}$/, '').split(/[^a-z0-9]+/).filter(t => t.length >= 3 && !WEAK.has(t));
-/** Whether a keyword is somebody's brand name: their whole name run together, or all of its distinctive words. Branded terms are their property, not an opportunity. */
-export function isBrandedTerm(keyword: string, brands: string[]): boolean {
-  const kw = keyword.toLowerCase(), squashed = kw.replace(/[^a-z0-9]/g, ''), words = new Set(kw.split(/[^a-z0-9]+/).filter(Boolean));
-  for (const brand of brands) {
-    const bs = brand.toLowerCase().replace(/\.[a-z.]{2,}$/, '').replace(/[^a-z0-9]/g, '');
-    if (bs.length >= 6 && squashed.includes(bs)) return true;
-    const toks = brandTokens(brand);
-    if (!toks.length) continue;
-    const hits = toks.filter(t => words.has(t)).length;
-    if (toks.length === 1 ? hits === 1 : hits >= 2) return true;
-  }
-  return false;
-}
 const ADDRESS = /(\b\d{1,6}\s+(n|s|e|w|north|south|east|west)?\s*[a-z]+\s+(rd|road|st|street|ave|avenue|blvd|boulevard|dr|drive|ln|lane|way|hwy|highway|pkwy|suite|ste)\b)|\b\d{5}(-\d{4})?\b/i;
 const PORTFOLIO_PATH = /\/(work|case-stud(y|ies)|portfolio|projects?|clients?|team|author|staff|our-work)\//i;
 
 export interface Gap { keyword: string; position: number; volume: number; difficulty: number | null; url: string | null; traffic: number | null }
-/** Terms the competitor ranks for that are worth a page: the pure part of the gap list. */
-export function gapsOf(top: Ranked[], siteKeywords: Set<string>, brands: string[]): Gap[] {
+/**
+ * Terms the competitor ranks for that are worth a page: the pure part of the gap list. A name of the site or of any tracked
+ * competitor is their property, not an opportunity (brand-match.ts: the trade words those names share are not names).
+ */
+export function gapsOf(top: Ranked[], siteKeywords: Set<string>, names: string[], common: Set<string> = new Set()): Gap[] {
   return top
     .filter(k => k.position <= GAP_MAX_POSITION && k.volume != null && k.volume >= MIN_GAP_VOLUME && !siteKeywords.has(k.keyword.toLowerCase())
-      && !isBrandedTerm(k.keyword, brands) && !ADDRESS.test(k.keyword) && !(k.url && PORTFOLIO_PATH.test(k.url)))
+      && !isBranded(k.keyword, names, common) && !ADDRESS.test(k.keyword) && !(k.url && PORTFOLIO_PATH.test(k.url)))
     .map(k => ({ keyword: k.keyword, position: k.position, volume: k.volume!, difficulty: k.difficulty ?? null, url: k.url ?? null, traffic: k.traffic ?? null }))
     .sort((a, b) => (b.traffic ?? -1) - (a.traffic ?? -1) || b.volume - a.volume || a.keyword.localeCompare(b.keyword))
     .slice(0, GAPS_SHOWN);
@@ -263,7 +267,7 @@ export async function refreshAuthority(q: Query, env: Env, request?: Request): P
   const fail = (error: string, capped = false): Refreshed => ({ ok: false, calls: 0, error, capped, rows: [] });
   if (!domains.length) return fail('No site domain is set, so there is nothing to look up.');
   // The three calls are one unit: a partial set would leave rank, backlinks and referring domains out of step.
-  if (!(await canSpend(q, env, 'dataforseo', AUTHORITY_CALLS, 0))) return fail(`The monthly limit of DataForSEO calls is too close to look up authority, which takes ${AUTHORITY_CALLS} calls. Calls start again on the 1st.`, true);
+  if (!(await canSpend(q, env, 'dataforseo', AUTHORITY_CALLS, 0))) return fail(`The monthly limit of keyword lookups is too close to look up authority, which takes ${AUTHORITY_CALLS} lookups. Lookups start again on the 1st.`, true);
   const before = (await usage(q, env)).calls;
   const r = await domainAuthority(q, env, domains);
   const calls = (await usage(q, env)).calls - before;
@@ -312,15 +316,16 @@ const authorityMicro = (n: number) => ['/backlinks/bulk_ranks/live', '/backlinks
 // ---------- The war room ----------
 
 export async function warRoom(q: Query, env: Env, request?: Request) {
-  const [own, comps, list, gscKeys, use, error, brandsOfSite, auth, suggested, named] = await Promise.all([
-    siteDomain(q, env, request), listCompetitors(q), answers(q, env), siteKeywords(q, env), usage(q, env), lastFailure(q), brandTerms(q, env), storedAuthority(q), suggestCompetitors(q, env, request), namedBrands(q, env, request)
+  const known = brandsOf(q, env);
+  const [own, comps, list, gscKeys, use, error, brandsKnown, auth, suggested, named] = await Promise.all([
+    siteDomain(q, env, request), listCompetitors(q), answers(q, env), siteKeywords(q, env), usage(q, env), lastFailure(q), known, storedAuthority(q), suggestCompetitors(q, env, request), namedBrands(q, env, request, known)
   ]);
   const snaps = await q(
     `SELECT c.domain, s.taken_at, s.organic_keywords, s.organic_traffic, s.top_keywords
      FROM a_competitors c LEFT JOIN LATERAL (SELECT * FROM a_competitor_snapshots WHERE domain = c.domain ORDER BY taken_at DESC, id DESC LIMIT 1) s ON true`, []);
   const snapOf = new Map(snaps.map(r => [String(r.domain), r]));
   const authOf = new Map(auth.map(a => [a.domain, a]));
-  const brands = [...brandsOfSite, ...comps.flatMap(c => [c.name, ...c.aliases, c.domain])];
+  const brands = brandsKnown.groups.flat();
   const authority = (d: string) => { const a = authOf.get(d); return a ? { rank: a.rank, backlinks: a.backlinks, referringDomains: a.referringDomains, fetchedAt: a.fetchedAt } : null; };
 
   const ownCited = list.filter(a => a.cited === true).length;
@@ -336,7 +341,7 @@ export async function warRoom(q: Query, env: Env, request?: Request) {
       const s = snapOf.get(c.domain), top = parsed<Ranked[]>(s?.top_keywords, []);
       return {
         ...c, ...tally(list, c), organicKeywords: s?.taken_at ? intOrNull(s.organic_keywords) : null, organicTraffic: s?.taken_at ? intOrNull(s.organic_traffic) : null,
-        snapshotAt: iso(s?.taken_at), authority: authority(c.domain), gaps: gapsOf(top, gscKeys, brands)
+        snapshotAt: iso(s?.taken_at), authority: authority(c.domain), gaps: gapsOf(top, gscKeys, brands, brandsKnown.common)
       };
     }),
     suggested, namedBrands: named, refreshCalls: comps.length * REFRESH_CALLS, authorityCalls: AUTHORITY_CALLS,
@@ -348,7 +353,7 @@ export async function warRoom(q: Query, env: Env, request?: Request) {
 // ---------- The route ----------
 
 const refuse = (status: number, message: string, field?: string) => json({ ok: false, message, ...(field ? { field } : {}) }, status);
-const NOT_SET = 'Add MONID_API_KEY in your hosting settings first, or DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD to use your own DataForSEO account.';
+const NOT_SET = 'Add MONID_API_KEY in your hosting settings first.';
 
 async function readBody(request: Request): Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; res: Response }> {
   if (!(request.headers.get('content-type') || '').toLowerCase().startsWith('application/json')) return { ok: false, res: refuse(415, 'Send application/json.') };

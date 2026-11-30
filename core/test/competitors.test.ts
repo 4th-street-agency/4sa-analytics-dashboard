@@ -298,3 +298,25 @@ test('brands the AI answers named are offered as competitors, with the website o
   assert.deepEqual(room.namedBrands.slice(0, 2).map(b => b.name), ['Alpha Display Works', 'Delta Signs'], 'most prompts first, then the name');
   assert.equal(seen.length, before, 'no DataForSEO call');
 });
+
+// ---------- A brand name that holds its trade (brand-match.ts) ----------
+const TRADE_SITE: Partial<Env> = { site: { name: 'Sample Day Window Repair Services', domain: 'sampledaywindowrepair.test' } };
+
+test('keyword gaps keep the trade words rivals share and leave out each business\'s own name', async () => {
+  const { q, env } = await setup(SCRIPT, TRADE_SITE);
+  await competitor(q, 'a1window.example', 'A1 Window Repair Service');
+  await competitor(q, 'bestwindowrepair.example', 'Best Window Repair');
+  await competitor(q, 'mesawindow.example', 'Mesa Window and Door');
+  const top = ['window repair mesa', 'window opener fix', 'emergency spring repair', 'a1 window repair reviews', 'a1window', 'sample day window repair services', 'best window repair']
+    .map((keyword, i) => ({ keyword, position: 2, volume: 500 - i * 10, traffic: 100 - i, url: `https://a1window.example/${i}` }));
+  await snapshot(q, 'a1window.example', top);
+  const gaps = find((await warRoom(q, env)).competitors, 'a1window.example').gaps.map((g: any) => g.keyword);
+  // "Best Window Repair" is made only of words a search uses, so its exact name is the search too, and is shown.
+  assert.deepEqual(gaps, ['window repair mesa', 'window opener fix', 'emergency spring repair', 'best window repair']);
+});
+
+test('a rival named in AI answers that shares the site\'s trade words is offered; the site\'s own name is not', async () => {
+  const { q, env } = await setup(SCRIPT, TRADE_SITE);
+  await run(q, { brands: ['A1 Window Repair Service', 'Sample Day Window Repair Services', 'Sample Day Window Repair', 'SampleDayWindowRepair'] });
+  assert.deepEqual((await warRoom(q, env)).namedBrands.map(b => b.name), ['A1 Window Repair Service']);
+});

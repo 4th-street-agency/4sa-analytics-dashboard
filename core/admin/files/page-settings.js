@@ -5,7 +5,7 @@
                    look for (status.site; saved with Proto.saveSite, the same write as Target prompts' settings). It
                    needs attention while it is still the address the dashboard was opened on, or a preview.
      Platforms     Search Console, Monid (with the month's spend against the cap and the wallet, in one place), the
-                   modules Monid can run or their own keys run (Firecrawl, embeddings, PageSpeed),
+                   modules Monid can run or their own keys run (embeddings, PageSpeed),
                    Agent access and the scheduled jobs (CRON_SECRET).
      Dashboard     tracking, database, email, time zone and internal traffic.
    Each row has one status (Connected or On, Needs attention, Off), what it unlocks while it is off, and one next step:
@@ -17,7 +17,7 @@
    here (with ?google=<reason> when it did not finish).
    The Agent access row shows the MCP address with Copy URL, the agent keys from /admin/api/agent-keys (the page's load,
    ctx.x: name, Full or Read only, the first characters, last used, Revoke behind a confirm) and Create agent key. A new
-   key is shown once, in a sheet with the URL, the Claude Code command, a JSON snippet and the key, each with a copy
+   key is shown once, in a sheet with the URL, the Claude Code command, the Codex command and its config.toml lines, a JSON snippet and the key, each with a copy
    button. Closing the sheet empties it and drops the key. */
 (function () {
   const STYLE = `<style>
@@ -374,13 +374,14 @@
         <label><input type="radio" name="ak-scope" value="read"><span>Read only<small>Reads everything. Cannot change anything or spend money.</small></span></label>
       </fieldset>`;
   }
-  // The new key, once: the URL, the Claude Code command, a JSON snippet and the key, each with a copy button. Closing
+  // The new key, once: the URL, the Claude Code command, the Codex command and config lines, a JSON snippet and the key, each with a copy button. Closing
   // the sheet empties it, so the key leaves the page, and the row is drawn again with the new key in the list.
   function reveal(opener, secret, label) {
     const c = Proto.c, url = endpoint();
     let parts = [
       ['URL', 'Copy URL', url],
       ['Claude Code command', 'Copy command', `claude mcp add --scope user --transport http analytics ${url} --header "Authorization: Bearer ${secret}"`],
+      ['Codex command, then set ANALYTICS_AGENT_KEY to the key where Codex runs', 'Copy Codex command', `codex mcp add analytics --url ${url} --bearer-token-env-var ANALYTICS_AGENT_KEY`],
       ['JSON for other MCP clients', 'Copy JSON', JSON.stringify({ mcpServers: { analytics: { type: 'http', url, headers: { Authorization: `Bearer ${secret}` } } } })],
       ['Key', 'Copy key', secret]
     ];
@@ -437,7 +438,8 @@
     // An older server sends no numbers: its detail sentence says the same.
     const sub = r.spent == null ? `<span>${c.esc(r.detail)}</span>` : `<span>${usd(spent)} of the ${usd(cap)} monthly cap spent this month. ${c.esc(wallet)}</span>`;
     const meter = r.spent == null ? '' : `<div class="pgs-spend" aria-hidden="true"><span class="pgs-bar${capped ? ' full' : ''}"><i style="width:${pct}%"></i></span></div>`;
-    return row(c, r, { name: 'Monid', kind: r.ok ? 'on' : 'attention', word: r.ok ? 'Connected' : 'Needs attention', sub: sub + '<span>Uses <code>MONID_API_KEY</code></span>',
+    const fine = r.ok && !r.problem, said = r.problem ? `<span>${c.esc(r.problem)}</span>` : '';
+    return row(c, r, { name: 'Monid', kind: fine ? 'on' : 'attention', word: fine ? 'Connected' : 'Needs attention', sub: sub + said + '<span>Uses <code>MONID_API_KEY</code></span>',
       extra: fix + meter + `<p class="pgs-step">One cap for every Monid feature: target prompts, the AI audit, keyword data, crawls and embeddings. Change it with ${codes(c, 'ANALYTICS_MONID_MONTHLY_CAP')}.</p>` });
   }
 
@@ -472,10 +474,11 @@
 
   // Platforms in the order they depend on each other: Monid and what it runs, then the rest. Search Console and Your site
   // are one line each here, with their own pages.
-  // DataForSEO and Notion are not offered as connections (Isaac, 2026-11-11): DataForSEO runs through Monid, and Notion
-  // stays available to a site that sets NOTION_TOKEN without a row here.
-  const NOT_LISTED = ['dataforseo', 'notion'];
-  const PLATFORMS = ['monid', 'firecrawl', 'embeddings', 'pagespeed', 'mcp', 'cron'];
+  // The keyword data and site crawl modules and Notion are not offered as connections (Isaac, 2026-11-11 and 2026-11-25): the first two run
+  // through Monid, and their failures show on the pages that use them and on the Monid row. Notion stays available to a site
+  // that sets NOTION_TOKEN without a row here.
+  const NOT_LISTED = ['dataforseo', 'firecrawl', 'notion'];
+  const PLATFORMS = ['monid', 'embeddings', 'pagespeed', 'mcp', 'cron'];
   const pageLink = (c, go, text) => `<div class="pgs-int"><a class="btn" href="#/${go}">${c.esc(text)}</a></div>`;
   function connectionsCard(ctx) {
     const { c, status } = ctx;

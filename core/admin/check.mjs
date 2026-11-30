@@ -62,9 +62,9 @@ const mod = (key, name, settings, o) => ({ key, name, settings, uses: `What ${na
 const STATUS_MODULES = [
   mod('monid', 'Monid', 'MONID_API_KEY', { ok: true, configured: true, set: true, detail: 'Set.' }),
   mod('google', 'Google Search Console', 'GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET', { ok: true, configured: true, set: true, detail: 'Reads sc-domain:sample.test. Connected by owner@sample.test.' }),
-  // DataForSEO and embeddings run through Monid: On, with their own keys named as the optional override.
-  mod('dataforseo', 'DataForSEO', 'DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD', { ok: true, configured: true, detail: 'Uses Monid.' }),
-  mod('firecrawl', 'Firecrawl', 'FIRECRAWL_API_KEY', { configured: true, set: true, detail: 'Firecrawl refused the key (401).' }),
+  // Keyword data and embeddings run through Monid: On. Keyword data and Site crawl have no row of their own.
+  mod('dataforseo', 'Keyword data', 'MONID_API_KEY', { ok: true, configured: true, detail: 'Uses Monid.' }),
+  mod('firecrawl', 'Site crawl', 'MONID_API_KEY', { configured: true, set: true, detail: 'The site crawl refused the key (401).' }),
   mod('pagespeed', 'PageSpeed Insights', 'PAGESPEED_API_KEY', { ok: true, configured: true, detail: 'Without a key, at low volume.' }),
   mod('notion', 'Notion', 'NOTION_TOKEN'),
   mod('embeddings', 'Embeddings', 'OPENAI_API_KEY or GEMINI_API_KEY', { ok: true, configured: true, detail: 'Uses Monid.' }),
@@ -303,10 +303,10 @@ try {
     ok('a set time zone shows as Set, with Uses ANALYTICS_TIMEZONE', /Time zone\s*Set/.test(conn) && /Uses ANALYTICS_TIMEZONE/.test(conn), conn.replace(/\s+/g, ' '));
     const mods = await page.evaluate(() => [...document.querySelectorAll('.pgs-item[data-module]')].map(x => [x.dataset.module, x.querySelector('.pill').textContent.trim(), x.querySelector('.sub').textContent.replace(/\s+/g, ' ').trim()]));
     const byKey = Object.fromEntries(mods.map(m => [m[0], m]));
-    ok('Connections has one row per listed optional module (no DataForSEO or Notion), Monid once, a Monid route as On with its own keys optional, Off as neutral and a provider error as Needs attention',
-      mods.map(m => m[0]).join() === 'firecrawl,embeddings,pagespeed,mcp' && (conn.match(/^Monid$/gm) || []).length === 1
+    ok('Connections has one row per listed optional module (no Keyword data, Site crawl or Notion), Monid once, a Monid route as On with its own keys optional and Off as neutral',
+      mods.map(m => m[0]).join() === 'embeddings,pagespeed,mcp' && (conn.match(/^Monid$/gm) || []).length === 1
         && byKey.embeddings[1] === 'On' && /Uses Monid\.\s*Optional OPENAI_API_KEY or GEMINI_API_KEY/.test(byKey.embeddings[2]) && byKey.mcp[1] === 'Off'
-        && byKey.firecrawl[1] === 'Needs attention' && /refused the key/.test(byKey.firecrawl[2]) && byKey.pagespeed[1] === 'On'
+        && !byKey.firecrawl && !byKey.dataforseo && byKey.pagespeed[1] === 'On'
         && await page.locator('.pgs-item[data-module="mcp"] .pill.neutral').count() === 1, JSON.stringify(mods));
     await ctx.close();
 
@@ -875,6 +875,8 @@ try {
     ok('axe on All leads with a removed lead: 0 violations', v.length === 0, v.join('; '));
     await page.getByRole('button', { name: /^Restore the / }).click();
     await page.waitForFunction(() => !document.querySelector('.pg-leads-removed'));
+    // The closed Remove sheet stays in the page for its closing animation; wait for it to go before opening another.
+    await page.waitForFunction(() => !document.querySelector('.fx-host'));
     ok('Restore sends PUT { removed: false } and the lead is counted again', s.leadWrites[1] && s.leadWrites[1].removed === false && s.leadWrites[1].id === '1' && await page.evaluate(() => document.querySelector('.pg-leads .card.hl strong').textContent) === total0, JSON.stringify(s.leadWrites));
     await first.click(); await dlg.waitFor(); await page.waitForTimeout(450);
     await page.keyboard.press('Escape'); await page.waitForTimeout(300);

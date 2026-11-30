@@ -199,6 +199,7 @@ test('list_gaps then update_gap moves a suggestion the way the page does', async
   assert.deepEqual((await tool(env, 'get_content_pipeline', {})).data.next.map((g: any) => [g.id, g.targetDate]), [[made.data.gap.id, '2026-11-03']]);
 });
 
+const CAPPED = 'The monthly limit of 1 keyword lookup is reached. They start again on the 1st.';
 test('a paid tool refuses past its cap with the page\'s own message', async () => {
   const fetched: string[] = [];
   const fetchSpy = (async (url: string | URL | Request) => { fetched.push(String(url)); throw new Error('no call should be made'); }) as typeof fetch;
@@ -215,12 +216,12 @@ test('a paid tool refuses past its cap with the page\'s own message', async () =
 
   const r = await tool(env, 'research_keywords', { seed: 'garage door' });
   assert.equal(r.isError, true);
-  assert.match(r.data.error, /monthly limit of 1 DataForSEO calls/);
+  assert.equal(r.data.error, CAPPED);
   assert.equal(r.data.error, await pageSays('content/keywords?action=research', { method: 'POST', body: JSON.stringify({ seed: 'garage door' }) }), 'the same words as the page');
 
   const k = await tool(env, 'get_keyword_data', { keywords: ['garage door repair'] });
   assert.equal(k.isError, true);
-  assert.match(k.data.error, /monthly limit of 1 DataForSEO calls/);
+  assert.equal(k.data.error, CAPPED);
   assert.deepEqual(k.data.keywords, [], 'no number is shown as zero');
 
   const auth = await tool(env, 'refresh_domain_authority', {});
@@ -231,12 +232,12 @@ test('a paid tool refuses past its cap with the page\'s own message', async () =
 
   const refresh = await tool(env, 'refresh_keyword_targets', {});
   assert.equal(refresh.isError, true);
-  assert.match(refresh.data.error, /monthly limit of 1 DataForSEO calls/);
+  assert.equal(refresh.data.error, CAPPED);
 
   await q(`INSERT INTO a_competitors (domain, name, added_by) VALUES ('rival.test', 'Rival', 'person@sample.test')`);
   const war = await tool(env, 'refresh_war_room', {});
   assert.equal(war.isError, true);
-  assert.match(war.data.error, /monthly limit of 1 DataForSEO calls/);
+  assert.equal(war.data.error, CAPPED);
 
   const prompts = await tool(env, 'run_ai_platform_prompts', {});
   assert.equal(prompts.isError, true);
@@ -246,14 +247,14 @@ test('a paid tool refuses past its cap with the page\'s own message', async () =
 
 test('tools whose setting is missing say which setting, in the page\'s words', async () => {
   const { env } = await setup();
-  const dfs = 'Add MONID_API_KEY in your hosting settings first, or DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD to use your own DataForSEO account.';
+  const dfs = 'Add MONID_API_KEY in your hosting settings first.';
   for (const [name, args] of [['research_keywords', { seed: 'garage door' }], ['refresh_keyword_targets', {}], ['refresh_war_room', {}], ['refresh_domain_authority', {}]] as const) {
     const r = await tool(env, name, args);
     assert.deepEqual([name, r.isError, r.data.error], [name, true, dfs]);
   }
-  assert.equal((await tool(env, 'run_site_audit', {})).data.error, 'Add MONID_API_KEY in the hosting settings first, or FIRECRAWL_API_KEY to crawl on your own Firecrawl account.');
+  assert.equal((await tool(env, 'run_site_audit', {})).data.error, 'Add MONID_API_KEY in the hosting settings first.');
   assert.equal((await tool(env, 'run_ai_platform_prompts', {})).data.error, 'Add MONID_API_KEY in the hosting settings first. Checks run on the site\'s own Monid account.');
-  assert.match((await tool(env, 'create_audit', { domain: 'sample.test' })).data.error, /MONID_API_KEY.*FIRECRAWL_API_KEY/);
+  assert.match((await tool(env, 'create_audit', { domain: 'sample.test' })).data.error, /MONID_API_KEY/);
   assert.match((await tool(env, 'push_to_notion', { gapId: 1 })).data.error, /NOTION_TOKEN/);
   assert.match((await tool(env, 'inspect_notion_database', {})).data.error, /NOTION_TOKEN/);
   assert.match((await tool(env, 'sync_gsc', {})).data.error, /GOOGLE_OAUTH_CLIENT_ID/);
@@ -319,13 +320,17 @@ test('get_client and get_client_modules give names and states, never a value', a
   assert.equal(c.data.timezone, 'America/Chicago');
   assert.deepEqual(c.data.settings.brands, []);
   assert.equal(c.data.settings.country, 'US');
-  assert.deepEqual(c.data.modules.map((m: any) => m.key), ['monid', 'google', 'dataforseo', 'firecrawl', 'pagespeed', 'notion', 'embeddings', 'mcp']);
-  assert.equal(c.data.modules.find((m: any) => m.key === 'dataforseo').settings, 'DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD', 'the setting names');
+  assert.deepEqual(c.data.modules.map((m: any) => m.key), ['monid', 'google', 'keyword_data', 'site_crawl', 'pagespeed', 'notion', 'embeddings', 'mcp']);
+  assert.equal(c.data.modules.find((m: any) => m.key === 'keyword_data').settings, 'MONID_API_KEY', 'the setting names');
   const everything = JSON.stringify([c, await tool(env, 'get_client_modules', {})]);
   for (const secret of [KEY, 'monid-secret-value-1', 'dfs-login-value-2', 'dfs-password-value-3', 'notion-token-value-4']) assert.ok(!everything.includes(secret), 'no setting value leaves');
   const m = await tool(env, 'get_client_modules', {});
-  assert.deepEqual(m.data.modules, await moduleStatus(env, q), 'the same rows the Connections page shows');
-  assert.deepEqual(m.data.spend.dataforseo, { calls: 0, cap: 200, via: 'direct' });
+  const renamed = { dataforseo: 'keyword_data', firecrawl: 'site_crawl' } as Record<string, string>;
+  assert.deepEqual(m.data.modules, (await moduleStatus(env, q)).map(r => renamed[r.key] ? { ...r, key: renamed[r.key] } : r), 'the same rows the Connections page shows, with Keyword data and Site crawl keyed as an agent reads them');
+  assert.deepEqual(m.data.modules.filter((r: any) => ['keyword_data', 'site_crawl'].includes(r.key)).map((r: any) => [r.name, r.settings]), [['Keyword data', 'MONID_API_KEY'], ['Site crawl', 'MONID_API_KEY']]);
+  const others = (rows: any[]) => rows.filter(r => r.key !== 'mcp'); // that row tells the last agent call, which is this test
+  assert.deepEqual(others(m.data.modules), others(c.data.modules), 'get_client lists the same rows');
+  assert.equal(m.data.spend.dataforseo, undefined, 'spend keeps Monid only');
   assert.deepEqual(m.data.spend.monid, { month: 0, cap: 5 });
 });
 
@@ -360,7 +365,7 @@ test('search, keyword, authority, health, citation and audit reads come from sto
   assert.deepEqual([rej.isError, rej.data.status], [false, 'rejected']);
   assert.equal((await tool(env, 'list_keyword_targets', {})).data.targets.length, 2);
   assert.equal((await tool(env, 'list_keyword_targets', { status: 'rejected' })).data.targets.length, 1);
-  assert.equal((await tool(env, 'reject_keyword_target', { keyword: 'not a target' })).data.error, 'That keyword is not a target. Reload the page.');
+  assert.equal((await tool(env, 'reject_keyword_target', { keyword: 'not a target' })).data.error, 'That keyword is not in this site\'s search data. Reload the page.');
 
   // Authority and the war room: stored data only.
   await q(`INSERT INTO a_competitors (domain, name, added_by) VALUES ('rival.test', 'Rival', 'person@sample.test')`);
@@ -412,6 +417,49 @@ test('search, keyword, authority, health, citation and audit reads come from sto
   const au = await tool(env, 'list_audits', {});
   assert.deepEqual([au.isError, au.data.audits], [false, []]);
   assert.equal((await tool(env, 'get_audit', { auditId: 5 })).data.error, 'That audit no longer exists.');
+});
+
+test('reject_keyword_target removes a query that is not a target, and puts it back', async () => {
+  const { q, env } = await setup();
+  const long = 'wall recipes '.repeat(12).trim();
+  for (const query of ['wall recipes', long]) await q(`INSERT INTO a_gsc_rows (day, query, page, device, clicks, impressions, ctr, position) VALUES ('2026-10-18', $1::text, 'https://sample.test/', 'mobile', 0, 20, 0, 12)`, [query]);
+  const status = async () => (await q(`SELECT keyword, status FROM a_keyword_targets ORDER BY keyword`)).map(r => [r.keyword, r.status]);
+  assert.deepEqual((await tool(env, 'reject_keyword_target', { keyword: 'Wall  Recipes' })).data, { ok: true, keyword: 'wall recipes', status: 'rejected' });
+  assert.deepEqual((await tool(env, 'reject_keyword_target', { keyword: long, status: 'rejected' })).data.keyword, long, 'never cut');
+  assert.deepEqual(await status(), [['wall recipes', 'rejected'], [long, 'rejected']]);
+  assert.deepEqual((await tool(env, 'list_keyword_targets', {})).data.targets, []);
+  // The rows removing made are not targets: flagged removed, with no action, and never an improve target.
+  await q(`INSERT INTO a_keyword_targets (keyword, action, page, position, impressions, status) VALUES ('wall paint', 'improve', 'https://sample.test/paint', 14, 30, 'rejected'), ('wall art', 'write', NULL, NULL, NULL, 'open')`);
+  for (const status of ['rejected', 'all']) {
+    const rows = (await tool(env, 'list_keyword_targets', { status })).data.targets as any[];
+    const by = Object.fromEntries(rows.map(x => [x.keyword, x]));
+    for (const k of ['wall recipes', long]) assert.deepEqual([by[k].removed, 'action' in by[k], by[k].status], [true, false, 'rejected'], `${status}: ${k}`);
+    assert.deepEqual([by['wall paint'].action, 'removed' in by['wall paint']], ['improve', false], `${status}: a rejected target keeps its action`);
+  }
+  assert.deepEqual((await tool(env, 'list_keyword_targets', { status: 'all', action: 'improve' })).data.targets.map((x: any) => x.keyword), ['wall paint']);
+  assert.deepEqual((await tool(env, 'list_keyword_targets', { status: 'rejected', action: 'improve' })).data.total, 1);
+  assert.deepEqual((await tool(env, 'list_keyword_targets', {})).data.targets.map((x: any) => x.keyword), ['wall art'], 'open: never a removed one');
+  await q(`DELETE FROM a_keyword_targets WHERE keyword IN ('wall paint', 'wall art')`);
+  assert.deepEqual((await tool(env, 'reject_keyword_target', { keyword: 'wall recipes', status: 'open' })).data, { ok: true, keyword: 'wall recipes', status: 'open' });
+  assert.deepEqual(await status(), [[long, 'rejected']]);
+  const again = await tool(env, 'reject_keyword_target', { keyword: 'wall recipes', status: 'open' });
+  assert.deepEqual([again.isError, again.data.error], [true, 'That keyword is not in this site\'s search data. Reload the page.']);
+  assert.equal(TOOLS.length, 54);
+  const tools = (await rpc(env, 'tools/list')).body.result.tools as Array<{ name: string; description: string; inputSchema: any }>;
+  const t = tools.find(x => x.name === 'reject_keyword_target')!;
+  for (const word of [/keyword map/i, /targets/i, /suggestions/i, /paid refresh/i, /open/i, /puts? it back/i, /Free\./]) assert.match(t.description, word);
+  assert.deepEqual(Object.keys(t.inputSchema.properties), ['keyword', 'status'], 'the same inputs');
+});
+
+test('search_queries reads Search Console as it is: removing a keyword does not change it', async () => {
+  const { q, env } = await setup();
+  const row = (query: string, clicks: number, impressions: number) => q(`INSERT INTO a_gsc_rows (day, query, page, device, clicks, impressions, ctr, position) VALUES ('2026-10-18', $1::text, 'https://sample.test/', 'mobile', $2::int, $3::int, 0, 2)`, [query, clicks, impressions]);
+  await row('healthy', 90, 400); await row('low one', 0, 200); await row('site:other.test', 0, 190);
+  const read = async () => Promise.all(['queries', 'totals', 'pages', 'low-ctr'].map(async view => (await tool(env, 'search_queries', { view })).data));
+  const before = await read();
+  assert.deepEqual(before[3].queries.map((x: any) => x.query), ['low one', 'site:other.test']);
+  assert.equal((await tool(env, 'reject_keyword_target', { keyword: 'low one' })).isError, false);
+  assert.deepEqual(await read(), before);
 });
 
 test('a Firecrawl audit is queued and read back through the tools', async () => {

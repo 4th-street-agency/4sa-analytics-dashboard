@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { configured, MODULES, moduleStatus, ready, type ModuleId } from '../server/keys.ts';
 import { seal, unseal } from '../server/seal.ts';
+import { ourNames } from '../server/shared.ts';
 import { canSpend, monthOf, record, spent } from '../server/spend.ts';
 import { status } from '../server/status.ts';
 import { makeEnv, newDb, signIn, SITE, type Clock } from './helpers.ts';
@@ -141,11 +142,66 @@ test('status lists every module by name and never returns a value', async () => 
   for (const m of body.modules) assert.ok(m.name && typeof m.ok === 'boolean' && typeof m.configured === 'boolean' && typeof m.detail === 'string' && m.settings, JSON.stringify(m));
   assert.ok(body.monid, 'the Monid row for the Target prompts page stays');
   for (const v of [...Object.values(VALUES), 'sentinel-cron-0012']) assert.ok(!raw.includes(v), `the body never carries ${v.split('-')[1]}`);
-  for (const name of Object.keys(VALUES)) assert.ok(raw.includes(name), `the body names ${name}`);
+  const unnamed = ['DATAFORSEO_LOGIN', 'DATAFORSEO_PASSWORD', 'FIRECRAWL_API_KEY'];
+  for (const name of Object.keys(VALUES).filter(n => !unnamed.includes(n))) assert.ok(raw.includes(name), `the body names ${name}`);
+  for (const name of unnamed) assert.ok(!raw.includes(name), `the body no longer names ${name}`);
+  assert.deepEqual(body.modules.filter((m: any) => ['dataforseo', 'firecrawl'].includes(m.key)).map((m: any) => [m.name, m.settings]), [['Keyword data', 'MONID_API_KEY'], ['Site crawl', 'MONID_API_KEY']]);
   // Before the rollup migration the status page still answers.
   await q(`DROP TABLE a_google`); await q(`DROP TABLE a_jobs`);
   const before = await status(new Request(`${SITE}/admin/api/status`, { headers: { cookie } }), env);
   assert.equal(before.status, 200);
   const g = (await before.json() as any).modules.find((m: any) => m.key === 'google');
   assert.match(g.detail, /migration/);
+});
+
+test('the Monid row carries the last failure of what runs through Monid, and is not blamed for a site\'s own keys', async () => {
+  const { q } = await newDb();
+  const monid = async (over: Record<string, string> = { MONID_API_KEY: 'x' }) => { const r = (await moduleStatus(makeEnv(q, over), q)).find(m => m.key === 'monid')!; return [r.configured, r.ok, r.detail]; };
+  const fail = (id: string, error: string | null) => q(`INSERT INTO a_jobs (id, error) VALUES ($1::text, $2::text) ON CONFLICT (id) DO UPDATE SET error = EXCLUDED.error`, [id, error]);
+  assert.deepEqual(await monid(), [true, true, 'Set.'], 'neither failed');
+  await fail('dataforseo', 'Monid refused the request (422).');
+  assert.deepEqual(await monid(), [true, false, 'Set. Keyword data: Monid refused the request (422).'], 'a failed keyword lookup');
+  await fail('health', 'The crawl found no pages');
+  assert.deepEqual(await monid(), [true, false, 'Set. Keyword data: Monid refused the request (422). Site crawl: The crawl found no pages.'], 'both');
+  await fail('dataforseo', null);
+  assert.deepEqual(await monid(), [true, false, 'Set. Site crawl: The crawl found no pages.'], 'a failed crawl');
+  await fail('health', null);
+  // An audit can crawl an outside domain, so its failure is not the site's crawl failing.
+  await fail('audit', 'Site crawl answered with an error (502): Bad Gateway.');
+  assert.deepEqual(await monid(), [true, true, 'Set.'], 'a failed audit crawl is not on the Monid row');
+  // Errors stored by an older version name the provider; they read in the new words.
+  await fail('dataforseo', 'DataForSEO answered with an error (40501): Invalid Field.');
+  await fail('health', 'firecrawl: https://api.firecrawl.dev/v1/map timed out');
+  assert.deepEqual(await monid(), [true, false, 'Set. Keyword data answered with an error (40501): Invalid Field. Site crawl: Site crawl timed out.'], 'older errors');
+  await fail('health', 'Bad Gateway');
+  assert.deepEqual(await monid(), [true, false, 'Set. Keyword data answered with an error (40501): Invalid Field. Site crawl: Bad Gateway.']);
+  // A module on the site's own key does not run through Monid, so its failure is its own.
+  await fail('dataforseo', 'Keyword data did not accept the login. Check its settings in your hosting.');
+  const own = { MONID_API_KEY: 'x', DATAFORSEO_LOGIN: 'l', DATAFORSEO_PASSWORD: 'p', FIRECRAWL_API_KEY: 'f' };
+  assert.deepEqual(await monid(own), [true, true, 'Set.']);
+  assert.deepEqual(await monid({ ...own, FIRECRAWL_API_KEY: '' }), [true, false, 'Set. Site crawl: Bad Gateway.']);
+  const off = await monid({});
+  assert.deepEqual(off.slice(0, 2), [false, false]);
+  assert.match(String(off[2]), /^Off\. /, 'off stays off, whatever failed before');
+  const rows = Object.fromEntries((await moduleStatus(makeEnv(q, { MONID_API_KEY: 'x' }), q)).map(r => [r.key, r]));
+  assert.equal(rows.dataforseo!.ok, false, 'and the modules keep their own rows');
+  await fail('dataforseo', 'DataForSEO did not accept the login.');
+  const named = Object.fromEntries((await moduleStatus(makeEnv(q, { MONID_API_KEY: 'x' }), q)).map(r => [r.key, r.detail]));
+  assert.equal(named.dataforseo, 'Keyword data did not accept the login.', 'in their words too');
+});
+
+test('a provider\'s name in a message reads as the pages say it: Keyword data, Site crawl', () => {
+  const cases: Array<[string, string]> = [
+    ['DataForSEO did not accept the login.', 'Keyword data did not accept the login.'],
+    ['dataforseo: 40501 Invalid Field', 'Keyword data: 40501 Invalid Field'],
+    ['The DATAFORSEO login and DataForSeo\'s password', 'The Keyword data login and Keyword data\'s password'],
+    ['Firecrawl answered with an error (502).', 'Site crawl answered with an error (502).'],
+    ['firecrawl timed out. FIRECRAWL again.', 'Site crawl timed out. Site crawl again.'],
+    ['POST https://api.dataforseo.com/v3/dataforseo_labs/google/keyword_overview/live failed', 'POST Keyword data failed'],
+    ['/dataforseo_labs/google/x: 404', 'Keyword data: 404'],
+    ['api.firecrawl.dev refused it', 'Site crawl refused it'],
+    ['Monid could not run it.', 'Monid could not run it.'],
+    ['', '']
+  ];
+  for (const [said, reads] of cases) assert.equal(ourNames(said), reads, said);
 });

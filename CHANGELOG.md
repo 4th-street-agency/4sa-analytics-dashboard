@@ -2,6 +2,34 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [0.15.0] 2026-11-25: remove keywords, a card for every keyword, any agent
+
+### Added
+
+- **Remove a keyword or a whole topic.** On Keywords, Remove replaces Reject. On the Keyword map, each query has Remove and each topic has Remove topic, which asks first. Both pages list what was removed under Removed, with Put back, and a removed keyword stays out after a sync or a refresh. It also leaves new suggestions, prompt ideas and the paid refresh. Search Console totals, the Search Console page and the visibility score do not change. Put back returns a target as it was.
+- **Search operator queries are left out on their own** (`site:`, `inurl:`, `filetype:` and the like). Both pages say how many.
+- **A card for every keyword target, Write and Improve alike.** Click anywhere on its row. It shows the search traffic with its change and a 12 week position line, the visits that landed on the page by source, the site's own pages for the search, why it is on the list, related searches, and Copy prompt for agent: a ready prompt with the numbers, the steps and the rules, for any coding agent.
+- **The agent key sheet shows the Codex command** beside the Claude Code one. Codex reads the key from an environment variable (`--bearer-token-env-var ANALYTICS_AGENT_KEY`), so the key is never on its command line.
+
+### Fixed
+
+- **Keyword volumes no longer fail all at once.** The lookup takes phrases of up to 80 characters and 10 words. One longer phrase made the whole request refused, so no phrase got a number and the page said only "Monid could not run it." Longer phrases are no longer sent, and a refused request now says why.
+- **A brand name that holds its trade no longer hides that trade.** A site named for what it does ("Sample Window Repair", say) had those trade words treated as its brand, so its main phrases were dropped from refresh seeds, new targets, research and competitor keyword gaps, and rivals sharing those words were left out of the brands named in AI answers. A phrase now counts as a brand only when it holds the whole name, or most of it with a word that is the brand's own. Words several businesses share, places, words searches put in front of any trade ("same day", "emergency"), and words the site ranks for below position 3 are trade words. A phrase is a brand only when every word that is the brand's own is in it, so a rival named "Canyon Window Repair" no longer hides "window repair". A name made only of trade words, or a domain that spells out the trade, hides nothing. Mesa is now a known place. When unsure, the phrase is shown.
+- **A brand name that an AI answer runs into the next word is found** ("GoogleSample Studio"). Google AI Mode joins its labels this way. New checks only.
+- **A page in Keywords is named without its tracking tags** (`/` instead of `/?utm_source=...`), and the same query on two such addresses counts once.
+- **The refresh line reads "265 updated"**, not "265 updateds".
+- **A keyword removed by an older version with extra spaces in it** stays out and can be put back.
+- **An AI answer naming "iPhone Repair" no longer counts as naming "Phone Repair".**
+- **The agent prompts put what people searched, and the site's page paths, inside fenced data blocks** that the agent is told to read as evidence only.
+- **The Monid row on Connections says when keyword data or a site crawl failed**, now that those two have no row of their own.
+
+### Changed
+
+- **Any coding agent, one provider.** Copy prompt for Claude is now Copy prompt for agent, and briefs ask an agent to follow the site's agent instructions. Pages, messages and agent tools no longer name the providers behind keyword data and crawls: they read Keyword data and Site crawl, run through Monid, and need only `MONID_API_KEY`. Errors stored by older versions are shown in the new words. Connections no longer lists the two; a failed keyword lookup or site health crawl shows on the Monid row (an AI audit of another site does not). `get_client` and `get_client_modules` key them `keyword_data` and `site_crawl`. `list_keyword_targets` with status `rejected` or `all` returns a removed search that was never a target as `{ keyword, removed: true }`, with no action. A site that set its own provider login or crawl key keeps working with it, but those settings are no longer documented.
+- **Paid counts read as lookups**: "Refresh, up to 3 lookups", and the monthly limit says "keyword lookups".
+
+**Action needed:** none beyond the update. No migration. The first Refresh targets after the update looks up the volumes that failed before, and clears a Monid row that a failed lookup from an older version turned to Needs attention. Competitor keyword gaps that were hidden come back without a new paid pull.
+
 ## [0.14.3] 2026-11-25: an item opens its own card
 
 ### Fixed

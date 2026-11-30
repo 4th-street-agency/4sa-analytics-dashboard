@@ -1,12 +1,13 @@
 // The topic map: open keyword targets grouped by the head term they share, so the page shows subjects ("garage door")
 // rather than a long list of phrasings.
 //   groupTopics(items)   pure: [{ keyword, volume }] to [{ topic, keywords, volume }], biggest topic first
-//   topicsOf(q)          the open targets, grouped, with each keyword's volume from the keyword cache
+//   topicsOf(q)          the open targets, grouped, with each keyword's volume from the keyword cache (removed.ts: not an operator query)
 //   labelTopics(q)       writes each open target's topic into a_keyword_targets.topic (a refresh calls it)
 // Grouping is by words, not by a model or by embeddings: it costs nothing, runs the same way every time, and a topic map that
 // reshuffles on every refresh cannot be planned against. Head terms are one word or two adjacent words. The head that
 // holds the most keywords not yet placed is taken first (a two word head wins a tie, then the one nearer the front of
 // its phrases, since the subject comes first: "roof repair cost" is about roofs), and a head needs MIN_TOPIC keywords.
+import { OPERATOR } from './removed.ts';
 import type { Query } from './shared.ts';
 
 export const MIN_TOPIC = 2;
@@ -54,7 +55,7 @@ export function groupTopics(items: Item[]): Topic[] {
 
 async function openTargets(q: Query): Promise<Item[]> {
   const rows = await q(
-    `SELECT t.keyword, k.volume FROM a_keyword_targets t LEFT JOIN a_keywords k ON k.keyword = t.keyword WHERE t.status = 'open' ORDER BY t.keyword`, []);
+    `SELECT t.keyword, k.volume FROM a_keyword_targets t LEFT JOIN a_keywords k ON k.keyword = t.keyword WHERE t.status = 'open' AND t.keyword !~* $1::text ORDER BY t.keyword`, [OPERATOR]);
   return rows.map(r => ({ keyword: String(r.keyword), volume: r.volume == null ? null : Number(r.volume) }));
 }
 

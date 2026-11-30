@@ -211,11 +211,11 @@ test('PageSpeed that runs out of time continues next run, and a failed measureme
   assert.equal((await siteHealth(q2, env2)).pagesCrawled, 7);
 });
 
-test('a wrong Firecrawl key records a failed run, and the page says so instead of reading as zero', async () => {
+test('a wrong site crawl key records a failed run, and the page says so instead of reading as zero', async () => {
   const { q, f, env } = await setup();
   f.fcStatus = 401;
   const r = await runJobNow(q, env, req(), 'health');
-  assert.match(String(r.error), /Firecrawl refused the key \(401\)\. Check FIRECRAWL_API_KEY\./);
+  assert.match(String(r.error), /The site crawl refused the key \(401\)\./);
   const view = await siteHealth(q, env);
   assert.match(String(view.error), /refused the key/);
   assert.deepEqual([view.lastCrawlAt, view.pagesCrawled], [null, null]);
@@ -236,7 +236,7 @@ test('without the key the page is locked, and before the migration it says to ru
   assert.deepEqual([off.status, off.body.ok, off.body.configured, off.body.issues], [200, true, false, []]);
   const run = await health(req('/admin/api/content/health?action=run', { method: 'POST', headers: { cookie, origin: SITE, 'content-type': 'application/json' }, body: '{}' }), env);
   assert.equal(run.status, 409);
-  assert.match(((await run.json()) as any).message, /FIRECRAWL_API_KEY/);
+  assert.match(((await run.json()) as any).message, /MONID_API_KEY/);
   await q(`DROP TABLE a_site_issues`);
   const before = await get();
   assert.equal(before.status, 503);

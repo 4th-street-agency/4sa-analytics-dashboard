@@ -46,7 +46,7 @@ test('the Content summary: a new site shows a locked card naming each missing se
   const n = build(fresh());
   assert.deepEqual(bad(n), []);
   assert.match(n, /No score yet/);
-  for (const setting of ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET', 'DATAFORSEO_LOGIN', 'FIRECRAWL_API_KEY', 'MONID_API_KEY', 'NOTION_TOKEN']) assert.ok(n.includes(`<code>${setting}</code>`), setting);
+  for (const setting of ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET', 'MONID_API_KEY', 'NOTION_TOKEN']) assert.ok(n.includes(`<code>${setting}</code>`), setting);
   assert.equal((n.match(/pg-cs-area pg-cs-off/g) || []).length, 4, 'Search Console, Keywords, Competitors and Site health are locked; Suggestions and Calendar work without a key');
   // An area that is off leads to its one step on Settings, Connections; the others to their own page.
   for (const go of ['settings/connections?setup=google', 'settings/connections?setup=monid', 'content/suggestions', 'content/calendar']) assert.ok(n.includes(`data-go="${go}"`), go);
@@ -114,5 +114,5 @@ test('copyBtn escapes the text into data-copy', () => {
   const c = load([]).Proto.c;
   const html = c.copyBtn('Fix "this" <page> & that');
   assert.ok(html.includes('data-copy="Fix &quot;this&quot; &lt;page&gt; &amp; that"'), html);
-  assert.match(html, /Copy prompt for Claude/);
+  assert.match(html, /Copy prompt for agent/);
 });

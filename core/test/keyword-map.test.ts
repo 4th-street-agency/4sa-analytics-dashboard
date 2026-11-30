@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { isRankChecker, needsCheck, posWeight, sourceClass, subOf } from '../server/keyword-map.ts';
 import { search } from '../server/gsc.ts';
+import { putBack, removeKeywords } from '../server/removed.ts';
 import { seal } from '../server/seal.ts';
 import type { Env, Query } from '../server/shared.ts';
 import { makeEnv, newDb, signIn, SITE } from './helpers.ts';
@@ -150,4 +151,77 @@ test('pages carry the position change, null with no previous impressions', async
   const res = await search(new Request(`${SITE}/admin/api/content/search`, { headers: { cookie } }), env);
   const pages = Object.fromEntries(((await res.json()) as any).pages.map((p: any[]) => [p[0], p[5]]));
   assert.deepEqual(pages, { 'https://sample.test/new': null, 'https://sample.test/old': 5 });
+});
+
+// ---------- Removed and operator queries ----------
+
+test('removed and operator queries are off the map, its topics and its center', async () => {
+  const { q, env, map } = await setup();
+  await row(q, '2026-10-01', 'video wall price', '/a', 1, 50, 4);
+  await row(q, '2026-10-01', 'video wall install', '/a', 1, 40, 14);
+  await row(q, '2026-10-01', 'Wall  Recipes', '/b', 1, 30, 3);
+  for (const day of ['2026-10-01', '2026-10-02']) {
+    await row(q, day, 'site:other.test', '/a', 0, 900, 2);
+    await row(q, day, 'roof -inurl:blog', '/a', 0, 800, 2);
+  }
+  await row(q, '2026-06-01', 'site:before-the-window.test', '/a', 0, 800, 2);
+  assert.equal((await map()).body.operators, 2);
+  assert.deepEqual(await removeKeywords(q, env, ['wall recipes']), ['wall recipes']);
+  const { body } = await map();
+  assert.deepEqual(body.queries.map((x: any) => x.query), ['video wall price', 'video wall install']);
+  assert.deepEqual(body.center, { top10: 1, scored: 2 });
+  assert.equal(body.topics.reduce((a: number, t: any) => a + t.queries, 0), 2);
+  assert.deepEqual([body.removed, body.operators], [['wall recipes'], 2]);
+  assert.deepEqual(Object.keys(body.sources), ['/a'], 'and its page goes when no other query has it');
+  // An operator query somebody removed by hand is on the list, so it is not counted a second time.
+  await removeKeywords(q, env, ['site:other.test']);
+  const b = (await map()).body;
+  assert.deepEqual([b.removed, b.operators], [['site:other.test', 'wall recipes'], 1]);
+  await putBack(q, ['wall recipes', 'site:other.test']);
+  assert.deepEqual((await map()).body.queries.map((x: any) => x.query), ['video wall price', 'video wall install', 'Wall  Recipes']);
+});
+
+test('the next query fills the place of a removed one', async () => {
+  const { q, env, map } = await setup();
+  await q(`INSERT INTO a_gsc_rows SELECT '2026-10-01'::date, 'wall ' || n, 'https://sample.test/a', 'desktop', 1, 1000 - n, 0, 5 FROM generate_series(1, 101) n`, []);
+  const before = (await map()).body.queries;
+  assert.deepEqual([before.length, before.at(-1).query], [100, 'wall 100']);
+  await removeKeywords(q, env, ['wall 1']);
+  const after = (await map()).body.queries;
+  assert.deepEqual([after.length, after[0].query, after.at(-1).query], [100, 'wall 2', 'wall 101']);
+});
+
+test('with every query removed the answer is connected, empty and lists them', async () => {
+  const { q, env, map } = await setup();
+  for (const query of ['one', 'two', 'site:other.test']) await row(q, '2026-10-01', query, '/a', 1, 10, 4);
+  await removeKeywords(q, env, ['two', 'one']);
+  const { status, body } = await map();
+  assert.deepEqual([status, body.ok, body.connected, body.queries, body.topics, body.center], [200, true, true, [], [], { top10: 0, scored: 0 }]);
+  assert.deepEqual([body.removed, body.operators], [['one', 'two'], 1]);
+});
+
+test('Search Console totals are the same before and after a removal', async () => {
+  const { q, env, cookie } = await setup();
+  await row(q, '2026-10-01', 'one', '/a', 1, 100, 4);
+  await row(q, '2026-10-01', 'two', '/b', 3, 60, 9);
+  await row(q, '2026-09-01', 'two', '/b', 3, 60, 12);
+  await row(q, '2026-10-01', 'site:other.test', '/a', 1, 80, 2);
+  const page = async () => (await search(new Request(`${SITE}/admin/api/content/search`, { headers: { cookie } }), env)).json() as any;
+  const before = await page();
+  assert.equal(before.totals.impressions, 240);
+  await removeKeywords(q, env, ['one', 'two']);
+  assert.deepEqual(await page(), before);
+});
+
+test('removed and operators are on every empty answer, and a site before the migration has none', async () => {
+  const off = await setup(false);
+  const a = (await off.map()).body;
+  assert.deepEqual([a.removed, a.operators], [[], 0]);
+  const { q, map } = await setup();
+  const b = (await map()).body;
+  assert.deepEqual([b.removed, b.operators], [[], 0]);
+  await row(q, '2026-10-01', 'one', '/a', 1, 10, 4);
+  await q(`DROP TABLE a_keyword_targets`, []);
+  const c = (await map()).body;
+  assert.deepEqual([c.queries.length, c.removed, c.operators], [1, [], 0]);
 });

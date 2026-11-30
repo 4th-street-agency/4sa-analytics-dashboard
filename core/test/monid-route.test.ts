@@ -113,7 +113,7 @@ test('DataForSEO: the direct login wins over Monid, Monid runs one task per run 
   const none = await world({}, {});
   const n = await call(none.q, none.env, '/dataforseo_labs/google/keyword_overview/live', [{ keywords: ['x'] }]);
   assert.equal(n.ok, false);
-  assert.match((n as any).error, /MONID_API_KEY.*DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD/);
+  assert.equal((n as any).error, 'Add MONID_API_KEY in your hosting settings to turn this on.');
   assert.equal(none.seen.length, 0, 'nothing is called');
   assert.equal(Object.keys(MONID_DATAFORSEO).length, 8, 'every DataForSEO path the features use has a Monid endpoint');
 });
@@ -153,16 +153,16 @@ test('DataForSEO through Monid reads the raw answer and the unwrapped result, fo
 test('a COMPLETED run with the provider\'s own 5xx is a failure, never an empty result, and a DataForSEO task error is kept', async () => {
   const m = await world({ monid: () => done(null, undefined, 503) }, MONID_ONLY);
   const r = await keywordData(m.q, m.env, ['garage door repair']);
-  assert.match(String(r.error), /DataForSEO answered with an error \(503\): Bad Gateway/);
+  assert.match(String(r.error), /^Keyword data answered with an error \(503\): Bad Gateway/);
   assert.equal(r.rows.size, 0, 'nothing is cached as having no volume');
   assert.match(String(await lastFailure(m.q)), /\(503\)/, 'the failure shows on the Connections row');
   assert.deepEqual(await spent(m.q, m.env, 'monid'), { units: 1, micro: 0 }, 'a provider error with no reported cost costs nothing');
   const f = await world({ monid: () => done(null, undefined, 502) }, MONID_ONLY);
   const s = await scrape(f.env, 'https://sample.test/');
-  assert.deepEqual(s, { ok: false, error: 'Firecrawl answered with an error (502): Bad Gateway.' });
+  assert.deepEqual(s, { ok: false, error: 'Site crawl answered with an error (502): Bad Gateway.' });
   const t = await world({ monid: () => done({ tasks: [{ status_code: 40501, status_message: 'Invalid Field' }] }) }, MONID_ONLY);
   const c = await call(t.q, t.env, '/dataforseo_labs/google/domain_rank_overview/live', [{ target: 'sample.test' }]);
-  assert.deepEqual(c, { ok: false, error: 'DataForSEO task error 40501: Invalid Field.' });
+  assert.deepEqual(c, { ok: false, error: 'Keyword data answered with a task error (40501): Invalid Field.' });
   const k = await world({ monid: () => ({ status: 401, body: { error: 'bad key' } }) }, MONID_ONLY);
   const kr = await call(k.q, k.env, '/dataforseo_labs/google/domain_rank_overview/live', [{ target: 'sample.test' }]);
   assert.deepEqual(kr, { ok: false, error: 'Monid refused the key. Check MONID_API_KEY.', login: true });
@@ -215,7 +215,7 @@ test('Firecrawl: the direct key wins; through Monid a scrape and a map read the 
     assert.deepEqual(await spent(m.q, m.env, 'monid'), { units: 1, micro: 1000 }, 'no reported cost: the listed $0.001');
   }
   const none = await world({});
-  assert.match(String((await scrape(none.env, 'https://sample.test/') as any).error), /MONID_API_KEY nor FIRECRAWL_API_KEY/);
+  assert.match(String((await scrape(none.env, 'https://sample.test/') as any).error), /MONID_API_KEY is not set/);
 });
 
 test('a crawl through Monid: the run id comes back as monid:<id>, is picked up later, and is recorded once, at its hold, when it starts', async () => {
@@ -353,22 +353,22 @@ test('PageSpeed through Monid reads the report from the file link Monid sends fo
   assert.ok(!off.seen.some(s => s.url.startsWith('https://evil.example')));
 });
 
-test('Connections: a module Monid runs says "Uses Monid." and names its own keys as the optional override', async () => {
+test('Connections: a module Monid runs says "Uses Monid." and names the setting it runs on', async () => {
   const { q } = await newDb();
   const rows = async (over: Record<string, string>) => Object.fromEntries((await moduleStatus(makeEnv(q, over), q)).map(r => [r.key, r]));
   const off = await rows({});
   for (const k of ['dataforseo', 'firecrawl', 'embeddings']) {
     assert.deepEqual([off[k]!.configured, off[k]!.set], [false, false], k);
-    assert.match(off[k]!.settings, /^MONID_API_KEY, or /, `${k} names Monid first while it is off`);
+    assert.match(off[k]!.settings, /^MONID_API_KEY(, or |$)/, `${k} names Monid first while it is off`);
   }
-  assert.equal(off.dataforseo!.settings, 'MONID_API_KEY, or DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD');
+  assert.deepEqual([off.dataforseo!.settings, off.firecrawl!.settings], ['MONID_API_KEY', 'MONID_API_KEY']);
   assert.equal(off.embeddings!.settings, 'MONID_API_KEY, or OPENAI_API_KEY or GEMINI_API_KEY');
   assert.equal(off.pagespeed!.detail, 'Without a key, at low volume.');
   const monid = await rows(MONID_ONLY);
   for (const k of ['dataforseo', 'firecrawl', 'embeddings']) {
     assert.deepEqual([monid[k]!.configured, monid[k]!.ok, monid[k]!.set, monid[k]!.detail], [true, true, false, 'Uses Monid.'], k);
   }
-  assert.equal(monid.firecrawl!.settings, 'FIRECRAWL_API_KEY', 'shown as "Optional FIRECRAWL_API_KEY": the override');
+  assert.deepEqual([monid.dataforseo!.settings, monid.firecrawl!.settings], ['MONID_API_KEY', 'MONID_API_KEY'], 'their own keys are not named');
   assert.equal(monid.pagespeed!.detail, 'Without a key, at low volume. Falls back to Monid when Google is limiting it.');
   assert.deepEqual([monid.google!.configured, monid.notion!.configured, monid.mcp!.configured], [false, false, false]);
   const direct = await rows({ ...MONID_ONLY, DATAFORSEO_LOGIN: 'l', DATAFORSEO_PASSWORD: 'p', FIRECRAWL_API_KEY: 'f', GEMINI_API_KEY: 'g', PAGESPEED_API_KEY: 'k' });
@@ -376,9 +376,9 @@ test('Connections: a module Monid runs says "Uses Monid." and names its own keys
   assert.equal(direct.dataforseo!.set, true);
   assert.equal(direct.pagespeed!.detail, 'Uses the site\'s own key. Falls back to Monid when Google is limiting it.');
   // A routed failure shows on the row like a direct one.
-  await q(`INSERT INTO a_jobs (id, error) VALUES ('health', 'Firecrawl answered with an error (502).')`);
+  await q(`INSERT INTO a_jobs (id, error) VALUES ('health', 'Site crawl answered with an error (502).')`);
   const failed = await rows(MONID_ONLY);
-  assert.deepEqual([failed.firecrawl!.ok, failed.firecrawl!.detail], [false, 'Firecrawl answered with an error (502).']);
+  assert.deepEqual([failed.firecrawl!.ok, failed.firecrawl!.detail], [false, 'Site crawl answered with an error (502).']);
   for (const r of Object.values(failed)) assert.doesNotMatch(`${r.detail} ${r.uses} ${r.settings}`, /[\u2013\u2014]/);
 });
 
@@ -437,4 +437,52 @@ test('Keywords and Competitors through Monid: the spend and the estimates are in
   const d = (await go(direct, 'GET', 'content/keywords')).body;
   assert.deepEqual([d.spend, d.refreshCost, d.researchCost], [{ calls: 0, cap: 200, via: 'direct' }, null, null]);
   assert.deepEqual([(await go(direct, 'GET', 'content/competitors')).body.refreshCost], [null]);
+});
+
+// ---------- A run Monid refused before it existed ----------
+
+test('a keyword data failure stored by an older version reads in the new words', async () => {
+  const { q } = await newDb();
+  await q(`INSERT INTO a_jobs (id, error) VALUES ('dataforseo', 'DataForSEO answered with an error (40501): Invalid Field.')`);
+  assert.equal(await lastFailure(q), 'Keyword data answered with an error (40501): Invalid Field.');
+});
+
+test('a refused run says why', async () => {
+  let reply: Reply = { body: {} };
+  const m = await world({ monid: () => reply }, MONID_ONLY);
+  const ask = async (status: number, body: unknown) => {
+    reply = { status, body };
+    const r = await keywordData(m.q, m.env, ['garage door repair']);
+    assert.equal(r.rows.size, 0);
+    assert.equal((await spent(m.q, m.env, 'monid')).micro, 0, 'the cost is 0');
+    assert.equal(await lastFailure(m.q), r.error);
+    return r.error;
+  };
+  const said = 'Monid refused the request: keywords.3 must be 80 characters or fewer';
+  for (const body of [
+    { error: { message: 'keywords.3 must be 80 characters or fewer' } }, { message: 'keywords.3 must be 80 characters or fewer' }, { error: 'keywords.3 must be 80 characters or fewer' },
+    // The exact shape is not published, so the usual ones are read too.
+    { error: { code: 'BAD_INPUT', details: [{ path: ['keywords', 3], message: 'keywords.3 must be 80 characters or fewer' }] } },
+    { error: 'Bad Request', message: 'keywords.3 must be 80 characters or fewer', statusCode: 422 }, { error: 'Bad Request', message: ['keywords.3 must be 80 characters or fewer'] },
+    { errors: [{ message: 'keywords.3 must be 80 characters or fewer' }] }, { detail: 'keywords.3 must be 80 characters or fewer' }, { status: 'error', message: 'keywords.3 must be 80 characters or fewer' },
+    { success: false, error: { issues: [{ message: 'keywords.3 must be 80 characters or fewer' }] } }
+  ]) assert.equal(await ask(422, body), said + '.', JSON.stringify(body));
+  // A general word and the detail under it are both said.
+  for (const body of [{ message: 'Invalid input', errors: [{ message: 'keywords.3 is too long' }] }, { error: { message: 'Invalid input', details: ['keywords.3 is too long'] } }, { message: 'Invalid input', error: { message: 'keywords.3 is too long' } }])
+    assert.equal(await ask(422, body), 'Monid refused the request: Invalid input: keywords.3 is too long.', JSON.stringify(body));
+  for (const body of [{}, null, [], 5, { error: {} }, { message: '' }, { error: { code: 5 } }]) assert.equal(await ask(422, body), 'Monid refused the request (422).', JSON.stringify(body));
+  assert.equal(await ask(400, { message: '  Two\n lines.  ' }), 'Monid refused the request: Two lines.', 'one line, one full stop');
+  // The provider's own name reads as the pages say it.
+  assert.equal(await ask(422, { message: 'DataForSEO rejected it', errors: [{ message: 'dataforseo_labs keywords.3 is too long' }] }), 'Monid refused the request: Keyword data rejected it: Keyword data keywords.3 is too long.');
+  // Redacted before it is cut, and cut to 160 characters.
+  const secret = await ask(400, { message: `no such key monid_test_key for ${'x'.repeat(400)}` });
+  assert.match(secret!, /^Monid refused the request: no such key \[redacted\] for x+\.$/);
+  assert.equal(secret!.length, 'Monid refused the request: '.length + 160 + 1);
+  // What already had its own words keeps them.
+  assert.equal(await ask(200, { runId: 'r1', status: 'FAILED' }), 'Monid could not run it.');
+  assert.equal(await ask(422, { runId: 'r1', status: 'FAILED', message: 'late' }), 'Monid could not run it.', 'a run that exists failed, it was not refused');
+  assert.equal(await ask(422, { status: 'BLOCKED', reason: 'over the limit' }), 'Monid blocked the run: over the limit.');
+  assert.equal(await ask(401, { message: 'no' }), 'Monid refused the key. Check MONID_API_KEY.');
+  assert.equal(await ask(402, { message: 'no' }), 'The Monid wallet is empty. Add funds at app.monid.ai.');
+  assert.equal(await ask(500, { message: 'oops' }), 'Monid could not run it.', 'a server error is not a refusal');
 });
