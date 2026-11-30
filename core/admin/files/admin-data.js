@@ -205,7 +205,8 @@
     try { const r = await fetch(`${API}/${path}`, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }); return { ok: r.ok, status: r.status }; }
     catch (err) { return { ok: false, status: 0 }; }
   }
-  P.login = email => post('login', { email });
+  // next is the page the review site's gate sent this person from; the server checks it and uses it on the review site only.
+  P.login = (email, next) => post('login', next ? { email, next } : { email });
   // all: true signs this person out of every browser, not only this one.
   P.logout = async (all = false) => { const r = await post(all ? 'logout?all=1' : 'logout'); P.dropCache(); lastMe = null; return r; };
 

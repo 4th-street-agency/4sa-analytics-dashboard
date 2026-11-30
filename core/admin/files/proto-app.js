@@ -1068,13 +1068,6 @@
     u.searchParams.set('_4sa_review', '1');
     return u.pathname + u.search + u.hash;
   }
-  async function sendLogin(email) {
-    if (!signinNext) return P.login(email);
-    try {
-      const r = await fetch(`${CFG.api || '/admin/api'}/login`, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, next: signinNext }) });
-      return { ok: r.ok, status: r.status };
-    } catch (err) { return { ok: false, status: 0 }; }
-  }
   function showSignIn() {
     runLeaves(); closePopover(false); hideTip();
     closeSheets(); closeDrawer(false); unmountSite();
@@ -1100,7 +1093,7 @@
       if (!v || !email.checkValidity()) { say('Enter your email address.', true); email.setAttribute('aria-invalid', 'true'); email.focus(); return; }
       email.removeAttribute('aria-invalid');
       go.setAttribute('aria-disabled', 'true');
-      const r = await sendLogin(v);
+      const r = await P.login(v, signinNext);
       go.removeAttribute('aria-disabled');
       if (r.status === 0) say('Could not reach the server. Try again.', true);
       else if (r.status === 429) say('Too many tries. Wait a few minutes and try again.', true);
