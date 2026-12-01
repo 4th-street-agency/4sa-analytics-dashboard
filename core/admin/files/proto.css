@@ -795,3 +795,46 @@ tr.flash td { animation: flashbg 1.4s var(--ease); }
 .kw-spark { width: 100%; max-width: 280px; height: auto; display: block; }
 .kw-spark path { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .kw-spark circle { fill: var(--accent); stroke: var(--card); stroke-width: 2; }
+
+/* Review board (page-review-board.js, #/page-map/board): six lanes of pull request cards, a side panel with one approval
+   switch per page. Cards are the page's own .card look; the lanes scroll inside their own box on a wide page and stack on a
+   narrow one, so the page itself never scrolls sideways. */
+.rb { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.rb-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; min-width: 0; }
+.rb-site, .rb-status { margin: 0; font-size: 13px; line-height: 1.45; color: var(--ink-2); overflow-wrap: anywhere; }
+.rb-status { font-weight: 600; color: var(--warn-ink); }
+.rb-status.bad { color: oklch(48% 0.17 28); }
+.dark .rb-status.bad { color: var(--bad); }
+.rb-back { margin-left: auto; color: var(--ink); font-size: 13px; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.rb-back:focus-visible, .rb-t:focus-visible, .rb-lanes:focus-visible, .rb-card .btn:focus-visible, .rb-panel .btn:focus-visible, .rb-panel .tog:focus-visible, .rb-panel a:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.rb-lanes { display: grid; grid-template-columns: repeat(6, minmax(232px, 1fr)); gap: 12px; align-items: start; overflow-x: auto; padding-bottom: 6px; min-width: 0; }
+.rb-lane { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); }
+.rb-lane.rb-muted { border-style: dashed; background: transparent; }
+.rb-lane h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 12.5px; font-weight: 650; letter-spacing: .04em; color: var(--ink); }
+.rb-list { display: flex; flex-direction: column; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.rb-empty { font-size: 12.5px; color: var(--ink-3); padding: 4px 2px; }
+.rb-card { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); box-shadow: var(--pill-shadow); min-width: 0; }
+.rb-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; max-width: 100%; }
+.rb-t { min-height: 24px; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 13.5px; font-weight: 650; text-align: left; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; overflow-wrap: anywhere; }
+.rb-num { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.rb-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.rb-tags .pill { font-size: 11px; padding: 2px 7px; white-space: normal; }
+.rb-pages { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-width: 100%; font-size: 12px; color: var(--ink-2); }
+.rb-pages code, .rb-pph code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; color: var(--ink); overflow-wrap: anywhere; word-break: break-all; }
+.rb-meta, .rb-reason, .rb-say, .rb-note { margin: 0; font-size: 12.5px; line-height: 1.4; color: var(--ink-2); overflow-wrap: anywhere; max-width: 100%; }
+.rb-reason { color: var(--ink); }
+.rb-say, .rb-note { color: oklch(48% 0.17 28); }
+.dark .rb-say, .dark .rb-note { color: var(--bad); }
+.rb-say:empty, .rb-note:empty { display: none; }
+.rb-card .btn, .rb-panel .btn { min-height: 32px; padding: 6px 10px; font-size: 12.5px; }
+.rb-panel { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.rb-panel h3 { margin: 4px 0 0; font-size: 13px; }
+.rb-panel .rb-pl { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; width: 100%; }
+.rb-pp { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); }
+.rb-pph { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.rb-pp .switch { margin: 0; background: var(--card); }
+.rb-panel a { color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+@container (max-width: 720px) {
+  .rb-lanes { grid-template-columns: minmax(0, 1fr); overflow-x: visible; }
+  .rb-back { margin-left: 0; }
+}

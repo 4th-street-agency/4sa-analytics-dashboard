@@ -14,10 +14,11 @@
    and the map is exactly as it was. The state is read again every 30 seconds and when the window takes focus, only
    while this page is open.
    Review queue (GET ?action=queue, POST ?action=approve and ?action=handoff on the same route, core/server/review-queue.ts):
-   when the queue has rows, a "Waiting for review" strip tops the page with one row per queued page (kind, state, open
-   comments, approval, "Open to comment"), a queued page that is not live gets a card in the "Waiting for review" group,
+   when the queue has rows, a queued page that is not live gets a card in the "Waiting for review" group,
    a live page with a queued change gets the flag "Change waiting for review", and the sheet of a queued page shows its
-   queue details, the approval switch and the comments, the ones left on the review site labelled. */
+   queue details, the approval switch and the comments, the ones left on the review site labelled.
+   Review board (GET ?action=board, page-review-board.js): when the board has cards, a one line "Review board" strip tops the
+   page with the count in each lane and a link to #/page-map/board, where the pull requests are listed and approved. */
 (function () {
   const STYLE = `<style>
     .pm { position: relative; }
@@ -82,23 +83,12 @@
     .pm-det code { font-size: 12px; overflow-wrap: anywhere; }
     .pm-imp p { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--ink-2); }
     .pm-imp input[type=file] { font: inherit; font-size: 13px; color: var(--ink); max-width: 100%; }
-    .pm-q { flex: none; max-height: 40vh; overflow-y: auto; padding: 12px 14px; border-bottom: 1px solid var(--line); background: var(--raised); }
-    .pm-q-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 0 0 4px; }
-    .pm-q-h h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; font-weight: 650; color: var(--ink); }
-    .pm-q-site { margin: 0; font-size: 12.5px; line-height: 1.4; color: var(--ink-2); }
-    .pm-q-l { list-style: none; margin: 0; padding: 0; }
-    .pm-q-r { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 4px 16px; padding: 10px 0; border-top: 1px solid var(--line); }
-    .pm-q-r:first-child { border-top: 0; }
-    .pm-q-main { min-width: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; line-height: 1.4; color: var(--ink-2); }
-    .pm-q-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-    .pm-q-t { min-height: 24px; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 13.5px; font-weight: 650; text-align: left; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; overflow-wrap: anywhere; }
-    .pm-q-t:focus-visible, .pm-q-r .btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-    .pm-q-main p { margin: 0; overflow-wrap: anywhere; }
-    .pm-q-meta { display: flex; flex-wrap: wrap; gap: 2px 16px; }
-    .pm-q-st.clash { color: var(--warn-ink); }
-    .pm-q-r .btn { min-height: 32px; padding: 6px 10px; font-size: 12.5px; }
-    .pm-q-say { grid-column: 1 / -1; margin: 0; font-size: 12.5px; line-height: 1.4; color: var(--warn-ink); }
-    .pm-q-say:empty { display: none; }
+    .pm-q { flex: none; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--raised); }
+    .pm-q-sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin: 0; font-size: 12.5px; line-height: 1.4; color: var(--ink-2); }
+    .pm-q-sum b { font-size: 13.5px; font-weight: 650; color: var(--ink); }
+    .pm-q-sum span { min-width: 0; overflow-wrap: anywhere; }
+    .pm-q-link { display: inline-flex; align-items: center; min-height: 24px; color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+    .pm-q-link:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
     .pm-det .pm-qs { display: flex; flex-direction: column; gap: 8px; }
     .pm-det .pm-qs h3 { margin: 0; }
     .pm-det .pm-qs .pm-qval { font-size: 12.5px; color: var(--ink-2); overflow-wrap: anywhere; }
@@ -116,9 +106,7 @@
       .pm-sep { display: none; }
       .pm-hint { display: none; }
       .pm-notes { padding: 8px 10px; }
-      .pm-q { padding: 10px; }
-      .pm-q-r { grid-template-columns: minmax(0, 1fr); }
-      .pm-q-r .btn { justify-self: start; }
+      .pm-q { padding: 8px 10px; }
     }
   </style>`;
 
@@ -188,26 +176,21 @@
     QU.site = b.site && typeof b.site === 'object' ? b.site : null;
     return true;
   }
-  const queueClear = () => { QU.rows = []; QU.map = new Map(); QU.site = null; };
-  const queueLoad = () => readQueue().then(b => { if (!ingestQueue(b)) queueClear(); }, queueClear);
+  // The board's cards, for the one line strip: their lane is all this page reads of them.
+  const BD = { cards: [] };
+  const BOARD_LANES = [['draft', 'Draft'], ['on_review_site', 'On the review site'], ['needs_changes', 'Needs changes'], ['approved', 'Approved'], ['shipped', 'Shipped'], ['no_page', 'No page to review']];
+  function ingestBoard(b) {
+    if (!b || typeof b !== 'object' || b.ok === false || !Array.isArray(b.cards)) return false;
+    BD.cards = b.cards.filter(k => k && typeof k === 'object' && BOARD_LANES.some(l => l[0] === k.column));
+    return true;
+  }
+  const readBoard = () => Proto.get('review?action=board', { force: true });
+  const rowsClear = () => { QU.rows = []; QU.map = new Map(); QU.site = null; };
+  const queueClear = () => { rowsClear(); BD.cards = []; };
+  const queueLoad = () => Promise.all([readQueue().then(b => { if (!ingestQueue(b)) rowsClear(); }, rowsClear), readBoard().then(b => { if (!ingestBoard(b)) BD.cards = []; }, () => { BD.cards = []; })]);
   const queued = key => RV.on ? QU.map.get(key) || null : null;
   const rowTitle = r => String(r.title || r.path);
   const signature = () => QU.rows.map(r => r.kind + ':' + keyOf(r.path)).sort().join('|');
-  function ago(iso) {
-    const t = new Date(iso).getTime();
-    if (!isFinite(t)) return '';
-    const m = Math.max(0, Math.round((Date.now() - t) / 60000));
-    if (m < 1) return 'just now';
-    if (m < 60) return `${plural(m, 'minute')} ago`;
-    if (m < 1440) return `${plural(Math.round(m / 60), 'hour')} ago`;
-    if (m < 43200) return `${plural(Math.round(m / 1440), 'day')} ago`;
-    return when(iso);
-  }
-  function siteLine(site) {
-    if (!site || !site.sha) return 'Review site not built yet';
-    if (site.deployed === false) return `The last review build did not deploy${site.note ? ': ' + site.note : '.'}`;
-    return `Review site updated ${site.builtAt ? ago(site.builtAt) : ''}`.trim();
-  }
   function stateText(r) {
     if (r.state === 'on_review_site') return 'On the review site';
     if (r.state !== 'clash') return 'Waiting for the review site';
@@ -218,24 +201,16 @@
     return `Not on the review site yet: it changes the same files as ${other}.`;
   }
   const approvalText = r => r.approved ? `Approved by ${r.approvedBy || approver()}` : r.approvedEarlier ? 'Approved an earlier version' : '';
-  const commentsText = r => r.openComments > 0 ? plural(r.openComments, 'open comment') : 'No open comments';
   const sayOf = key => QU.say.get(key) || '';
   const setSay = (key, t) => {
     if (t) QU.say.set(key, t); else QU.say.delete(key);
     document.querySelectorAll('[data-qsay]').forEach(n => { if (n.dataset.qsay === key) n.textContent = t; });
   };
-  function stripRow(c, r) {
-    const key = keyOf(r.path), appr = approvalText(r), title = rowTitle(r);
-    return `<li class="pm-q-r" data-pm-q-row="${c.esc(key)}"><div class="pm-q-main">
-      <span class="pm-q-top"><button type="button" class="pm-q-t" data-pm-q-title="${c.esc(key)}">${c.esc(title)}</button>${c.pill(r.kind === 'new' ? 'acc' : 'neutral', KIND_LABEL[r.kind])}</span>
-      <div class="pm-q-meta"><p class="pm-q-st${r.state === 'clash' ? ' clash' : ''}">${c.esc(stateText(r))}</p><p>${c.esc(commentsText(r))}${appr ? `. ${c.esc(appr)}` : ''}</p></div></div>
-      <button type="button" class="btn" data-pm-q-comment="${c.esc(key)}" aria-label="Open to comment: ${c.esc(title)}">Open to comment</button>
-      <p class="pm-q-say" role="status" aria-live="polite" data-qsay="${c.esc(key)}">${c.esc(sayOf(key))}</p></li>`;
-  }
+  // One line: how many pull requests are in each lane of the Review board, and the way to it.
   function stripHtml(c) {
-    if (!RV.on || !QU.rows.length) return '';
-    return `<section class="pm-q" data-pm-q aria-labelledby="pm-q-h"><div class="pm-q-h"><h2 id="pm-q-h">Waiting for review ${c.pill('neutral', fmt(QU.rows.length))}</h2><p class="pm-q-site" data-pm-q-site>${c.esc(siteLine(QU.site))}</p></div>
-      <ul class="pm-q-l">${QU.rows.map(r => stripRow(c, r)).join('')}</ul></section>`;
+    if (!RV.on || !BD.cards.length) return '';
+    const parts = BOARD_LANES.map(([id, label]) => [BD.cards.filter(k => k.column === id).length, label]).filter(([n]) => n > 0).map(([n, label]) => `${fmt(n)} ${label}`);
+    return `<section class="pm-q" data-pm-q aria-label="Review board summary"><p class="pm-q-sum" data-pm-q-sum><b>Review board</b><span>${c.esc(parts.join(', '))}</span><a class="pm-q-link" href="#/page-map/board">Open the Review board</a></p></section>`;
   }
   // Queued pages the map does not list yet: a new page that has no card, live or not, of its own.
   function queuedPages(x) {
@@ -692,19 +667,16 @@
         if (f) { onlyUnapproved = !onlyUnapproved; f.setAttribute('aria-pressed', String(onlyUnapproved)); filter(); return; }
         const i = e.target.closest('[data-pm-items]');
         if (i) { openItemsSheet(i); return; }
-        const t = e.target.closest('[data-pm-q-title]');
-        if (t) { const card = cards.find(n => n.dataset.pmKey === t.dataset.pmQTitle); if (card) open(card); return; }
-        const q = e.target.closest('[data-pm-q-comment]'), row = q && QU.map.get(q.dataset.pmQComment);
-        if (row) handoff(row);
       }, on);
       let polling = false;
       const poll = async () => {
         if (!RV.on || polling) return;
         polling = true;
         try {
-          const [b, qb] = await Promise.all([readState(), readQueue().catch(() => null)]);
+          const [b, qb, bb] = await Promise.all([readState(), readQueue().catch(() => null), readBoard().catch(() => null)]);
           if (!RV.busy && ingest(b)) { repaint(); itemsRefresh(); if (onlyUnapproved && !sheetOpen()) filter(); }
           if (!RV.busy && qb && ingestQueue(qb)) repaintQueue();
+          if (!RV.busy && bb && ingestBoard(bb)) repaintStrip();
         } catch (err) { if (err && [401, 403, 404, 503].includes(err.status)) rvOff(); }
         polling = false;
       };
@@ -712,15 +684,18 @@
       window.addEventListener('focus', poll, on);
       ac.signal.addEventListener('abort', () => clearInterval(timer));
     }
-    // The strip is drawn again from the queue. Cards of new pages and flags on live ones change only with a new draw of the
+    // The strip is drawn again from the board. Cards of new pages and flags on live ones change only with a new draw of the
     // page, so a queue with other pages in it waits for the sheet to close, then draws the page again.
+    function repaintStrip() {
+      const cur = el.querySelector('[data-pm-q]'), html = stripHtml(c);
+      if (!html) { if (cur) cur.remove(); return; }
+      const t = document.createElement('div'); t.innerHTML = html;
+      if (!cur) { el.insertAdjacentElement('afterbegin', t.firstElementChild); return; }
+      if (cur.contains(document.activeElement)) return;
+      if (t.firstElementChild.outerHTML !== cur.outerHTML) cur.replaceWith(t.firstElementChild);
+    }
     function repaintQueue() {
       if (QU.sig !== signature()) { if (!sheetOpen()) redraw(); return; }
-      const cur = el.querySelector('[data-pm-q]'), html = stripHtml(c);
-      if (!html || !cur) return;
-      if (cur.contains(document.activeElement)) return;
-      const t = document.createElement('div'); t.innerHTML = html;
-      if (t.firstElementChild.outerHTML !== cur.outerHTML) cur.replaceWith(t.firstElementChild);
     }
     function openItemsSheet(opener) {
       const items = openItems(), s = Proto.sheet({ opener, title: 'Open items', saveLabel: 'Done', done: true, rerender: false });
@@ -790,7 +765,7 @@
         const row = cur(), prev = { approved: row.approved, earlier: row.approvedEarlier, by: row.approvedBy }, want = !row.approved;
         write('approve', { path: row.path, approved: want }, () => { row.approved = want; row.approvedEarlier = false; if (!want) row.approvedBy = null; sw.setAttribute('aria-checked', String(want)); },
           () => { row.approved = prev.approved; row.approvedEarlier = prev.earlier; row.approvedBy = prev.by; sw.setAttribute('aria-checked', String(prev.approved)); }, t => { note.textContent = t; })
-          .then(() => readQueue().then(b => { if (ingestQueue(b)) repaintQueue(); }, () => { /* the strip keeps what it shows */ }));
+          .then(() => Promise.all([readQueue().then(b => { if (ingestQueue(b)) repaintQueue(); }, () => { /* the page keeps what it shows */ }), readBoard().then(b => { if (ingestBoard(b)) repaintStrip(); }, () => { /* the strip keeps what it shows */ })]));
       });
     }
 
