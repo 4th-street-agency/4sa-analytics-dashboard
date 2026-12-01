@@ -40,7 +40,7 @@ echo "<tag or commit sha>" > analytics/VERSION
 ```
 
 - If the site runs `astro check` or `tsc` across the whole repo, add `analytics` to `exclude` in its `tsconfig.json`. `analytics/test/` imports test-only packages the site does not have.
-- Do not edit files inside `analytics/` except `analytics/admin/config.js`. Updates replace the folder; site-specific code lives outside it.
+- Do not edit files inside `analytics/` except `analytics/admin/config.js` and `analytics/review-pages.json`. Updates replace the folder; site-specific code lives outside it.
 - Add the package's one runtime dependency to the site: `@neondatabase/serverless` (the version in `analytics/package.json`), with the site's package manager. The handlers are TypeScript; Astro compiles them, so no build step is added.
 
 ## 3. Database (Owner, then Agent)
@@ -379,73 +379,76 @@ The file holds four lists. `--site` keeps only rows whose `site` field matches, 
 
 Include resolved and deleted comments: they keep the history and are never shown. Imported comments cannot be deleted from the dashboard, only resolved.
 
-## 13. Review site (Agent, with the owner's yes for settings)
+## 13. Review board and review site (Agent, with the owner's yes for settings)
 
-A review site lets the client open pages that are not live yet, and changes to live pages, and comment on them with the same tool as step 12. It is one extra deploy of the site, on a git branch called `review`, that holds the live site plus every page branch waiting in the review queue. The dashboard's page map lists the queue; "Open to comment" signs the person in on the review site and lands them on the page. Nothing here changes the live site. Do this after step 12 works, and only for a site that wants it.
+The review board lists every open pull request of the site's repo, on the page map's Review board tab. The client opens a page that is not live yet, or a change to a live page, and comments on it with the same tool as step 12. The dashboard builds the review site itself: one extra deploy on a git branch called `review`, holding the live site plus every open pull request. It runs on the client's own GitHub and Vercel accounts, with nothing on a 4SA machine. Nothing here changes the live site or the main branch. Do this after step 12 works, and only for a site that wants it.
 
-Every change to a setting below needs the Owner's yes, as in step 7. Refer to settings by name and never print a value.
+Every change to a setting below needs the Owner's yes, as in step 7. Refer to settings by name and never print a value. Work through these in order.
 
-1. **Run the migration** (step 3) on the live site, before or with the update that brings this release. It adds the review queue tables and a column on review comments. Until it runs, review comments do not load on the overlay, on the page map or through `list_review_comments`: the review route answers 503 and the agent tool fails, each asking for the migration. The dashboard does not work as before without it.
-2. **Push the `review` branch once**, so Vercel gives it its fixed branch address, `<project>-git-review-<team>.vercel.app`. The default is that address: it needs no DNS. Open it in a signed-out browser (a private window). If it loads, even to a 404, it is reachable. If Vercel's own sign-in protection stops it, the Owner chooses between a custom subdomain (the domain owner adds a DNS record, then assign the subdomain to the `review` branch in Vercel) and turning that protection off for the project. The review site's own gate protects the pages either way. Vercel Authentication needs a Vercel account, so do not leave it on in front of a client.
-3. **Branch-scoped settings on `review`.** In Vercel, project Settings, Environment Variables, add each of these for the Preview environment and the git branch `review` only, with the same value as Production, so that sessions, sign-in links and sealed settings work across both deploys:
-   - `DATABASE_URL`
-   - `ANALYTICS_SECRET` (it must be the Production value: sessions and the review pass are checked against it)
-   - `RESEND_API_KEY`
-   - `ADMIN_EMAIL_FROM`
-   - `ANALYTICS_ALLOWLIST`
+1. **Run the migration** (step 3) on the live site, before or with the update that brings this release. It adds the board's columns and tables. It is safe to run twice. Until it runs, the board and review comments do not load, and the routes answer that the migration is needed.
+2. **Create a GitHub token**, on the GitHub account that is linked to the site's Vercel account. Vercel refuses to build commits from an author it does not recognise, and the dashboard's commits are authored by the token's account. Make it a fine-grained token, limited to one repo, with these permissions:
+   - Pull requests: read
+   - Commit statuses: read
+   - Deployments: read
+   - Contents: read and write
 
-   The CLI form, which copies nothing into the terminal output, is `vercel env add <NAME> preview review`; paste the value from the Owner's own copy at the prompt, never into chat.
-4. **`ANALYTICS_REVIEW_SITE=1` on `review` only.** This is how the dashboard knows the deploy is the review site: it turns on the gate and the handoff route. Never set it on Production or on other Preview branches. Anything other than exactly `1` leaves the gate off.
-5. **`ANALYTICS_REVIEW_URL` on Production**: the review site's address from step 2, with `https://` and no trailing path. It is where "Open to comment" sends people. Until it is set, the dashboard says there is no review site.
-6. **Lead destinations stay out of `review`.** A form sent on the review site must never reach the real webhook, CRM or inbox. List the names on `review` with `vercel env ls` and confirm that every lead destination (a webhook address, a CRM key, a form recipient) is unset there or holds a test endpoint. If the site's lead route forwards on every environment and a Preview value exists, fix that first, for ordinary previews too. Never send a test lead through the real form or webhook.
-7. **The gate.** Read `analytics/edge/README.md`, "Review site gate". By default the rebuild script copies the gate into the review build as `middleware.ts`, in a commit that only ever goes to `review`, so the live site never pays for a middleware call. A site that already has a root middleware calls the gate itself, from that middleware, and runs the script with `--gate wired`.
-8. **The machine that runs the rebuild** sets, in its own shell and never in the repo, `ANALYTICS_GIT_EMAIL` and `ANALYTICS_GIT_NAME` (the deploy git identity, which must equal the repo's `git config user.email` and `user.name`) and `ANALYTICS_AGENT_KEY` (an agent key from Settings, Connections, Agent access). It also needs the `git` and `gh` command line tools signed in.
+   Contents write is needed to move the `review` and `review-build` branches. The dashboard writes only those two. If the client's GitHub plan allows it, protect main as well. If GitHub later stops accepting the token, the board says so and nothing else breaks.
+3. **Set three settings on Production.** `GITHUB_REPO` (as `owner/name`), `GITHUB_TOKEN` and `GITHUB_WEBHOOK_SECRET` (a long random string the Owner makes). The Owner pastes the values at the prompt, never into chat.
+4. **Add the webhook** in the repo's GitHub settings. The payload URL is `https://<live domain>/admin/api/github`, on the exact host the site serves with no redirect, because GitHub does not follow redirects. The content type is `application/json` and the secret is the `GITHUB_WEBHOOK_SECRET` value. The events are Pull requests, Pushes and Deployment statuses. Then open Recent deliveries and check the first one answers 200.
+5. **Set Vercel's Ignored Build Step**, so the intermediate `review-build` branch never deploys. In the project's Settings, Git, Ignored Build Step, use a custom command. Exit 0 skips the build and exit 1 builds. The command is:
 
-### Rebuilding the review site
+   ```bash
+   [ "$VERCEL_GIT_COMMIT_REF" = "review-build" ]
+   ```
 
-Run it inside the site's repo, after a page branch is pushed, changed or merged, and again whenever the queue changes:
+   If the project already has an Ignored Build Step command, combine the two so that if either one skips, the build skips. For example, `[ "$VERCEL_GIT_COMMIT_REF" = "review-build" ] || <existing command>`, where the existing command exits 0 to skip. This changes which branches build. It does not change the live site.
+6. **The v0.17.0 review branch settings stand.** Create the `review` branch once by pushing it, so Vercel gives it its fixed branch address, `<project>-git-review-<team>.vercel.app`. Open that address in a signed-out browser. If it loads, even to a 404, it is reachable. If Vercel's own sign-in protection stops it, the Owner chooses between a custom subdomain assigned to the `review` branch and turning that protection off for the project. Do not leave Vercel Authentication on in front of a client. Then, in Vercel, Environment Variables:
+   - `DATABASE_URL`, `ANALYTICS_SECRET`, `RESEND_API_KEY`, `ADMIN_EMAIL_FROM` and `ANALYTICS_ALLOWLIST`, each for the Preview environment and the git branch `review` only, with the same value as Production. `ANALYTICS_SECRET` must be the Production value. The CLI form, which prints nothing, is `vercel env add <NAME> preview review`.
+   - `ANALYTICS_REVIEW_SITE=1` on `review` only. Never on Production or other Preview branches. Anything other than exactly `1` leaves the gate off.
+   - `ANALYTICS_REVIEW_URL` on Production: the review site's address, with `https://` and no trailing path.
+7. **Lead destinations stay off on `review`.** A form sent on the review site must never reach the real webhook, CRM or inbox. List the names on `review` with `vercel env ls` and confirm every lead destination (a webhook address, a CRM key, a form recipient) is unset there or holds a test endpoint. If the site's lead route forwards on every environment and a Preview value exists, fix that first, for ordinary previews too. Never send a test lead through the real form or webhook.
+8. **Optional: page rules.** Pages under `src/pages/` are found on their own. For pages that come from a content collection, add rules to `analytics/review-pages.json`, which ships as `[]`. Each rule has a `files` glob and a `path`, where `:name` is the file name without its extension:
 
-```bash
-node analytics/bin/review-rebuild.mjs --site https://<your domain> --review-url https://<review address>
-```
+   ```json
+   [{ "files": "src/content/blog/*.md", "path": "/blog/:name" }]
+   ```
 
-Add `--gate wired` for a site that already has a root middleware, `--install "<command>"` when dependencies are not installed with `npm ci` (use `--install none` to skip the install), `--build "<command>"` when the site is not built with `npm run build`, and `--timeout-min <n>` to wait longer for the deploy. `--help` lists every option. The script reads the queue, merges each queued branch onto the live site in a temporary copy, leaves out any page that clashes or breaks the build and names it, installs dependencies in that copy (`npm ci` by default, since a fresh copy has none and the build would fail without it), builds, pushes the result to `review` only, waits for the deploy of that commit, then reports back to the dashboard. A page whose pull request is merged is reported shipped and dropped from the queue. It never touches main, never merges a page, and stops without pushing when the git identity is wrong or the `review` branch moved while it ran (run it again). When it ends it asks the review site for a page as a signed-out visitor; if that page is shown rather than sent to sign in, it says the gate is not on and exits with an error. Treat that as a stop: check `ANALYTICS_REVIEW_SITE` on `review` and do not tell the client.
+   A content file that no rule matches counts as a site-wide change. A change anywhere else under `src/` is a site-wide change too, and the card says "Site-wide change: review any page".
+9. **Check the gate** with the curl checks below.
+10. **Open a test pull request** that changes one page. Watch it reach the board, then the review site (about one deploy), then leave a comment on it. Close the pull request when done.
+
+### How pages reach the board
+
+Open a pull request, and it appears. Nobody queues a page and nobody runs a script. The webhook tells the dashboard, which reads the pull request, builds the review site and moves the card to "On the review site". The card says why a pull request is not there yet, for example its preview is still building, or it clashes with another pull request. Pull requests from forks are never shown and never built, because the review deploy holds production settings. Shipping an approved page is still a pull request merged on the Owner's yes, as in step 9.
 
 ### Verify before telling the client
 
-Run these from a shell that is signed out of everything. `<review address>` is the review site, `<your domain>` the live site, `/some-page` any page the site serves:
+Run these from a shell that is signed out of everything. `<review address>` is the review site, `<live domain>` the live site, `/some-page` any page the review site serves:
 
 ```bash
-# 1. A page without a pass goes to sign in, and says noindex.
+# 1. With no cookie, a page goes to sign in and says noindex.
 curl -sI https://<review address>/some-page
-#    expect: 307, location: /admin/?next=%2Fsome-page, x-robots-tag: noindex, nofollow
+#    expect: 307, location: /admin/?next=/some-page, x-robots-tag: noindex, nofollow
 
-# 2. robots.txt disallows everything.
-curl -s https://<review address>/robots.txt
-#    expect: User-agent: *   Disallow: /
+# 2. A wrong key gets the same answer.
+curl -sI -H 'cookie: a_review_key=wrong' https://<review address>/some-page
+#    expect: the same 307
 
-# 3. A look-alike path is gated too.
-curl -sI https://<review address>/administrator
-#    expect: 307 to /admin/?next=...
+# 3. robots.txt is gated too, like any page.
+curl -sI https://<review address>/robots.txt
+#    expect: 307 to /admin/?next=/robots.txt
 
 # 4. The live site is untouched: no redirect and no noindex added.
-curl -sI https://<your domain>/some-page
+curl -sI https://<live domain>/some-page
 #    expect: 200 and no x-robots-tag from the gate
 ```
 
 Then by hand, signed in as someone on the allowlist:
 
-- Queue a page (see below), run the rebuild, and on the live dashboard's page map open the page with "Open to comment". It lands on the page on the review address with the comment overlay on, with no second sign-in email.
-- Leave a comment there. It shows on the page map labelled as a review comment, and the queue's count goes up by one.
-- With a pass cookie copied from that browser, `curl -sI -H 'cookie: a_review_pass=<value>' https://<review address>/some-page` answers 200 and still carries `x-robots-tag: noindex, nofollow`. This is the check that the gate runs for prerendered pages, not only at build time.
-- Send a form on the review site only if its destination is a test one (step 6). Confirm nothing arrived at the real destination.
+- On the live dashboard's Review board, open a card with "Open to comment". It lands on the page on the review address with the comment overlay on, with no second sign-in email.
+- Leave a comment there. It shows on the page map labelled as a review comment, and the card's count goes up by one.
+- Send a form on the review site only if its destination is a test one (step 7). Confirm nothing arrived at the real destination.
 - Open the dashboard's Traffic for the review visit: it is stored as a preview visit and is not counted in the live figures.
-
-### Queuing a page
-
-An agent that builds a page on its own branch (one branch per page, pushed) queues it as part of the same work with `queue_page_for_review`: the page's `path`, a `title`, `kind` (`new` for a page that does not exist live yet, `changed` for a change to a live page), the `branch`, and an optional one-line `note` for the client such as "Draft 2: new pricing section". Queuing a path that is already waiting updates its row. Then run the rebuild script; the page reaches the review site only after the rebuild. `list_review_queue` shows each row's state (`waiting`, `on_review_site`, `clash`), why a page was left out, whether the client approved this version, and the open review comments.
-
-Take a page off with `remove_from_review_queue` when it is no longer meant for review: the work is dropped, or the client has approved it and the page has shipped. A merged pull request is detected by the rebuild and marks the row shipped on its own, so removal is for the cases where nothing merged. A removed page keeps its comments and sign-off on its record, and leaves the review site at the next rebuild. Shipping an approved page is still a pull request merged on the Owner's yes, as in step 9.
 
 ## Updating an installed site
 
@@ -457,8 +460,10 @@ When asked to "pull the latest version of the analytics dashboard":
    ```bash
    git clone --depth 1 --branch <newest tag> https://github.com/4th-street-agency/4sa-analytics-dashboard /tmp/4sa-analytics
    cp analytics/admin/config.js /tmp/site-analytics-config.js
+   cp analytics/review-pages.json /tmp/site-review-pages.json 2>/dev/null || true
    rm -rf analytics && mkdir analytics && cp -R /tmp/4sa-analytics/core/. analytics/
    cp /tmp/site-analytics-config.js analytics/admin/config.js
+   [ -f /tmp/site-review-pages.json ] && cp /tmp/site-review-pages.json analytics/review-pages.json
    echo "<newest tag>" > analytics/VERSION
    ```
 

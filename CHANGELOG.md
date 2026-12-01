@@ -2,6 +2,30 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [0.18.0] 2026-12-01: a review board and a self-running review site
+
+### Added
+
+- **A Review board on the page map.** Every open pull request of the site's repo is a card, in columns: Draft, On the review site, Needs changes, Approved and Shipped (merged in the last 14 days). A card shows its title, its pages, whether it is new or a change to a live page, its open comments, its approval, and why it is not on the review site yet. "Open to comment" is on every card that is. A pull request with no change under `src/` sits in a muted "No page to review" lane. Approval belongs to a page at its pull request's newest commit, so a new push shows "Approved an earlier version". Pull requests from forks are never shown or built.
+- **Pull requests reach the board on their own.** A GitHub webhook tells the dashboard when a pull request is opened, pushed, merged or closed. Nobody queues a page. Pages come from the changed files: `src/pages/` is mapped the way Astro routes it, content files by rules in `analytics/review-pages.json`, and any other change under `src/` is a site-wide change.
+- **The dashboard builds the review site itself**, through GitHub's API, on the client's own accounts. It merges every open pull request onto a temporary `review-build` branch, leaves out and names any pull request that clashes, adds the gate as a last commit, and moves `review` to it. It runs only when something changed, one build at a time. It then checks the deploy and probes the gate as a signed-out visitor, and only then moves cards to "On the review site". If a build fails, the last good review site stays up and the board says so.
+- **A new gate, in `vercel.json` on the review build only.** A redirect sends any page asked for without the right `a_review_key` cookie to the sign-in card, and every answer says `noindex, nofollow`. The site's own middleware is not used or touched. The key rotates with every build, so a copied cookie stops working.
+- **Three new settings on Production:** `GITHUB_REPO`, `GITHUB_TOKEN` and `GITHUB_WEBHOOK_SECRET`. The token is a fine-grained GitHub token limited to one repo (Pull requests read, Commit statuses read, Deployments read, Contents read and write). The dashboard writes only the `review` and `review-build` branches.
+
+### Changed
+
+- **`list_review_queue` lists the board's cards.** `queue_page_for_review` and `remove_from_review_queue` now answer that pages come from pull requests.
+- **The "Waiting for review" strip on the page map** is a one-line summary that links to the board.
+- **Section 13 of INSTALL is now a setup checklist.** "Updating an installed site" keeps `analytics/review-pages.json` the same way it keeps `config.js`.
+
+### Removed
+
+- **The rebuild script `analytics/bin/review-rebuild.mjs` and its `--gate` option.** The dashboard builds the review site itself.
+- **The middleware gate and the `a_review_pass` cookie**, replaced by the `vercel.json` gate and `a_review_key`.
+- **The agent tool `report_review_build`.** There are now 59 tools.
+
+**Action needed:** (1) run the migration (INSTALL step 3) before or with the update. It is safe to run twice. (2) On a site that uses the review site, follow INSTALL step 13 with the Owner's yes: create the GitHub token, set `GITHUB_REPO`, `GITHUB_TOKEN` and `GITHUB_WEBHOOK_SECRET` on Production, add the webhook to `https://<live domain>/admin/api/github` (check for a 200 under Recent deliveries), and set Vercel's Ignored Build Step to skip the `review-build` branch. (3) Stop running the rebuild script, and remove any `middleware.ts` that was copied in only for the review gate. When updating, keep `analytics/review-pages.json` as you keep `config.js`. A site that does not use a review site needs nothing else.
+
 ## [0.17.0] 2026-11-30: a review queue and a review site
 
 ### Added
