@@ -157,6 +157,8 @@ export function gh(env: Env) {
     },
 
     async merge(base: 'review-build', headSha: string, message: string): Promise<MergeResult> {
+      // A merge moves its base ref, so it gets the same guard as setRef.
+      if (base !== 'review-build') throw new GitHubError(`Refusing to merge into the branch "${String(base)}".`, 0);
       const r = await call('POST', '/merges', { base, head: headSha, commit_message: message }, [409]);
       if (r.status === 409) return { ok: false, conflict: true };
       if (r.status === 204) return { ok: true, sha: (await refSha(base)) ?? '' };
