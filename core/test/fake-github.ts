@@ -23,6 +23,8 @@ export interface FakeState {
   merged: string[];
   /** File text per "ref:path", for example "review-build:vercel.json". */
   files: Record<string, string>;
+  /** Files a head commit writes into the base when it is merged, per head sha: path to text. */
+  headFiles: Record<string, Record<string, string>>;
   /** Every request answers 401. */
   unauthorized: boolean;
   /** Every ref write in order, create or update. */
@@ -49,7 +51,7 @@ const reply = (status: number, body?: unknown) =>
 
 export function fakeGitHub(seed: Partial<FakeState> = {}) {
   const state: FakeState = {
-    repo: 'o/r', prs: [], refs: {}, prFiles: {}, statuses: {}, deployments: {}, conflicts: [], merged: [], files: {},
+    repo: 'o/r', prs: [], refs: {}, prFiles: {}, statuses: {}, deployments: {}, conflicts: [], merged: [], files: {}, headFiles: {},
     unauthorized: false, refWrites: [], ...seed
   };
   const calls: FakeCall[] = [];
@@ -59,6 +61,14 @@ export function fakeGitHub(seed: Partial<FakeState> = {}) {
     number: p.number, title: p.title, html_url: p.url, user: { login: p.author }, draft: p.draft, state: p.state,
     merged_at: p.mergedAt, updated_at: p.updatedAt, head: { sha: p.head, repo: { full_name: p.headRepo } }
   });
+  // Moving review-build starts it over: nothing is merged into it yet, and when it lands on main's commit it holds main's files.
+  const movedRef = (branch: string, sha: string) => {
+    if (branch !== 'review-build') return;
+    state.merged = [];
+    if (sha !== state.refs.main) return;
+    for (const k of Object.keys(state.files)) if (k.startsWith('review-build:')) delete state.files[k];
+    for (const [k, v] of Object.entries(state.files)) if (k.startsWith('main:')) state.files[`review-build:${k.slice(5)}`] = v;
+  };
   const page = <T>(rows: T[], u: URL): T[] => {
     const per = Number(u.searchParams.get('per_page') || 30), n = Number(u.searchParams.get('page') || 1);
     return rows.slice((n - 1) * per, n * per);
@@ -104,12 +114,14 @@ export function fakeGitHub(seed: Partial<FakeState> = {}) {
       if (state.refs[branch]) return reply(422, { message: 'Reference already exists' });
       state.refs[branch] = body.sha;
       state.refWrites.push({ branch, sha: body.sha, created: true });
+      movedRef(branch, body.sha);
       return reply(201, { ref: body.ref, object: { sha: body.sha } });
     }
     if (method === 'PATCH' && (m = path.match(/^\/git\/refs\/heads\/(.+)$/))) {
       if (!state.refs[m[1]!]) return reply(422, { message: 'Reference does not exist' });
       state.refs[m[1]!] = body.sha;
       state.refWrites.push({ branch: m[1]!, sha: body.sha, created: false });
+      movedRef(m[1]!, body.sha);
       return reply(200, { ref: `refs/heads/${m[1]!}`, object: { sha: body.sha } });
     }
     if (method === 'POST' && path === '/merges') {
@@ -119,6 +131,7 @@ export function fakeGitHub(seed: Partial<FakeState> = {}) {
       const sha = `merge-${++counter}`;
       state.merged.push(body.head);
       state.refs[body.base] = sha;
+      for (const [path, text] of Object.entries(state.headFiles[body.head] ?? {})) state.files[`${body.base}:${path}`] = text;
       return reply(201, { sha });
     }
     if (method === 'GET' && (m = path.match(/^\/contents\/(.+)$/))) {
