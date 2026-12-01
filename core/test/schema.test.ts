@@ -51,3 +51,20 @@ test('cadence accepts off after the migration, and hourly still fails', async ()
   assert.equal(String((await q(`SELECT cadence FROM a_prompt_settings WHERE id = 1`))[0]!.cadence), 'off');
   await assert.rejects(q(`UPDATE a_prompt_settings SET cadence = 'hourly' WHERE id = 1`));
 });
+
+test('the review board migration: PR columns, the per-PR unique index and the event table, safe to run twice', async () => {
+  const { q } = await newDb();
+  await migrate(q);
+  const ins = (pr: number | null, path: string, state = 'waiting') =>
+    q(`INSERT INTO a_review_queue (path, title, kind, branch, state, pr) VALUES ($1::text, 'T', 'new', 'b', $2::text, $3::int)`, [path, state, pr]);
+  await ins(1, '/a');
+  await ins(2, '/a');
+  await ins(null, '/a');
+  await assert.rejects(ins(1, '/A'), 'one open row per PR and page');
+  await assert.rejects(ins(null, '/a'), 'one open hand-queued row per page');
+  await ins(1, '/a', 'shipped');
+  const site = (await q(`INSERT INTO a_review_site (id) VALUES (1) RETURNING key_gen, rerun, build_prs`))[0]!;
+  assert.deepEqual([site.key_gen, site.rerun, site.build_prs], [0, false, []]);
+  await q(`INSERT INTO a_github_events (delivery, event) VALUES ('x', 'pull_request')`);
+  await assert.rejects(q(`INSERT INTO a_github_events (delivery, event) VALUES ('x', 'pull_request')`));
+});
