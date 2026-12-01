@@ -650,6 +650,8 @@ ALTER TABLE a_review_site ADD COLUMN IF NOT EXISTS build_prs jsonb NOT NULL DEFA
 ALTER TABLE a_review_site ADD COLUMN IF NOT EXISTS last_started timestamptz;
 ALTER TABLE a_review_site ADD COLUMN IF NOT EXISTS status text;
 ALTER TABLE a_review_site ADD COLUMN IF NOT EXISTS status_note text;
+-- main's commit when the build reset review-build onto it: a build cut short resumes only while main is still there.
+ALTER TABLE a_review_site ADD COLUMN IF NOT EXISTS build_main text;
 
 -- GitHub webhook deliveries already handled, so a delivery sent twice is acted on once.
 CREATE TABLE IF NOT EXISTS a_github_events (

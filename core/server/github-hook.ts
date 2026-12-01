@@ -12,23 +12,23 @@
 //   200 { ok: true, duplicate: true } a delivery id already in a_github_events: nothing else happens.
 //   200 { ok: true, ignored: true } recorded, nothing to do: a push to any branch but main (review and review-build
 //       included), a pull_request action that changes nothing on the board, a deployment_status still in progress, a
-//       deployment_status whose deployment.ref is review-build, and any other event.
+//       deployment_status whose deployment.ref is review-build or refs/heads/review-build, and any other event.
 //   202 { ok: true, queued: true } recorded; the work runs after the reply (afterReply):
 //       pull_request opened, reopened, synchronize, closed, edited, ready_for_review: maybeBuild, which reads the pull
 //         requests from GitHub itself, so a late or repeated payload never decides anything.
 //       push to refs/heads/main: maybeBuild with MAIN_PUSHED, so main's new head is built even when no PR changed.
 //       deployment_status success or failure (or error): for the commit last published to review, confirmBuild with Vercel's
-//         word and its log link, then maybeBuild, which picks up a rerun asked for meanwhile; success for any other commit
-//         (a PR head's preview) is maybeBuild; a failure for any other commit does nothing.
+//         word and its log link, then maybeBuild, which picks up a rerun asked for meanwhile; for any other commit (a PR
+//         head's preview, either way) it is maybeBuild, which refreshes that PR's card.
 //   503 before the migration that adds a_github_events.
 // An error in the work is logged (env.log, else console.error) with every secret taken out, never answered: the reply
 // has gone.
 //
 // The review-build job, daily (registered here, as other modules register theirs; jobs.ts cannot import the build, as
 // the build imports modules that import jobs.ts). On only when GITHUB_TOKEN is set:
-//   1. checkPublished (review-build.ts): while the last build waits for its deploy (status published), its commit status;
-//      success or failure confirms it (confirmBuild), pending or none leaves it;
-//   2. maybeBuild(..., 'daily');
+//   1. checkPublished (review-build.ts): while the last build waits for its deploy (status published), its review
+//      deployment; success or failure confirms it (confirmBuild), pending or none leaves it;
+//   2. maybeBuild(..., 'daily'), always, so a rerun asked for during that deploy runs once it is confirmed;
 //   3. drops a_github_events rows over 30 days old, whatever 1 and 2 did.
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { registerJob, type Job } from './jobs.ts';
@@ -114,8 +114,8 @@ function dispatch(event: string, p: Record<string, any>): Work {
     const failed = state === 'failure' || state === 'error';
     if ((state !== 'success' && !failed) || !sha) return null;
     // review-build ends on the same commit as review, and its deploys are skipped (Ignored Build Step), so its status says
-    // nothing about the review site. Vercel may name the ref by branch or by sha, so only review-build is refused.
-    if (p.deployment?.ref === 'review-build') return null;
+    // nothing about the review site. Vercel may name the ref by branch, by full ref or by sha, so only review-build is refused.
+    if (p.deployment?.ref === 'review-build' || p.deployment?.ref === 'refs/heads/review-build') return null;
     const rawLog = p.deployment_status?.target_url || p.deployment_status?.log_url;
     const logUrl = typeof rawLog === 'string' && rawLog ? rawLog : null;
     return {

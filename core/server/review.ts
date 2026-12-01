@@ -39,8 +39,8 @@
 //                            site's last build and ANALYTICS_REVIEW_URL or null (as queue).
 //                            With GITHUB_TOKEN and GITHUB_REPO set and no build holding the lease, after the reply
 //                            (github-hook.ts): a build waiting for its deploy whose last start is over 2 minutes old is
-//                            confirmed from its commit status (checkPublished), then, when the last build started over
-//                            10 minutes ago (or never), maybeBuild runs.
+//                            confirmed from its review deployment (checkPublished), then maybeBuild runs when that
+//                            confirmed it, when rerun is set, or when the last build started over 10 minutes ago (or never).
 //   A comment carries onReview: true when it was left on the review site. GET ?page=/x on the review deploy
 //                            (ANALYTICS_REVIEW_SITE=1) returns only the comments left on the review site, elsewhere only
 //                            the live ones. Without page, every open comment, each with onReview.
@@ -390,27 +390,31 @@ async function postSignoff(q: Query, email: string, now: Date, b: Body): Promise
 }
 
 /** Opening the board, after the reply and when no build holds the lease: a build waiting for its deploy (status
- * published) whose last start is over BOARD_CONFIRM_MS old has its commit status read (checkPublished), so a missed
- * deployment_status is caught within minutes; then, when the last build started over BOARD_STALE_MS ago (or never), the
- * review site is built, and maybeBuild decides whether anything changed. Off without GitHub settings. */
+ * published) whose last start is over BOARD_CONFIRM_MS old has its review deployment read (checkPublished), so a missed
+ * deployment_status is caught within minutes; then maybeBuild runs, and decides whether anything changed, when that read
+ * confirmed the build (so a rerun asked for during the deploy runs), when rerun is set, or when the last build started
+ * over BOARD_STALE_MS ago (or never). Off without GitHub settings. */
 export const BOARD_CONFIRM_MS = 2 * 60_000;
 export const BOARD_STALE_MS = 10 * 60_000;
 async function buildWhenStale(q: Query, env: Env): Promise<void> {
   if (!String(env.GITHUB_TOKEN ?? '').trim() || !String(env.GITHUB_REPO ?? '').trim()) return;
   const now = nowOf(env);
-  const r = (await q(`SELECT status, last_started, lease_until FROM a_review_site WHERE id = 1`, []))[0];
+  const r = (await q(`SELECT status, last_started, lease_until, rerun FROM a_review_site WHERE id = 1`, []))[0];
   const time = (v: unknown) => (v === null || v === undefined ? null : new Date(v instanceof Date ? v : String(v)).getTime());
   const started = time(r?.last_started), lease = time(r?.lease_until);
   // A building status whose lease ran out is a build that stopped (its function ended), not one that is running.
   if (r?.status === 'building' && lease !== null && lease >= now.getTime()) return;
   const check = r?.status === 'published' && started !== null && now.getTime() - started > BOARD_CONFIRM_MS;
-  const stale = started === null || now.getTime() - started > BOARD_STALE_MS;
+  const stale = started === null || now.getTime() - started > BOARD_STALE_MS || r?.rerun === true;
   if (!check && !stale) return;
   // A failed status read is logged after the build rule has had its turn, so it never stops a stale build.
   await inBackground(env, 'the review build from the board', async () => {
     let failed: unknown = null;
-    if (check) await checkPublished(q, env, now).catch(err => { failed = err ?? new Error('The status read failed.'); });
-    if (stale) await maybeBuild(q, env, now, 'board');
+    let confirmed = false;
+    if (check) {
+      confirmed = (await checkPublished(q, env, now).catch(err => { failed = err ?? new Error('The status read failed.'); return null; })) !== null;
+    }
+    if (stale || confirmed) await maybeBuild(q, env, now, 'board');
     if (failed) throw failed;
   });
 }

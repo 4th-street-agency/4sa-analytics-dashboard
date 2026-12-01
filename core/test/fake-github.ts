@@ -15,8 +15,9 @@ export interface FakeState {
   prFiles: Record<number, { name: string; status: FileStatus | 'copied' | 'changed' }[]>;
   /** Commit status contexts per sha, as the combined status endpoint lists them. */
   statuses: Record<string, { context: string; state: 'success' | 'pending' | 'failure' | 'error' }[]>;
-  /** Deployments per sha, newest first, each with its newest status state. Read only when no Vercel status context exists. */
-  deployments: Record<string, { id: number; state: string }[]>;
+  /** Deployments per sha, newest first, each with its newest status state and the ref it was made for (a branch name, or
+   * refs/heads/<branch>; the sha itself when left out, as Vercel may name it). */
+  deployments: Record<string, { id: number; state: string; ref?: string }[]>;
   /** Head shas whose merge into review-build answers 409. */
   conflicts: string[];
   /** Head shas already in review-build: merging them answers 204. Filled by successful merges. */
@@ -98,7 +99,8 @@ export function fakeGitHub(seed: Partial<FakeState> = {}) {
       return reply(200, { statuses: state.statuses[m[1]!] ?? [] });
     }
     if (method === 'GET' && path === '/deployments') {
-      return reply(200, (state.deployments[u.searchParams.get('sha') || ''] ?? []).slice(0, 1).map(d => ({ id: d.id })));
+      const sha = u.searchParams.get('sha') || '';
+      return reply(200, page(state.deployments[sha] ?? [], u).map(d => ({ id: d.id, sha, ref: d.ref ?? sha })));
     }
     if (method === 'GET' && (m = path.match(/^\/deployments\/(\d+)\/statuses$/))) {
       const id = Number(m[1]!);

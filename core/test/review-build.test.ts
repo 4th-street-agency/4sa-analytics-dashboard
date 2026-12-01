@@ -2,7 +2,7 @@
 // Pull requests, files and addresses here are invented.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkPublished, confirmBuild, maybeBuild, probeReviewSite, refreshPrs, runBuild, MAIN_PUSHED } from '../server/review-build.ts';
+import { checkPublished, confirmBuild, maybeBuild, probeReviewSite, refreshPrs, runBuild, LOCKED, MAIN_PUSHED } from '../server/review-build.ts';
 import { TOKEN_REJECTED } from '../server/github.ts';
 import { reviewKey } from '../server/review-key.ts';
 import { listBoard } from '../server/review-queue.ts';
@@ -62,6 +62,9 @@ async function world(seed: Partial<FakeState> = {}) {
 const page = (name: string, status: FileRow['status'] = 'modified'): FileRow => ({ name, status });
 const writes = (g: ReturnType<typeof fakeGitHub>) => [...new Set(g.state.refWrites.map(w => w.branch))].sort();
 const prsOf = (r: Record<string, unknown>) => (typeof r.build_prs === 'string' ? JSON.parse(r.build_prs) : r.build_prs) as { pr: number; head: string; built?: boolean }[];
+/** Vercel's word on the build last published: success unless said otherwise. */
+const confirm = async (w: Awaited<ReturnType<typeof world>>, at: Date, state: 'success' | 'failure' = 'success') =>
+  confirmBuild(w.q, w.env, at, String((await w.row()).build_sha), state, null);
 
 test('builds main plus every same-repo page PR with a green preview, oldest first', async () => {
   const w = await world();
@@ -88,6 +91,7 @@ test('a PR whose newest head is pending keeps its last good head, with "A newer 
   const w = await world();
   w.pr(1, [page('src/pages/a.astro')]);
   await runBuild(w.q, w.env, T0, 'test');
+  await confirm(w, later(3));
   w.push(1, 'sha-1b', 'pending');
   await runBuild(w.q, w.env, later(5), 'test');
   const r = await w.row();
@@ -260,7 +264,8 @@ test('a held lease makes a second run set rerun; an expired lease is taken over'
   assert.deepEqual(w.g.state.refWrites, []);
   const viaMaybe = await maybeBuild(w.q, w.env, T0, 'test');
   assert.equal(viaMaybe.ran, false);
-  assert.equal(w.g.calls.length, 0, 'a held lease costs no GitHub call');
+  assert.ok(w.g.calls.every(c => c.method === 'GET'), 'a held lease only reads, for the board');
+  assert.deepEqual(w.g.state.refWrites, []);
   const taken = await runBuild(w.q, w.env, later(16), 'test');
   assert.equal(taken.ran, true);
   r = await w.row();
@@ -283,6 +288,7 @@ test('nothing changed means no build', async () => {
   w.pr(1, [page('src/pages/a.astro')]);
   const first = await maybeBuild(w.q, w.env, T0, 'test');
   assert.equal(first.ran, true, 'the first build runs');
+  await confirm(w, later(3));
   const before = w.g.state.refWrites.length;
   const again = await maybeBuild(w.q, w.env, later(10), 'test');
   assert.equal(again.ran, false);
@@ -290,23 +296,75 @@ test('nothing changed means no build', async () => {
   assert.equal(w.g.state.refWrites.length, before);
 });
 
-test('a build inside 2 minutes of the last start is deferred, and runs at the next trigger', async () => {
+test('a trigger while the last build waits for its deploy sets rerun; once confirmed either way, it builds at once', async () => {
+  for (const state of ['success', 'failure'] as const) {
+    const w = await world();
+    w.pr(1, [page('src/pages/a.astro')]);
+    await maybeBuild(w.q, w.env, T0, 'test');
+    w.push(1, 'sha-1b', 'success');
+    const soon = await maybeBuild(w.q, w.env, later(0.5), 'test');
+    assert.equal(soon.ran, false, state);
+    assert.equal((await w.row()).rerun, true, 'the change is remembered');
+    assert.deepEqual(prsOf(await w.row()).map(e => e.head), ['sha-1'], 'nothing new is published over a deploy in flight');
+    await confirm(w, later(1), state);
+    assert.equal((await w.row()).status, state === 'success' ? 'current' : 'deploy_failed');
+    // Under a minute and a half after the last start: no settle time any more.
+    const next = await maybeBuild(w.q, w.env, later(1.5), 'test');
+    assert.equal(next.ran, true, state);
+    assert.deepEqual(prsOf(await w.row()).map(e => e.head), ['sha-1b']);
+    assert.equal((await w.row()).rerun, false);
+  }
+});
+
+test('a poll during a deploy takes in new PRs but does not force a rebuild of the same set', async () => {
+  const w = await world();
+  w.pr(1, [page('src/pages/a.astro')]);
+  await maybeBuild(w.q, w.env, T0, 'test');
+  w.pr(2, [page('src/pages/b.astro')], 'pending');
+  for (const why of ['daily', 'board']) {
+    assert.equal((await maybeBuild(w.q, w.env, later(1), why)).ran, false, why);
+    assert.equal((await w.row()).rerun, false, `${why}: no rerun`);
+  }
+  assert.deepEqual((await listBoard(w.q, later(1))).cards.map(c => c.pr), [1, 2], 'the new PR is on the board');
+  await confirm(w, later(2), 'failure');
+  const writes = w.g.state.refWrites.length;
+  assert.equal((await maybeBuild(w.q, w.env, later(2), 'deployment')).ran, false, 'the same set after a failed deploy waits for the backoff');
+  assert.equal(w.g.state.refWrites.length, writes);
+});
+
+test('a deploy that has not answered for 15 minutes no longer holds a change back', async () => {
   const w = await world();
   w.pr(1, [page('src/pages/a.astro')]);
   await maybeBuild(w.q, w.env, T0, 'test');
   w.push(1, 'sha-1b', 'success');
-  const soon = await maybeBuild(w.q, w.env, later(1), 'test');
-  assert.equal(soon.ran, false);
-  assert.equal((await w.row()).rerun, true, 'the change is remembered');
-  const next = await maybeBuild(w.q, w.env, later(3), 'test');
-  assert.equal(next.ran, true);
+  assert.equal((await maybeBuild(w.q, w.env, later(14), 'test')).ran, false, 'still in flight');
+  assert.equal((await maybeBuild(w.q, w.env, later(16), 'test')).ran, true);
   assert.deepEqual(prsOf(await w.row()).map(e => e.head), ['sha-1b']);
+});
+
+test('probe_failed, deploy_failed and stopped rebuild an unchanged set only once the last start is over 30 minutes old', async () => {
+  for (const status of ['probe_failed', 'deploy_failed', 'stopped']) {
+    const w = await world();
+    w.pr(1, [page('src/pages/a.astro')]);
+    await maybeBuild(w.q, w.env, T0, 'test');
+    await w.q(`UPDATE a_review_site SET status = $1::text WHERE id = 1`, [status]);
+    const writes = w.g.state.refWrites.length;
+    const early = await maybeBuild(w.q, w.env, later(29), 'test');
+    assert.equal(early.ran, false, status);
+    assert.match(early.note, /Nothing changed/);
+    assert.equal((await w.row()).rerun, false, `${status}: no deferral, just nothing to do`);
+    assert.equal(w.g.state.refWrites.length, writes);
+    assert.equal((await maybeBuild(w.q, w.env, later(31), 'test')).ran, true, status);
+    assert.equal((await w.row()).status, 'published');
+    assert.equal((await maybeBuild(w.q, w.env, later(47), 'test')).ran, false, `${status}: the retry is not repeated while it waits for its deploy`);
+  }
 });
 
 test('a push to main rebuilds with the same PRs', async () => {
   const w = await world();
   w.pr(1, [page('src/pages/a.astro')]);
   await maybeBuild(w.q, w.env, T0, 'test');
+  await confirm(w, later(3));
   w.g.state.refs.main = 'main-2';
   assert.equal((await maybeBuild(w.q, w.env, later(5), 'cron')).ran, false);
   assert.equal((await maybeBuild(w.q, w.env, later(5), MAIN_PUSHED)).ran, true);
@@ -326,8 +384,8 @@ test('a build that ran out of time resumes from its last step', async () => {
   w.pr(2, [page('src/pages/b.astro')]);
   w.g.state.files['review-build:vercel.json'] = w.g.state.files['main:vercel.json']!;
   // The last run reset review-build and merged PR 1, then stopped without releasing its lease.
-  await w.q(`INSERT INTO a_review_site (id, lease_holder, lease_until, status, build_step, build_prs, last_started)
-             VALUES (1, 'gone', $1::timestamptz, 'building', 'merge', $2::jsonb, $3::timestamptz)`,
+  await w.q(`INSERT INTO a_review_site (id, lease_holder, lease_until, status, build_step, build_prs, last_started, build_main)
+             VALUES (1, 'gone', $1::timestamptz, 'building', 'merge', $2::jsonb, $3::timestamptz, 'main-1')`,
     [later(-1).toISOString(), JSON.stringify([{ pr: 1, head: 'sha-1', built: true }, { pr: 2, head: 'sha-2' }]), later(-16).toISOString()]);
   const out = await maybeBuild(w.q, w.env, T0, 'test');
   assert.equal(out.ran, true);
@@ -336,6 +394,87 @@ test('a build that ran out of time resumes from its last step', async () => {
   const r = await w.row();
   assert.equal(r.status, 'published');
   assert.deepEqual(prsOf(r).map(e => [e.pr, e.built]), [[1, true], [2, true]]);
+});
+
+test('a build cut short over a main that has since moved starts over at the reset', async () => {
+  const w = await world({ refs: { main: 'main-2', 'review-build': 'merge-x' } });
+  w.g.state.files['main:vercel.json'] = '{}\n';
+  w.pr(1, [page('src/pages/a.astro')]);
+  w.pr(2, [page('src/pages/b.astro')]);
+  w.g.state.files['review-build:vercel.json'] = '{}\n';
+  await w.q(`INSERT INTO a_review_site (id, lease_holder, lease_until, status, build_step, build_prs, last_started, build_main)
+             VALUES (1, 'gone', $1::timestamptz, 'building', 'merge', $2::jsonb, $3::timestamptz, 'main-1')`,
+    [later(-1).toISOString(), JSON.stringify([{ pr: 1, head: 'sha-1', built: true }, { pr: 2, head: 'sha-2' }]), later(-16).toISOString()]);
+  const out = await maybeBuild(w.q, w.env, T0, 'test');
+  assert.equal(out.ran, true);
+  assert.deepEqual(w.g.state.refWrites.filter(x => x.branch === 'review-build').map(x => x.sha), ['main-2'], 'review-build is reset onto the new main');
+  assert.deepEqual(w.g.calls.filter(c => c.path === '/merges').map(c => c.body.head), ['sha-1', 'sha-2'], 'every PR is merged again');
+  const r = await w.row();
+  assert.deepEqual([r.status, r.build_main], ['published', 'main-2']);
+  assert.deepEqual(prsOf(r).map(e => [e.pr, e.built]), [[1, true], [2, true]]);
+});
+
+test('a fresh build records main\'s commit at the reset step', async () => {
+  const w = await world();
+  w.pr(1, [page('src/pages/a.astro')]);
+  await runBuild(w.q, w.env, T0, 'test');
+  assert.equal((await w.row()).build_main, 'main-1');
+});
+
+test('a pending head falls back only to the head confirmed on the review site, not the last build\'s', async () => {
+  const w = await world();
+  w.pr(1, [page('src/pages/a.astro')]);
+  await runBuild(w.q, w.env, T0, 'test');
+  // Published, never confirmed: sha-1 was never shown to anyone.
+  w.push(1, 'sha-1b', 'pending');
+  await runBuild(w.q, w.env, later(20), 'test');
+  assert.deepEqual(prsOf(await w.row()), []);
+  assert.equal(await w.reasonOf(1), 'Its preview is still building');
+  assert.deepEqual(w.g.calls.filter(c => c.path === '/merges').map(c => c.body.head), ['sha-1']);
+});
+
+test('a PR opened while a build holds the lease reaches the board at once, and the build runs again after', async () => {
+  const w = await world();
+  w.pr(1, [page('src/pages/a.astro')]);
+  await refreshPrs(w.q, w.env, T0);
+  await w.q(`INSERT INTO a_review_site (id, lease_holder, lease_until, status, last_started) VALUES (1, 'other', $1::timestamptz, 'building', $2::timestamptz)`,
+    [later(10).toISOString(), T0.toISOString()]);
+  w.pr(2, [page('src/pages/b.astro', 'added')]);
+  w.g.state.prs.find(p => p.number === 1)!.title = 'A new title';
+  const from = w.g.calls.length;
+  const out = await maybeBuild(w.q, w.env, later(1), 'pull_request');
+  assert.equal(out.ran, false);
+  assert.equal((await w.row()).rerun, true);
+  const { cards } = await listBoard(w.q, later(1));
+  assert.deepEqual(cards.map(c => [c.pr, c.title, c.pages.map(p => [p.path, p.kind])]), [[1, 'A new title', [['/a', 'changed']]], [2, 'PR 2', [['/b', 'new']]]]);
+  const reads = w.g.calls.slice(from);
+  assert.deepEqual(reads.filter(c => /^\/pulls\/\d+\/files/.test(c.path)).map(c => c.path.split('?')[0]), ['/pulls/2/files'], 'files only for the PR whose head is new');
+  assert.ok(!reads.some(c => c.path.startsWith('/pulls?state=closed')), 'no closed list');
+  assert.ok(reads.every(c => c.method === 'GET'));
+  assert.deepEqual(w.g.state.refWrites, []);
+});
+
+test('reading PRs fetches no files for closed or merged PRs, and skips a merged PR already shipped', async () => {
+  const w = await world();
+  w.pr(1, [page('src/pages/a.astro')]);
+  w.pr(2, [page('src/pages/b.astro')], 'success', { state: 'closed', mergedAt: '2026-11-30T10:00:00Z', updatedAt: '2026-11-30T10:00:00Z' });
+  w.pr(3, [page('src/pages/c.astro')], 'success', { state: 'closed', updatedAt: '2026-11-30T11:00:00Z' });
+  const files = () => w.g.calls.filter(c => /^\/pulls\/\d+\/files/.test(c.path)).map(c => c.path.split('?')[0]);
+  const first = await refreshPrs(w.q, w.env, T0);
+  assert.deepEqual(first.map(s => [s.pr, s.state]).sort(), [[1, 'open'], [2, 'merged'], [3, 'closed']]);
+  assert.deepEqual(files(), ['/pulls/1/files']);
+  const again = await refreshPrs(w.q, w.env, later(1));
+  assert.deepEqual(again.map(s => s.pr).sort(), [1, 3], 'PR 2 is stored as shipped');
+  assert.deepEqual(files(), ['/pulls/1/files', '/pulls/1/files']);
+  assert.deepEqual((await listBoard(w.q, later(1))).cards.map(c => [c.pr, c.column]), [[1, 'draft'], [2, 'shipped']]);
+});
+
+test('GITHUB_REPO matches the head repository in any case, after trimming', async () => {
+  const w = await world({ repo: 'O/R' });
+  w.env.GITHUB_REPO = '  O/R\n';
+  w.pr(1, [page('src/pages/a.astro')]);
+  w.pr(2, [page('src/pages/b.astro')], 'success', { headRepo: 'someone/r' });
+  assert.deepEqual((await refreshPrs(w.q, w.env, T0)).map(s => s.pr), [1]);
 });
 
 test('review moving during the build stops the publish and sets rerun', async () => {
@@ -414,16 +553,83 @@ test('confirmBuild success with a failing probe leaves the old build current', a
   assert.ok(cards.every(c => c.builtHead === null));
 });
 
-test('a failed probe with no last good build leaves review where it is and says only why', async () => {
+test('a failed probe with no last good build locks the review site: main, gated by two keys never handed out', async () => {
   const w = await published();
   w.site.broken = true;
   const before = w.g.state.refWrites.length;
   await confirmBuild(w.q, w.env, later(3), w.sha, 'success', null);
   const r = await w.row();
   assert.equal(r.status, 'probe_failed');
-  assert.equal(w.g.state.refs.review, w.sha, 'nothing to roll back to');
-  assert.equal(w.g.state.refWrites.length, before, 'no ref is written');
-  assert.equal(r.status_note, 'The review site failed its gate check. Without a key, /a answered 200 instead of sending the visitor to sign in.');
+  assert.equal(r.status_note, 'The review site failed its gate check. Without a key, /a answered 200 instead of sending the visitor to sign in. '
+    + 'The review site was locked until a build passes its check.');
+  assert.equal(LOCKED, 'The review site was locked until a build passes its check.');
+  const after = w.g.state.refWrites.slice(before).map(x => [x.branch, x.sha]);
+  assert.deepEqual(after[0], ['review-build', 'main-1'], 'review-build is reset onto main');
+  const lock = w.g.state.refs['review-build']!;
+  assert.notEqual(lock, w.sha);
+  assert.deepEqual(after.at(-1), ['review', lock], 'review moves to the lock commit');
+  assert.equal(w.g.state.refs.review, lock);
+  const keys = w.gateKeys();
+  assert.equal(keys.length, 2);
+  assert.notEqual(keys[0], keys[1]);
+  for (const n of [0, 1, 2]) assert.ok(!keys.includes(reviewKey(w.env, n)), `key(${n}) does not open it`);
+  const gate = JSON.parse(w.g.state.files['review-build:vercel.json']!);
+  assert.deepEqual(gate.redirects.slice(1), [{ source: '/old', destination: '/new' }], 'main\'s own vercel.json, gated');
+  assert.deepEqual(writes(w.g), ['review', 'review-build'], 'only the two review refs are written');
+  // The locked deploy sends even the next key to sign in.
+  w.site.broken = false;
+  const probe = await probeReviewSite(w.env, '/a', { wrong: 'nope', next: reviewKey(w.env, 1) });
+  assert.match(String(probe.note), /still sent the visitor to sign in/);
+  const n = w.g.state.refWrites.length;
+  await confirmBuild(w.q, w.env, later(4), w.sha, 'success', null);
+  assert.equal(w.g.state.refWrites.length, n, 'a later confirmation changes nothing');
+});
+
+test('when moving review back to the last good build fails, the review site is locked instead', async () => {
+  const w = await published();
+  await confirmBuild(w.q, w.env, later(3), w.sha, 'success', null);
+  const good = w.sha;
+  w.push(1, 'sha-1b', 'success');
+  await runBuild(w.q, w.env, later(5), 'test');
+  const ungated = String((await w.row()).build_sha);
+  w.site.broken = true;
+  const inner = w.env.fetch!;
+  let refused = 0;
+  w.env.fetch = (async (i: any, init: any) => {
+    if (refused === 0 && init?.method === 'PATCH' && String(i).endsWith('/git/refs/heads/review')) {
+      refused++;
+      return new Response('{}', { status: 500, headers: { 'content-type': 'application/json' } });
+    }
+    return inner(i, init);
+  }) as typeof fetch;
+  await confirmBuild(w.q, w.env, later(8), ungated, 'success', null);
+  const r = await w.row();
+  assert.equal(refused, 1);
+  assert.equal(r.status, 'probe_failed');
+  assert.equal(r.status_note, 'The review site failed its gate check. Without a key, /a answered 200 instead of sending the visitor to sign in. '
+    + 'Moving the review site back to the last good build failed: GitHub answered 500 for PATCH /git/refs/heads/review. '
+    + 'The review site was locked until a build passes its check.');
+  const lock = w.g.state.refs['review-build']!;
+  assert.equal(w.g.state.refs.review, lock);
+  assert.ok(![good, ungated].includes(lock));
+  for (const n of [0, 1, 2, 3]) assert.ok(!w.gateKeys().includes(reviewKey(w.env, n)));
+  assert.deepEqual(writes(w.g), ['review', 'review-build'], 'only the two review refs are written');
+  assert.equal(r.sha, good, 'the last good build stays on record');
+});
+
+test('when the lock fails too, the note says so', async () => {
+  const w = await published();
+  w.site.broken = true;
+  const inner = w.env.fetch!;
+  w.env.fetch = (async (i: any, init: any) => {
+    if (init?.method === 'PUT') return new Response('{}', { status: 500, headers: { 'content-type': 'application/json' } });
+    return inner(i, init);
+  }) as typeof fetch;
+  await confirmBuild(w.q, w.env, later(3), w.sha, 'success', null);
+  const r = await w.row();
+  assert.equal(r.status, 'probe_failed');
+  assert.match(String(r.status_note), /Locking the review site failed: GitHub answered 500 for PUT \/contents\/vercel\.json\.$/);
+  assert.equal(w.g.state.refs.review, w.sha, 'review is not moved to an ungated commit');
 });
 
 test('a failed probe moves review back to the last good build and says so', async () => {
@@ -543,16 +749,16 @@ test('probe: the sign-in Location is accepted encoded, as Vercel sends it, and l
   assert.equal((await probe('/admin/x?next=%2Fblog/post')).ok, false, 'the pathname must be /admin/');
 });
 
-test('checkPublished: a published build is confirmed from its commit status; pending or none leaves it', async () => {
+test('checkPublished: a published build is confirmed from its review deployment; pending or none leaves it', async () => {
   const w = await published();
-  w.g.state.statuses[w.sha] = [{ context: 'Vercel', state: 'pending' }];
+  w.g.state.deployments[w.sha] = [{ id: 1, state: 'in_progress', ref: 'review' }];
   assert.equal(await checkPublished(w.q, w.env, later(3)), null);
   assert.deepEqual([(await w.row()).status, (await w.row()).key_gen], ['published', 0], 'pending: nothing');
-  delete w.g.state.statuses[w.sha];
+  delete w.g.state.deployments[w.sha];
   assert.equal(await checkPublished(w.q, w.env, later(4)), null);
-  assert.equal((await w.row()).status, 'published', 'no status at all: nothing');
+  assert.equal((await w.row()).status, 'published', 'no deployment at all: nothing');
   assert.equal(w.site.calls.length, 0, 'no probe while it waits');
-  w.g.state.statuses[w.sha] = [{ context: 'Vercel', state: 'success' }];
+  w.g.state.deployments[w.sha] = [{ id: 1, state: 'success', ref: 'review' }];
   assert.equal(await checkPublished(w.q, w.env, later(5)), 'The review build\'s deploy: success.');
   assert.deepEqual([(await w.row()).status, (await w.row()).key_gen, (await w.row()).sha], ['current', 1, w.sha]);
   const calls = w.g.calls.length;
@@ -560,9 +766,31 @@ test('checkPublished: a published build is confirmed from its commit status; pen
   assert.equal(w.g.calls.length, calls, 'a current build costs no GitHub call');
 });
 
+test('checkPublished never reads the shared commit status or a review-build deployment as the review deploy', async () => {
+  const w = await published();
+  // review-build's deploy is skipped on the same commit; its status and deployment say nothing about review.
+  w.g.state.statuses[w.sha] = [{ context: 'Vercel', state: 'success' }];
+  w.g.state.deployments[w.sha] = [{ id: 1, state: 'success', ref: 'review-build' }, { id: 2, state: 'success', ref: 'refs/heads/review-build' }];
+  assert.equal(await checkPublished(w.q, w.env, later(3)), null);
+  assert.deepEqual([(await w.row()).status, (await w.row()).key_gen], ['published', 0]);
+  assert.ok(!w.g.calls.some(c => c.path.startsWith(`/commits/${w.sha}/`)), 'the commit status is not read');
+  w.g.state.deployments[w.sha]!.push({ id: 3, state: 'error', ref: 'refs/heads/review' });
+  assert.equal(await checkPublished(w.q, w.env, later(4)), 'The review build\'s deploy: failure.');
+  assert.equal((await w.row()).status, 'deploy_failed');
+});
+
+test('checkPublished with a revoked token records it the way the build does', async () => {
+  const w = await published();
+  w.g.state.unauthorized = true;
+  assert.equal(await checkPublished(w.q, w.env, later(3)), TOKEN_REJECTED);
+  const r = await w.row();
+  assert.deepEqual([r.status, r.status_note], ['token', TOKEN_REJECTED]);
+  assert.ok(!JSON.stringify(r).includes('tok-secret'));
+});
+
 test('checkPublished: a failed deploy is recorded; no build or no GitHub settings does nothing', async () => {
   const w = await published();
-  w.g.state.statuses[w.sha] = [{ context: 'Vercel', state: 'failure' }];
+  w.g.state.deployments[w.sha] = [{ id: 1, state: 'failure', ref: 'review' }];
   assert.equal(await checkPublished(w.q, w.env, later(3)), 'The review build\'s deploy: failure.');
   assert.equal((await w.row()).status, 'deploy_failed');
   const { q } = await newDb();
@@ -595,7 +823,8 @@ test('the ref guard: across every path above, only review and review-build are w
   w.pr(3, [page('src/pages/c.astro')], 'pending');
   await maybeBuild(w.q, w.env, T0, 'test');
   w.push(1, 'sha-1b', 'success');
-  await maybeBuild(w.q, w.env, later(3), MAIN_PUSHED);
+  await maybeBuild(w.q, w.env, later(16), MAIN_PUSHED);
+  assert.equal(w.g.state.refWrites.filter(x => x.branch === 'review').length, 2, 'the second build ran');
   for (const x of w.g.state.refWrites) assert.ok(['review', 'review-build'].includes(x.branch), x.branch);
   assert.ok(!w.g.calls.some(c => c.method !== 'GET' && /\/git\/refs\/heads\/(?!review$|review-build$)/.test(c.path)));
   assert.equal(await w.reasonOf(2), 'Clashes with #1 in src/pages/a.astro');
