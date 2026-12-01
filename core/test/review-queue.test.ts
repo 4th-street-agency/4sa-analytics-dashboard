@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-ignore: plain JS module without types
 import { migrate } from '../db/migrate.mjs';
-import { approveQueued, listQueue, queuePage, recordBuild, unqueuePage, type BuildReport } from '../server/review-queue.ts';
+import { approvePage, approveQueued, listBoard, listQueue, queuePage, recordBuild, setReasons, syncPrs, unqueuePage, type BuildReport, type PrSnapshot } from '../server/review-queue.ts';
 import type { Query } from '../server/shared.ts';
 import { newDb, NOW } from './helpers.ts';
 
@@ -201,4 +201,248 @@ test('queue order follows insertion even when two rows share added_at', async ()
   await migrate(q);
   await migrate(q);
   assert.deepEqual((await listQueue(q)).rows.map(r => r.path), paths, 'migrating again leaves the order alone');
+});
+
+// ---- The review board: one row per pull request and page ----
+const snap = (pr: number, over: Partial<PrSnapshot> = {}): PrSnapshot => ({
+  pr, title: `Change ${pr}`, url: `https://example.test/pull/${pr}`, author: 'someone', draft: false, head: `h${pr}a`, state: 'open', mergedAt: null,
+  pages: [{ path: '/a', kind: 'changed' }], siteWide: false, inSrc: true, reason: null, ...over
+});
+const DAY = 86400000;
+const count = async (q: Query, where = 'true') => Number((await q(`SELECT count(*)::int AS n FROM a_review_queue WHERE ${where}`))[0]!.n);
+
+test('the board migration adds its columns and the new unique index, and runs twice', async () => {
+  const { q } = await newDb();
+  await migrate(q);
+  await migrate(q);
+  const cols = async (t: string) => new Set((await q(`SELECT column_name FROM information_schema.columns WHERE table_name = $1::text`, [t])).map(x => String(x.column_name)));
+  const queue = await cols('a_review_queue');
+  for (const c of ['pr', 'pages', 'merged_at', 'pr_title', 'pr_url', 'pr_author', 'pr_draft', 'site_wide', 'reason', 'built_head']) assert.ok(queue.has(c), `a_review_queue.${c}`);
+  const site = await cols('a_review_site');
+  for (const c of ['key_gen', 'lease_holder', 'lease_until', 'rerun', 'build_step', 'build_sha', 'build_prs', 'last_started', 'status', 'status_note', 'build_main']) assert.ok(site.has(c), `a_review_site.${c}`);
+  const idx = (await q(`SELECT indexname FROM pg_indexes WHERE tablename = 'a_review_queue'`)).map(r => String(r.indexname));
+  assert.ok(idx.includes('a_review_queue_open_pr_path'));
+  assert.ok(!idx.includes('a_review_queue_open_path'));
+  await q(`INSERT INTO a_github_events (delivery, event) VALUES ('d1', 'push')`);
+  await assert.rejects(q(`INSERT INTO a_github_events (delivery, event) VALUES ('d1', 'push')`), 'a delivery id is recorded once');
+});
+
+test('syncPrs stores one row per page and one row for a PR with no page', async () => {
+  const { q } = await newDb();
+  const two = snap(1, { pages: [{ path: '/a', kind: 'new' }, { path: '/b', kind: 'changed' }] });
+  await syncPrs(q, [two, snap(2, { pages: [], inSrc: false })], NOW);
+  assert.equal(await count(q), 3);
+  const { cards } = await listBoard(q, NOW);
+  assert.equal(cards.length, 2);
+  assert.deepEqual(cards[0]!.pages.map(p => p.path), ['/a', '/b']);
+  assert.equal(cards[1]!.column, 'no_page');
+  assert.deepEqual(cards[1]!.pages, []);
+  await syncPrs(q, [two], NOW);
+  assert.equal(await count(q), 3, 'syncing again adds no rows');
+});
+
+test('a PR that drops a page, or gains one, keeps its rows in step', async () => {
+  const { q } = await newDb();
+  await syncPrs(q, [snap(1, { pages: [], inSrc: false })], NOW);
+  await syncPrs(q, [snap(1, { pages: [{ path: '/a', kind: 'new' }, { path: '/b', kind: 'new' }] })], NOW);
+  assert.deepEqual((await listBoard(q, NOW)).cards[0]!.pages.map(p => p.path), ['/a', '/b']);
+  await syncPrs(q, [snap(1, { pages: [{ path: '/b', kind: 'new' }] })], NOW);
+  assert.deepEqual((await listBoard(q, NOW)).cards[0]!.pages.map(p => p.path), ['/b']);
+});
+
+test('two PRs may change the same page', async () => {
+  const { q } = await newDb();
+  await syncPrs(q, [snap(1), snap(2)], NOW);
+  assert.deepEqual((await listBoard(q, NOW)).cards.map(c => c.pr), [1, 2]);
+  assert.equal(await count(q, `state NOT IN ('shipped', 'removed')`), 2);
+});
+
+test('a merged PR is shipped for 14 days, then leaves the board', async () => {
+  const { q } = await newDb();
+  const at13 = new Date(NOW.getTime() - 13 * DAY).toISOString();
+  await syncPrs(q, [snap(1, { state: 'merged', mergedAt: at13 }), snap(2, { state: 'merged', mergedAt: new Date(NOW.getTime() - 15 * DAY).toISOString() })], NOW);
+  const { cards } = await listBoard(q, NOW);
+  assert.deepEqual(cards.map(c => [c.pr, c.column]), [[1, 'shipped']]);
+  assert.ok(cards[0]!.mergedAt);
+  await syncPrs(q, [snap(1, { state: 'merged', mergedAt: at13 })], NOW);
+  assert.equal(await count(q, 'pr = 1'), 1, 'a merged PR synced again adds no rows');
+});
+
+test('an open PR that then merges becomes shipped', async () => {
+  const { q } = await newDb();
+  await syncPrs(q, [snap(1)], NOW);
+  await syncPrs(q, [snap(1, { state: 'merged', mergedAt: NOW.toISOString() })], NOW);
+  assert.equal((await listBoard(q, NOW)).cards[0]!.column, 'shipped');
+});
+
+test('a closed unmerged PR leaves the board', async () => {
+  const { q } = await newDb();
+  await syncPrs(q, [snap(1), snap(2)], NOW);
+  await syncPrs(q, [snap(1, { state: 'closed' })], NOW);
+  assert.deepEqual((await listBoard(q, NOW)).cards.map(c => c.pr), [2]);
+  assert.equal(String((await q(`SELECT state FROM a_review_queue WHERE pr = 1`))[0]!.state), 'removed');
+});
+
+test('approval belongs to the head', async () => {
+  const { q } = await newDb();
+  await syncPrs(q, [snap(1, { head: 'h1' })], NOW);
+  const page = await approvePage(q, 1, '/a', true, 'person@sample.test', NOW);
+  assert.equal(page?.approved, true);
+  assert.equal(page?.approvedBy, 'person');
+  await syncPrs(q, [snap(1, { head: 'h2' })], NOW);
+  const p = (await listBoard(q, NOW)).cards[0]!.pages[0]!;
+  assert.equal(p.approved, false);
+  assert.equal(p.approvedEarlier, true);
+  assert.equal(await approvePage(q, 9, '/a', true, 'person@sample.test', NOW), null, 'no such PR page');
+  assert.equal((await approvePage(q, 1, '/A', true, 'person@sample.test', NOW))?.approved, true, 'a path matches in any case');
+  assert.equal((await approvePage(q, 1, '/a', false, 'person@sample.test', NOW))?.approved, false);
+});
+
+test('columns', async () => {
+  const { q } = await newDb();
+  await syncPrs(q, [
+    snap(1, { head: 'h1', reason: 'Its preview is still building' }),
+    snap(2, { head: 'h2', pages: [{ path: '/b', kind: 'new' }] }),
+    snap(3, { head: 'h3', pages: [{ path: '/c', kind: 'new' }] }),
+    snap(4, { head: 'h4', pages: [{ path: '/d', kind: 'new' }, { path: '/e', kind: 'new' }] }),
+    snap(5, { head: 'h5', pages: [], siteWide: true })
+  ], NOW);
+  const col = async () => Object.fromEntries((await listBoard(q, NOW)).cards.map(c => [c.pr, c.column]));
+  assert.deepEqual(await col(), { 1: 'draft', 2: 'draft', 3: 'draft', 4: 'draft', 5: 'draft' }, 'nothing is built yet');
+  assert.equal((await listBoard(q, NOW)).cards[0]!.reason, 'Its preview is still building');
+  await setReasons(q, new Map([[1, null], [2, null]]), new Map([[2, 'h2'], [3, 'h3'], [4, 'h4'], [5, 'h5']]), NOW);
+  assert.deepEqual(await col(), { 1: 'draft', 2: 'on_review_site', 3: 'on_review_site', 4: 'on_review_site', 5: 'on_review_site' });
+  assert.equal((await listBoard(q, NOW)).cards[0]!.reason, null, 'setReasons clears a reason');
+  await q(`INSERT INTO a_review_comments (page, anchor, body, on_review) VALUES ('/C', '{}', 'Fix this', true)`);
+  await approvePage(q, 4, '/d', true, 'person@sample.test', NOW);
+  assert.equal((await col())[4], 'on_review_site', 'one of two pages approved');
+  await approvePage(q, 4, '/e', true, 'person@sample.test', NOW);
+  await approvePage(q, 5, '', true, 'person@sample.test', NOW);
+  assert.deepEqual(await col(), { 1: 'draft', 2: 'on_review_site', 3: 'needs_changes', 4: 'approved', 5: 'approved' });
+  const cards = (await listBoard(q, NOW)).cards;
+  const c3 = cards.find(c => c.pr === 3)!;
+  assert.equal(c3.openComments, 1);
+  assert.equal(c3.pages[0]!.openComments, 1);
+  assert.equal(cards.find(c => c.pr === 5)!.siteWide, true);
+  // A new head is no longer what the review site holds.
+  await syncPrs(q, [snap(2, { head: 'h2b', pages: [{ path: '/b', kind: 'new' }] })], NOW);
+  const c2 = (await listBoard(q, NOW)).cards.find(c => c.pr === 2)!;
+  assert.equal(c2.column, 'draft');
+  assert.equal(c2.builtHead, 'h2');
+  assert.equal(c2.head, 'h2b');
+});
+
+test('the review site carries the build facts', async () => {
+  const { q } = await newDb();
+  assert.deepEqual((await listBoard(q, NOW)).site, { sha: null, builtAt: null, branches: [], deployed: false, note: null, keyGen: 0, status: null, statusNote: null, buildSha: null, buildPrs: [] });
+  await q(`INSERT INTO a_review_site (id, key_gen, status, status_note, build_sha, build_prs) VALUES (1, 3, 'failed', 'A note', 'abc', '[{"pr":4,"head":"h4"}]'::jsonb)`);
+  const site = (await listBoard(q, NOW)).site;
+  assert.equal(site.keyGen, 3);
+  assert.equal(site.status, 'failed');
+  assert.equal(site.statusNote, 'A note');
+  assert.equal(site.buildSha, 'abc');
+  assert.deepEqual(site.buildPrs, [{ pr: 4, head: 'h4' }]);
+});
+
+test('listQueue and approveQueued still work on PR rows', async () => {
+  const { q } = await newDb();
+  await syncPrs(q, [snap(1)], NOW);
+  assert.equal((await listQueue(q)).rows.length, 1);
+  assert.equal((await approveQueued(q, '/a', true, 'person@sample.test', NOW))?.path, '/a');
+});
+
+test('given the full open list, open rows of PRs neither open nor in the snapshots become removed', async () => {
+  const { q } = await newDb();
+  await add(q, '/by-hand', 'page/by-hand');
+  await syncPrs(q, [snap(1), snap(2, { pages: [{ path: '/b', kind: 'new' }] }), snap(3, { pages: [{ path: '/c', kind: 'new' }] })], NOW);
+  await syncPrs(q, [snap(4, { pages: [], inSrc: false })], NOW);
+  await syncPrs(q, [], NOW);
+  assert.equal(await count(q, `pr IS NOT NULL AND state = 'waiting'`), 4, 'without the open list nothing is removed');
+  await syncPrs(q, [snap(1), snap(3, { state: 'merged', mergedAt: NOW.toISOString(), pages: [] })], NOW, [1]);
+  const states = Object.fromEntries((await q(`SELECT coalesce(pr, 0) AS pr, state FROM a_review_queue`)).map(r => [Number(r.pr), String(r.state)]));
+  assert.deepEqual(states, { 0: 'waiting', 1: 'waiting', 2: 'removed', 3: 'shipped', 4: 'removed' }, 'a hand-queued row is left alone');
+  assert.deepEqual((await listBoard(q, NOW)).cards.map(c => [c.pr, c.column]), [[1, 'draft'], [3, 'shipped']]);
+});
+
+test('a PR card takes its built head and its reason from any of its rows, not the first by path', async () => {
+  const { q } = await newDb();
+  await syncPrs(q, [snap(1, { head: 'h1', pages: [{ path: '/b', kind: 'new' }] }), snap(2, { head: 'h2', pages: [{ path: '/d', kind: 'new' }] })], NOW);
+  await setReasons(q, new Map([[2, 'Clashes with main']]), new Map([[1, 'h1']]), NOW);
+  // Rows that sort first by path, with no built head and no reason of their own.
+  for (const [pr, path, head] of [[1, '/a', 'h1'], [2, '/c', 'h2']] as const) {
+    await q(`INSERT INTO a_review_queue (path, title, kind, branch, pr, pr_title, head_sha) VALUES ($1::text, 'T', 'new', $2::text, $3::int, 'T', $4::text)`, [path, `pr-${pr}`, pr, head]);
+  }
+  const cards = (await listBoard(q, NOW)).cards;
+  const one = cards.find(c => c.pr === 1)!, two = cards.find(c => c.pr === 2)!;
+  assert.deepEqual(one.pages.map(p => p.path), ['/a', '/b']);
+  assert.deepEqual([one.builtHead, one.column], ['h1', 'on_review_site']);
+  assert.deepEqual([two.builtHead, two.column, two.reason], [null, 'draft', 'Clashes with main']);
+});
+
+test('a page row added later for a PR built at the same head inherits its built head; at a new head it does not', async () => {
+  const { q } = await newDb();
+  await syncPrs(q, [snap(1, { head: 'h1', pages: [{ path: '/b', kind: 'new' }] })], NOW);
+  await setReasons(q, new Map(), new Map([[1, 'h1']]), NOW);
+  await syncPrs(q, [snap(1, { head: 'h1', pages: [{ path: '/a', kind: 'new' }, { path: '/b', kind: 'new' }] })], NOW);
+  const heads = async () => Object.fromEntries((await q(`SELECT path, built_head FROM a_review_queue WHERE state = 'waiting'`)).map(r => [String(r.path), r.built_head]));
+  assert.deepEqual(await heads(), { '/a': 'h1', '/b': 'h1' });
+  assert.equal((await listBoard(q, NOW)).cards[0]!.column, 'on_review_site');
+  await syncPrs(q, [snap(1, { head: 'h2', pages: [{ path: '/a', kind: 'new' }, { path: '/b', kind: 'new' }, { path: '/c', kind: 'new' }] })], NOW);
+  assert.deepEqual(await heads(), { '/a': 'h1', '/b': 'h1', '/c': null }, 'h2 is not on the review site yet');
+  // A PR that goes from no page to pages inherits from its '' row too.
+  await syncPrs(q, [snap(2, { head: 'h3', pages: [], siteWide: true })], NOW);
+  await setReasons(q, new Map(), new Map([[2, 'h3']]), NOW);
+  await syncPrs(q, [snap(2, { head: 'h3', pages: [{ path: '/x', kind: 'new' }] })], NOW);
+  assert.equal((await q(`SELECT built_head FROM a_review_queue WHERE pr = 2 AND path = '/x'`))[0]!.built_head, 'h3');
+});
+
+test('a PR merged at the approved head copies each approved page to the sign-off and sets every page live', async () => {
+  const { q } = await newDb();
+  await syncPrs(q, [
+    snap(1, { head: 'h1', pages: [{ path: '/a', kind: 'new' }, { path: '/b', kind: 'changed' }] }),
+    snap(2, { head: 'h2', pages: [{ path: '/c', kind: 'new' }] }),
+    snap(3, { head: 'h3', pages: [], siteWide: true })
+  ], NOW);
+  await approvePage(q, 1, '/a', true, 'person@sample.test', NOW);
+  await approvePage(q, 2, '/c', true, 'person@sample.test', NOW);
+  await approvePage(q, 3, '', true, 'person@sample.test', NOW);
+  const merged = (n: number, head: string) => snap(n, { head, state: 'merged', mergedAt: NOW.toISOString(), pages: [] });
+  // PR 2 merged a commit made after the approval.
+  await syncPrs(q, [merged(1, 'h1'), merged(2, 'h2b'), merged(3, 'h3')], NOW);
+  const signoff = (await q(`SELECT page, approved, author FROM a_review_signoff ORDER BY page`)).map(r => [String(r.page), r.approved, String(r.author)]);
+  assert.deepEqual(signoff, [['/a', true, 'person']]);
+  const live = (await q(`SELECT page, author FROM a_review_status WHERE status = 'live' ORDER BY page`)).map(r => [String(r.page), String(r.author)]);
+  assert.deepEqual(live, [['/a', 'person'], ['/b', 'review queue'], ['/c', 'person']], 'every page of a merged PR is set live; a site-wide row has no page');
+  await syncPrs(q, [merged(1, 'h1'), merged(2, 'h2b'), merged(3, 'h3')], NOW);
+  assert.equal(await count(q, `state = 'shipped'`), 4);
+  assert.equal(Number((await q(`SELECT count(*)::int AS n FROM a_review_signoff`))[0]!.n), 1, 'syncing again copies nothing more');
+  assert.equal(Number((await q(`SELECT count(*)::int AS n FROM a_review_status`))[0]!.n), 3);
+});
+
+test('a stale sync never inserts or reopens open rows for a PR already shipped', async () => {
+  const { q } = await newDb();
+  await syncPrs(q, [snap(1, { head: 'h1' })], NOW);
+  await syncPrs(q, [snap(1, { head: 'h1', state: 'merged', mergedAt: NOW.toISOString(), pages: [] })], NOW);
+  // A sync that read the PR list before the merge lands after it.
+  await syncPrs(q, [snap(1, { head: 'h1', pages: [{ path: '/a', kind: 'changed' }, { path: '/z', kind: 'new' }] })], NOW);
+  assert.equal(await count(q, `pr = 1 AND state NOT IN ('shipped', 'removed')`), 0);
+  assert.deepEqual((await listBoard(q, NOW)).cards.map(c => [c.pr, c.column]), [[1, 'shipped']]);
+  // A merged PR never seen open, then a stale open snapshot.
+  await syncPrs(q, [snap(2, { state: 'merged', mergedAt: NOW.toISOString(), pages: [] })], NOW);
+  await syncPrs(q, [snap(2)], NOW, [2]);
+  assert.equal(await count(q, `pr = 2 AND state NOT IN ('shipped', 'removed')`), 0);
+});
+
+test('a PR whose only row is site-wide carries that row\'s approval on its card', async () => {
+  const { q } = await newDb();
+  await syncPrs(q, [snap(5, { head: 'h5', pages: [], siteWide: true }), snap(6)], NOW);
+  const card = async (n: number) => (await listBoard(q, NOW)).cards.find(c => c.pr === n)!;
+  assert.deepEqual([(await card(5)).approvedBy, (await card(5)).approvedEarlier], [null, false]);
+  await approvePage(q, 5, '', true, 'person@sample.test', NOW);
+  assert.deepEqual([(await card(5)).approvedBy, (await card(5)).approvedEarlier, (await card(5)).column], ['person', false, 'draft']);
+  await syncPrs(q, [snap(5, { head: 'h5b', pages: [], siteWide: true })], NOW);
+  assert.deepEqual([(await card(5)).approvedBy, (await card(5)).approvedEarlier], ['person', true], 'a new push: approved an earlier version');
+  await approvePage(q, 6, '/a', true, 'person@sample.test', NOW);
+  assert.deepEqual([(await card(6)).approvedBy, (await card(6)).approvedEarlier], [null, false], 'a PR with pages keeps its approvals on its pages');
+  assert.equal((await card(6)).pages[0]!.approvedBy, 'person');
 });

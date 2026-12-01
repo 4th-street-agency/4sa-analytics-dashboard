@@ -27,7 +27,7 @@ const sample = ctx.Proto.data; // admin-data.js replaces Proto.data with the liv
 for (const f of ['config.js', 'files/admin-data.js']) vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), ctx, { filename: f });
 for (const s of scripts.filter(x => !missingScripts.includes(x))) vm.runInContext(fs.readFileSync(path.join(dir, s), 'utf8'), ctx, { filename: s });
 const SUBS = { summary: [], leads: ['all', 'forms', 'calls', 'emails'], traffic: ['sources', 'pages', 'funnels', 'audience'], ai: ['referrals', 'prompts', 'map', 'audit'],
-  content: ['search', 'keywords', 'map', 'competitors', 'health', 'suggestions', 'calendar'], settings: ['company', 'search-console', 'platforms', 'connections', 'people'], 'page-map': [],
+  content: ['search', 'keywords', 'map', 'competitors', 'health', 'suggestions', 'calendar'], settings: ['company', 'search-console', 'platforms', 'connections', 'people'], 'page-map': ['board'],
   optimize: ['heatmaps', 'ab'] };
 const status = { connections: [{ key: 'tracking', name: 'Tracking', ok: true, lastEventAt: '2026-10-21T15:00:00Z', detail: '' }, { key: 'database', name: 'Database', ok: true, detail: '' }, { key: 'email', name: 'Email', ok: false, detail: '' }], people: null };
 

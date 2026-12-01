@@ -34,6 +34,13 @@
 //   GET ?action=queue       200 { ok, rows, site, reviewUrl }: the open review queue rows (review-queue.ts QueueRow, oldest
 //                            first, each with its open review comment count and its approval), the review site's last build,
 //                            and ANALYTICS_REVIEW_URL or null.
+//   GET ?action=board       200 { ok, cards, site, reviewUrl }: the review board (review-queue.ts listBoard): one card per open
+//                            pull request, and per pull request merged in the last 14 days, oldest first, with the review
+//                            site's last build and ANALYTICS_REVIEW_URL or null (as queue).
+//                            With GITHUB_TOKEN and GITHUB_REPO set and no build holding the lease, after the reply
+//                            (github-hook.ts): a build waiting for its deploy whose last start is over 2 minutes old is
+//                            confirmed from its review deployment (checkPublished), then maybeBuild runs when that
+//                            confirmed it, when rerun is set, or when the last build started over 10 minutes ago (or never).
 //   A comment carries onReview: true when it was left on the review site. GET ?page=/x on the review deploy
 //                            (ANALYTICS_REVIEW_SITE=1) returns only the comments left on the review site, elsewhere only
 //                            the live ones. Without page, every open comment, each with onReview.
@@ -41,8 +48,10 @@
 //                            open row (one per path). 400 says what is wrong: a path that is not a page path, an empty or
 //                            over long title or note, a kind that is not new or changed, or a branch name that is not valid.
 //   POST ?action=unqueue    { path }. 200 { ok, removed: true }; 404 when the page has no open row.
-//   POST ?action=approve    { path, approved: boolean }. 200 { ok, row }: the client's approval of the queued version, kept
-//                            with the branch commit it was given on. 400 for a non boolean approved; 404 with no open row.
+//   POST ?action=approve    { pr, path, approved: boolean }. 200 { ok, page }: the client's approval of that page of that pull
+//                            request, kept with the head commit it was given on. 404 when the pull request has no such page.
+//                            { path, approved } alone still approves the open queue row of a page with no pull request, 200
+//                            { ok, row }. 400 for a non boolean approved; 404 with no open row.
 //   POST ?action=comment    also stores on_review, true on the review deploy.
 //   POST ?action=handoff    { page }. 200 { ok, url }: a one-time link, url = <ANALYTICS_REVIEW_URL's origin>/admin/api/
 //                            handoff?token=<t>&next=<page's path>, that signs this person in on the review site and opens
@@ -51,14 +60,17 @@
 // A second route, reviewSite below, is mounted at /admin/api/review/site: public, review deploy only, { ok, sha }.
 // Every request: signed out is 401 { ok: false, message: 'Sign in to review.' }; before the migration, 503: a missing table (42P01),
 // or a missing column (42703), as on a 0.16.0 database that has not added on_review yet.
-// On the review deploy only: every 200 GET sets a fresh review pass (auth.ts passCookies), and every 401 clears it.
+// On the review deploy only: every 200 GET sets the review key for the current generation (auth.ts reviewKeyCookies), and every 401 clears it (review-key.ts keyClear).
 // Every POST: same origin, else 403. Every POST except part: more than WRITES_PER_MINUTE writes a minute for the site, 429.
 // Resolved and deleted comments keep their row and are never returned. The latest status or sign-off row per key wins:
 // created_at, then id, so two changes in the same millisecond still give every reader the same answer.
-import { mintHandoff, passClear, passCookies, reviewOrigin, withCookies } from './auth.ts';
+import { mintHandoff, reviewKeyCookies, reviewOrigin, withCookies } from './auth.ts';
+import { inBackground } from './github-hook.ts';
+import { keyClear } from './review-key.ts';
+import { checkPublished, maybeBuild } from './review-build.ts';
 import { keyOf, pathOf } from './page-map.ts';
 import { FILE_BYTES, FILE_TYPES, FILES_PER_COMMENT, PART_BYTES, SITE_FILE_BYTES, sniffType } from './review-files.ts';
-import { approveQueued, listQueue, queuePage, unqueuePage } from './review-queue.ts';
+import { approvePage, approveQueued, listBoard, listQueue, queuePage, unqueuePage } from './review-queue.ts';
 import { db, guard, hit, isReviewSite, json, nowOf, sameOrigin, sessionEmail, type Env, type Query, type Row } from './shared.ts';
 
 export const BODY_MAX = 5_000;
@@ -377,10 +389,45 @@ async function postSignoff(q: Query, email: string, now: Date, b: Body): Promise
   return json({ ok: true, row: { id: String(r.id), page: String(r.page), approved: r.approved === true, author: str(r.author), created_at: iso(r.created_at) } }, 201);
 }
 
+/** Opening the board, after the reply and when no build holds the lease: a build waiting for its deploy (status
+ * published) whose last start is over BOARD_CONFIRM_MS old has its review deployment read (checkPublished), so a missed
+ * deployment_status is caught within minutes; then maybeBuild runs, and decides whether anything changed, when that read
+ * confirmed the build (so a rerun asked for during the deploy runs), when rerun is set, or when the last build started
+ * over BOARD_STALE_MS ago (or never). Off without GitHub settings. */
+export const BOARD_CONFIRM_MS = 2 * 60_000;
+export const BOARD_STALE_MS = 10 * 60_000;
+async function buildWhenStale(q: Query, env: Env): Promise<void> {
+  if (!String(env.GITHUB_TOKEN ?? '').trim() || !String(env.GITHUB_REPO ?? '').trim()) return;
+  const now = nowOf(env);
+  const r = (await q(`SELECT status, last_started, lease_until, rerun FROM a_review_site WHERE id = 1`, []))[0];
+  const time = (v: unknown) => (v === null || v === undefined ? null : new Date(v instanceof Date ? v : String(v)).getTime());
+  const started = time(r?.last_started), lease = time(r?.lease_until);
+  // A building status whose lease ran out is a build that stopped (its function ended), not one that is running.
+  if (r?.status === 'building' && lease !== null && lease >= now.getTime()) return;
+  const check = r?.status === 'published' && started !== null && now.getTime() - started > BOARD_CONFIRM_MS;
+  const stale = started === null || now.getTime() - started > BOARD_STALE_MS || r?.rerun === true;
+  if (!check && !stale) return;
+  // A failed status read is logged after the build rule has had its turn, so it never stops a stale build.
+  await inBackground(env, 'the review build from the board', async () => {
+    let failed: unknown = null;
+    let confirmed = false;
+    if (check) {
+      confirmed = (await checkPublished(q, env, now).catch(err => { failed = err ?? new Error('The status read failed.'); return null; })) !== null;
+    }
+    if (stale || confirmed) await maybeBuild(q, env, now, 'board');
+    if (failed) throw failed;
+  });
+}
+
 async function read(q: Query, env: Env, email: string, params: URLSearchParams, action: string): Promise<Response> {
   const file = params.get('file');
   if (file !== null) return serveFile(q, file);
   if (action === 'state') return json({ ok: true, ...(await reviewState(q)) });
+  if (action === 'board') {
+    const res = json({ ok: true, ...(await listBoard(q, nowOf(env))), reviewUrl: String(env.ANALYTICS_REVIEW_URL ?? '').trim() || null });
+    await buildWhenStale(q, env);
+    return res;
+  }
   if (action === 'queue') return json({ ok: true, ...(await listQueue(q)), reviewUrl: String(env.ANALYTICS_REVIEW_URL ?? '').trim() || null });
   // A page's overlay shows the comments of the deploy it is on: review comments on the review site, live ones elsewhere.
   const page = params.get('page') || undefined;
@@ -403,13 +450,13 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (method !== 'GET' && method !== 'POST') return refuse(405, 'Use GET or POST.', { allow: 'GET, POST' });
   if (method === 'POST' && !sameOrigin(request)) return refuse(403, 'Review from the site itself.');
   const email = await sessionEmail(request, env);
-  // On the review site the pass ends with the session: a 401 here clears it (passClear is empty elsewhere).
-  if (!email) return withCookies(refuse(401, 'Sign in to review.'), ...passClear(env));
+  // On the review site the key ends with the session: a 401 here clears it (keyClear is empty elsewhere).
+  if (!email) return withCookies(refuse(401, 'Sign in to review.'), ...keyClear(env));
   const q = db(env);
   if (method === 'GET') {
-    // On the review site every 200 read renews the pass, as me does (passCookies is empty elsewhere).
+    // On the review site every 200 read renews the key, as me does (empty elsewhere).
     const res = await read(q, env, email, params, action);
-    return res.status === 200 ? withCookies(res, ...await passCookies(env, email, nowOf(env))) : res;
+    return res.status === 200 ? withCookies(res, ...await reviewKeyCookies(q, env)) : res;
   }
   // A part is not a write of its own: its upload was counted, and a 10 MB file takes four parts.
   if (action === 'part') return receivePart(q, email, request, params);
@@ -436,6 +483,10 @@ async function route(request: Request, env: Env): Promise<Response> {
       return typeof b.path === 'string' && await unqueuePage(q, b.path, now) ? json({ ok: true, removed: true }) : refuse(404, 'That page is not in the review queue.');
     case 'approve': {
       if (typeof b.approved !== 'boolean') return refuse(400, 'approved must be true or false.');
+      if (b.pr !== undefined) {
+        const page = Number.isInteger(b.pr) && typeof b.path === 'string' ? await approvePage(q, b.pr as number, b.path, b.approved, email, now) : null;
+        return page ? json({ ok: true, page }) : refuse(404, 'That pull request has no such page.');
+      }
       const row = typeof b.path === 'string' ? await approveQueued(q, b.path, b.approved, email, now) : null;
       return row ? json({ ok: true, row }) : refuse(404, 'That page is not in the review queue.');
     }

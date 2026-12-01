@@ -10,23 +10,23 @@
 //                                /admin/?signin=expired when the token is expired, used, unknown or its person is no
 //                                longer allowed. A refused link keeps its page: /admin/?signin=expired&next=<page> when
 //                                safeNext(next) is not /.
-//   POST /admin/api/logout      ends the session and clears the cookie
+//   POST /admin/api/logout      ends the session and clears the cookie (and the review key on the review deploy)
 //   GET  /admin/api/me           { signedIn: true, email, env, canEditFunnels, reviewSite, people: [{ email, lastSignIn }] } or 401 { signedIn: false }
 //                                env is this deploy (production, preview or development), so the dashboard reads its events
 // Tokens and sessions are stored only as keyed hashes (HMAC with ANALYTICS_SECRET). A sign-in token is hashed under the
 // label token and a handoff token under handoff, so neither can be used as the other. Each is used in one UPDATE, so two
 // clicks at once cannot both sign in, and the allowlist is checked again when it is used.
-// The review pass: on the review deploy (ANALYTICS_REVIEW_SITE=1) only, verify, handoff and every 200 from me (and from
-// GET /admin/api/review) set a_review_pass on Path=/, HttpOnly, for PASS_HOURS: the email and an expiry signed with
-// ANALYTICS_SECRET (core/edge/review-gate.ts signPass), which the edge gate reads without the database. Every 401 from
-// them clears it, so signing out or leaving the allowlist ends review access in that browser at once, and everywhere
-// within PASS_HOURS. It is never set or cleared on any other deploy.
+// The review key: on the review deploy (ANALYTICS_REVIEW_SITE=1) only, verify, handoff and every 200 from me (and from
+// GET /admin/api/review) set a_review_key on Path=/, HttpOnly, for 12 hours: the key of the current generation
+// (a_review_site.key_gen, 0 with no row), which the vercel.json gate compares (review-key.ts). Every 401 from them clears
+// it, so signing out or leaving the allowlist ends review access in that browser. It is never set or cleared on any
+// other deploy.
 // The review marker: sign-in also sets a_review=1 on Path=/ for as long as the session cookie lasts. It is not HttpOnly,
 // because the site's inline loader reads it to decide whether to load the review overlay (review.ts). It holds no
 // secret and signs nobody in. A 200 from me sets it again, for the session's max age, when the request lacks a_review=1
 // or the session was renewed, so it lasts as long as the session. Logout clears it, and so does me whenever it answers
 // 401.
-import { signPass } from '../edge/review-gate.ts';
+import { keyClear, keyCookie } from './review-key.ts';
 import {
   allowed, clientIp, cookieValue, db, eventEnv, guard, hit, isProduction, isReviewSite, json, keyedHash, normalEmail, nowOf, randomToken,
   sameOrigin, sessionDays, sessionEmail, SESSION_COOKIE, signedOut, text, type Env, type Query
@@ -58,13 +58,9 @@ export function withCookies(res: Response, ...cookies: string[]): Response {
 
 // ---------- The review site ----------
 
-export const PASS_COOKIE = 'a_review_pass';
-export const PASS_HOURS = 12;
 export const HANDOFF_MINUTES = 2;
 const NEXT_MAX = 300;
 const NEXT_BASE = 'https://next.invalid';
-/** Clears the review pass. Sent only on the review deploy. */
-export const PASS_CLEAR = `${PASS_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
 
 /** One leading /, never // or a backslash, no control character, at most NEXT_MAX characters. */
 function plainPath(s: string): boolean {
@@ -104,15 +100,16 @@ export function reviewLanding(next: string): string {
   return u.pathname + u.search + u.hash;
 }
 
-/** The review pass for email, from now for PASS_HOURS, on the review deploy only; none elsewhere. Signed with the
- * deploy's ANALYTICS_SECRET as it is set, the value the edge gate reads. */
-export async function passCookies(env: Env, email: string, now: Date): Promise<string[]> {
-  if (!isReviewSite(env)) return [];
-  const value = await signPass(String(env.ANALYTICS_SECRET ?? ''), email, now.getTime() + PASS_HOURS * 3_600_000);
-  return [`${PASS_COOKIE}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${PASS_HOURS * 3600}`];
+/** The key generation now in force: a_review_site.key_gen, 0 when there is no row. Read only on the review deploy, so
+ * the live site never touches the table. */
+async function keyGen(q: Query): Promise<number> {
+  const r = (await q(`SELECT key_gen FROM a_review_site WHERE id = 1`, []))[0];
+  return Number(r?.key_gen ?? 0) || 0;
 }
-/** The pass clear, on the review deploy only. */
-export const passClear = (env: Env): string[] => (isReviewSite(env) ? [PASS_CLEAR] : []);
+/** The review key cookie for the current generation, on the review deploy only; none elsewhere. */
+export async function reviewKeyCookies(q: Query, env: Env): Promise<string[]> {
+  return isReviewSite(env) ? keyCookie(env, await keyGen(q)) : [];
+}
 
 /** The review site's root from ANALYTICS_REVIEW_URL: an https address with no user or password, or null. */
 export function reviewOrigin(env: Env): string | null {
@@ -249,7 +246,7 @@ async function useToken(q: Query, env: Env, label: 'token' | 'handoff', token: s
 }
 
 /** Starts a session for email: the session row and last sign-in, then the set-cookie values to send: the session, the
- * review marker, and on the review deploy the review pass. */
+ * review marker, and on the review deploy the review key. */
 export async function startSession(q: Query, env: Env, email: string, now: Date): Promise<string[]> {
   const session = randomToken();
   await q(`INSERT INTO a_sessions (hash, email, created_at, expires_at) VALUES ($1::text, $2::text, $3::timestamptz, $4::timestamptz)`,
@@ -260,7 +257,7 @@ export async function startSession(q: Query, env: Env, email: string, now: Date)
     [email, now.toISOString()]
   );
   const maxAge = sessionDays(env) * 86400;
-  return [sessionCookie(session, maxAge), markerCookie(maxAge), ...await passCookies(env, email, now)];
+  return [sessionCookie(session, maxAge), markerCookie(maxAge), ...await reviewKeyCookies(q, env)];
 }
 
 export async function verify(request: Request, env: Env): Promise<Response> {
@@ -278,7 +275,7 @@ export async function verify(request: Request, env: Env): Promise<Response> {
 
 /**
  * GET /admin/api/handoff?token=&next= on the review deploy only (404 elsewhere, and the token is left alone). Uses a
- * handoff token like verify uses a sign-in token, starts a session with the review pass, and sends the person to next
+ * handoff token like verify uses a sign-in token, starts a session with the review key, and sends the person to next
  * with the overlay on. A used, expired or unknown token, or a person no longer allowed, goes to the sign-in card.
  */
 export async function handoff(request: Request, env: Env): Promise<Response> {
@@ -311,7 +308,8 @@ export async function people(env: Env): Promise<Array<{ email: string; lastSignI
 }
 
 // POST /admin/api/logout ends this browser's session. With ?all=1 it ends every session of the person signed in,
-// on every browser (signed in only).
+// on every browser (signed in only). On the review deploy every answer here also clears the review key (keyClear), so
+// signing out ends review access in this browser at once; elsewhere keyClear is empty.
 export async function logout(request: Request, env: Env): Promise<Response> {
   return guard(async () => {
     if (request.method !== 'POST') return text('Use POST.', 405, { allow: 'POST' });
@@ -319,13 +317,13 @@ export async function logout(request: Request, env: Env): Promise<Response> {
     const q = db(env);
     if (new URL(request.url).searchParams.get('all') === '1') {
       const email = await sessionEmail(request, env);
-      if (!email) return withCookies(signedOut(), MARKER_CLEAR);
+      if (!email) return withCookies(signedOut(), MARKER_CLEAR, ...keyClear(env));
       await q(`DELETE FROM a_sessions WHERE email = $1::text`, [email]);
-      return withCookies(json({ ok: true }, 200, { 'set-cookie': sessionCookie('', 0) }), MARKER_CLEAR);
+      return withCookies(json({ ok: true }, 200, { 'set-cookie': sessionCookie('', 0) }), MARKER_CLEAR, ...keyClear(env));
     }
     const token = cookieValue(request, SESSION_COOKIE);
     if (token && token.length <= 100) await q(`DELETE FROM a_sessions WHERE hash = $1::text`, [keyedHash(env, 'session', token)]);
-    return withCookies(json({ ok: true }, 200, { 'set-cookie': sessionCookie('', 0) }), MARKER_CLEAR);
+    return withCookies(json({ ok: true }, 200, { 'set-cookie': sessionCookie('', 0) }), MARKER_CLEAR, ...keyClear(env));
   });
 }
 
@@ -351,7 +349,7 @@ export async function me(request: Request, env: Env): Promise<Response> {
   return guard(async () => {
     if (request.method !== 'GET') return text('Use GET.', 405, { allow: 'GET' });
     const email = await sessionEmail(request, env);
-    if (!email) return withCookies(signedOut(), MARKER_CLEAR, ...passClear(env));
+    if (!email) return withCookies(signedOut(), MARKER_CLEAR, ...keyClear(env));
     const body = { signedIn: true, email, env: eventEnv(env), canEditFunnels: canEditFunnels(email), people: await people(env), sessionDays: sessionDays(env), reviewSite: isReviewSite(env) };
     const renewed = await renew(request, env);
     const res = json(body, 200, renewed);
@@ -359,7 +357,7 @@ export async function me(request: Request, env: Env): Promise<Response> {
     // cleared), and set again with each renewal, so it never ends before the session does.
     const hasMarker = cookieValue(request, REVIEW_MARKER) === '1';
     const marked = renewed['set-cookie'] || !hasMarker ? withCookies(res, markerCookie(sessionDays(env) * 86400)) : res;
-    // On the review site the pass is set again on every 200, so it lasts PASS_HOURS from the last time the overlay asked.
-    return withCookies(marked, ...await passCookies(env, email, nowOf(env)));
+    // On the review site the key is set again on every 200, so it lasts 12 hours from the last time the overlay asked.
+    return withCookies(marked, ...await reviewKeyCookies(db(env), env));
   });
 }

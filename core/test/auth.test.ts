@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { login, logout, me, verify, LOGIN_LIMIT, PASS_COOKIE, PASS_HOURS, reviewLanding, safeNext } from '../server/auth.ts';
-import { readPass } from '../edge/review-gate.ts';
+import { login, logout, me, verify, LOGIN_LIMIT, reviewLanding, safeNext } from '../server/auth.ts';
+import { KEY_COOKIE, reviewKey } from '../server/review-key.ts';
 import { data } from '../server/data.ts';
 import { status } from '../server/status.ts';
 import type { Env } from '../server/shared.ts';
@@ -355,13 +355,14 @@ test('a 200 from me with the marker and no renewal writes no cookie', async () =
   }
 });
 
-// ---------- The review site: where sign-in returns to, and the review pass ----------
+// ---------- The review site: where sign-in returns to, and the review key ----------
 // The review deploy is the one with ANALYTICS_REVIEW_SITE=1. There, sign-in carries the page the person came from and
-// sets the review pass (a_review_pass) the edge gate reads; everywhere else nothing changes.
+// sets the review key (a_review_key) the vercel.json gate reads; everywhere else nothing changes.
 
-const PASS_SET = /^a_review_pass=([A-Za-z0-9._-]+); Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=43200$/;
-const PASS_CLEAR = 'a_review_pass=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax';
-const passOf = (res: Response) => res.headers.getSetCookie().find(c => c.startsWith(`${PASS_COOKIE}=`));
+const KEY_SET = /^a_review_key=([A-Za-z0-9_-]+); Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=43200$/;
+const KEY_CLEAR = 'a_review_key=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0';
+const keyOf = (res: Response) => res.headers.getSetCookie().find(c => c.startsWith(`${KEY_COOKIE}=`));
+const setGen = (q: any, n: number) => q(`INSERT INTO a_review_site (id, key_gen) VALUES (1, $1::int) ON CONFLICT (id) DO UPDATE SET key_gen = EXCLUDED.key_gen`, [n]);
 const reviewEnv = (env: Env, over: Partial<Env> = {}): Env => ({ ...env, ANALYTICS_REVIEW_SITE: '1', ...over });
 /** A login whose link is logged (preview, no email key), with the body as given. */
 async function loggedLink(env: Env, body: Record<string, unknown>): Promise<string> {
@@ -446,7 +447,7 @@ test('verify on the review deploy never sends a dot-segment next off the site', 
   }
 });
 
-test('the review pass follows the session on the review deploy', async () => {
+test('the review key follows the session on the review deploy', async () => {
   const { q } = await newDb();
   const clock: Clock = { now: new Date(NOW) };
   const { env, sent } = withMail(makeEnv(q, {}, clock));
@@ -455,36 +456,35 @@ test('the review pass follows the session on the review deploy', async () => {
 
   const ok = await me(get('/admin/api/me', `${cookie}; a_review=1`), review);
   assert.equal(ok.status, 200);
-  const set = PASS_SET.exec(passOf(ok) || '');
-  assert.ok(set, `me sets the pass: ${JSON.stringify(ok.headers.getSetCookie())}`);
-  assert.equal(PASS_HOURS, 12);
-  assert.equal(await readPass(SECRET, set![1]!, NOW.getTime()), 'person@sample.test', 'the gate reads it back as the email');
-  assert.equal(Number(set![1]!.split('.')[2]), NOW.getTime() + 12 * 3_600_000, 'it lasts 12 hours from now');
-  assert.equal(await readPass(SECRET, set![1]!, NOW.getTime() + 12 * 3_600_000), null, 'and not a moment longer');
+  const set = KEY_SET.exec(keyOf(ok) || '');
+  assert.ok(set, `me sets the key: ${JSON.stringify(ok.headers.getSetCookie())}`);
+  assert.equal(set![1], reviewKey(review, 0), 'generation 0 with no a_review_site row');
 
-  clock.now = new Date(NOW.getTime() + 3_600_000);
-  const later = PASS_SET.exec(passOf(await me(get('/admin/api/me', `${cookie}; a_review=1`), review)) || '');
-  assert.equal(Number(later![1]!.split('.')[2]), NOW.getTime() + 13 * 3_600_000, 'each 200 renews it');
+  // The key follows the generation in a_review_site, and each 200 sets it again.
+  await setGen(q, 3);
+  const later = KEY_SET.exec(keyOf(await me(get('/admin/api/me', `${cookie}; a_review=1`), review)) || '');
+  assert.equal(later![1], reviewKey(review, 3), 'the current generation');
+  assert.notEqual(later![1], set![1]);
 
-  for (const c of [undefined, 'a_review_pass=anything', `a_session=forged-token-value; a_review=1`]) {
+  for (const c of [undefined, 'a_review_key=anything', `a_session=forged-token-value; a_review=1`]) {
     const out = await me(get('/admin/api/me', c), review);
     assert.equal(out.status, 401);
-    assert.deepEqual(out.headers.getSetCookie(), [MARKER_CLEAR, PASS_CLEAR], `signed out clears the pass: ${c}`);
+    assert.deepEqual(out.headers.getSetCookie(), [MARKER_CLEAR, KEY_CLEAR], `signed out clears the key: ${c}`);
   }
   clock.now = new Date(NOW.getTime() + 31 * DAY);
-  assert.deepEqual((await me(get('/admin/api/me', cookie), review)).headers.getSetCookie(), [MARKER_CLEAR, PASS_CLEAR], 'an ended session clears it');
+  assert.deepEqual((await me(get('/admin/api/me', cookie), review)).headers.getSetCookie(), [MARKER_CLEAR, KEY_CLEAR], 'an ended session clears it');
   clock.now = new Date(NOW);
   const gone = await me(get('/admin/api/me', cookie), reviewEnv(env, { ANALYTICS_ALLOWLIST: '@team.sample.test' }));
-  assert.deepEqual([gone.status, gone.headers.getSetCookie()], [401, [MARKER_CLEAR, PASS_CLEAR]], 'leaving the allowlist clears it');
+  assert.deepEqual([gone.status, gone.headers.getSetCookie()], [401, [MARKER_CLEAR, KEY_CLEAR]], 'leaving the allowlist clears it');
 
   for (const flag of [undefined, '', '0', 'true', ' 1']) {
     const plain = { ...env, ANALYTICS_REVIEW_SITE: flag };
-    assert.equal(passOf(await me(get('/admin/api/me', cookie), plain)), undefined, `no pass with ANALYTICS_REVIEW_SITE=${JSON.stringify(flag)}`);
-    assert.equal(passOf(await me(get('/admin/api/me'), plain)), undefined, `and no clear either: ${JSON.stringify(flag)}`);
+    assert.equal(keyOf(await me(get('/admin/api/me', cookie), plain)), undefined, `no key with ANALYTICS_REVIEW_SITE=${JSON.stringify(flag)}`);
+    assert.equal(keyOf(await me(get('/admin/api/me'), plain)), undefined, `and no clear either: ${JSON.stringify(flag)}`);
   }
 });
 
-test('login on the review deploy carries next into the link, and verify returns to it with the pass', async () => {
+test('login on the review deploy carries next into the link, and verify returns to it with the key', async () => {
   const { q } = await newDb();
   const env = makeEnv(q);
   const review = reviewEnv(env);
@@ -498,9 +498,9 @@ test('login on the review deploy carries next into the link, and verify returns 
   assert.equal(cookies.length, 3, JSON.stringify(cookies));
   assert.ok(SESSION_SET.test(cookies[0]!), cookies[0]);
   assert.equal(cookies[1], 'a_review=1; Path=/; Secure; SameSite=Lax; Max-Age=2592000');
-  const pass = PASS_SET.exec(cookies[2]!);
-  assert.ok(pass, cookies[2]);
-  assert.equal(await readPass(SECRET, pass![1]!, NOW.getTime()), 'person@sample.test');
+  const key = KEY_SET.exec(cookies[2]!);
+  assert.ok(key, cookies[2]);
+  assert.equal(key![1], reviewKey(review, 0));
 
   // A next that is not a site path is carried as /, and lands on the home page. Each try is its own team address, so the
   // per-address sign-in limit does not stop the links.
@@ -520,29 +520,29 @@ test('login on the review deploy carries next into the link, and verify returns 
     body: 'email=person%40sample.test&next=%2Fguides%2Fnew' }), { ...review, VERCEL_ENV: 'preview', log: m => { formLink = m.slice(m.indexOf('http')); } });
   assert.ok(formLink.endsWith('&next=%2Fguides%2Fnew'), formLink);
 
-  // Without next, sign-in on the review site opens the dashboard as before, with the pass.
+  // Without next, sign-in on the review site opens the dashboard as before, with the key.
   const plainLink = await loggedLink(review, { email: `p${++n}@team.sample.test` });
   assert.ok(!plainLink.includes('next='), plainLink);
   const home = await verify(new Request(plainLink), review);
   assert.equal(home.headers.get('location'), '/admin/');
-  assert.ok(PASS_SET.test(passOf(home) || ''), 'the pass is set');
+  assert.ok(KEY_SET.test(keyOf(home) || ''), 'the key is set');
 
-  // Off the review deploy: next is neither carried nor followed, and there is no pass.
+  // Off the review deploy: next is neither carried nor followed, and there is no key.
   const live = await loggedLink(env, { email: `p${++n}@team.sample.test`, next: '/new-guide' });
   assert.ok(!live.includes('next='), live);
   const lv = await verify(new Request(`${live}&next=%2Fnew-guide`), env);
   assert.equal(lv.headers.get('location'), '/admin/');
-  assert.equal(passOf(lv), undefined);
+  assert.equal(keyOf(lv), undefined);
   assert.equal(lv.headers.getSetCookie().length, 2);
 });
 
-test('the review pass is signed with this deploy\'s secret', async () => {
+test('the review key is derived from this deploy\'s secret', async () => {
   const { q } = await newDb();
   const review = reviewEnv(makeEnv(q));
   const v = await verify(new Request(await loggedLink(review, { email: 'person@sample.test', next: '/x' })), review);
-  const value = PASS_SET.exec(passOf(v) || '')![1]!;
-  assert.equal(await readPass(Buffer.alloc(32, 7).toString('base64'), value, NOW.getTime()), null, 'another secret does not read it');
-  assert.ok(!value.includes(SECRET), 'the secret is not in the pass');
+  const value = KEY_SET.exec(keyOf(v) || '')![1]!;
+  assert.notEqual(reviewKey({ ...review, ANALYTICS_SECRET: Buffer.alloc(32, 7).toString('base64') }, 0), value, 'another secret gives another key');
+  assert.ok(!value.includes(SECRET), 'the secret is not in the key');
 });
 
 test('me says whether this deploy is the review site', async () => {
@@ -551,4 +551,38 @@ test('me says whether this deploy is the review site', async () => {
   const { cookie } = await signedIn(env, sent);
   assert.equal((await (await me(get('/admin/api/me', cookie), env)).json()).reviewSite, false, 'the live site says false');
   assert.equal((await (await me(get('/admin/api/me', cookie), reviewEnv(env))).json()).reviewSite, true, 'the review site says true');
+});
+
+test('logout on the review deploy clears the review key at once, for this browser and for every browser', async () => {
+  const { q } = await newDb();
+  const { env, sent } = withMail(makeEnv(q));
+  const review = reviewEnv(env);
+  const out = (cookie: string, all = false) =>
+    logout(new Request(`${SITE}/admin/api/logout${all ? '?all=1' : ''}`, { method: 'POST', headers: { cookie, origin: SITE } }), review);
+  const a = await signedIn(env, sent);
+  const one = await out(`${a.cookie}; a_review_key=${reviewKey(review, 0)}`);
+  assert.equal(one.status, 200);
+  assert.deepEqual(one.headers.getSetCookie(), [SESSION_CLEAR, MARKER_CLEAR, KEY_CLEAR]);
+  const b = await signedIn(env, sent);
+  assert.deepEqual((await out(b.cookie, true)).headers.getSetCookie(), [SESSION_CLEAR, MARKER_CLEAR, KEY_CLEAR], 'every browser');
+  const gone = await out('a_session=no-such-session', true);
+  assert.deepEqual([gone.status, gone.headers.getSetCookie()], [401, [MARKER_CLEAR, KEY_CLEAR]], 'already signed out');
+  const cross = await logout(new Request(`${SITE}/admin/api/logout`, { method: 'POST', headers: { cookie: a.cookie, origin: 'https://evil.example' } }), review);
+  assert.deepEqual([cross.status, cross.headers.getSetCookie()], [403, []], 'a refused logout changes no cookie');
+});
+
+test('the gate sends /admin/?next=%2F<page>, as Vercel compiles it, and the visitor lands back on the page', async () => {
+  const { q } = await newDb();
+  const review = reviewEnv(makeEnv(q));
+  // The sign-in card reads next with URLSearchParams, which decodes it, and sends that with the email.
+  let n = 0;
+  for (const [gate, page] of [['/admin/?next=%2Fblog/post', '/blog/post'], ['/admin/?next=/blog/post', '/blog/post'], ['/admin/?next=%2Fnew-guide', '/new-guide']] as const) {
+    const next = new URL(gate, SITE).searchParams.get('next')!;
+    assert.equal(next, page, gate);
+    const link = await loggedLink(review, { email: `g${++n}@team.sample.test`, next });
+    assert.equal((await verify(new Request(link), review)).headers.get('location'), `${page}?_4sa_review=1`, gate);
+  }
+  // A link carrying Vercel's form unchanged lands on the page too.
+  const raw = (await loggedLink(review, { email: `g${++n}@team.sample.test` })) + '&next=%2Fblog/post';
+  assert.equal((await verify(new Request(raw), review)).headers.get('location'), '/blog/post?_4sa_review=1');
 });

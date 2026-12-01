@@ -584,7 +584,7 @@ CREATE INDEX IF NOT EXISTS a_review_signoff_page ON a_review_signoff (page, crea
 -- ---------- Review queue ----------
 
 -- Pages waiting for the client's review (core/server/review-queue.ts), one open row per page. path is the page's path as
--- the site means it, matched case-insensitively by the unique index below. branch is the page's own git branch. state:
+-- the site means it, matched case-insensitively by the per-PR unique index further down. branch is the page's own git branch. state:
 -- waiting (queued, not on the review site yet), on_review_site, clash (left out of the review build, see clash), shipped
 -- or removed. clash is { branch, with, files, reason } as JSON. head_sha is the page branch's commit in the last review
 -- build. The approval is of one version: approved_head is the branch commit it was given on, so a newer commit makes it
@@ -607,8 +607,6 @@ CREATE TABLE IF NOT EXISTS a_review_queue (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS a_review_queue_open_path ON a_review_queue (lower(path)) WHERE state NOT IN ('shipped', 'removed');
-
 -- seq breaks a tie between rows queued at the same moment, so the queue order is always insertion order.
 ALTER TABLE a_review_queue ADD COLUMN IF NOT EXISTS seq bigserial;
 
@@ -621,6 +619,45 @@ CREATE TABLE IF NOT EXISTS a_review_site (
   branches jsonb NOT NULL DEFAULT '[]'::jsonb,
   deployed boolean NOT NULL DEFAULT false,
   note text
+);
+
+-- The review board (v0.18.0): one row per pull request and page. pr is null for a row queued by hand. A PR with no page
+-- (site-wide, or no change under src) keeps one row with path ''. built_head is the head the review build holds.
+ALTER TABLE a_review_queue ADD COLUMN IF NOT EXISTS pr int;
+ALTER TABLE a_review_queue ADD COLUMN IF NOT EXISTS pages jsonb;
+ALTER TABLE a_review_queue ADD COLUMN IF NOT EXISTS merged_at timestamptz;
+ALTER TABLE a_review_queue ADD COLUMN IF NOT EXISTS pr_title text;
+ALTER TABLE a_review_queue ADD COLUMN IF NOT EXISTS pr_url text;
+ALTER TABLE a_review_queue ADD COLUMN IF NOT EXISTS pr_author text;
+ALTER TABLE a_review_queue ADD COLUMN IF NOT EXISTS pr_draft boolean NOT NULL DEFAULT false;
+ALTER TABLE a_review_queue ADD COLUMN IF NOT EXISTS site_wide boolean NOT NULL DEFAULT false;
+ALTER TABLE a_review_queue ADD COLUMN IF NOT EXISTS reason text;
+ALTER TABLE a_review_queue ADD COLUMN IF NOT EXISTS built_head text;
+
+-- Two PRs may change the same page, so an open row is one per PR and page (a row queued by hand counts as PR 0). The
+-- v0.17 index on the path alone is dropped where it exists and never created, so the migration runs again over v0.18 data.
+DROP INDEX IF EXISTS a_review_queue_open_path;
+CREATE UNIQUE INDEX IF NOT EXISTS a_review_queue_open_pr_path ON a_review_queue (coalesce(pr, 0), lower(path)) WHERE state NOT IN ('shipped', 'removed');
+
+-- The build engine's facts on the one review site row: the key generation, the build lease, the step, what was built.
+ALTER TABLE a_review_site ADD COLUMN IF NOT EXISTS key_gen int NOT NULL DEFAULT 0;
+ALTER TABLE a_review_site ADD COLUMN IF NOT EXISTS lease_holder text;
+ALTER TABLE a_review_site ADD COLUMN IF NOT EXISTS lease_until timestamptz;
+ALTER TABLE a_review_site ADD COLUMN IF NOT EXISTS rerun boolean NOT NULL DEFAULT false;
+ALTER TABLE a_review_site ADD COLUMN IF NOT EXISTS build_step text;
+ALTER TABLE a_review_site ADD COLUMN IF NOT EXISTS build_sha text;
+ALTER TABLE a_review_site ADD COLUMN IF NOT EXISTS build_prs jsonb NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE a_review_site ADD COLUMN IF NOT EXISTS last_started timestamptz;
+ALTER TABLE a_review_site ADD COLUMN IF NOT EXISTS status text;
+ALTER TABLE a_review_site ADD COLUMN IF NOT EXISTS status_note text;
+-- main's commit when the build reset review-build onto it: a build cut short resumes only while main is still there.
+ALTER TABLE a_review_site ADD COLUMN IF NOT EXISTS build_main text;
+
+-- GitHub webhook deliveries already handled, so a delivery sent twice is acted on once.
+CREATE TABLE IF NOT EXISTS a_github_events (
+  delivery text PRIMARY KEY,
+  event text NOT NULL,
+  received_at timestamptz NOT NULL DEFAULT now()
 );
 
 -- A comment left on the review site is marked, so the live overlay and the review overlay each show their own. A site migrated before this gets the column, and running it twice is safe.

@@ -8,6 +8,12 @@
 //   unqueuePage    marks the open row removed.
 //   approveQueued  the client's approval of the queued version, kept with the page branch's commit it was given on.
 //   recordBuild    the rebuild script's report: moves rows to on_review_site, clash or shipped and records the build.
+// The review board (one row per pull request and page, path '' for a PR with no page):
+//   syncPrs        upserts PR snapshots: open rows, shipped when merged (pages set live, approvals at the merged head
+//                  copied to the sign-off), removed when closed unmerged or, given the full open list, no longer open.
+//   listBoard      PR cards in their columns (open PRs, and PRs merged in the last 14 days), and the review site's facts.
+//   approvePage    the client's approval of one page of a PR, kept with the PR head it was given on.
+//   setReasons     the build engine's word on why a PR is not on the review site, and the head it built for each.
 // Approval belongs to the queue row, not to the page path. A page shipped with an approval on its current version gets
 // that approval copied to the live record (a_review_signoff) and its status set to live.
 import { keyOf, pathOf } from './page-map.ts';
@@ -23,7 +29,23 @@ export interface QueueRow {
   approvedEarlier: boolean;
   openComments: number; addedBy: string | null; addedAt: string; updatedAt: string;
 }
-export interface ReviewSite { sha: string | null; builtAt: string | null; branches: string[]; deployed: boolean; note: string | null }
+export interface ReviewSite {
+  sha: string | null; builtAt: string | null; branches: string[]; deployed: boolean; note: string | null;
+  keyGen: number; status: string | null; statusNote: string | null; buildSha: string | null; buildPrs: { pr: number; head: string }[];
+}
+export type Column = 'draft' | 'on_review_site' | 'needs_changes' | 'approved' | 'shipped' | 'no_page';
+export interface PageCard { path: string; kind: 'new' | 'changed'; approved: boolean; approvedBy: string | null; approvedEarlier: boolean; openComments: number }
+export interface PrCard {
+  pr: number; title: string; url: string; author: string; draft: boolean; head: string; builtHead: string | null; kind: 'new' | 'changed';
+  pages: PageCard[]; siteWide: boolean; column: Column; reason: string | null; openComments: number; mergedAt: string | null; updatedAt: string;
+  /** For a PR whose only row is path '' (no page, or a site-wide change): who approved it, and whether that approval was
+   * given on an earlier head. Null and false for a PR with pages, whose approvals are on its pages. */
+  approvedBy: string | null; approvedEarlier: boolean;
+}
+export interface PrSnapshot {
+  pr: number; title: string; url: string; author: string; draft: boolean; head: string; state: 'open' | 'merged' | 'closed'; mergedAt: string | null;
+  pages: { path: string; kind: 'new' | 'changed' }[]; siteWide: boolean; inSrc: boolean; reason: string | null;
+}
 export interface BuildReport { sha: string; branches: string[]; heads: Record<string, string>; clashes: Clash[]; shipped: string[];
   /** Each shipped branch mapped to the head commit of the pull request that merged it. */
   shippedHeads: Record<string, string>; deployed: boolean; note?: string }
@@ -38,6 +60,7 @@ export const isBranch = (v: unknown): v is string => typeof v === 'string' && BR
 
 const OPEN = `state NOT IN ('shipped', 'removed')`;
 const COLS = `id::text AS id, path, title, kind, branch, note, state, clash, head_sha, approved_by, approved_at, approved_head, added_by, added_at, updated_at`;
+const PR_COLS = `pr, path, kind, state, head_sha, built_head, approved_by, approved_at, approved_head, pr_title, pr_url, pr_author, pr_draft, site_wide, reason, merged_at, updated_at`;
 const iso = (v: unknown): string => { const d = v instanceof Date ? v : new Date(String(v)); return Number.isNaN(d.getTime()) ? String(v) : d.toISOString(); };
 const isoOrNull = (v: unknown): string | null => (v === null || v === undefined ? null : iso(v));
 const textOrNull = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
@@ -84,12 +107,17 @@ async function reviewCounts(q: Query): Promise<Map<string, number>> {
   return n;
 }
 
+const jsonOf = (v: unknown): unknown => { if (typeof v === 'string') { try { return JSON.parse(v); } catch { return null; } } return v; };
+
 async function siteOf(q: Query): Promise<ReviewSite> {
-  const r = (await q(`SELECT sha, built_at, branches, deployed, note FROM a_review_site WHERE id = 1`, []))[0];
-  if (!r) return { sha: null, builtAt: null, branches: [], deployed: false, note: null };
-  let b: unknown = r.branches;
-  if (typeof b === 'string') { try { b = JSON.parse(b); } catch { b = []; } }
-  return { sha: textOrNull(r.sha), builtAt: isoOrNull(r.built_at), branches: Array.isArray(b) ? b.map(String) : [], deployed: r.deployed === true, note: textOrNull(r.note) };
+  const r = (await q(`SELECT sha, built_at, branches, deployed, note, key_gen, status, status_note, build_sha, build_prs FROM a_review_site WHERE id = 1`, []))[0];
+  if (!r) return { sha: null, builtAt: null, branches: [], deployed: false, note: null, keyGen: 0, status: null, statusNote: null, buildSha: null, buildPrs: [] };
+  const b = jsonOf(r.branches), prs = jsonOf(r.build_prs);
+  const buildPrs = Array.isArray(prs) ? prs.filter(x => x && typeof x === 'object').map(x => ({ pr: Number((x as Record<string, unknown>).pr), head: String((x as Record<string, unknown>).head ?? '') })) : [];
+  return {
+    sha: textOrNull(r.sha), builtAt: isoOrNull(r.built_at), branches: Array.isArray(b) ? b.map(String) : [], deployed: r.deployed === true, note: textOrNull(r.note),
+    keyGen: Number(r.key_gen ?? 0), status: textOrNull(r.status), statusNote: textOrNull(r.status_note), buildSha: textOrNull(r.build_sha), buildPrs
+  };
 }
 
 /** The open rows, oldest first, and the review site's last build. */
@@ -101,7 +129,7 @@ export async function listQueue(q: Query): Promise<{ rows: QueueRow[]; site: Rev
 }
 
 async function openRow(q: Query, path: string): Promise<QueueRow | null> {
-  const r = (await q(`SELECT ${COLS} FROM a_review_queue WHERE lower(path) = $1::text AND ${OPEN}`, [keyOf(path)]))[0];
+  const r = (await q(`SELECT ${COLS} FROM a_review_queue WHERE lower(path) = $1::text AND ${OPEN} ORDER BY (pr IS NULL) DESC, added_at, seq LIMIT 1`, [keyOf(path)]))[0];
   return r ? rowOf(r, (await reviewCounts(q)).get(keyOf(path)) ?? 0) : null;
 }
 
@@ -120,7 +148,7 @@ export async function queuePage(q: Query, by: string, now: Date, input: { path: 
   await q(
     `INSERT INTO a_review_queue (path, title, kind, branch, note, added_by, added_at, updated_at)
      VALUES ($1::text, $2::text, $3::text, $4::text, $5::text, $6::text, $7::timestamptz, $7::timestamptz)
-     ON CONFLICT (lower(path)) WHERE ${OPEN} DO UPDATE SET
+     ON CONFLICT (coalesce(pr, 0), lower(path)) WHERE ${OPEN} DO UPDATE SET
        path = EXCLUDED.path, title = EXCLUDED.title, kind = EXCLUDED.kind, note = EXCLUDED.note, updated_at = EXCLUDED.updated_at,
        state = CASE WHEN a_review_queue.branch = EXCLUDED.branch THEN a_review_queue.state ELSE 'waiting' END,
        clash = CASE WHEN a_review_queue.branch = EXCLUDED.branch THEN a_review_queue.clash ELSE NULL END,
@@ -182,16 +210,160 @@ export async function recordBuild(q: Query, report: BuildReport, now: Date): Pro
     const done = await q(
       `UPDATE a_review_queue SET state = 'shipped', updated_at = $2::timestamptz WHERE branch = $1::text AND ${OPEN}
        RETURNING path, approved_by, approved_at, approved_head, head_sha`, [branch, at]);
-    for (const r of done) {
-      moved++;
-      await q(`INSERT INTO a_review_status (page, status, author, created_at) VALUES ($1::text, 'live', $2::text, $3::timestamptz)`, [String(r.path), textOrNull(r.approved_by) ?? 'review queue', at]);
-      const row = rowOf({ ...r, state: 'shipped', id: '', title: '', kind: 'new', branch, added_at: at, updated_at: at }, 0);
-      // The approval is copied only when the commit that merged is the one the client approved.
-      const merged = report.shippedHeads?.[branch];
-      if (row.approved && merged !== undefined && merged === textOrNull(r.approved_head)) {
-        await q(`INSERT INTO a_review_signoff (page, approved, author, created_at) VALUES ($1::text, true, $2::text, $3::timestamptz)`, [String(r.path), row.approvedBy, at]);
-      }
-    }
+    moved += done.length;
+    await shipPages(q, done, report.shippedHeads?.[branch], at);
   }
   return { moved };
+}
+
+/** Rows that just became shipped (path, approved_by, approved_at, approved_head, head_sha): each page's status is set live,
+ * and its approval is copied to the live sign-off only when it is on the row's current version and mergedHead is the very
+ * commit that was approved (a commit merged after the approval, or no merged head, ships with no sign-off). A row with no
+ * page (path '', a PR with no page) has nothing to set. Used by recordBuild and by syncPrs when a PR merges. */
+async function shipPages(q: Query, rows: Row[], mergedHead: string | null | undefined, at: string): Promise<void> {
+  for (const r of rows) {
+    const path = String(r.path ?? '');
+    if (!path) continue;
+    await q(`INSERT INTO a_review_status (page, status, author, created_at) VALUES ($1::text, 'live', $2::text, $3::timestamptz)`, [path, textOrNull(r.approved_by) ?? 'review queue', at]);
+    const row = rowOf({ ...r, state: 'shipped', id: '', title: '', kind: 'new', branch: '', added_at: at, updated_at: at }, 0);
+    if (row.approved && mergedHead !== undefined && mergedHead !== null && mergedHead === textOrNull(r.approved_head)) {
+      await q(`INSERT INTO a_review_signoff (page, approved, author, created_at) VALUES ($1::text, true, $2::text, $3::timestamptz)`, [path, row.approvedBy, at]);
+    }
+  }
+}
+
+// ---- The review board ----
+
+const DAY_MS = 86400000;
+/** Cards stay this long after a merge. */
+export const SHIPPED_DAYS = 14;
+const kindOf = (v: unknown): 'new' | 'changed' => (v === 'new' ? 'new' : 'changed');
+const pathKey = (p: string): string => p.toLowerCase();
+
+/** Upserts one row per page of each PR, or one row with path '' when it has none. Rows of an open PR that are no longer
+ * in its page list are removed. A merged PR's rows become shipped (made if the PR was never seen open), each page set live
+ * and its approval copied to the sign-off when it was given at the merged head (shipPages); a closed unmerged PR's rows
+ * become removed. The head is stored on every row; an approval keeps the head it was given on. A page row added for a PR
+ * whose review build holds this same head inherits that built_head.
+ * A PR already shipped with merged_at never gets open rows again, so a sync that read the PR list before the merge and
+ * lands after it changes nothing. openPrs, when the caller has the full list of open same-repo PRs, makes the open rows of
+ * any PR neither in it nor in snaps removed; without it nothing is removed that way. */
+export async function syncPrs(q: Query, snaps: PrSnapshot[], now: Date, openPrs: number[] | null = null): Promise<void> {
+  const at = now.toISOString();
+  const nums = snaps.map(s => s.pr);
+  const merged = new Set(nums.length
+    ? (await q(`SELECT DISTINCT pr FROM a_review_queue WHERE pr = ANY($1::int[]) AND state = 'shipped' AND merged_at IS NOT NULL`, [nums])).map(r => Number(r.pr))
+    : []);
+  for (const s of snaps) {
+    if (s.state === 'closed') {
+      await q(`UPDATE a_review_queue SET state = 'removed', updated_at = $2::timestamptz WHERE pr = $1::int AND ${OPEN}`, [s.pr, at]);
+      continue;
+    }
+    if (s.state === 'merged') {
+      const done = await q(
+        `UPDATE a_review_queue SET state = 'shipped', merged_at = $2::timestamptz, updated_at = $3::timestamptz WHERE pr = $1::int AND ${OPEN}
+         RETURNING path, approved_by, approved_at, approved_head, head_sha`, [s.pr, s.mergedAt ?? at, at]);
+      await shipPages(q, done, s.head, at);
+      if (done.length || merged.has(s.pr) || Number((await q(`SELECT count(*)::int AS n FROM a_review_queue WHERE pr = $1::int AND state = 'shipped'`, [s.pr]))[0]?.n) > 0) continue;
+    } else if (merged.has(s.pr)) continue;
+    const pages = s.pages.length ? s.pages.map(p => ({ path: p.path, kind: p.kind })) : [{ path: '', kind: 'changed' as const }];
+    const pagesJson = JSON.stringify(s.pages);
+    const shipped = s.state === 'merged';
+    for (const p of pages) {
+      await q(
+        `INSERT INTO a_review_queue (path, title, kind, branch, state, pr, pages, merged_at, pr_title, pr_url, pr_author, pr_draft, site_wide, reason, head_sha, added_at, updated_at, built_head)
+         VALUES ($1::text, $2::text, $3::text, $4::text, $5::text, $6::int, $7::jsonb, $8::timestamptz, $2::text, $9::text, $10::text, $11::bool, $12::bool, $13::text, $14::text, $15::timestamptz, $15::timestamptz,
+           (SELECT o.built_head FROM a_review_queue o WHERE o.pr = $6::int AND o.state NOT IN ('shipped', 'removed') AND o.built_head = $14::text LIMIT 1))
+         ON CONFLICT (coalesce(pr, 0), lower(path)) WHERE ${OPEN} DO UPDATE SET
+           title = EXCLUDED.title, kind = EXCLUDED.kind, pages = EXCLUDED.pages, pr_title = EXCLUDED.pr_title, pr_url = EXCLUDED.pr_url,
+           pr_author = EXCLUDED.pr_author, pr_draft = EXCLUDED.pr_draft, site_wide = EXCLUDED.site_wide,
+           reason = CASE WHEN a_review_queue.head_sha IS DISTINCT FROM EXCLUDED.head_sha THEN EXCLUDED.reason ELSE coalesce(EXCLUDED.reason, a_review_queue.reason) END,
+           head_sha = EXCLUDED.head_sha, updated_at = EXCLUDED.updated_at`,
+        [p.path, s.title, p.kind, `pr-${s.pr}`, shipped ? 'shipped' : 'waiting', s.pr, pagesJson, shipped ? (s.mergedAt ?? at) : null,
+          s.url, s.author, s.draft, s.siteWide, s.reason, s.head, at]);
+    }
+    if (shipped) continue;
+    const keep = pages.map(p => pathKey(p.path));
+    await q(`UPDATE a_review_queue SET state = 'removed', updated_at = $3::timestamptz WHERE pr = $1::int AND ${OPEN} AND NOT (lower(path) = ANY($2::text[]))`, [s.pr, keep, at]);
+  }
+  if (openPrs) {
+    await q(`UPDATE a_review_queue SET state = 'removed', updated_at = $3::timestamptz
+             WHERE pr IS NOT NULL AND ${OPEN} AND NOT (pr = ANY($1::int[])) AND NOT (pr = ANY($2::int[]))`, [openPrs, nums, at]);
+  }
+}
+
+function pageCardOf(r: Row, comments: number): PageCard {
+  const given = r.approved_at !== null && r.approved_at !== undefined;
+  const same = textOrNull(r.approved_head) === textOrNull(r.head_sha);
+  return {
+    path: String(r.path), kind: kindOf(r.kind), approved: given && same, approvedBy: given ? textOrNull(r.approved_by) : null,
+    approvedEarlier: given && !same, openComments: comments
+  };
+}
+
+/** The board: open PRs and PRs merged in the last 14 days, lowest PR number (the oldest) first, in their columns. */
+export async function listBoard(q: Query, now: Date): Promise<{ cards: PrCard[]; site: ReviewSite }> {
+  const since = new Date(now.getTime() - SHIPPED_DAYS * DAY_MS).toISOString();
+  const [rows, counts, site] = await Promise.all([
+    q(`SELECT ${PR_COLS} FROM a_review_queue WHERE pr IS NOT NULL AND (${OPEN} OR (state = 'shipped' AND merged_at > $1::timestamptz)) ORDER BY pr, path, seq`, [since]),
+    reviewCounts(q), siteOf(q)
+  ]);
+  const byPr = new Map<number, Row[]>();
+  for (const r of rows) { const n = Number(r.pr); byPr.set(n, [...(byPr.get(n) ?? []), r]); }
+  const cards: PrCard[] = [];
+  for (const [pr, rs] of byPr) {
+    const first = rs[0]!;
+    const real = rs.filter(r => String(r.path) !== '');
+    const pages = real.map(r => pageCardOf(r, counts.get(pageKey(r.path)) ?? 0));
+    // A PR with no page keeps one row with path '': its approval (for a site-wide change) lives on that row.
+    const gate = real.length ? pages : rs.map(r => pageCardOf(r, 0));
+    const openComments = pages.reduce((n, p) => n + p.openComments, 0);
+    const head = String(first.head_sha ?? '');
+    // PR-level facts from whichever row holds them, never from the row that happens to sort first by path.
+    const builtHead = rs.map(r => textOrNull(r.built_head)).find(h => h !== null) ?? null;
+    const reason = rs.map(r => textOrNull(r.reason)).find(x => x !== null) ?? null;
+    const siteWide = first.site_wide === true;
+    const shipped = String(first.state) === 'shipped';
+    let column: Column;
+    if (shipped) column = 'shipped';
+    else if (!real.length && !siteWide) column = 'no_page';
+    else if (builtHead === null || builtHead !== head) column = 'draft';
+    else if (openComments > 0) column = 'needs_changes';
+    else if (gate.length > 0 && gate.every(p => p.approved)) column = 'approved';
+    else column = 'on_review_site';
+    cards.push({
+      pr, title: String(first.pr_title ?? ''), url: String(first.pr_url ?? ''), author: String(first.pr_author ?? ''), draft: first.pr_draft === true,
+      head, builtHead, kind: pages.length > 0 && pages.every(p => p.kind === 'new') ? 'new' : 'changed', pages, siteWide, column,
+      reason: column === 'draft' || column === 'no_page' ? reason : null,
+      approvedBy: real.length ? null : gate[0]?.approvedBy ?? null, approvedEarlier: real.length ? false : gate[0]?.approvedEarlier ?? false,
+      openComments, mergedAt: isoOrNull(first.merged_at), updatedAt: rs.map(r => iso(r.updated_at)).sort().pop()!
+    });
+  }
+  return { cards, site };
+}
+
+/** The client's approval (or taking it back) of one page of a PR, kept with the head now on the row. Path '' is the row of a
+ * PR with no page. Null when the PR has no open row for that path. */
+export async function approvePage(q: Query, pr: number, path: string, approved: boolean, by: string, now: Date): Promise<PageCard | null> {
+  const key = path === '' ? '' : pathKey(pagePath(path) ?? path);
+  const at = now.toISOString();
+  const rows = approved
+    ? await q(`UPDATE a_review_queue SET approved_by = $3::text, approved_at = $4::timestamptz, approved_head = head_sha, updated_at = $4::timestamptz
+               WHERE pr = $1::int AND lower(path) = $2::text AND ${OPEN} RETURNING ${PR_COLS}`, [pr, key, nameOf(by), at])
+    : await q(`UPDATE a_review_queue SET approved_by = NULL, approved_at = NULL, approved_head = NULL, updated_at = $3::timestamptz
+               WHERE pr = $1::int AND lower(path) = $2::text AND ${OPEN} RETURNING ${PR_COLS}`, [pr, key, at]);
+  const r = rows[0];
+  return r ? pageCardOf(r, key === '' ? 0 : (await reviewCounts(q)).get(key) ?? 0) : null;
+}
+
+/** The build engine's report per PR. reasons sets (or with null, clears) why a PR is not on the review site; built records the
+ * head the review build holds for a PR. A PR missing from a map is left as it was. */
+export async function setReasons(q: Query, reasons: Map<number, string | null>, built: Map<number, string>, now: Date): Promise<void> {
+  const at = now.toISOString();
+  for (const [pr, reason] of reasons) {
+    await q(`UPDATE a_review_queue SET reason = $2::text, updated_at = $3::timestamptz WHERE pr = $1::int AND ${OPEN}`, [pr, reason, at]);
+  }
+  for (const [pr, head] of built) {
+    await q(`UPDATE a_review_queue SET built_head = $2::text, updated_at = $3::timestamptz WHERE pr = $1::int AND ${OPEN}`, [pr, head, at]);
+  }
 }

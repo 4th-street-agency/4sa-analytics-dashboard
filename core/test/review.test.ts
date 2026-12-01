@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { PGlite } from '@electric-sql/pglite';
 // @ts-ignore: plain JS module without types
 import { migrate } from '../db/migrate.mjs';
-import { readPass } from '../edge/review-gate.ts';
+import { KEY_COOKIE, reviewKey } from '../server/review-key.ts';
+import { syncPrs, type PrSnapshot } from '../server/review-queue.ts';
 import { HANDOFF_MINUTES, login, me, verify } from '../server/auth.ts';
 import { openComments, resolveComment, reviewRoute, reviewState } from '../server/review.ts';
 import { handle } from '../server/router.ts';
@@ -416,9 +417,9 @@ test('review/site answers only on the review deploy', async () => {
 // ---------- Handoff: from the live dashboard to the review site, signed in ----------
 
 const REVIEW_URL = 'https://review.sample.test';
-const PASS_RE = /^a_review_pass=([A-Za-z0-9._-]+); Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=43200$/;
-const PASS_CLEAR = 'a_review_pass=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax';
-const passIn = (res: Response) => res.headers.getSetCookie().find(c => c.startsWith('a_review_pass='));
+const KEY_RE = /^a_review_key=([A-Za-z0-9_-]+); Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=43200$/;
+const KEY_CLEAR = 'a_review_key=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0';
+const keyIn = (res: Response) => res.headers.getSetCookie().find(c => c.startsWith(`${KEY_COOKIE}=`));
 
 async function handoffSetup() {
   const s = await setup();
@@ -495,9 +496,9 @@ test('handoff signs in once on the review deploy', async () => {
   assert.equal(cookies.length, 3, JSON.stringify(cookies));
   assert.match(cookies[0]!, /^a_session=[A-Za-z0-9_-]+; Path=\/admin; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000$/);
   assert.equal(cookies[1], 'a_review=1; Path=/; Secure; SameSite=Lax; Max-Age=2592000');
-  const pass = PASS_RE.exec(cookies[2]!);
-  assert.ok(pass, cookies[2]);
-  assert.equal(await readPass(SECRET, pass![1]!, NOW.getTime()), 'person@sample.test');
+  const key = KEY_RE.exec(cookies[2]!);
+  assert.ok(key, cookies[2]);
+  assert.equal(key![1], reviewKey(review, 0), 'generation 0 with no a_review_site row');
   // The session it started is a real one on the review site.
   const session = cookies[0]!.split(';')[0]!;
   const who = await me(new Request(`${SITE}/admin/api/me`, { headers: { cookie: session } }), review);
@@ -615,31 +616,65 @@ test('a handoff link with a dot-segment next lands on the review site', async ()
   }
 });
 
-test('the review pass follows the session on GET /admin/api/review, on the review deploy only', async () => {
-  const { review, env, cookie, clock } = await handoffSetup();
+test('the review key follows the session on GET /admin/api/review, on the review deploy only', async () => {
+  const { review, env, cookie, clock, q } = await handoffSetup();
   const ask = (e: Env, c?: string, method = 'GET', body?: string) => reviewRoute(new Request(`${SITE}/admin/api/review?action=queue`, {
     method, headers: { origin: SITE, 'content-type': 'application/json', ...(c ? { cookie: c } : {}) }, body }), e);
   const ok = await ask(review, cookie);
   assert.equal(ok.status, 200);
-  const pass = PASS_RE.exec(passIn(ok) || '');
-  assert.ok(pass, JSON.stringify(ok.headers.getSetCookie()));
-  assert.equal(await readPass(SECRET, pass![1]!, NOW.getTime()), 'person@sample.test');
+  const key = KEY_RE.exec(keyIn(ok) || '');
+  assert.ok(key, JSON.stringify(ok.headers.getSetCookie()));
+  assert.equal(key![1], reviewKey(review, 0));
   const page = await reviewRoute(new Request(`${SITE}/admin/api/review?page=/new-guide`, { headers: { cookie } }), review);
-  assert.ok(PASS_RE.test(passIn(page) || ''), 'the overlay\'s page read renews it');
+  assert.ok(KEY_RE.test(keyIn(page) || ''), 'the overlay\'s page read renews it');
+
+  // The key follows the generation the build engine keeps in a_review_site.
+  await q(`INSERT INTO a_review_site (id, key_gen) VALUES (1, 4) ON CONFLICT (id) DO UPDATE SET key_gen = 4`);
+  assert.equal(KEY_RE.exec(keyIn(await ask(review, cookie)) || '')![1], reviewKey(review, 4), 'a newer generation');
 
   for (const c of [undefined, 'a_session=forged-token-value']) {
     const out = await ask(review, c);
     assert.equal(out.status, 401);
-    assert.deepEqual(out.headers.getSetCookie(), [PASS_CLEAR], String(c));
+    assert.deepEqual(out.headers.getSetCookie(), [KEY_CLEAR], String(c));
   }
   const removed = await ask({ ...review, ANALYTICS_ALLOWLIST: '@team.sample.test' }, cookie);
-  assert.deepEqual([removed.status, removed.headers.getSetCookie()], [401, [PASS_CLEAR]]);
+  assert.deepEqual([removed.status, removed.headers.getSetCookie()], [401, [KEY_CLEAR]]);
   clock.now = new Date(NOW.getTime() + 31 * 86_400_000);
-  assert.deepEqual((await ask(review, cookie)).headers.getSetCookie(), [PASS_CLEAR], 'an ended session clears it');
+  assert.deepEqual((await ask(review, cookie)).headers.getSetCookie(), [KEY_CLEAR], 'an ended session clears it');
   clock.now = new Date(NOW);
 
-  assert.deepEqual((await ask(env, cookie)).headers.getSetCookie(), [], 'no pass on a plain deploy');
+  assert.deepEqual((await ask(env, cookie)).headers.getSetCookie(), [], 'no key on a plain deploy');
   assert.deepEqual((await ask(env)).headers.getSetCookie(), [], 'and no clear');
+});
+
+test('the board read and the per-pull-request approval', async () => {
+  const { env, cookie, q } = await handoffSetup();
+  const snap = (pr: number, over: Partial<PrSnapshot> = {}): PrSnapshot => ({ pr, title: `Pull ${pr}`, url: `https://example.test/pull/${pr}`, author: 'sam', draft: false, head: `head${pr}`, state: 'open',
+    mergedAt: null, pages: [{ path: '/new-guide', kind: 'new' }], siteWide: false, inSrc: true, reason: null, ...over });
+  await syncPrs(q, [snap(7)], NOW);
+  const call = (qs: string, method = 'GET', body?: unknown, e: Env = { ...env, ANALYTICS_REVIEW_URL: REVIEW_URL }) => reviewRoute(new Request(`${SITE}/admin/api/review?${qs}`, {
+    method, headers: { origin: SITE, cookie, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }), e);
+
+  const board = await call('action=board');
+  const b = await board.json() as any;
+  assert.deepEqual([board.status, b.ok, b.reviewUrl], [200, true, REVIEW_URL]);
+  assert.equal(b.cards.length, 1);
+  assert.deepEqual([b.cards[0].pr, b.cards[0].pages[0].path, b.cards[0].pages[0].approved], [7, '/new-guide', false]);
+  assert.equal(b.site.keyGen, 0);
+  assert.equal(((await (await call('action=board', 'GET', undefined, env)).json()) as any).reviewUrl, null, 'null with no review address');
+
+  const yes = await call('action=approve', 'POST', { pr: 7, path: '/new-guide', approved: true });
+  const y = await yes.json() as any;
+  assert.deepEqual([yes.status, y.ok, y.page.path, y.page.approved, y.page.approvedBy], [200, true, '/new-guide', true, 'person']);
+  assert.equal((await q(`SELECT approved_head FROM a_review_queue WHERE pr = 7 AND path = '/new-guide'`))[0]!.approved_head, 'head7', 'kept with the head commit');
+  assert.equal(((await (await call('action=board')).json()) as any).cards[0].pages[0].approved, true);
+  assert.equal(((await (await call('action=approve', 'POST', { pr: 7, path: '/new-guide', approved: false })).json()) as any).page.approved, false);
+
+  for (const bad of [{ pr: 8, path: '/new-guide', approved: true }, { pr: 7, path: '/nope', approved: true }, { pr: '7', path: '/new-guide', approved: true }]) {
+    assert.equal((await call('action=approve', 'POST', bad)).status, 404, JSON.stringify(bad));
+  }
+  assert.equal((await call('action=approve', 'POST', { pr: 7, path: '/new-guide', approved: 'yes' })).status, 400);
+  assert.equal((await call('action=approve', 'POST', { path: '/nowhere', approved: true })).status, 404, 'without pr it is the queue row of a page with no pull request');
 });
 
 test('the catch-all reaches the review route', async () => {
