@@ -200,13 +200,47 @@ test('a push to main rebuilds even when no PR changed', async () => {
   const w = await world();
   w.pr(1);
   await runBuild(w.q, w.env, T0, 'test');
+  w.clock.now = at(1);
+  await send(w.env, delivery('deployment_status', { deployment_status: { state: 'success' }, deployment: { sha: String((await w.row()).build_sha) } }));
+  assert.equal((await w.row()).status, 'current');
   const before = w.g.state.refWrites.length;
-  w.clock.now = at(5);
+  w.clock.now = at(1.5);
   w.g.state.refs.main = 'main-2';
   const r = await send(w.env, delivery('push', { ref: 'refs/heads/main', after: 'main-2' }));
   assert.equal(r.status, 202);
-  assert.ok(w.g.state.refWrites.length > before, 'a new build ran');
+  assert.ok(w.g.state.refWrites.length > before, 'a new build ran at once, with no settle time');
   assert.ok(w.g.state.refWrites.some(x => x.branch === 'review-build' && x.sha === 'main-2'), 'from main\'s new head');
+});
+
+test('a push to main while the last build waits for its deploy is built when the deployment_status confirms it', async () => {
+  const w = await world();
+  w.pr(1);
+  await runBuild(w.q, w.env, T0, 'test');
+  const sha = String((await w.row()).build_sha);
+  const before = w.g.state.refWrites.length;
+  w.clock.now = at(1);
+  w.g.state.refs.main = 'main-2';
+  assert.equal((await send(w.env, delivery('push', { ref: 'refs/heads/main', after: 'main-2' }))).status, 202);
+  assert.equal(w.g.state.refWrites.length, before, 'the deploy in flight is not overtaken');
+  assert.equal((await w.row()).rerun, true);
+  w.clock.now = at(2);
+  assert.equal((await send(w.env, delivery('deployment_status', { deployment_status: { state: 'failure' }, deployment: { sha } }))).status, 202);
+  assert.ok(w.g.state.refWrites.some(x => x.branch === 'review-build' && x.sha === 'main-2'), 'the rerun ran right after the confirmation');
+  const row = await w.row();
+  assert.deepEqual([row.status, row.rerun], ['published', false]);
+});
+
+test('a deployment_status for refs/heads/review-build is ignored too', async () => {
+  const w = await world();
+  w.pr(1);
+  await runBuild(w.q, w.env, T0, 'test');
+  const sha = String((await w.row()).build_sha);
+  w.clock.now = at(3);
+  const calls = w.g.calls.length;
+  const r = await send(w.env, delivery('deployment_status', { deployment_status: { state: 'failure' }, deployment: { sha, ref: 'refs/heads/review-build' } }));
+  assert.deepEqual([r.status, r.body.ignored], [200, true]);
+  assert.deepEqual([(await w.row()).status, (await w.row()).key_gen], ['published', 0]);
+  assert.equal(w.g.calls.length, calls);
 });
 
 test('a push to another branch is ignored (its pull_request event triggers the build)', async () => {
@@ -281,6 +315,9 @@ test('a deployment_status success for a PR head starts a build', async () => {
   const p = w.pr(1, 'pending');
   await runBuild(w.q, w.env, T0, 'test');
   assert.deepEqual(await w.prsOf(), []);
+  w.clock.now = at(3);
+  await send(w.env, delivery('deployment_status', deploy(String((await w.row()).build_sha), 'success')));
+  assert.equal((await w.row()).status, 'current');
   w.g.state.statuses[p.head] = [{ context: 'Vercel', state: 'success' }];
   w.clock.now = at(5);
   const r = await send(w.env, delivery('deployment_status', deploy(p.head, 'success')));
@@ -362,12 +399,12 @@ test('the review-build job is registered, daily, and on only when GITHUB_TOKEN i
   assert.deepEqual([off.ran, off.note], [false, 'Off until its settings are set.']);
 });
 
-test('the daily job confirms an unconfirmed build from its commit status, builds, and drops webhook records over 30 days old', async () => {
+test('the daily job confirms an unconfirmed build from its review deployment, builds, and drops webhook records over 30 days old', async () => {
   const w = await world();
   w.pr(1);
   await runBuild(w.q, w.env, T0, 'test');
   const sha = String((await w.row()).build_sha);
-  w.g.state.statuses[sha] = [{ context: 'Vercel', state: 'success' }];
+  w.g.state.deployments[sha] = [{ id: 1, state: 'success', ref: 'review' }];
   w.pr(2);
   await w.q(`INSERT INTO a_github_events (delivery, event, received_at) VALUES ('old', 'push', $1::timestamptz), ('new', 'push', $2::timestamptz)`,
     [new Date(T0.getTime() - 31 * 86400000).toISOString(), new Date(T0.getTime() - 29 * 86400000).toISOString()]);
@@ -389,11 +426,27 @@ test('the daily job leaves a build whose deploy is still pending, and records a 
   const sha = String((await w.row()).build_sha);
   w.clock.now = at(10);
   await runJobNow(w.q, w.env, new Request(`${SITE}/admin/api/cron`), 'review-build');
-  assert.deepEqual([(await w.row()).status, (await w.row()).key_gen], ['published', 0], 'no status yet: nothing changes');
-  w.g.state.statuses[sha] = [{ context: 'Vercel', state: 'failure' }];
+  assert.deepEqual([(await w.row()).status, (await w.row()).key_gen, (await w.row()).rerun], ['published', 0, false], 'no deployment yet: nothing changes, and the poll asks for no rerun');
+  w.g.state.deployments[sha] = [{ id: 1, state: 'failure', ref: 'review' }];
   w.clock.now = at(20);
   await runJobNow(w.q, w.env, new Request(`${SITE}/admin/api/cron`), 'review-build');
-  assert.equal((await w.row()).status, 'deploy_failed');
+  assert.equal((await w.row()).status, 'deploy_failed', 'and the same set is not built again inside the backoff');
+});
+
+test('the daily job builds a rerun asked for during the deploy once it confirms that deploy', async () => {
+  const w = await world();
+  w.pr(1);
+  await runBuild(w.q, w.env, T0, 'test');
+  const sha = String((await w.row()).build_sha);
+  w.clock.now = at(1);
+  w.pr(2);
+  assert.equal((await send(w.env, delivery('pull_request', prEvent(2, 'opened')))).status, 202);
+  assert.deepEqual([(await w.row()).rerun, (await w.prsOf()).map(e => e.pr).join()], [true, '1'], 'deferred while the deploy is in flight');
+  w.g.state.deployments[sha] = [{ id: 1, state: 'success', ref: 'review' }];
+  w.clock.now = at(30);
+  await runJobNow(w.q, w.env, new Request(`${SITE}/admin/api/cron`), 'review-build');
+  assert.equal((await w.row()).key_gen, 1);
+  assert.deepEqual((await w.prsOf()).map(e => e.pr), [1, 2]);
 });
 
 // ---- The board view ----
@@ -433,23 +486,51 @@ test('opening the board confirms a build waiting for its deploy once its last st
   w.pr(1);
   await runBuild(w.q, w.env, T0, 'test');
   const sha = String((await w.row()).build_sha);
-  w.g.state.statuses[sha] = [{ context: 'Vercel', state: 'success' }];
+  w.g.state.deployments[sha] = [{ id: 1, state: 'success', ref: 'review' }];
   const calls = w.g.calls.length;
   w.clock.now = at(2);
   await board(w);
   assert.equal(w.g.calls.length, calls, 'at 2 minutes: no GitHub call');
   assert.equal((await w.row()).status, 'published');
-  w.g.state.statuses[sha] = [{ context: 'Vercel', state: 'pending' }];
+  w.g.state.deployments[sha] = [{ id: 1, state: 'in_progress', ref: 'review' }];
   w.clock.now = at(3);
   await board(w);
   assert.equal((await w.row()).status, 'published', 'still building: nothing changes');
-  w.g.state.statuses[sha] = [{ context: 'Vercel', state: 'success' }];
+  w.g.state.deployments[sha] = [{ id: 1, state: 'success', ref: 'review' }];
   const writes = w.g.state.refWrites.length;
   w.clock.now = at(4);
   await board(w);
   const row = await w.row();
-  assert.deepEqual([row.status, row.key_gen, row.sha], ['current', 1, sha], 'confirmed from its commit status');
-  assert.equal(w.g.state.refWrites.length, writes, 'inside 10 minutes no build runs');
+  assert.deepEqual([row.status, row.key_gen, row.sha], ['current', 1, sha], 'confirmed from its review deployment');
+  assert.equal(w.g.state.refWrites.length, writes, 'nothing changed, so no build runs');
+});
+
+test('opening the board confirms a deploy and then builds the rerun asked for meanwhile, inside 10 minutes', async () => {
+  const w = await world();
+  w.pr(1);
+  await runBuild(w.q, w.env, T0, 'test');
+  const sha = String((await w.row()).build_sha);
+  w.clock.now = at(1);
+  w.pr(2);
+  await send(w.env, delivery('pull_request', prEvent(2, 'opened')));
+  assert.equal((await w.row()).rerun, true);
+  w.g.state.deployments[sha] = [{ id: 1, state: 'success', ref: 'review' }];
+  w.clock.now = at(3);
+  await board(w);
+  assert.equal((await w.row()).key_gen, 1, 'confirmed');
+  assert.deepEqual((await w.prsOf()).map(e => e.pr), [1, 2], 'and the rerun built right after');
+});
+
+test('opening the board runs maybeBuild whenever rerun is set, not only after 10 minutes', async () => {
+  const w = await world();
+  w.pr(1);
+  await runBuild(w.q, w.env, T0, 'test');
+  await w.q(`UPDATE a_review_site SET status = 'current', rerun = true WHERE id = 1`);
+  w.pr(2);
+  w.clock.now = at(3);
+  await board(w);
+  assert.deepEqual((await w.prsOf()).map(e => e.pr), [1, 2]);
+  assert.equal((await w.row()).rerun, false);
 });
 
 test('opening the board records a failed deploy of a build waiting for it; the 10 minute rule still builds after', async () => {
@@ -457,13 +538,13 @@ test('opening the board records a failed deploy of a build waiting for it; the 1
   w.pr(1);
   await runBuild(w.q, w.env, T0, 'test');
   const sha = String((await w.row()).build_sha);
-  w.g.state.statuses[sha] = [{ context: 'Vercel', state: 'failure' }];
+  w.g.state.deployments[sha] = [{ id: 1, state: 'failure', ref: 'review' }];
   w.pr(2);
   w.clock.now = at(11);
   await board(w);
   assert.equal((await w.prsOf()).map(e => e.pr).join(), '1,2', 'the stale rule built after the check');
   assert.equal((await w.row()).status, 'published', 'the new build waits for its own deploy');
-  assert.ok(w.g.calls.some(c => c.path === `/commits/${sha}/status?per_page=100`), 'the old build\'s status was read first');
+  assert.ok(w.g.calls.some(c => c.path === `/deployments?sha=${sha}&per_page=30`), 'the old build\'s deployment was read first');
 });
 
 test('a status read that fails from the board is logged, and the stale build still runs', async () => {
@@ -474,10 +555,11 @@ test('a status read that fails from the board is logged, and the stale build sti
   w.pr(2);
   const inner = w.env.fetch!;
   w.env.fetch = (async (i: any, init: any) => {
-    if (String(i).includes(`/commits/${sha}/status`)) throw new Error('status read refused');
+    if (String(i).includes(`/deployments?sha=${sha}`)) throw new Error('status read refused');
     return inner(i, init);
   }) as typeof fetch;
-  w.clock.now = at(11);
+  // Past the 15 minutes a published build counts as in flight.
+  w.clock.now = at(16);
   assert.equal((await board(w)).status, 200);
   assert.deepEqual((await w.prsOf()).map(e => e.pr), [1, 2], 'built');
   assert.equal(w.logs.length, 1);

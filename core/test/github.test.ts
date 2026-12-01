@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { gh, GitHubError, TOKEN_REJECTED } from '../server/github.ts';
+import { gh, GitHubError, GITHUB_TIMEOUT, TOKEN_REJECTED } from '../server/github.ts';
 import { ConfigError, type Env } from '../server/shared.ts';
 import { fakeGitHub, fakePr } from './fake-github.ts';
 
@@ -143,4 +143,46 @@ test('other failures surface the status and never the token', async () => {
   const g = fakeGitHub();
   await assert.rejects(() => gh(envFor(g)).merge('review-build', 'h', 'm'),
     (e: any) => e instanceof GitHubError && e.status === 404 && !e.message.includes('tok-secret'));
+});
+
+test('deployState reads only deployments not made for review-build, and their newest status', async () => {
+  const g = fakeGitHub({
+    statuses: { s: [{ context: 'Vercel', state: 'failure' }] },
+    deployments: {
+      s: [{ id: 1, state: 'failure', ref: 'review-build' }, { id: 2, state: 'success', ref: 'review' }],
+      t: [{ id: 3, state: 'success', ref: 'refs/heads/review-build' }, { id: 4, state: 'error', ref: 'review-build' }],
+      u: [{ id: 5, state: 'in_progress', ref: 'refs/heads/review' }],
+      v: [{ id: 6, state: 'error' }]
+    }
+  });
+  const api = gh(envFor(g));
+  assert.equal(await api.deployState('s'), 'success', 'the commit status and the review-build deployment are not read as the review deploy');
+  assert.equal(await api.deployState('t'), 'none', 'review-build by name or by full ref is skipped');
+  assert.equal(await api.deployState('u'), 'pending');
+  assert.equal(await api.deployState('v'), 'failure', 'a deployment named by sha counts');
+  assert.equal(await api.deployState('nothing'), 'none');
+  assert.ok(!g.calls.some(c => c.path.startsWith('/commits/')), 'commit statuses are never read');
+  assert.equal(await api.previewState('t'), 'none', 'the preview fallback skips refs/heads/review-build too');
+});
+
+test('every GitHub request carries a 15 second timeout; a timeout is a GitHubError with status 0', async () => {
+  const g = fakeGitHub();
+  const env = envFor(g);
+  const inner = env.fetch!;
+  const signals: unknown[] = [];
+  env.fetch = (async (i: any, init: any) => { signals.push(init?.signal); return inner(i, init); }) as typeof fetch;
+  await gh(env).openPrs();
+  assert.ok(signals[0] instanceof AbortSignal, 'a signal is passed');
+  assert.equal((signals[0] as AbortSignal).aborted, false);
+  env.fetch = (async () => { throw new DOMException('The operation was aborted due to timeout', 'TimeoutError'); }) as typeof fetch;
+  await assert.rejects(() => gh(env).openPrs(), (e: any) => e instanceof GitHubError && e.status === 0 && e.message === GITHUB_TIMEOUT);
+  assert.equal(GITHUB_TIMEOUT, 'GitHub did not answer in time.');
+  // A body that stops arriving is the same timeout.
+  env.fetch = (async () => new Response(new ReadableStream({ start(c) { c.error(new DOMException('timed out', 'TimeoutError')); } }), { status: 200 })) as typeof fetch;
+  await assert.rejects(() => gh(env).openPrs(), (e: any) => e instanceof GitHubError && e.status === 0 && e.message === GITHUB_TIMEOUT);
+});
+
+test('GITHUB_REPO is trimmed before it goes into the address', async () => {
+  const g = fakeGitHub({ prs: [fakePr({ number: 1 })] });
+  assert.deepEqual((await gh({ ...envFor(g), GITHUB_REPO: '  o/r \n' }).openPrs()).map(p => p.number), [1]);
 });
