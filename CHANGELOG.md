@@ -24,7 +24,7 @@ All notable changes to this package are documented here. The format follows [Kee
 - **The middleware gate and the `a_review_pass` cookie**, replaced by the `vercel.json` gate and `a_review_key`.
 - **The agent tool `report_review_build`.** There are now 59 tools.
 
-**Action needed:** (1) run the migration (INSTALL step 3) before or with the update. It is safe to run twice. (2) On a site that uses the review site, follow INSTALL step 13 with the Owner's yes: create the GitHub token, set `GITHUB_REPO`, `GITHUB_TOKEN` and `GITHUB_WEBHOOK_SECRET` on Production, add the webhook to `https://<live domain>/admin/api/github` (check for a 200 under Recent deliveries), and set Vercel's Ignored Build Step to skip the `review-build` branch. (3) Stop running the rebuild script, and remove any `middleware.ts` that was copied in only for the review gate. When updating, keep `analytics/review-pages.json` as you keep `config.js`. A site that does not use a review site needs nothing else.
+**Action needed:** (1) run the migration (INSTALL step 3) before or with the update. It is safe to run twice. (2) On a site that uses the review site, follow INSTALL step 13 with the Owner's yes: create the GitHub token, set `GITHUB_REPO`, `GITHUB_TOKEN` and `GITHUB_WEBHOOK_SECRET` on Production, add the webhook to `https://<live domain>/admin/api/github` (check for a 200 under Recent deliveries), and set Vercel's Ignored Build Step to skip the `review-build` branch. (3) Stop running the rebuild script. The old gate was only ever copied into the review branch, so no site has it on main. When updating, keep `analytics/review-pages.json` as you keep `config.js`. A site that does not use a review site needs nothing else.
 
 ## [0.17.0] 2026-11-30: a review queue and a review site
 
