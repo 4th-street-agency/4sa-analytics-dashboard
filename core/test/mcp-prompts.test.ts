@@ -47,7 +47,7 @@ test('tools/list has every core tool; the four prompt writes are not read only, 
     assert.ok(!/[\u2013\u2014]/.test(t.description + JSON.stringify(t.inputSchema)), `${name}: no dashes`);
   }
   assert.equal(tools.find(x => x.name === 'delete_target_prompt').annotations.destructiveHint, true);
-  assert.deepEqual(tools.filter(x => x.annotations.destructiveHint).map(x => x.name), ['remove_competitor', 'delete_target_prompt', 'delete_ab_draft', 'remove_from_review_queue'], 'only the deletes are destructive');
+  assert.deepEqual(tools.filter(x => x.annotations.destructiveHint).map(x => x.name), ['remove_competitor', 'delete_target_prompt', 'delete_ab_draft'], 'only the deletes are destructive');
   assert.match(tools.find(x => x.name === 'add_target_prompts').description, /never runs a check and spends nothing/);
   assert.match(tools.find(x => x.name === 'delete_target_prompt').description, /stops being checked and leaves the Target prompts page\. Its checks still count toward this month's spend\./, 'the page confirm words');
 });
