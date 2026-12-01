@@ -70,6 +70,11 @@
       const d = day(k.mergedAt); if (d) bits.push(`Shipped ${d}`);
     }
     if (k.column !== 'shipped' && k.pages.some(p => p.approvedEarlier && !p.approved)) bits.push('Approved an earlier version');
+    // A PR whose only row is the site-wide one carries the approval on the card itself.
+    if (!k.pages.length && k.siteWide && k.column !== 'shipped') {
+      if (k.column === 'approved' && k.approvedBy) bits.push(`Approved by ${k.approvedBy}`);
+      else if (k.column !== 'approved' && k.approvedEarlier) bits.push('Approved an earlier version');
+    }
     const tg = tags(c, k), t = c.esc(k.title);
     return `<li class="rb-card" data-rb-card="${k.pr}">
       <div class="rb-top"><button type="button" class="rb-t" data-rb-open="${k.pr}" aria-label="${t}, #${k.pr}. Show its pages">${t}</button><span class="rb-num">#${k.pr}</span></div>
@@ -112,7 +117,7 @@
   }
   function panelHtml(c, k) {
     const open = OPEN_LANES.has(k.column), url = safeUrl(k.url);
-    const rows = k.pages.length ? k.pages : (k.siteWide && open ? [{ path: '', kind: k.kind, approved: k.column === 'approved', approvedBy: null, approvedEarlier: false, openComments: k.openComments }] : []);
+    const rows = k.pages.length ? k.pages : (k.siteWide && open ? [{ path: '', kind: k.kind, approved: k.column === 'approved', approvedBy: k.approvedBy || null, approvedEarlier: !!k.approvedEarlier, openComments: k.openComments }] : []);
     const tg = tags(c, k);
     return `<div class="rb-panel" data-rb-panel="${k.pr}">
       <p class="rb-meta">${c.esc(k.author ? `By ${k.author}. ` : '')}${url ? `<a href="${c.esc(url)}" target="_blank" rel="noopener">View the pull request</a>` : ''}</p>
@@ -132,7 +137,9 @@
     if (Proto.onLeave) Proto.onLeave(() => ac.abort());
     const byPr = pr => cards.find(k => k.pr === pr) || null;
     const lanes = el.querySelector('[data-rb-lanes]');
-    const sig = () => JSON.stringify(cards.map(k => [k.pr, k.column, k.head, k.openComments, k.pages.map(p => [p.path, p.approved, p.approvedEarlier, p.openComments])]));
+    // Every field a card renders (reason, title, draft, siteWide, kind, builtHead, approvedBy ...) is in the signature, so a poll that
+    // changes any of them redraws.
+    const sig = () => JSON.stringify(cards);
     const shape = () => sig() + JSON.stringify(site);
     let shown = shape(), busy = 0;
     const redraw = () => {
@@ -180,7 +187,7 @@
       const k = byPr(panel.pr);
       if (!k) return;
       panel.body.querySelectorAll('[data-rb-pp]').forEach(li => {
-        const p = k.pages.find(x => x.path === li.dataset.rbPp) || (k.pages.length ? null : { approved: k.column === 'approved', approvedBy: null, approvedEarlier: false });
+        const p = k.pages.find(x => x.path === li.dataset.rbPp) || (k.pages.length ? null : { approved: k.column === 'approved', approvedBy: k.approvedBy || null, approvedEarlier: !!k.approvedEarlier });
         if (!p) return;
         const sw = li.querySelector('[data-rb-approve]'), lab = li.querySelector('[data-rb-swl]');
         if (sw) sw.setAttribute('aria-checked', String(!!p.approved));

@@ -227,5 +227,37 @@ export async function run({ open, ok, BASE, OUT, AXE, errors }) {
     }
     await ctx.close();
   }
+  // ---- a poll that changes only a card's reason, and the site-wide approval fields ----
+  {
+    const s = state();
+    const { ctx, page } = await open(1280, 900, s, { url: URL_ });
+    await ready(page);
+    s.board.cards.find(k => k.pr === 101).reason = 'Its preview is ready to check';
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.waitForFunction(() => (document.querySelector('[data-rb-card="101"] [data-rb-reason]') || {}).textContent === 'Its preview is ready to check', null, { timeout: 5000 }).catch(() => {});
+    const t = await card(page, 101).locator('[data-rb-reason]').innerText();
+    ok('review board: a poll that changes only a card\'s reason redraws the card', t === 'Its preview is ready to check', t);
+    const k = s.board.cards.find(x => x.pr === 107);
+    Object.assign(k, { column: 'approved', approvedBy: 'sam', approvedEarlier: false });
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.waitForFunction(() => document.querySelector('[data-rb-lane="approved"] [data-rb-card="107"]'), null, { timeout: 5000 }).catch(() => {});
+    const m = await card(page, 107).locator('.rb-meta').innerText();
+    await card(page, 107).locator('.rb-t').click();
+    await page.waitForSelector('.fx-host.fx-open [data-rb-panel="107"]');
+    const lab = await page.locator('.fx-host.fx-open [data-rb-swl]').innerText();
+    ok('review board: a site-wide PR approved by someone shows "Approved by <name>" on the card and in the panel', /Approved by sam/.test(m) && lab === 'Approved by sam', JSON.stringify({ m, lab }));
+    await ctx.close();
+  }
+  {
+    const s = state(x => { Object.assign(x.board.cards.find(k => k.pr === 107), { approvedEarlier: true }); });
+    const { ctx, page } = await open(1280, 900, s, { url: URL_ });
+    await ready(page);
+    const m = await card(page, 107).locator('.rb-meta').innerText();
+    await card(page, 107).locator('.rb-t').click();
+    await page.waitForSelector('.fx-host.fx-open [data-rb-panel="107"]');
+    const lab = await page.locator('.fx-host.fx-open [data-rb-swl]').innerText();
+    ok('review board: a site-wide PR approved at an earlier version says so on the card and in the panel', /Approved an earlier version/.test(m) && lab === 'Approved an earlier version', JSON.stringify({ m, lab }));
+    await ctx.close();
+  }
   ok('review board: the board raised no page or console error', errors.length === e0, errors.slice(e0).join(' | '));
 }

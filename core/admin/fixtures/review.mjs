@@ -68,7 +68,7 @@ export function queueData() {
 // ---- The review board: what GET /admin/api/review?action=board answers (core/server/review-queue.ts PrCard, ReviewSite) ----
 const BT = '2026-11-30T14:00:00.000Z';
 const pg = (path, o) => ({ path, kind: 'changed', approved: false, approvedBy: null, approvedEarlier: false, openComments: 0, ...o });
-const pcard = o => ({ pr: 0, title: '', url: 'https://github.sample.test/org/site/pull/' + o.pr, author: 'jo', draft: false, head: 'h' + o.pr, builtHead: null, kind: 'changed', pages: [], siteWide: false,
+const pcard = o => ({ pr: 0, title: '', url: 'https://github.sample.test/org/site/pull/' + o.pr, author: 'jo', draft: false, head: 'h' + o.pr, builtHead: null, kind: 'changed', pages: [], siteWide: false, approvedBy: null, approvedEarlier: false,
   column: 'on_review_site', reason: null, openComments: 0, mergedAt: null, updatedAt: BT, ...o });
 
 /** A fresh, mutable board: one card in every lane, a GitHub draft, a site-wide PR, a PR with no page, a clash reason. Neutral names only. */

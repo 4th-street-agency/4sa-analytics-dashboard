@@ -1082,7 +1082,14 @@
   // along, so a page that bounced straight back arrives here with _rk=1 in the address. Sent back once is fair (the key may
   // be one build old); sent back twice is a loop, so the card says what is wrong and stops.
   const LOOP = 'This review site needs a rebuild before this page can open.';
-  const bounced = new URLSearchParams(location.search).get('_rk') === '1';
+  // _rk=1 can be lost on the way (a platform route may drop the query), so the real signal is a record in sessionStorage:
+  // { next, at } written when this card sends a visitor on. Reached again for the same next within 20 seconds, signed in,
+  // it is a loop. _rk=1 on its own, with no matching record, is not enough: it can outlive a key change in the address bar.
+  const BOUNCE = 'a_review_bounce', BOUNCE_MS = 20000;
+  const bounceGet = () => { try { const r = JSON.parse(sessionStorage.getItem(BOUNCE) || 'null'); return r && typeof r.next === 'string' && typeof r.at === 'number' ? r : null; } catch { return null; } };
+  const bounceSet = next => { try { sessionStorage.setItem(BOUNCE, JSON.stringify({ next, at: Date.now() })); } catch {} };
+  const bounceClear = () => { try { sessionStorage.removeItem(BOUNCE); } catch {} };
+  const bounced = next => { const r = bounceGet(); return !!r && r.next === next && Date.now() - r.at >= 0 && Date.now() - r.at < BOUNCE_MS; };
   function reviewLanding(next) {
     const u = new URL(next, location.origin);
     u.searchParams.set('_4sa_review', '1');
@@ -1149,9 +1156,12 @@
     // The review site's gate sends someone whose review pass ran out to /admin/?next=<page>. If they are still signed in
     // they go straight back to the page, with the overlay on. Only on the review site: elsewhere ?next= is ignored here.
     if (auth.signedIn && reviewSite && signinNext) {
-      if (bounced) { showLoop(); return; }
+      if (bounced(signinNext)) { showLoop(); return; }
+      bounceSet(signinNext);
       location.replace(reviewLanding(signinNext)); return;
     }
+    // Anything else is a normal visit: the last trip, if any, got where it was going.
+    bounceClear();
     // Someone who signs in here is on the team or at the client, so this browser's visits to the site are internal.
     if (auth.signedIn && P.tagDevice) P.tagDevice();
     fillWho(); markEnv();
