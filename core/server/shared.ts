@@ -60,6 +60,12 @@ export interface Env {
   ANALYTICS_REVIEW_SITE?: string;
   /** Optional, on Production: the review site's address, where the dashboard sends people to comment on a queued page. */
   ANALYTICS_REVIEW_URL?: string;
+  /** Optional, enables the review board: the site's GitHub repository as "owner/name". Same-repo pull requests only. See github.ts. */
+  GITHUB_REPO?: string;
+  /** Optional, enables the review board: a fine-grained token for that repository (contents, pull requests and deployments). Never logged. */
+  GITHUB_TOKEN?: string;
+  /** Optional: the secret the repository webhook signs its deliveries with. Deliveries that do not match are refused. Never logged. */
+  GITHUB_WEBHOOK_SECRET?: string;
   /** Set by Vercel on a deploy: the commit it was built from. The review site reports it at /admin/api/review/site. */
   VERCEL_GIT_COMMIT_SHA?: string;
   /** Site name and domain for settings.site. The domain falls back to the request host. */
