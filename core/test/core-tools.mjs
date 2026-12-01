@@ -6,7 +6,7 @@ export const CORE_TOOLS = ['get_client', 'get_client_modules', 'search_queries',
   'refresh_domain_authority', 'get_site_health', 'run_site_audit', 'list_ai_citations', 'get_prompt_detail', 'add_target_prompts', 'update_target_prompt', 'delete_target_prompt', 'set_prompt_settings', 'run_ai_platform_prompts', 'find_platform_divergence',
   'list_alerts', 'get_client_content', 'index_client_site', 'list_audits', 'get_audit', 'create_audit', 'suggest_audit_prompts',
   'list_ab_tests', 'get_ab_test', 'create_ab_test', 'update_ab_test', 'start_ab_test', 'stop_ab_test', 'declare_ab_winner', 'delete_ab_draft', 'get_heatmap',
-  'list_review_comments', 'resolve_review_comment', 'list_review_queue', 'queue_page_for_review', 'remove_from_review_queue', 'report_review_build'];
+  'list_review_comments', 'resolve_review_comment', 'list_review_queue', 'queue_page_for_review', 'remove_from_review_queue'];
 
 /** What is wrong with a tool list: core names missing, and names listed twice. Empty lists mean it is fine. */
 export function coreToolProblems(names) {

@@ -2,7 +2,7 @@
 // openComments and resolveComment in review.ts, as the review route does.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { approveQueued } from '../server/review-queue.ts';
+import { syncPrs, type PrSnapshot } from '../server/review-queue.ts';
 import { handle } from '../server/router.ts';
 import { hashKey, newKey, prefixOf } from '../server/agent-keys.ts';
 import type { Env, Query } from '../server/shared.ts';
@@ -121,83 +121,48 @@ test('an unknown, already resolved or malformed id says so', async () => {
   assert.equal((await tool(env, 'resolve_review_comment', {})).isError, true);
 });
 
-// ---------- The review queue tools ----------
+// ---------- The review board tools ----------
 
 const PAGE = { path: '/new-guide', title: 'New guide', kind: 'new', branch: 'page/new-guide' };
+const SENTENCE = 'Pages now come from pull requests: open a pull request for the page and it appears on the review board.';
+const snap = (pr: number, over: Partial<PrSnapshot> = {}): PrSnapshot => ({ pr, title: `Pull ${pr}`, url: `https://example.test/pull/${pr}`, author: 'sam', draft: false, head: `head${pr}`,
+  state: 'open', mergedAt: null, pages: [{ path: '/new-guide', kind: 'new' }], siteWide: false, inSrc: true, reason: null, ...over });
 
-test('queue_page_for_review then list_review_queue lists it', async () => {
-  const { env } = await setup();
-  const added = await tool(env, 'queue_page_for_review', { ...PAGE, note: 'Draft 2' });
-  assert.equal(added.isError, false);
-  assert.equal(added.data.row.path, '/new-guide');
+test('list_review_queue returns the board cards', async () => {
+  const { q, env } = await setup();
+  assert.deepEqual((await tool(env, 'list_review_queue')).data.cards, []);
+  await syncPrs(q, [snap(7), snap(8, { pages: [], inSrc: false })], new Date());
   const listed = await tool(env, 'list_review_queue');
-  assert.equal(listed.data.rows.length, 1);
-  assert.deepEqual(Object.keys(listed.data.rows[0]).sort(),
-    ['approved', 'approvedEarlier', 'branch', 'clash', 'kind', 'note', 'openComments', 'path', 'state', 'title']);
-  assert.equal(listed.data.rows[0].note, 'Draft 2');
+  assert.equal(listed.isError, false);
+  assert.deepEqual(listed.data.cards.map((c: any) => [c.pr, c.column]), [[7, 'draft'], [8, 'no_page']]);
+  assert.equal(listed.data.cards[0].pages[0].path, '/new-guide');
   assert.equal(listed.data.site.sha, null);
 });
 
-test('queue_page_for_review is recorded as the agent, and refuses a branch of ../main', async () => {
+test('the two queue tools answer that pages come from pull requests, and change nothing', async () => {
   const { q, env } = await setup();
-  await tool(env, 'queue_page_for_review', PAGE);
-  assert.equal((await q(`SELECT added_by FROM a_review_queue`, []))[0]!.added_by, 'agent:master');
-  const bad = await tool(env, 'queue_page_for_review', { ...PAGE, path: '/other', branch: '../main' });
-  assert.equal(bad.isError, true);
-  assert.match(bad.data.error, /branch/);
-  assert.equal((await tool(env, 'queue_page_for_review', { ...PAGE, path: '/x', kind: 'gone' })).isError, true);
+  const added = await tool(env, 'queue_page_for_review', PAGE);
+  assert.deepEqual([added.isError, added.data.message], [false, SENTENCE]);
+  const removed = await tool(env, 'remove_from_review_queue', { path: '/new-guide' });
+  assert.deepEqual([removed.isError, removed.data.message], [false, SENTENCE]);
+  assert.equal((await q(`SELECT count(*)::int AS n FROM a_review_queue`, []))[0]!.n, 0);
 });
 
-test('remove_from_review_queue removes it and is marked destructive', async () => {
+test('there are 59 tools and report_review_build is gone', async () => {
   const { env } = await setup();
-  await tool(env, 'queue_page_for_review', PAGE);
-  const tools = (await rpc(env, MASTER, 'tools/list')).result.tools as any[];
-  assert.equal(tools.find(t => t.name === 'remove_from_review_queue').annotations.destructiveHint, true);
-  assert.equal(tools.find(t => t.name === 'queue_page_for_review').annotations.destructiveHint, undefined);
-  const r = await tool(env, 'remove_from_review_queue', { path: '/New-Guide/' });
-  assert.deepEqual([r.isError, r.data.removed], [false, true]);
-  assert.equal((await tool(env, 'list_review_queue')).data.rows.length, 0);
-  const again = await tool(env, 'remove_from_review_queue', { path: '/new-guide' });
-  assert.deepEqual([again.isError, again.data.error], [true, 'That page is not in the review queue.']);
+  const names = ((await rpc(env, MASTER, 'tools/list')).result.tools as any[]).map(t => t.name);
+  assert.equal(names.length, 59);
+  assert.ok(!names.includes('report_review_build'));
 });
 
-test('report_review_build moves a row to on_review_site', async () => {
-  const { env } = await setup();
-  await tool(env, 'queue_page_for_review', PAGE);
-  const r = await tool(env, 'report_review_build', { sha: 'abc123', branches: ['page/new-guide'], heads: { 'page/new-guide': 'def456' }, deployed: true });
-  assert.deepEqual([r.isError, r.data.moved], [false, 1]);
-  const row = (await tool(env, 'list_review_queue')).data.rows[0];
-  assert.equal(row.state, 'on_review_site');
-  assert.equal((await tool(env, 'list_review_queue')).data.site.sha, 'abc123');
-  const bad = await tool(env, 'report_review_build', { sha: 'abc', branches: ['../x'], deployed: true });
-  assert.equal(bad.isError, true);
-  const many = await tool(env, 'report_review_build', { sha: 'abc', branches: Array.from({ length: 101 }, (_, i) => `page/p${i}`), deployed: true });
-  assert.equal(many.isError, true);
-});
-
-test('report_review_build checks shippedHeads like heads, and copies an approval only for the approved commit', async () => {
-  const { q, env } = await setup();
-  await tool(env, 'queue_page_for_review', PAGE);
-  await tool(env, 'report_review_build', { sha: 'abc123', branches: ['page/new-guide'], heads: { 'page/new-guide': 'def456' }, deployed: true });
-  await approveQueued(q, PAGE.path, true, 'person@sample.test', new Date());
-  for (const bad of [{ 'page/new-guide': 'not hex!' }, { '../x': 'def456' }, { 'page/new-guide': 'a'.repeat(65) }]) {
-    const r = await tool(env, 'report_review_build', { sha: 'abc', branches: [], shipped: ['page/new-guide'], shippedHeads: bad, deployed: true });
-    assert.equal(r.isError, true, JSON.stringify(bad));
-  }
-  assert.equal((await tool(env, 'list_review_queue')).data.rows.length, 1, 'a refused report moves nothing');
-  const ok = await tool(env, 'report_review_build', { sha: 'abc', branches: [], shipped: ['page/new-guide'], shippedHeads: { 'page/new-guide': 'def456' }, deployed: true });
-  assert.deepEqual([ok.isError, ok.data.moved], [false, 1]);
-  assert.equal((await q(`SELECT count(*)::int AS n FROM a_review_signoff`))[0]!.n, 1);
-});
-
-test('the read-only key sees list_review_queue and not the three writers', async () => {
+test('the read-only key sees list_review_queue and not the two writers', async () => {
   const { q, env } = await setup();
   const read = await agentKey(q, 'read');
   const names = ((await rpc(env, read.secret, 'tools/list')).result.tools as any[]).map(t => t.name);
   assert.ok(names.includes('list_review_queue'));
-  for (const w of ['queue_page_for_review', 'remove_from_review_queue', 'report_review_build']) assert.ok(!names.includes(w), w);
+  for (const w of ['queue_page_for_review', 'remove_from_review_queue']) assert.ok(!names.includes(w), w);
   const all = (await rpc(env, MASTER, 'tools/list')).result.tools as any[];
-  for (const name of ['list_review_queue', 'queue_page_for_review', 'remove_from_review_queue', 'report_review_build']) {
+  for (const name of ['list_review_queue', 'queue_page_for_review', 'remove_from_review_queue']) {
     const t = all.find(x => x.name === name);
     assert.match(t.description, /Free\.$/, name);
     assert.ok(!/[–—]/.test(t.description + JSON.stringify(t.inputSchema)), `${name}: no dashes`);
