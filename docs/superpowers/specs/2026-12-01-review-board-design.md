@@ -131,10 +131,12 @@ trigger):
    4), built from the file as it stands after the merges, then parsed again and checked that both gate rules are present.
    Any failure stops the build with the reason on the board; nothing is published.
 5. **Publish:** move `refs/heads/review` to that commit, checking the expected old value first. Vercel deploys it.
-6. **Confirm:** the `deployment_status` webhook for that commit, or, when none arrives, the commit's status read on the
-   next trigger or board view.
+6. **Confirm:** the `deployment_status` webhook for that commit (one for `review-build` is ignored, since it ends on the
+   same commit), or, when none arrives, the commit's status read by the daily job, or by a board view once the build
+   started over 2 minutes ago.
    - Success: run the probe (section 5). Pass: the build becomes current, the key generation moves on, cards move to
-     **On the review site**. Fail: the build is not current, and the board says why.
+     **On the review site**. Fail: the build is not current, the board says why, and
+     `review` moves back to the last good build when there is one, so the deploy that failed the check does not stay live.
    - Failure: the board shows "The review site did not build with these pages together", with the Vercel log link. The
      last good build stays live.
 
@@ -153,7 +155,7 @@ the site's production functions: a few calls per PR change, nothing per page vie
 - **The key:** `key(n) = base64url(HMAC-SHA256(ANALYTICS_SECRET, 'review-key.v1.' + n))`, generation `n` in
   `a_review_site.key_gen`. A build accepts `key(n)` and `key(n + 1)`. The dashboard hands out `key(n)`, and moves to `n + 1`
   when that build passes its probe, compare and set on `n`. Every build rotates the key, so a copied cookie and a removed
-  allowlist entry stop working at the next build.
+  allowlist entry stop working within two builds; sign-out clears the cookie at once.
 - **The cookie** `a_review_key` (HttpOnly, Secure, SameSite=Lax, Path=/, 12 hours) is set on the review deploy at sign-in,
   handoff, `me` and a review read, and cleared at sign-out. It replaces `a_review_pass`.
 - **No redirect loop:** the sign-in card returns a signed-in visitor to the page with `_rk=1`. If the page sends them
@@ -163,7 +165,9 @@ the site's production functions: a few calls per PR change, nothing per page vie
 
 Run by the dashboard against the review address, redirects not followed, on one page from the build:
 
-1. No cookie: 307, `Location` starting `/admin/?next=/`.
+1. No cookie: 307, a `Location` on the review address itself, path `/admin/`, with a `next` that starts with `/` once
+   decoded. Vercel compiles `/admin/?next=/:path` to `/admin/?next=%2F<path>`, so the `Location` is parsed, not compared
+   as text.
 2. A wrong key: the same.
 3. The key the build hands out next: anything but a redirect to `/admin/`, and `x-robots-tag: noindex, nofollow`.
 

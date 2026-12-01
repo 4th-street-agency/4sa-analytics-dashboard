@@ -11,8 +11,8 @@
 //       default when the Owner leaves the type as it is). 400 no X-GitHub-Delivery, or a payload that is not a JSON object.
 //   200 { ok: true, duplicate: true } a delivery id already in a_github_events: nothing else happens.
 //   200 { ok: true, ignored: true } recorded, nothing to do: a push to any branch but main (review and review-build
-//       included), a pull_request action that changes nothing on the board, a deployment_status still in progress, and
-//       any other event.
+//       included), a pull_request action that changes nothing on the board, a deployment_status still in progress, a
+//       deployment_status whose deployment.ref is review-build, and any other event.
 //   202 { ok: true, queued: true } recorded; the work runs after the reply (afterReply):
 //       pull_request opened, reopened, synchronize, closed, edited, ready_for_review: maybeBuild, which reads the pull
 //         requests from GitHub itself, so a late or repeated payload never decides anything.
@@ -26,14 +26,13 @@
 //
 // The review-build job, daily (registered here, as other modules register theirs; jobs.ts cannot import the build, as
 // the build imports modules that import jobs.ts). On only when GITHUB_TOKEN is set:
-//   1. while the last build waits for its deploy (status published), its commit status: success or failure confirms it
-//      (confirmBuild); pending or none leaves it;
+//   1. checkPublished (review-build.ts): while the last build waits for its deploy (status published), its commit status;
+//      success or failure confirms it (confirmBuild), pending or none leaves it;
 //   2. maybeBuild(..., 'daily');
 //   3. drops a_github_events rows over 30 days old, whatever 1 and 2 did.
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { gh } from './github.ts';
 import { registerJob, type Job } from './jobs.ts';
-import { confirmBuild, maybeBuild, MAIN_PUSHED } from './review-build.ts';
+import { checkPublished, confirmBuild, maybeBuild, MAIN_PUSHED } from './review-build.ts';
 import { db, guard, json, nowOf, redactSecrets, type Env, type Query } from './shared.ts';
 
 /** GitHub's own cap on a payload. A host may cap lower (a Vercel function takes 4.5 MB). */
@@ -114,6 +113,9 @@ function dispatch(event: string, p: Record<string, any>): Work {
     const sha = String(p.deployment?.sha ?? '');
     const failed = state === 'failure' || state === 'error';
     if ((state !== 'success' && !failed) || !sha) return null;
+    // review-build ends on the same commit as review, and its deploys are skipped (Ignored Build Step), so its status says
+    // nothing about the review site. Vercel may name the ref by branch or by sha, so only review-build is refused.
+    if (p.deployment?.ref === 'review-build') return null;
     const rawLog = p.deployment_status?.target_url || p.deployment_status?.log_url;
     const logUrl = typeof rawLog === 'string' && rawLog ? rawLog : null;
     return {
@@ -179,15 +181,8 @@ export const reviewBuildJob: Job = {
   async run({ q, env }) {
     const notes: string[] = [];
     try {
-      const r = (await q(`SELECT status, build_sha FROM a_review_site WHERE id = 1`, []))[0];
-      const sha = r?.build_sha === null || r?.build_sha === undefined ? '' : String(r.build_sha);
-      if (r?.status === 'published' && sha && env.GITHUB_REPO) {
-        const state = await gh(env).previewState(sha);
-        if (state === 'success' || state === 'failure') {
-          await confirmBuild(q, env, nowOf(env), sha, state, null);
-          notes.push(`The review build's deploy: ${state}.`);
-        }
-      }
+      const seen = await checkPublished(q, env, nowOf(env));
+      if (seen) notes.push(seen);
       const built = await maybeBuild(q, env, nowOf(env), 'daily');
       notes.push(built.note);
     } finally {

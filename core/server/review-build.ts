@@ -30,6 +30,7 @@ export const NEWER_BUILDING = 'A newer version is building';
 export const WORKFLOWS = 'Changes GitHub workflows, so it is not built here';
 export const DEPLOY_FAILED = 'The review site did not build with these pages together';
 export const REVIEW_MOVED = 'The review branch moved during the build; it will run again.';
+export const ROLLED_BACK = 'The review site was rolled back to the last good build.';
 /** maybeBuild's why for a push to main: main moved, so the review site is rebuilt even when no PR changed. */
 export const MAIN_PUSHED = 'main';
 
@@ -315,7 +316,9 @@ export async function maybeBuild(q: Query, env: Env, now: Date, why: string): Pr
 const isRedirect = (s: number): boolean => s >= 300 && s < 400;
 
 /** The three gate checks on one page of the review site, redirects not followed: no cookie and a wrong key must answer 307
- * to /admin/?next=/, and the next key must not be sent to /admin/ and must carry x-robots-tag: noindex, nofollow. */
+ * to /admin/ on the review site's own origin with a next that starts with /, and the next key must not be sent to /admin/
+ * and must carry x-robots-tag: noindex, nofollow. The Location is parsed, not compared as text, because Vercel compiles
+ * the gate's /admin/?next=/:path to /admin/?next=%2F<path>: query values are percent encoded. Both forms pass. */
 export async function probeReviewSite(env: Env, path: string, keys: { wrong: string; next: string }): Promise<{ ok: boolean; note: string | null }> {
   const base = env.ANALYTICS_REVIEW_URL;
   if (!base) return { ok: false, note: 'ANALYTICS_REVIEW_URL is not set.' };
@@ -333,7 +336,7 @@ export async function probeReviewSite(env: Env, path: string, keys: { wrong: str
     const onSite = target !== null && target.origin === url.origin;
     return {
       status: res.status,
-      toSignIn: res.status === 307 && onSite && (target!.pathname + target!.search).startsWith('/admin/?next=/'),
+      toSignIn: res.status === 307 && onSite && target!.pathname === '/admin/' && (target!.searchParams.get('next') ?? '').startsWith('/'),
       toAdmin: isRedirect(res.status) && onSite && /^\/admin(\/|$)/.test(target!.pathname),
       noindex: robots.includes('noindex') && robots.includes('nofollow')
     };
@@ -353,10 +356,26 @@ export async function probeReviewSite(env: Env, path: string, keys: { wrong: str
   }
 }
 
+/** Step 6's fallback when no deployment_status arrives: while the last build waits for its deploy (status published),
+ * its commit's Vercel status. Success or failure confirms it (confirmBuild) and returns a note; pending or none, any other
+ * status, or no GitHub settings does nothing and returns null. Called by the daily job and by opening the board. */
+export async function checkPublished(q: Query, env: Env, now: Date): Promise<string | null> {
+  const r = (await q(`SELECT status, build_sha FROM a_review_site WHERE id = 1`, []))[0];
+  const sha = r?.build_sha === null || r?.build_sha === undefined ? '' : String(r.build_sha);
+  if (r?.status !== 'published' || !sha) return null;
+  const g = github(env);
+  if (typeof g === 'string') return null;
+  const state = await g.previewState(sha);
+  if (state !== 'success' && state !== 'failure') return null;
+  await confirmBuild(q, env, now, sha, state, null);
+  return `The review build's deploy: ${state}.`;
+}
+
 /** Step 6. Vercel's word on a commit; only the commit last published, while it waits, counts. Failure keeps the last good
  * build and says so with the log link. Success runs the probe on the first page of the first built PR (else /): a pass
  * makes the build current, moves key_gen from n to n + 1 (compare and set on n), and records each built PR's head; a
- * PR left out of this build loses the head it had in the last one. */
+ * PR left out of this build loses the head it had in the last one. A fail is probe_failed, and review moves back to the
+ * last good build (a_review_site.sha) when there is one, so the deploy that failed the check does not stay live. */
 export async function confirmBuild(q: Query, env: Env, now: Date, sha: string, state: 'success' | 'failure', logUrl: string | null): Promise<void> {
   await ensureRow(q);
   const site = await readSite(q);
@@ -378,7 +397,22 @@ export async function confirmBuild(q: Query, env: Env, now: Date, sha: string, s
   }
   const probe = await probeReviewSite(env, path, { wrong: randomBytes(32).toString('base64url'), next: reviewKey(env, n + 1) });
   if (!probe.ok) {
-    await q(`UPDATE a_review_site SET status = 'probe_failed', status_note = $2::text WHERE ${waiting}`, [sha, `The review site failed its gate check. ${probe.note}`]);
+    // The deploy that failed its gate check is live on the review address, so review goes back to the last good build
+    // (sha, the last build confirmed current) when there is one. Only the call that moved the row to probe_failed does it.
+    const note = `The review site failed its gate check. ${probe.note}`;
+    const failed = await q(`UPDATE a_review_site SET status = 'probe_failed', status_note = $2::text WHERE ${waiting} RETURNING sha`, [sha, note]);
+    const lastGood = failed[0]?.sha === null || failed[0]?.sha === undefined ? '' : String(failed[0].sha);
+    if (!lastGood || lastGood === sha) return;
+    const g = github(env);
+    let after: string;
+    try {
+      if (typeof g === 'string') throw new Error(g);
+      await g.setRef('review', lastGood);
+      after = ROLLED_BACK;
+    } catch (err) {
+      after = `Moving the review site back to the last good build failed: ${err instanceof Error ? err.message : String(err)}`;
+    }
+    await q(`UPDATE a_review_site SET status_note = $2::text WHERE id = 1 AND build_sha = $1::text AND status = 'probe_failed'`, [sha, `${note} ${after}`]);
     return;
   }
   const at = now.toISOString();

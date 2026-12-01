@@ -10,7 +10,7 @@
 //                                /admin/?signin=expired when the token is expired, used, unknown or its person is no
 //                                longer allowed. A refused link keeps its page: /admin/?signin=expired&next=<page> when
 //                                safeNext(next) is not /.
-//   POST /admin/api/logout      ends the session and clears the cookie
+//   POST /admin/api/logout      ends the session and clears the cookie (and the review key on the review deploy)
 //   GET  /admin/api/me           { signedIn: true, email, env, canEditFunnels, reviewSite, people: [{ email, lastSignIn }] } or 401 { signedIn: false }
 //                                env is this deploy (production, preview or development), so the dashboard reads its events
 // Tokens and sessions are stored only as keyed hashes (HMAC with ANALYTICS_SECRET). A sign-in token is hashed under the
@@ -308,7 +308,8 @@ export async function people(env: Env): Promise<Array<{ email: string; lastSignI
 }
 
 // POST /admin/api/logout ends this browser's session. With ?all=1 it ends every session of the person signed in,
-// on every browser (signed in only).
+// on every browser (signed in only). On the review deploy every answer here also clears the review key (keyClear), so
+// signing out ends review access in this browser at once; elsewhere keyClear is empty.
 export async function logout(request: Request, env: Env): Promise<Response> {
   return guard(async () => {
     if (request.method !== 'POST') return text('Use POST.', 405, { allow: 'POST' });
@@ -316,13 +317,13 @@ export async function logout(request: Request, env: Env): Promise<Response> {
     const q = db(env);
     if (new URL(request.url).searchParams.get('all') === '1') {
       const email = await sessionEmail(request, env);
-      if (!email) return withCookies(signedOut(), MARKER_CLEAR);
+      if (!email) return withCookies(signedOut(), MARKER_CLEAR, ...keyClear(env));
       await q(`DELETE FROM a_sessions WHERE email = $1::text`, [email]);
-      return withCookies(json({ ok: true }, 200, { 'set-cookie': sessionCookie('', 0) }), MARKER_CLEAR);
+      return withCookies(json({ ok: true }, 200, { 'set-cookie': sessionCookie('', 0) }), MARKER_CLEAR, ...keyClear(env));
     }
     const token = cookieValue(request, SESSION_COOKIE);
     if (token && token.length <= 100) await q(`DELETE FROM a_sessions WHERE hash = $1::text`, [keyedHash(env, 'session', token)]);
-    return withCookies(json({ ok: true }, 200, { 'set-cookie': sessionCookie('', 0) }), MARKER_CLEAR);
+    return withCookies(json({ ok: true }, 200, { 'set-cookie': sessionCookie('', 0) }), MARKER_CLEAR, ...keyClear(env));
   });
 }
 

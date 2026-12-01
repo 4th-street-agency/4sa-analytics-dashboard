@@ -2,7 +2,7 @@
 // Pull requests, files and addresses here are invented.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { confirmBuild, maybeBuild, probeReviewSite, refreshPrs, runBuild, MAIN_PUSHED } from '../server/review-build.ts';
+import { checkPublished, confirmBuild, maybeBuild, probeReviewSite, refreshPrs, runBuild, MAIN_PUSHED } from '../server/review-build.ts';
 import { TOKEN_REJECTED } from '../server/github.ts';
 import { reviewKey } from '../server/review-key.ts';
 import { listBoard } from '../server/review-queue.ts';
@@ -35,7 +35,9 @@ async function world(seed: Partial<FakeState> = {}) {
     const key = cookie?.match(/a_review_key=([^;]+)/)?.[1] ?? null;
     if (site.broken) return new Response('page', { status: 200 });
     if (key && gateKeys().includes(key)) return new Response('page', { status: 200, headers: { 'x-robots-tag': 'noindex, nofollow' } });
-    return new Response(null, { status: 307, headers: { location: `/admin/?next=${u.pathname}` } });
+    // As real Vercel answers: the gate's destination /admin/?next=/:path is compiled to /admin/?next=%2F$1, so the
+    // first slash of next is percent encoded (checked with @vercel/routing-utils 6.6.0).
+    return new Response(null, { status: 307, headers: { location: `/admin/?next=%2F${u.pathname.slice(1)}` } });
   }) as typeof fetch;
   const env: Env = makeEnv(q, { GITHUB_REPO: 'o/r', GITHUB_TOKEN: 'tok-secret', ANALYTICS_REVIEW_URL: REVIEW, fetch: fetchAll });
   /** Adds an open PR with its files and its head's preview state. */
@@ -412,6 +414,45 @@ test('confirmBuild success with a failing probe leaves the old build current', a
   assert.ok(cards.every(c => c.builtHead === null));
 });
 
+test('a failed probe with no last good build leaves review where it is and says only why', async () => {
+  const w = await published();
+  w.site.broken = true;
+  const before = w.g.state.refWrites.length;
+  await confirmBuild(w.q, w.env, later(3), w.sha, 'success', null);
+  const r = await w.row();
+  assert.equal(r.status, 'probe_failed');
+  assert.equal(w.g.state.refs.review, w.sha, 'nothing to roll back to');
+  assert.equal(w.g.state.refWrites.length, before, 'no ref is written');
+  assert.equal(r.status_note, 'The review site failed its gate check. Without a key, /a answered 200 instead of sending the visitor to sign in.');
+});
+
+test('a failed probe moves review back to the last good build and says so', async () => {
+  const w = await published();
+  await confirmBuild(w.q, w.env, later(3), w.sha, 'success', null);
+  const good = String((await w.row()).sha);
+  assert.equal(good, w.sha);
+  w.push(1, 'sha-1b', 'success');
+  await runBuild(w.q, w.env, later(5), 'test');
+  const ungated = String((await w.row()).build_sha);
+  assert.notEqual(ungated, good);
+  assert.equal(w.g.state.refs.review, ungated, 'the new build was published');
+  w.site.broken = true;
+  await confirmBuild(w.q, w.env, later(8), ungated, 'success', null);
+  const r = await w.row();
+  assert.equal(r.status, 'probe_failed');
+  assert.equal(w.g.state.refs.review, good, 'review is back on the last good build');
+  assert.deepEqual([w.g.state.refWrites.at(-1)!.branch, w.g.state.refWrites.at(-1)!.sha], ['review', good]);
+  assert.equal(r.sha, good, 'the last good build stays on record');
+  assert.equal(r.key_gen, 1, 'the key does not move');
+  assert.equal(r.status_note, 'The review site failed its gate check. Without a key, /a answered 200 instead of sending the visitor to sign in. '
+    + 'The review site was rolled back to the last good build.');
+  assert.deepEqual(writes(w.g), ['review', 'review-build'], 'only the two review refs are written');
+  // A later confirmation of the same commit changes nothing.
+  const n = w.g.state.refWrites.length;
+  await confirmBuild(w.q, w.env, later(9), ungated, 'success', null);
+  assert.equal(w.g.state.refWrites.length, n);
+});
+
 test('confirmBuild failure keeps the last good build and notes "The review site did not build with these pages together"', async () => {
   const w = await published();
   await confirmBuild(w.q, w.env, later(3), w.sha, 'failure', 'https://vercel.com/o/r/dpl_1');
@@ -476,6 +517,59 @@ test('probe: no cookie and a wrong key must be sent to sign in; the next key mus
   assert.equal((await probeReviewSite(w.env, '/p', keys)).ok, false, 'a redirect elsewhere still needs noindex');
   answers['a_review_key=good'] = new Response(null, { status: 308, headers: { location: '/p/', 'x-robots-tag': 'noindex, nofollow' } });
   assert.equal((await probeReviewSite(w.env, '/p', keys)).ok, true, 'anything but a redirect to /admin/');
+});
+
+test('probe: the sign-in Location is accepted encoded, as Vercel sends it, and literal; another origin fails', async () => {
+  const w = await world();
+  const keys = { wrong: 'nope', next: 'good' };
+  let gate = '';
+  w.env.fetch = (async (_i: any, init: any) => {
+    const cookie = new Headers(init.headers).get('cookie');
+    if (cookie === 'a_review_key=good') return new Response('x', { status: 200, headers: { 'x-robots-tag': 'noindex, nofollow' } });
+    return new Response(null, { status: 307, headers: { location: gate } });
+  }) as typeof fetch;
+  const probe = async (loc: string) => { gate = loc; return probeReviewSite(w.env, '/blog/post', keys); };
+  assert.deepEqual(await probe('/admin/?next=%2Fblog/post'), { ok: true, note: null }, 'encoded, as Vercel compiles /admin/?next=/:path');
+  assert.deepEqual(await probe('/admin/?next=%2Fblog%2Fpost'), { ok: true, note: null }, 'fully encoded');
+  assert.deepEqual(await probe('/admin/?next=/blog/post'), { ok: true, note: null }, 'literal');
+  assert.deepEqual(await probe(`${REVIEW}/admin/?next=%2Fblog/post`), { ok: true, note: null }, 'absolute, same origin');
+  assert.equal((await probe('https://elsewhere.sample.test/admin/?next=%2Fblog/post')).ok, false, 'another origin');
+  assert.equal((await probe('//elsewhere.sample.test/admin/?next=%2Fblog/post')).ok, false, 'another origin, scheme relative');
+  assert.equal((await probe('http://review.sample.test/admin/?next=%2Fblog/post')).ok, false, 'same host over http is another origin');
+  assert.equal((await probe('/admin/?next=blog/post')).ok, false, 'next must start with /');
+  assert.equal((await probe('/admin/?next=')).ok, false, 'an empty next');
+  assert.equal((await probe('/admin/')).ok, false, 'no next');
+  assert.equal((await probe('/admin?next=%2Fblog/post')).ok, false, 'the pathname must be /admin/');
+  assert.equal((await probe('/admin/x?next=%2Fblog/post')).ok, false, 'the pathname must be /admin/');
+});
+
+test('checkPublished: a published build is confirmed from its commit status; pending or none leaves it', async () => {
+  const w = await published();
+  w.g.state.statuses[w.sha] = [{ context: 'Vercel', state: 'pending' }];
+  assert.equal(await checkPublished(w.q, w.env, later(3)), null);
+  assert.deepEqual([(await w.row()).status, (await w.row()).key_gen], ['published', 0], 'pending: nothing');
+  delete w.g.state.statuses[w.sha];
+  assert.equal(await checkPublished(w.q, w.env, later(4)), null);
+  assert.equal((await w.row()).status, 'published', 'no status at all: nothing');
+  assert.equal(w.site.calls.length, 0, 'no probe while it waits');
+  w.g.state.statuses[w.sha] = [{ context: 'Vercel', state: 'success' }];
+  assert.equal(await checkPublished(w.q, w.env, later(5)), 'The review build\'s deploy: success.');
+  assert.deepEqual([(await w.row()).status, (await w.row()).key_gen, (await w.row()).sha], ['current', 1, w.sha]);
+  const calls = w.g.calls.length;
+  assert.equal(await checkPublished(w.q, w.env, later(6)), null);
+  assert.equal(w.g.calls.length, calls, 'a current build costs no GitHub call');
+});
+
+test('checkPublished: a failed deploy is recorded; no build or no GitHub settings does nothing', async () => {
+  const w = await published();
+  w.g.state.statuses[w.sha] = [{ context: 'Vercel', state: 'failure' }];
+  assert.equal(await checkPublished(w.q, w.env, later(3)), 'The review build\'s deploy: failure.');
+  assert.equal((await w.row()).status, 'deploy_failed');
+  const { q } = await newDb();
+  assert.equal(await checkPublished(q, makeEnv(q), T0), null);
+  const empty = await world();
+  assert.equal(await checkPublished(empty.q, empty.env, T0), null);
+  assert.equal(empty.g.calls.length, 0);
 });
 
 test('probe: no review address or no answer fails closed', async () => {

@@ -31,6 +31,16 @@ export async function run({ open, ok, BASE, AXE }) {
     await ctx.close();
   }
   {
+    // Exactly what Vercel sends: the gate's /admin/?next=/:path is compiled to /admin/?next=%2F$1, so only the first slash
+    // is encoded. The card decodes it and lands on the page.
+    const s = { signedIn: true, meExtra: { reviewSite: true } };
+    const { ctx, page } = await open(1440, 900, s, { url: BASE + '?next=%2Fblog/post', routes: page => page.route(u => u.pathname === '/blog/post', r => r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>post</title><p>post</p>' })) });
+    await page.waitForURL(u => u.pathname === '/blog/post', { timeout: 5000 }).catch(() => {});
+    const u = new URL(page.url());
+    ok('review next: Vercel\'s form /admin/?next=%2Fblog/post goes to /blog/post', u.pathname === '/blog/post' && u.searchParams.get('_4sa_review') === '1' && u.searchParams.get('_rk') === '1', page.url());
+    await ctx.close();
+  }
+  {
     // Sent straight back with _rk=1: no second redirect, the card says what is wrong.
     const hits = [];
     const s = { signedIn: true, meExtra: { reviewSite: true } };

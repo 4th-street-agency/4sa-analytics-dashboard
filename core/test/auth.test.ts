@@ -552,3 +552,37 @@ test('me says whether this deploy is the review site', async () => {
   assert.equal((await (await me(get('/admin/api/me', cookie), env)).json()).reviewSite, false, 'the live site says false');
   assert.equal((await (await me(get('/admin/api/me', cookie), reviewEnv(env))).json()).reviewSite, true, 'the review site says true');
 });
+
+test('logout on the review deploy clears the review key at once, for this browser and for every browser', async () => {
+  const { q } = await newDb();
+  const { env, sent } = withMail(makeEnv(q));
+  const review = reviewEnv(env);
+  const out = (cookie: string, all = false) =>
+    logout(new Request(`${SITE}/admin/api/logout${all ? '?all=1' : ''}`, { method: 'POST', headers: { cookie, origin: SITE } }), review);
+  const a = await signedIn(env, sent);
+  const one = await out(`${a.cookie}; a_review_key=${reviewKey(review, 0)}`);
+  assert.equal(one.status, 200);
+  assert.deepEqual(one.headers.getSetCookie(), [SESSION_CLEAR, MARKER_CLEAR, KEY_CLEAR]);
+  const b = await signedIn(env, sent);
+  assert.deepEqual((await out(b.cookie, true)).headers.getSetCookie(), [SESSION_CLEAR, MARKER_CLEAR, KEY_CLEAR], 'every browser');
+  const gone = await out('a_session=no-such-session', true);
+  assert.deepEqual([gone.status, gone.headers.getSetCookie()], [401, [MARKER_CLEAR, KEY_CLEAR]], 'already signed out');
+  const cross = await logout(new Request(`${SITE}/admin/api/logout`, { method: 'POST', headers: { cookie: a.cookie, origin: 'https://evil.example' } }), review);
+  assert.deepEqual([cross.status, cross.headers.getSetCookie()], [403, []], 'a refused logout changes no cookie');
+});
+
+test('the gate sends /admin/?next=%2F<page>, as Vercel compiles it, and the visitor lands back on the page', async () => {
+  const { q } = await newDb();
+  const review = reviewEnv(makeEnv(q));
+  // The sign-in card reads next with URLSearchParams, which decodes it, and sends that with the email.
+  let n = 0;
+  for (const [gate, page] of [['/admin/?next=%2Fblog/post', '/blog/post'], ['/admin/?next=/blog/post', '/blog/post'], ['/admin/?next=%2Fnew-guide', '/new-guide']] as const) {
+    const next = new URL(gate, SITE).searchParams.get('next')!;
+    assert.equal(next, page, gate);
+    const link = await loggedLink(review, { email: `g${++n}@team.sample.test`, next });
+    assert.equal((await verify(new Request(link), review)).headers.get('location'), `${page}?_4sa_review=1`, gate);
+  }
+  // A link carrying Vercel's form unchanged lands on the page too.
+  const raw = (await loggedLink(review, { email: `g${++n}@team.sample.test` })) + '&next=%2Fblog/post';
+  assert.equal((await verify(new Request(raw), review)).headers.get('location'), '/blog/post?_4sa_review=1');
+});

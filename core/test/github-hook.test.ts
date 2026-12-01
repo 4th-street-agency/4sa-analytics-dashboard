@@ -29,7 +29,9 @@ async function world(over: Partial<Env> = {}) {
     if (u.origin !== REVIEW) return g.fetch(input, init);
     const key = new Headers(init.headers).get('cookie')?.match(/a_review_key=([^;]+)/)?.[1] ?? null;
     if (key && gateKeys().includes(key)) return new Response('page', { status: 200, headers: { 'x-robots-tag': 'noindex, nofollow' } });
-    return new Response(null, { status: 307, headers: { location: `/admin/?next=${u.pathname}` } });
+    // As real Vercel answers: the gate's destination /admin/?next=/:path is compiled to /admin/?next=%2F$1, so the
+    // first slash of next is percent encoded (checked with @vercel/routing-utils 6.6.0).
+    return new Response(null, { status: 307, headers: { location: `/admin/?next=%2F${u.pathname.slice(1)}` } });
   }) as typeof fetch;
   const clock: Clock = { now: new Date(T0) };
   const logs: string[] = [];
@@ -248,6 +250,32 @@ test('a deployment_status failure for the build sha keeps the last good build, w
   }
 });
 
+test('a deployment_status for review-build is ignored, though review holds the same commit; review by name or by sha counts', async () => {
+  for (const state of ['success', 'failure', 'error']) {
+    const w = await world();
+    w.pr(1);
+    await runBuild(w.q, w.env, T0, 'test');
+    const sha = String((await w.row()).build_sha);
+    assert.equal(w.g.state.refs['review-build'], sha, 'review-build and review end on the same commit');
+    w.clock.now = at(3);
+    const calls = w.g.calls.length;
+    const r = await send(w.env, delivery('deployment_status', { ...deploy(sha, state), deployment: { sha, ref: 'review-build' } }));
+    assert.deepEqual([r.status, r.body.ignored], [200, true], state);
+    assert.deepEqual([(await w.row()).status, (await w.row()).key_gen], ['published', 0], `${state}: nothing is confirmed`);
+    assert.equal(w.g.calls.length, calls, 'no GitHub call');
+  }
+  for (const ref of ['review', 'by-sha']) {
+    const w = await world();
+    w.pr(1);
+    await runBuild(w.q, w.env, T0, 'test');
+    const sha = String((await w.row()).build_sha);
+    w.clock.now = at(3);
+    const r = await send(w.env, delivery('deployment_status', { ...deploy(sha, 'success'), deployment: { sha, ref: ref === 'by-sha' ? sha : ref } }));
+    assert.equal(r.status, 202, ref);
+    assert.deepEqual([(await w.row()).status, (await w.row()).key_gen], ['current', 1], ref);
+  }
+});
+
 test('a deployment_status success for a PR head starts a build', async () => {
   const w = await world();
   const p = w.pr(1, 'pending');
@@ -388,6 +416,8 @@ test('opening the board inside 10 minutes of the last build start does nothing',
   const w = await world();
   w.pr(1);
   await runBuild(w.q, w.env, T0, 'test');
+  // Confirmed, so only the 10 minute rule is in play (a build waiting for its deploy is checked after 2 minutes).
+  await w.q(`UPDATE a_review_site SET status = 'current' WHERE id = 1`);
   w.pr(2);
   const calls = w.g.calls.length;
   w.clock.now = at(9);
@@ -396,6 +426,62 @@ test('opening the board inside 10 minutes of the last build start does nothing',
   w.clock.now = at(11);
   await board(w);
   assert.deepEqual((await w.prsOf()).map(e => e.pr), [1, 2], 'over 10 minutes: built');
+});
+
+test('opening the board confirms a build waiting for its deploy once its last start is over 2 minutes old', async () => {
+  const w = await world();
+  w.pr(1);
+  await runBuild(w.q, w.env, T0, 'test');
+  const sha = String((await w.row()).build_sha);
+  w.g.state.statuses[sha] = [{ context: 'Vercel', state: 'success' }];
+  const calls = w.g.calls.length;
+  w.clock.now = at(2);
+  await board(w);
+  assert.equal(w.g.calls.length, calls, 'at 2 minutes: no GitHub call');
+  assert.equal((await w.row()).status, 'published');
+  w.g.state.statuses[sha] = [{ context: 'Vercel', state: 'pending' }];
+  w.clock.now = at(3);
+  await board(w);
+  assert.equal((await w.row()).status, 'published', 'still building: nothing changes');
+  w.g.state.statuses[sha] = [{ context: 'Vercel', state: 'success' }];
+  const writes = w.g.state.refWrites.length;
+  w.clock.now = at(4);
+  await board(w);
+  const row = await w.row();
+  assert.deepEqual([row.status, row.key_gen, row.sha], ['current', 1, sha], 'confirmed from its commit status');
+  assert.equal(w.g.state.refWrites.length, writes, 'inside 10 minutes no build runs');
+});
+
+test('opening the board records a failed deploy of a build waiting for it; the 10 minute rule still builds after', async () => {
+  const w = await world();
+  w.pr(1);
+  await runBuild(w.q, w.env, T0, 'test');
+  const sha = String((await w.row()).build_sha);
+  w.g.state.statuses[sha] = [{ context: 'Vercel', state: 'failure' }];
+  w.pr(2);
+  w.clock.now = at(11);
+  await board(w);
+  assert.equal((await w.prsOf()).map(e => e.pr).join(), '1,2', 'the stale rule built after the check');
+  assert.equal((await w.row()).status, 'published', 'the new build waits for its own deploy');
+  assert.ok(w.g.calls.some(c => c.path === `/commits/${sha}/status?per_page=100`), 'the old build\'s status was read first');
+});
+
+test('a status read that fails from the board is logged, and the stale build still runs', async () => {
+  const w = await world();
+  w.pr(1);
+  await runBuild(w.q, w.env, T0, 'test');
+  const sha = String((await w.row()).build_sha);
+  w.pr(2);
+  const inner = w.env.fetch!;
+  w.env.fetch = (async (i: any, init: any) => {
+    if (String(i).includes(`/commits/${sha}/status`)) throw new Error('status read refused');
+    return inner(i, init);
+  }) as typeof fetch;
+  w.clock.now = at(11);
+  assert.equal((await board(w)).status, 200);
+  assert.deepEqual((await w.prsOf()).map(e => e.pr), [1, 2], 'built');
+  assert.equal(w.logs.length, 1);
+  assert.match(w.logs[0]!, /^analytics: the review build from the board failed: status read refused/);
 });
 
 test('opening the board while a build holds its lease does nothing; a building status whose lease ran out is resumed', async () => {

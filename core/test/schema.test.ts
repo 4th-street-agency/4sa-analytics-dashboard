@@ -68,3 +68,27 @@ test('the review board migration: PR columns, the per-PR unique index and the ev
   await q(`INSERT INTO a_github_events (delivery, event) VALUES ('x', 'pull_request')`);
   await assert.rejects(q(`INSERT INTO a_github_events (delivery, event) VALUES ('x', 'pull_request')`));
 });
+
+test('the migration runs again over review board data: two open no-page rows and two PRs on one page', async () => {
+  const { q } = await newDb();
+  const ins = (pr: number, path: string) =>
+    q(`INSERT INTO a_review_queue (path, title, kind, branch, state, pr) VALUES ($1::text, 'T', 'changed', $2::text, 'waiting', $3::int)`, [path, `pr-${pr}`, pr]);
+  await ins(1, '');
+  await ins(2, '');
+  await ins(3, '/about');
+  await ins(4, '/about');
+  await migrate(q);
+  const idx = (await q(`SELECT indexname FROM pg_indexes WHERE tablename = 'a_review_queue' AND indexname LIKE 'a_review_queue_open%' ORDER BY indexname`)).map(r => String(r.indexname));
+  assert.deepEqual(idx, ['a_review_queue_open_pr_path'], 'only the per-PR index exists');
+  assert.equal(Number((await q(`SELECT count(*)::int AS n FROM a_review_queue`))[0]!.n), 4);
+});
+
+test('a v0.17 database being upgraded loses the old open-path index', async () => {
+  const { q } = await newDb();
+  // Put the database back to its v0.17 shape: the old index, not the per-PR one.
+  await q(`DROP INDEX a_review_queue_open_pr_path`);
+  await q(`CREATE UNIQUE INDEX a_review_queue_open_path ON a_review_queue (lower(path)) WHERE state NOT IN ('shipped', 'removed')`);
+  await migrate(q);
+  const idx = (await q(`SELECT indexname FROM pg_indexes WHERE tablename = 'a_review_queue' AND indexname LIKE 'a_review_queue_open%' ORDER BY indexname`)).map(r => String(r.indexname));
+  assert.deepEqual(idx, ['a_review_queue_open_pr_path']);
+});
