@@ -136,8 +136,9 @@ export function gh(env: Env) {
         if (states.some(s => s === 'pending')) return 'pending';
         return 'success';
       }
-      const deps = (await call('GET', `/deployments?sha=${sha}&per_page=1`)).data;
-      const dep: Json | undefined = Array.isArray(deps) ? deps[0] : undefined;
+      // review and review-build can point at one commit; a skipped review-build deploy must not stand for the review deploy.
+      const deps = (await call('GET', `/deployments?sha=${sha}&per_page=10`)).data;
+      const dep: Json | undefined = Array.isArray(deps) ? deps.find((d: Json) => d?.ref !== 'review-build') : undefined;
       if (!dep) return 'none';
       const sts = (await call('GET', `/deployments/${dep.id}/statuses?per_page=1`)).data;
       const state = String((Array.isArray(sts) ? sts[0] : undefined)?.state ?? '');
