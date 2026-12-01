@@ -260,7 +260,7 @@ test('a deployment_status success for a PR head starts a build', async () => {
   assert.deepEqual((await w.prsOf()).map(e => [e.pr, e.head]), [[1, p.head]]);
 });
 
-test('a deployment_status still in progress, or a failure of a PR head, is ignored', async () => {
+test('a deployment_status still in progress is ignored; a failed PR head preview refreshes the board', async () => {
   const w = await world();
   w.pr(1);
   await runBuild(w.q, w.env, T0, 'test');
@@ -271,10 +271,10 @@ test('a deployment_status still in progress, or a failure of a PR head, is ignor
     const r = await send(w.env, delivery('deployment_status', deploy(sha, state)));
     assert.deepEqual([r.status, r.body.ignored], [200, true], state);
   }
+  assert.equal(w.g.calls.length, calls, 'no GitHub call while in progress');
   const other = await send(w.env, delivery('deployment_status', deploy('sha-somewhere', 'failure')));
   assert.equal(other.status, 202);
-  assert.equal(w.g.calls.length, calls, 'no GitHub call');
-  assert.equal((await w.row()).status, 'published');
+  assert.ok(w.g.calls.length > calls, 'the PR list is read again');
 });
 
 test('other events are recorded and ignored', async () => {

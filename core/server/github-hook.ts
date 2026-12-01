@@ -39,7 +39,7 @@ import { db, guard, json, nowOf, redactSecrets, type Env, type Query } from './s
 /** GitHub's own cap on a payload. A host may cap lower (a Vercel function takes 4.5 MB). */
 export const BODY_MAX = 25 * 1024 * 1024;
 export const EVENTS_KEEP_DAYS = 30;
-const PR_ACTIONS = ['opened', 'reopened', 'synchronize', 'closed', 'edited', 'ready_for_review'];
+const PR_ACTIONS = ['opened', 'reopened', 'synchronize', 'closed', 'edited', 'ready_for_review', 'converted_to_draft'];
 const MAIN = 'refs/heads/main';
 const DAY_MS = 86_400_000;
 
@@ -123,8 +123,8 @@ function dispatch(event: string, p: Record<string, any>): Work {
           await confirmBuild(q, env, nowOf(env), sha, failed ? 'failure' : 'success', logUrl);
           return maybeBuild(q, env, nowOf(env), 'deployment');
         }
-        if (!failed) return maybeBuild(q, env, nowOf(env), 'preview');
-        return null;
+        // A PR head's preview finished either way: a build refreshes its card (in, or "Its own preview build failed").
+        return maybeBuild(q, env, nowOf(env), 'preview');
       }
     };
   }
