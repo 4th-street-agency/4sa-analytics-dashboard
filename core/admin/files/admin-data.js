@@ -50,6 +50,9 @@
    Proto.saveAbTest(t, id)  Proto.abAction(id, action, body)  Proto.deleteAbTest(id)
                                      POST ab (a new draft) or PUT ab?id= (a draft edited), POST ab?id=&action=start|stop|winner,
                                      DELETE ab?id=. Resolve like Proto.write and drop the cached ab reads.
+   Proto.board()  Proto.approvePage(pr, path, approved)
+                                     GET review?action=board (read fresh) and POST review?action=approve { pr, path, approved }
+                                     (path '' for a site-wide change with no page). The board is page-review-board.js's.
    Failures reject with an HttpError: status 401 means signed out, 0 means the network failed.
 
    Endpoint shapes follow docs/mvp-contract.md. Where the contract is open, this file accepts the likely forms and
@@ -309,6 +312,12 @@
   P.saveAbTest = (t, id) => (id ? P.write('PUT', `ab?id=${encodeURIComponent(id)}`, t) : P.write('POST', 'ab', t));
   P.abAction = (id, action, body) => P.write('POST', `ab?id=${encodeURIComponent(id)}&action=${encodeURIComponent(action)}`, body);
   P.deleteAbTest = id => P.write('DELETE', `ab?id=${encodeURIComponent(id)}`);
+
+  // ---------- Review board (core/server/review-queue.ts) ----------
+  // The board: { ok, cards, site, reviewUrl }, read fresh each time. approvePage resolves like Proto.write; path is '' for a
+  // site-wide change with no page.
+  P.board = () => P.get('review?action=board', { force: true });
+  P.approvePage = (pr, path, approved) => P.write('POST', 'review?action=approve', { pr, path, approved: !!approved });
 
   // ---------- Page modules that several files add to ----------
   // Defined here, not in proto-app.js, because the page files run before it. proto-app.js reads P.pageLoader and

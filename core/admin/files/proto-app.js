@@ -14,7 +14,7 @@
     // Heatmaps and A/B tests (page-optimize.js, page-heatmaps.js, page-ab.js).
     { id: 'optimize', icon: 'improve', label: 'Optimize', kids: [['heatmaps', 'Heatmaps'], ['ab', 'A/B tests']] },
     // Every live page on one canvas (page-map.js). A site page with the id 'page-map' (0.7.0) is left out in its favor.
-    { id: 'page-map', icon: 'map', label: 'Page map' },
+    { id: 'page-map', icon: 'map', label: 'Page map', kids: [['board', 'Review board']] },
     'sep',
     { id: 'settings', icon: 'gear', label: 'Settings', kids: [['company', 'Company'], ['search-console', 'Search Console'], ['platforms', 'AI platforms'], ['connections', 'Connections'], ['people', 'People']] }
   ];
@@ -195,9 +195,9 @@
   // Pages that read their own endpoint, not the period's data, so they have no period and no freshness line: Target
   // prompts, the AI audit and every Content page. The Content summary reads content/summary, whose score already
   // holds the engaged-visit part, so it needs no period data either.
-  // The Page map reads page-map, whose window is always the 28 days ending yesterday.
+  // The Page map reads page-map, whose window is always the 28 days ending yesterday. Its Review board reads review?action=board.
   // A/B tests count from each test's own start, so they have no period either.
-  const TIMELESS = new Set(['ai/prompts', 'ai/map', 'ai/audit', 'page-map', 'optimize/ab']);
+  const TIMELESS = new Set(['ai/prompts', 'ai/map', 'ai/audit', 'page-map', 'page-map/board', 'optimize/ab']);
   // Sub pages that keep the period control in their own header, because the page itself reads the period (Heatmaps).
   const PERIOD_KIDS = new Set(['optimize/heatmaps']);
   // The two maps open full size at ?view=canvas: the page fills .main (app.fullpage), with no crossfade and no period.
@@ -1076,11 +1076,17 @@
     const again = plainPath(once) ? resolvedHere(once) : null;
     return again !== null && plainPath(again) ? out : '';
   })();
-  // signinNext with _4sa_review=1 added, so the review overlay loads. Its query and hash are kept, as the server does.
-  // signinNext is already resolved, so the path here is the same path, and it never starts with //.
+  // signinNext with _4sa_review=1 added, so the review overlay loads, and _rk=1, which marks the trip. Its query and hash are
+  // kept, as the server does. signinNext is already resolved, so the path here is the same path, and it never starts with //.
+  // The review site's gate sends a visitor with no good key to /admin/?next=<page>, and Vercel carries the page's own query
+  // along, so a page that bounced straight back arrives here with _rk=1 in the address. Sent back once is fair (the key may
+  // be one build old); sent back twice is a loop, so the card says what is wrong and stops.
+  const LOOP = 'This review site needs a rebuild before this page can open.';
+  const bounced = new URLSearchParams(location.search).get('_rk') === '1';
   function reviewLanding(next) {
     const u = new URL(next, location.origin);
     u.searchParams.set('_4sa_review', '1');
+    u.searchParams.set('_rk', '1');
     const to = u.pathname + u.search + u.hash;
     return plainPath(u.pathname) && u.origin === location.origin ? to : '/admin/';
   }
@@ -1125,6 +1131,16 @@
     $('#me-retry').onclick = boot;
   }
 
+  // The card a signed-in visitor sees when the review site sent them back with _rk=1: no redirect, one sentence.
+  function showLoop() {
+    unmountSite();
+    app.classList.add('signedout'); app.classList.remove('fullpage');
+    $('#title').textContent = 'Review site'; document.title = `Review site, ${CFG.name} analytics`;
+    content.className = ''; content.removeAttribute('aria-busy');
+    content.innerHTML = `<div class="card signin" id="rk-loop"><div class="si-brand"><div class="logo${CFG.logoUrl ? ' has-img' : ''}" aria-hidden="true">${logoInner}</div><b>${c.esc(CFG.name)}</b></div>
+      <h1 id="si-h" tabindex="-1">Review site</h1><p class="si-msg warn" id="rk-msg" role="status">${c.esc(LOOP)}</p></div>`;
+  }
+
   async function boot() {
     syncInert();
     let reviewSite = false;
@@ -1132,7 +1148,10 @@
     catch (err) { showMeError(); return; }
     // The review site's gate sends someone whose review pass ran out to /admin/?next=<page>. If they are still signed in
     // they go straight back to the page, with the overlay on. Only on the review site: elsewhere ?next= is ignored here.
-    if (auth.signedIn && reviewSite && signinNext) { location.replace(reviewLanding(signinNext)); return; }
+    if (auth.signedIn && reviewSite && signinNext) {
+      if (bounced) { showLoop(); return; }
+      location.replace(reviewLanding(signinNext)); return;
+    }
     // Someone who signs in here is on the team or at the client, so this browser's visits to the site are internal.
     if (auth.signedIn && P.tagDevice) P.tagDevice();
     fillWho(); markEnv();

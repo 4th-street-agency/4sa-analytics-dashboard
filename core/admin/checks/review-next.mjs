@@ -1,11 +1,14 @@
 // The sign-in card's ?next=. On the review site the gate sends a person whose review pass ran out to /admin/?next=<page>.
 // If they are still signed in (/me answers signedIn with reviewSite: true), the dashboard sends them back to the page with
-// _4sa_review=1 added, keeping the page's query and hash. On the live site the same address stays on the dashboard.
+// _4sa_review=1 and _rk=1 added, keeping the page's query and hash. On the live site the same address stays on the dashboard.
+// _rk=1 is the loop guard: the gate carries the page's own query to /admin/, so a page that sent them straight back arrives
+// as /admin/?next=<page>&_rk=1. Then the card stays and says "This review site needs a rebuild before this page can open."
+// instead of sending them round again.
 // The mock answers /me through sessions.mjs's meExtra, so this file adds no mock of its own.
 const PAGE = '/guide?x=1#top';
 const NEXT = '?next=' + encodeURIComponent(PAGE);
 
-export async function run({ open, ok, BASE }) {
+export async function run({ open, ok, BASE, AXE }) {
   // A stand-in for the page itself, so the redirect has somewhere to land.
   const landing = page => page.route(u => u.pathname === '/guide', r => r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>guide</title><p>guide</p>' }));
 
@@ -15,7 +18,41 @@ export async function run({ open, ok, BASE }) {
     await page.waitForURL(u => u.pathname === '/guide', { timeout: 5000 }).catch(() => {});
     const u = new URL(page.url());
     ok('review next: signed in on the review site with next goes back to the page',
-      u.pathname === '/guide' && u.searchParams.get('x') === '1' && u.searchParams.get('_4sa_review') === '1' && u.hash === '#top', page.url());
+      u.pathname === '/guide' && u.searchParams.get('x') === '1' && u.searchParams.get('_4sa_review') === '1' && u.searchParams.get('_rk') === '1' && u.hash === '#top', page.url());
+    await ctx.close();
+  }
+  {
+    // A plain /x: the redirect gives /x?_rk=1, which is the one allowed trip.
+    const s = { signedIn: true, meExtra: { reviewSite: true } };
+    const { ctx, page } = await open(1440, 900, s, { url: BASE + '?next=%2Fx', routes: page => page.route(u => u.pathname === '/x', r => r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>x</title><p>x</p>' })) });
+    await page.waitForURL(u => u.pathname === '/x', { timeout: 5000 }).catch(() => {});
+    const u = new URL(page.url());
+    ok('review next: a signed in visitor at /admin/?next=/x goes to /x?_rk=1', u.pathname === '/x' && u.searchParams.get('_rk') === '1', page.url());
+    await ctx.close();
+  }
+  {
+    // Sent straight back with _rk=1: no second redirect, the card says what is wrong.
+    const hits = [];
+    const s = { signedIn: true, meExtra: { reviewSite: true } };
+    const { ctx, page } = await open(1440, 900, s, { url: BASE + '?next=%2Fx&_rk=1', routes: page => page.route(u => u.pathname === '/x', r => { hits.push(r.request().url()); return r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><p>x</p>' }); }) });
+    await page.waitForSelector('#rk-loop');
+    await page.waitForTimeout(400);
+    const t = await page.locator('#rk-msg').innerText();
+    const u = new URL(page.url());
+    ok('review next: at /admin/?next=/x&_rk=1 they stay on the card and see the rebuild sentence, and the page is not asked for again',
+      u.pathname === '/admin' && t === 'This review site needs a rebuild before this page can open.' && hits.length === 0, JSON.stringify({ url: page.url(), t, hits }));
+    ok('review next: the loop card has no dashboard menu showing', !(await page.locator('#side').isVisible()) && !(await page.locator('#period').isVisible()), '');
+    await page.addScriptTag({ content: AXE });
+    const v = await page.evaluate(async () => (await axe.run(document)).violations.map(x => x.id));
+    ok('review next: axe on the loop card: 0 violations', v.length === 0, v.join(','));
+    await ctx.close();
+  }
+  {
+    // _rk=1 means nothing on the live site, or with no next.
+    const s = { signedIn: true };
+    const { ctx, page } = await open(1440, 900, s, { url: BASE + '?next=%2Fx&_rk=1' });
+    await page.waitForSelector('.tiles .v');
+    ok('review next: _rk=1 on the live site changes nothing', !(await page.locator('#rk-loop').count()), page.url());
     await ctx.close();
   }
   {
