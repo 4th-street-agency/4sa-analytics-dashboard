@@ -47,6 +47,8 @@ import { pageMapRoute } from './page-map.ts';
 // Review imports.
 import { reviewRoute, reviewSite } from './review.ts';
 import { handoff } from './auth.ts';
+// The repository webhook; importing it also registers the daily review-build job.
+import { githubHook } from './github-hook.ts';
 
 // Optimize imports (heatmaps; the heat-retention job registers on import).
 import { heatmaps } from './heat.ts';
@@ -95,6 +97,9 @@ export const ROUTES: Record<string, Handler> = {
   'review/site': reviewSite,
   // Review deploy only (404 elsewhere): a one-time link from the live dashboard that signs in and opens a page.
   handoff,
+  // Public, POST only: GitHub's webhook. No session and no same-origin check; only the X-Hub-Signature-256 of the raw
+  // body under GITHUB_WEBHOOK_SECRET lets a delivery in (github-hook.ts).
+  github: githubHook,
 
   // Optimize
   heatmaps,

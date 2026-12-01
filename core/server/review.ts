@@ -37,6 +37,8 @@
 //   GET ?action=board       200 { ok, cards, site, reviewUrl }: the review board (review-queue.ts listBoard): one card per open
 //                            pull request, and per pull request merged in the last 14 days, oldest first, with the review
 //                            site's last build and ANALYTICS_REVIEW_URL or null (as queue).
+//                            With GITHUB_TOKEN and GITHUB_REPO set, when no build holds the lease and the last build
+//                            started over 10 minutes ago (or never), maybeBuild runs after the reply (github-hook.ts).
 //   A comment carries onReview: true when it was left on the review site. GET ?page=/x on the review deploy
 //                            (ANALYTICS_REVIEW_SITE=1) returns only the comments left on the review site, elsewhere only
 //                            the live ones. Without page, every open comment, each with onReview.
@@ -61,7 +63,9 @@
 // Resolved and deleted comments keep their row and are never returned. The latest status or sign-off row per key wins:
 // created_at, then id, so two changes in the same millisecond still give every reader the same answer.
 import { mintHandoff, reviewKeyCookies, reviewOrigin, withCookies } from './auth.ts';
+import { inBackground } from './github-hook.ts';
 import { keyClear } from './review-key.ts';
+import { maybeBuild } from './review-build.ts';
 import { keyOf, pathOf } from './page-map.ts';
 import { FILE_BYTES, FILE_TYPES, FILES_PER_COMMENT, PART_BYTES, SITE_FILE_BYTES, sniffType } from './review-files.ts';
 import { approvePage, approveQueued, listBoard, listQueue, queuePage, unqueuePage } from './review-queue.ts';
@@ -383,11 +387,30 @@ async function postSignoff(q: Query, email: string, now: Date, b: Body): Promise
   return json({ ok: true, row: { id: String(r.id), page: String(r.page), approved: r.approved === true, author: str(r.author), created_at: iso(r.created_at) } }, 201);
 }
 
+/** Opening the board builds the review site after the reply when the last build started over BOARD_STALE_MS ago (or never)
+ * and no build holds the lease. maybeBuild decides whether anything changed. Off without GitHub settings. */
+export const BOARD_STALE_MS = 10 * 60_000;
+async function buildWhenStale(q: Query, env: Env): Promise<void> {
+  if (!String(env.GITHUB_TOKEN ?? '').trim() || !String(env.GITHUB_REPO ?? '').trim()) return;
+  const now = nowOf(env);
+  const r = (await q(`SELECT status, last_started, lease_until FROM a_review_site WHERE id = 1`, []))[0];
+  const time = (v: unknown) => (v === null || v === undefined ? null : new Date(v instanceof Date ? v : String(v)).getTime());
+  const started = time(r?.last_started), lease = time(r?.lease_until);
+  // A building status whose lease ran out is a build that stopped (its function ended), not one that is running.
+  if (r?.status === 'building' && lease !== null && lease >= now.getTime()) return;
+  if (started !== null && now.getTime() - started <= BOARD_STALE_MS) return;
+  await inBackground(env, 'the review build from the board', () => maybeBuild(q, env, now, 'board'));
+}
+
 async function read(q: Query, env: Env, email: string, params: URLSearchParams, action: string): Promise<Response> {
   const file = params.get('file');
   if (file !== null) return serveFile(q, file);
   if (action === 'state') return json({ ok: true, ...(await reviewState(q)) });
-  if (action === 'board') return json({ ok: true, ...(await listBoard(q, nowOf(env))), reviewUrl: String(env.ANALYTICS_REVIEW_URL ?? '').trim() || null });
+  if (action === 'board') {
+    const res = json({ ok: true, ...(await listBoard(q, nowOf(env))), reviewUrl: String(env.ANALYTICS_REVIEW_URL ?? '').trim() || null });
+    await buildWhenStale(q, env);
+    return res;
+  }
   if (action === 'queue') return json({ ok: true, ...(await listQueue(q)), reviewUrl: String(env.ANALYTICS_REVIEW_URL ?? '').trim() || null });
   // A page's overlay shows the comments of the deploy it is on: review comments on the review site, live ones elsewhere.
   const page = params.get('page') || undefined;

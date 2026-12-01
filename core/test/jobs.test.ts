@@ -24,6 +24,18 @@ test('the jobs are registered in the plan order, with stubs until each workstrea
   assert.equal(ranOf(body, 'prompts'), undefined, 'the prompts job is off without MONID_API_KEY');
 });
 
+test('the review build registers its daily job, review-build, on only when GITHUB_TOKEN is set', async () => {
+  await import('../server/github-hook.ts');
+  assert.ok(jobIds().includes('review-build'));
+  assert.deepEqual(jobIds().slice(0, JOB_ORDER.length), JOB_ORDER, 'after the plan order');
+  const { q } = await newDb();
+  const { body } = await tick(makeEnv(q, { CRON_SECRET: SECRET }));
+  assert.equal(ranOf(body, 'review-build'), undefined, 'off without GITHUB_TOKEN');
+  const on = await tick(makeEnv(q, { CRON_SECRET: SECRET, GITHUB_TOKEN: 'tok-value-123' }));
+  const r = ranOf(on.body, 'review-build');
+  assert.deepEqual([r.error, r.more, r.note], [null, false, 'GITHUB_REPO is not set.'], 'on with the token; without a repository it says so and does nothing');
+});
+
 test('a wrong or missing bearer is 401, and no CRON_SECRET means no run', async () => {
   const { q } = await newDb();
   const env = makeEnv(q, { CRON_SECRET: SECRET });

@@ -8,7 +8,7 @@ import { makeEnv, newDb, signIn, SITE } from './helpers.ts';
 // signed out, each answers 401 from its own handler. mcp has no browser session: with no ANALYTICS_MCP_KEY set it answers 503.
 const BUILT = ['google/connect', 'google/callback', 'content/search', 'content/health', 'ai/audit', 'content/keywords', 'content/competitors',
   'content/suggestions', 'content/calendar', 'mcp', 'agent-keys', 'page-map', 'review', 'review/site', 'handoff',
-  'heatmaps', 'ab', 'ab/active'];
+  'heatmaps', 'ab', 'ab/active', 'github'];
 const STUBS: string[] = [];
 
 test('known paths reach their handler, unknown paths are 404, and a nested path such as google/callback resolves', async () => {
@@ -21,7 +21,8 @@ test('known paths reach their handler, unknown paths are 404, and a nested path 
   };
   assert.deepEqual(Object.keys(ROUTES).sort(), ['cron', 'prompts', 'ai/answers', 'content/summary', ...BUILT, ...STUBS].sort(), 'every route the plan names, and no others');
   // ab/active is public on purpose: the edge middleware reads it with no session. review/site and handoff are public too, but answer 404 off the review deploy.
-  for (const p of BUILT) assert.equal((await call(`/admin/api/${p}?x=1`)).status, p === 'mcp' ? 503 : p === 'ab/active' ? 200 : p === 'review/site' || p === 'handoff' ? 404 : 401, p);
+  // github is public too: POST only (405 to this GET), and signed by GITHUB_WEBHOOK_SECRET instead of a session.
+  for (const p of BUILT) assert.equal((await call(`/admin/api/${p}?x=1`)).status, p === 'mcp' ? 503 : p === 'ab/active' ? 200 : p === 'review/site' || p === 'handoff' ? 404 : p === 'github' ? 405 : 401, p);
   for (const p of STUBS) {
     const r = await call(`/admin/api/${p}?x=1`);
     assert.deepEqual([r.status, r.body], [503, { ok: false, message: 'Not built yet.' }], p);
@@ -40,6 +41,24 @@ test('known paths reach their handler, unknown paths are 404, and a nested path 
   }
   assert.equal(index.handle, handle, 'index.ts exports handle');
   assert.equal(typeof index.cron, 'function');
+});
+
+test('the github route is public but signed: no session, no same-origin check, only the webhook signature', async () => {
+  const { createHmac } = await import('node:crypto');
+  const { q } = await newDb();
+  const secret = 'hook-secret-value-0123456789';
+  const env = makeEnv(q, { GITHUB_WEBHOOK_SECRET: secret });
+  const body = JSON.stringify({ zen: 'Design for failure.' });
+  const post = (sig: string | null, n: number, extra: Record<string, string> = {}) => handle(new Request(`${SITE}/admin/api/github`, {
+    method: 'POST', body,
+    headers: { 'content-type': 'application/json', 'x-github-event': 'ping', 'x-github-delivery': `router-${n}`, ...(sig === null ? {} : { 'x-hub-signature-256': sig }), ...extra }
+  }), env);
+  const good = `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`;
+  assert.equal((await post(good, 1)).status, 200, 'GitHub server to server: no cookie, no Origin');
+  assert.equal((await post(good, 2, { origin: 'https://elsewhere.test', 'sec-fetch-site': 'cross-site' })).status, 200, 'a cross-site Origin does not matter: the signature does');
+  assert.equal((await post(null, 3)).status, 401, 'unsigned');
+  assert.equal((await post(`sha256=${'0'.repeat(64)}`, 4, { cookie: await signIn(env) })).status, 401, 'a session does not stand in for the signature');
+  assert.equal((await handle(new Request(`${SITE}/api/admin/github`, { method: 'POST', body, headers: { 'x-hub-signature-256': good, 'x-github-event': 'ping', 'x-github-delivery': 'router-5' } }), env)).status, 200, 'behind the plain function rewrite too');
 });
 
 test('an answer of 500 or more is logged with its message, and secret setting values are taken out', async () => {
