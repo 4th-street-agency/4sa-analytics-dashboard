@@ -5,7 +5,7 @@ fix/tool-count-local-tools), which is not part of this design.
 
 ## Intent
 
-Isaac, from the Bloom session, for every site: "can we add simple colors to the different review stages? Lets make this
+Isaac, from a client site session, for every site: "can we add simple colors to the different review stages? Lets make this
 standard ... lets also make the cards a little richer with simple tags and one-click preview. clicking on card should
 show change log/simple diff".
 
