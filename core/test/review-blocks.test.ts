@@ -190,3 +190,14 @@ test('text and was are cut to TEXT_MAX', () => {
   const added = compareBlocks([], [p(long)]);
   assert.equal(added?.[0]?.text.length, TEXT_MAX);
 });
+
+test('a head with no end tag stops at the body', () => {
+  assert.deepEqual(must('<head><title>t</title><body><p>Hi</p>'), [p('Hi')]);
+  assert.deepEqual(must('<html><head><title>t</title></head><body><p>Hi</p>'), [p('Hi')]);
+});
+
+test('a slash ending an unquoted attribute value does not self close the tag', () => {
+  assert.deepEqual(must('<a href=/about/>Team</a>'), [link('Team')]);
+  assert.deepEqual(must('<a href="/about/" >Team</a><a href="/x"/>Gone</a>'), [link('Team')]);
+  assert.deepEqual(must('<p/><p>Next</p>'), [p('Next')]);
+});

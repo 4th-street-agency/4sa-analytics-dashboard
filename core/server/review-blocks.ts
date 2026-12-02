@@ -89,12 +89,19 @@ export function blocksOf(html: string): Block[] | null {
   };
 
   const skipContainer = (name: string, from: number): number => {
+    if (name === 'head') {
+      // An omitted </head> ends at the body.
+      const headEnd = /<\/head\s*>|<body\b/gi;
+      headEnd.lastIndex = from;
+      const hit = headEnd.exec(html);
+      if (!hit) return len;
+      return hit[0].startsWith('</') ? hit.index + hit[0].length : hit.index;
+    }
     const re = new RegExp(`<(/?)${name}\\b[^>]*>`, 'gi');
     re.lastIndex = from;
     let depth = 1;
     let m: RegExpExecArray | null;
     while ((m = re.exec(html))) {
-      if (name === 'head' && !m[1]) return m.index;
       if (m[1]) { depth--; if (depth === 0) return m.index + m[0].length; }
       else if (!m[0].endsWith('/>')) depth++;
     }
@@ -126,7 +133,8 @@ export function blocksOf(html: string): Block[] | null {
 
     if (closing) { closeNearest(name, false); continue; }
 
-    const selfClosed = rawAttrs.trimEnd().endsWith('/');
+    // A slash closes the tag only alone, after whitespace or after a closing quote, never inside an unquoted value like href=/about/.
+    const selfClosed = /(?:^|[\s"'])\/\s*$/.test(rawAttrs);
     if (SKIPPED.has(name)) {
       if (!selfClosed) pos = skipContainer(name, pos);
       continue;
