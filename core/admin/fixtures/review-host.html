@@ -1,6 +1,8 @@
 <!doctype html>
 <!-- A host page for checks/review-overlay.mjs: an invented site with headings, sections, a paragraph to select, a field
-     and a text box to type in, and an element the check removes (between the tip markers). The check serves it at any
+     and a text box to type in, and an element the check removes (between the tip markers). The supplies section holds the
+     blocks the server and the browser could read differently (an entity, a no-break space, em, br, an image with alt and
+     one without, a link inside a paragraph, a block inside a list item), for the marks of what changed. The check serves it at any
      path outside /admin and puts the loader from files/review.js before the closing body tag. Its own CSS styles
      buttons, divs and fonts on purpose, to show that none of it reaches the overlay. -->
 <html lang="en">
@@ -53,6 +55,21 @@
     <label for="find">Search the guide</label><br>
     <input id="find" type="search" autocomplete="off">
     <div contenteditable="true" role="textbox" aria-label="Notes" aria-multiline="true">Jot ideas here.</div>
+  </section>
+  <section data-part="supplies">
+    <h2>Tools &amp; supplies</h2>
+    <p id="kit">A trowel,&nbsp;a fork and a <em>good</em> pair of gloves.</p>
+    <p id="water">Water deeply<br>
+      and let the top inch dry out.</p>
+    <p>Read <a href="/garden/tools">the tool list</a> first.</p>
+    <figure>
+      <img src="/garden/img/basil-pot.png?v=2" alt="Basil in a clay pot" width="160" height="100">
+      <img src="/garden/img/trellis%20net.png" role="presentation" width="160" height="100">
+      <figcaption>Two pots by the back door.</figcaption>
+    </figure>
+    <ul>
+      <li>Sow basil after the last frost <blockquote>Cover it if a cold night comes.</blockquote> and keep it warm.</li>
+    </ul>
   </section>
 </main>
 <footer>

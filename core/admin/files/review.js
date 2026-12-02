@@ -23,6 +23,8 @@
  *   POST ?action=upload&filename=<encoded>&size=<bytes>, no body  201 { ok, id, parts, partBytes }; 413 too big
  *   POST ?action=part&id=<id>&n=<n>, the bytes of part n  200 { ok, id, received }; the last part adds complete, type
  *        and size, or is 415 when the bytes are not an allowed image or PDF. 409 { received } means resume there.
+ *   GET  ?action=changes&page=<location.pathname>  { ok, page: { bullets, removed, ... } | null }: what changed on this
+ *        page, stored on the review deploy. Asked once on load, and only when the URL carries _4sa_changes=1 (Preview).
  *   401 anywhere: the session ended. The overlay says so, keeps the draft, and clears the a_review cookie.
  *   429 anywhere: too many writes in a minute.
  *
@@ -31,6 +33,16 @@
  * characters of its text. A quote stores { type: 'text', quote, path, ctx }. ctx is { heading, section, route, url }.
  * A comment is found by its path, then by its text; one found neither way is listed in the panel under "Not found on
  * this version" and never drawn at the wrong place.
+ *
+ * A comment anchored { type: 'page' } is a note on the whole page: listed first, never under "Not found", no bubble.
+ *
+ * WHAT CHANGED. From Preview the URL carries _4sa_changes=1. Each changed or added bullet marks the first unmarked block
+ * of its kind whose text is the bullet's, read as core/server/review-blocks.ts reads it: whitespace collapsed, the text of
+ * a nested text block left out, a link or button inside a text block part of that block (never one of its own), an image
+ * by its alt or else its file name, a bullet cut at TEXT_MAX matched by prefix. A bullet not found marks nothing. The
+ * mark is a class, styled by one <style data-review-ui> in the head (outline and background only, so nothing moves).
+ * A changed block shows "Was: <old>" on hover, tap or focus; a chip lists what was removed; "Show changes" turns the
+ * mark style off and on.
  *
  * ISOLATION. Everything is drawn in a shadow root on an element marked data-review-ui, so the site's CSS cannot reach
  * it and it cannot reach the site. Comment text, quotes, names and file names are data written by people: they are
@@ -66,16 +78,27 @@
   var BUSY = 'Too many changes in a minute. Try again shortly.';
   var OFFLINE = 'Could not reach the server. Check your connection and try again.';
   var SIGNED_OUT = { signedOut: true };
+  var CHANGES = flag('_4sa_changes');
+  /* core/server/review-blocks.ts TEXT_MAX: a bullet's text and was are cut to this many characters. */
+  var TEXT_MAX = 1000;
+  var QUOTE_MAX = 120;
+  var MARK = '_4sa-rv-changed';
+  var MARK_CSS = '.' + MARK + '{outline:2px solid oklch(55% 0.14 250)!important;outline-offset:3px!important;background-color:oklch(95% 0.035 250)!important}';
+  /* The blocks of review-blocks.ts: a text block's own text leaves out the text blocks inside it. */
+  var TEXT_SEL = 'h1,h2,h3,h4,h5,h6,p,blockquote,figcaption,td,th,dt,dd,li';
+  var TEXT_TAG = /^(h[1-6]|p|blockquote|figcaption|td|th|dt|dd|li)$/;
+  var NO_TEXT = /^(script|style|noscript|template|svg|head)$/;
+  var KIND_SEL = { heading: 'h1,h2,h3,h4,h5,h6', paragraph: 'p,blockquote,figcaption,td,th,dt,dd', 'list item': 'li', button: 'button,a', link: 'a', image: 'img' };
 
   /* Pins: a 28px teardrop centered in a 44px button. Its flat bottom-left corner sits on the anchor. */
   var PIN_OX = 8, PIN_OY = 36, PIN_VIS = 28;
 
   var CSS_TEXT = [
     ':host{all:initial}',
-    '.rv{--bg:#ffffff;--fg:#1b1b1b;--mut:#555555;--line:#8f8f8f;--soft:#f0f0f0;--pri:#1b1b1b;--on-pri:#ffffff;--err:#b3261e;--on-err:#ffffff;',
+    '.rv{--bg:#ffffff;--fg:#1b1b1b;--mut:#555555;--line:#8f8f8f;--soft:#f0f0f0;--pri:#1b1b1b;--on-pri:#ffffff;--err:#b3261e;--on-err:#ffffff;--info:oklch(50% 0.14 250);--on-info:#ffffff;',
     '--shadow:0 8px 28px rgba(0,0,0,.18),0 1px 3px rgba(0,0,0,.14);font:400 15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--fg);',
     'letter-spacing:normal;text-align:left;text-transform:none;-webkit-font-smoothing:antialiased}',
-    '@media (prefers-color-scheme:dark){.rv{--bg:#1e1e20;--fg:#f2f2f2;--mut:#b8b8b8;--line:#77777c;--soft:#2c2c30;--pri:#f2f2f2;--on-pri:#161616;--err:#ff9b8f;--on-err:#161616;',
+    '@media (prefers-color-scheme:dark){.rv{--bg:#1e1e20;--fg:#f2f2f2;--mut:#b8b8b8;--line:#77777c;--soft:#2c2c30;--pri:#f2f2f2;--on-pri:#161616;--err:#ff9b8f;--on-err:#161616;--info:oklch(76% 0.12 250);--on-info:#161616;',
     '--shadow:0 8px 28px rgba(0,0,0,.6),0 1px 3px rgba(0,0,0,.5)}}',
     '.rv *,.rv *::before,.rv *::after{box-sizing:border-box}',
     '.rv [hidden]{display:none!important}',
@@ -175,10 +198,26 @@
     '.comp .err{margin-top:8px}',
     '.banner{position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:2147483006;display:flex;align-items:center;gap:12px;max-width:calc(100vw - 32px);',
     'padding:6px 6px 6px 16px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);font-size:14px}',
+    '.was{position:absolute;left:0;top:0;max-width:min(420px,calc(100vw - 32px));padding:6px 9px;border-radius:7px;background:var(--pri);color:var(--on-pri);',
+    'font-size:13px;line-height:1.4;overflow-wrap:anywhere;box-shadow:var(--shadow)}',
+    '.chg{position:fixed;left:16px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:2147483002;display:flex;flex-direction:column;align-items:flex-start;gap:8px}',
+    '.chgrow{display:flex;flex-wrap:wrap;gap:8px;max-width:calc(100vw - 200px)}',
+    '.chg .btn{box-shadow:var(--shadow)}',
+    '.sw[aria-checked="true"],.sw[aria-checked="true"]:hover{background:var(--info);color:var(--on-info);border-color:var(--info)}',
+    '.track{position:relative;display:inline-block;width:28px;height:16px;border:2px solid currentColor;border-radius:999px}',
+    '.track i{position:absolute;left:2px;top:2px;width:8px;height:8px;border-radius:50%;background:currentColor}',
+    '.sw[aria-checked="true"] .track i{left:14px}',
+    '.rmbox{width:320px;max-width:calc(100vw - 32px);max-height:50vh;overflow-y:auto;padding:12px 16px;background:var(--bg);color:var(--fg);border:1px solid var(--line);',
+    'border-radius:12px;box-shadow:var(--shadow)}',
+    '.rmbox ul{display:grid;gap:8px;font-size:14px;overflow-wrap:anywhere}',
+    '.rmbox .more{color:var(--mut)}',
+    '.note-on{margin-top:4px;font-size:13px;font-weight:600;color:var(--mut)}',
     '@media (max-width:' + (NARROW - 1) + 'px){',
     '.panel{left:0;right:0;bottom:0;width:auto;max-height:85vh;max-height:85dvh;border-radius:12px 12px 0 0;padding-bottom:env(safe-area-inset-bottom)}',
     '.comp{left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));width:auto;max-width:none}',
     '.banner{left:16px;right:16px;transform:none}',
+    '.chg{bottom:calc(72px + env(safe-area-inset-bottom))}',
+    '.chgrow{max-width:calc(100vw - 32px)}',
     '}'
   ].join('\n');
 
@@ -250,6 +289,7 @@
         u.hash = '';
         u.searchParams.delete(KEY);
         u.searchParams.delete('_4sa_nt');
+        u.searchParams.delete('_4sa_changes');
         return u.toString();
       } catch (e) { return w.location.pathname; }
     }
@@ -440,7 +480,8 @@
     var layer = h('div', 'layer');
     var hover = h('div', 'hover'); hover.hidden = true;
     var flash = h('div', 'flash'); flash.hidden = true;
-    layer.append(hover, flash);
+    var tip = h('div', 'was'); tip.hidden = true;
+    layer.append(hover, flash, tip);
 
     var catcher = h('div', 'catch'); catcher.hidden = true;
     catcher.setAttribute('aria-hidden', 'true');
@@ -536,7 +577,29 @@
     cRow.append(post, cancel);
     composer.append(cTitle, cQuote, bodyLabel, bodyInput, attachRow, tiles, fileInput, cError, cRow);
 
-    rv.append(layer, catcher, toggle, pop, panel, banner, composer, live);
+    /* What changed: the removed chip and its list, and the Show changes switch. Shown only when there is something. */
+    var chg = h('div', 'chg'); chg.hidden = true;
+    var rmBox = h('div', 'rmbox'); rmBox.hidden = true;
+    rmBox.id = 'rv-removed';
+    rmBox.setAttribute('data-rv-removed', '');
+    var rmList = h('ul', '');
+    rmList.setAttribute('aria-label', 'Removed from this page');
+    rmBox.append(rmList);
+    var chip = button('rmchip', ''); chip.hidden = true;
+    chip.setAttribute('aria-expanded', 'false');
+    chip.setAttribute('aria-controls', 'rv-removed');
+    var sw = button('sw', null); sw.hidden = true;
+    sw.setAttribute('role', 'switch');
+    sw.setAttribute('aria-checked', 'true');
+    var track = h('span', 'track');
+    track.setAttribute('aria-hidden', 'true');
+    track.append(h('i', ''));
+    sw.append(track, 'Show changes');
+    var chgRow = h('div', 'chgrow');
+    chgRow.append(chip, sw);
+    chg.append(rmBox, chgRow);
+
+    rv.append(layer, catcher, toggle, pop, panel, banner, composer, chg, live);
     shadow.appendChild(rv);
     d.body.appendChild(host);
 
@@ -554,6 +617,10 @@
     var ended = false;
     var loading = false;
     var poll = 0;
+    var marks = [];
+    var markStyle = null;
+    var showing = true;
+    var tipFor = null;
 
     var findEntry = function (id) { if (id == null) return null; for (var i = 0; i < entries.length; i++) if (String(entries[i].row.id) === id) return entries[i]; return null; };
 
@@ -709,8 +776,18 @@
       list.textContent = '';
       missingList.textContent = '';
       if (!loaded) { missingWrap.hidden = true; return; }
-      var found = entries.filter(function (e) { return e.target; }), lost = entries.filter(function (e) { return !e.target; });
-      if (!found.length) list.append(h('li', 'empty', entries.length ? 'None of the comments on this page could be placed.' : 'No comments on this page yet.'));
+      var notes = entries.filter(function (e) { return e.note; });
+      var found = entries.filter(function (e) { return !e.note && e.target; }), lost = entries.filter(function (e) { return !e.note && !e.target; });
+      if (!found.length && !notes.length) list.append(h('li', 'empty', entries.length ? 'None of the comments on this page could be placed.' : 'No comments on this page yet.'));
+      notes.forEach(function (e) {
+        var li = h('li', 'item');
+        li.setAttribute('data-rv-item', str(e.row.id));
+        li.setAttribute('data-rv-note', '');
+        li.append(whoLine(e.row), h('p', 'note-on', 'Note on this page'));
+        commentParts(li, e.row);
+        li.append(actions(e.row));
+        list.append(li);
+      });
       found.forEach(function (e) {
         var li = h('li', 'item');
         li.setAttribute('data-rv-item', str(e.row.id));
@@ -871,11 +948,12 @@
         else box(flash, boxOf(flashTarget.t), 6);
       }
       if (!picking) hover.hidden = true;
+      if (tipFor) placeTip();
       kick();
     }
     function kick() {
       if (raf || d.hidden) return;
-      var busy = !!draft || !!flashTarget || !!activeId || entries.some(function (e) { return e.pin; });
+      var busy = !!draft || !!flashTarget || !!activeId || !!tipFor || entries.some(function (e) { return e.pin; });
       if (busy) raf = requestAnimationFrame(frame);
     }
     d.addEventListener('visibilitychange', function () {
@@ -1236,6 +1314,127 @@
       if (!panel.hidden) title.focus(); else toggle.focus();
     }
 
+    /* ---------- what changed: the marks from Preview ---------- */
+    var isButton = function (el) { return el.localName === 'button' || str(el.getAttribute('role')).trim().toLowerCase() === 'button'; };
+    /* A block's own text, as review-blocks.ts reads it: nested text blocks are blocks of their own, and so is a link or
+       button inside a link or button. Inside a text block a link or button is part of the block. */
+    function blockText(el, isText) {
+      var out = '';
+      (function walk(n) {
+        for (var c = n.firstChild; c; c = c.nextSibling) {
+          if (c.nodeType === 3) out += c.data;
+          else if (c.nodeType === 1 && !NO_TEXT.test(c.localName) && !TEXT_TAG.test(c.localName) && (isText || !/^(a|button)$/.test(c.localName))) walk(c);
+        }
+      })(el);
+      return norm(out);
+    }
+    function fileName(src) {
+      var path = src.split(/[?#]/)[0] || '', last = path.slice(path.lastIndexOf('/') + 1).trim();
+      try { return decodeURIComponent(last); } catch (e) { return last; }
+    }
+    /* The blocks of one kind in page order, outside this overlay. A link or button inside a text block, or one that wraps
+       a text block, is no block of its own. */
+    function candidates(kind) {
+      var els = d.body.querySelectorAll(KIND_SEL[kind]), out = [], control = kind === 'button' || kind === 'link';
+      for (var i = 0; i < els.length; i++) {
+        var el = els[i];
+        if (inUI(el) || el.closest('svg,noscript,template')) continue;
+        if (control && (isButton(el) !== (kind === 'button') || (el.parentElement && el.parentElement.closest(TEXT_SEL)) || el.querySelector(TEXT_SEL))) continue;
+        var text = kind === 'image' ? norm(el.getAttribute('alt')) || norm(fileName(str(el.getAttribute('src')))) : blockText(el, !control);
+        out.push({ el: el, text: text, used: false });
+      }
+      return out;
+    }
+    /* The server cuts at TEXT_MAX (one short when that would split a surrogate pair): such a bullet matches by prefix. */
+    function sameText(want, have) {
+      if (want === have) return true;
+      if (!want || have.length <= TEXT_MAX || have.slice(0, want.length) !== want) return false;
+      return want.length === TEXT_MAX || (want.length === TEXT_MAX - 1 && /[\uD800-\uDBFF]/.test(have.charAt(TEXT_MAX - 1)));
+    }
+    var quote = function (t) { return '"' + (t.length > QUOTE_MAX ? t.slice(0, QUOTE_MAX) + '...' : t) + '"'; };
+    function markChanges(res) {
+      var bullets = Array.isArray(res.bullets) ? res.bullets.filter(function (b) { return b && typeof b === 'object' && typeof b.text === 'string' && KIND_SEL.hasOwnProperty(b.what); }) : [];
+      var pool = {};
+      bullets.forEach(function (b) {
+        if (b.change !== 'changed' && b.change !== 'added') return;
+        var list = pool[b.what] || (pool[b.what] = candidates(b.what));
+        for (var i = 0; i < list.length; i++) {
+          if (list[i].used || !sameText(b.text, list[i].text)) continue;
+          list[i].used = true;
+          list[i].el.classList.add(MARK);
+          marks.push({ el: list[i].el, was: b.change === 'changed' && typeof b.was === 'string' ? b.was : null });
+          return;
+        }
+      });
+      if (marks.length) {
+        markStyle = d.createElement('style');
+        markStyle.setAttribute('data-review-ui', '');
+        markStyle.textContent = MARK_CSS;
+        (d.head || d.documentElement).appendChild(markStyle);
+        sw.hidden = false;
+      }
+      var n = Math.max(0, Math.floor(Number(res.removed)) || 0);
+      if (n > 0) {
+        var gone = bullets.filter(function (b) { return b.change === 'removed'; });
+        gone.forEach(function (b) { rmList.append(h('li', '', 'Removed ' + b.what + ': ' + (b.what === 'image' ? b.text : quote(b.text)))); });
+        var more = n - gone.length;
+        if (more > 0) rmList.append(h('li', 'more', 'and ' + more + ' more change' + (more === 1 ? '' : 's')));
+        chip.textContent = n + ' removed';
+        chip.hidden = false;
+      }
+      chg.hidden = sw.hidden && chip.hidden;
+    }
+    function loadChanges() {
+      call('GET', '?action=changes&page=' + encodeURIComponent(pageKey)).then(function (r) {
+        if (r.status === 200 && r.data && r.data.page && typeof r.data.page === 'object') markChanges(r.data.page);
+      });
+    }
+    /* The innermost mark around a node of the page. */
+    function markAt(n) {
+      var el = n && n.nodeType === 1 ? n : n && n.parentElement;
+      for (; el && el !== d.body; el = el.parentElement) if (el.classList.contains(MARK)) return el;
+      return null;
+    }
+    function wasOf(el) { for (var i = 0; i < marks.length; i++) if (marks[i].el === el) return marks[i].was; return null; }
+    function placeTip() {
+      if (!tipFor.isConnected) { hideTip(); return; }
+      var r = tipFor.getBoundingClientRect(), W = w.innerWidth, H = w.innerHeight, tw = tip.offsetWidth, th = tip.offsetHeight;
+      var left = Math.max(16, Math.min(r.left, W - 16 - tw)), top = r.bottom + 10;
+      if (top + th > H - 16 && r.top - 10 - th >= 16) top = r.top - 10 - th;
+      tip.style.transform = 'translate(' + Math.round(left) + 'px,' + Math.round(top) + 'px)';
+    }
+    function showTip(el) {
+      var was = el && showing ? wasOf(el) : null;
+      if (was == null) { hideTip(); return; }
+      if (tipFor !== el) { tip.textContent = 'Was: ' + was; tipFor = el; }
+      tip.hidden = false;
+      placeTip();
+      kick();
+    }
+    function hideTip() { tipFor = null; tip.hidden = true; }
+    /* Hover or tap shows the old wording. A finger lifting fires pointerout, so only a tap elsewhere hides it then. */
+    d.addEventListener('pointerover', function (ev) { if (marks.length) showTip(markAt(ev.target)); }, true);
+    d.addEventListener('pointerout', function (ev) { if (tipFor && ev.pointerType !== 'touch' && !ev.relatedTarget) hideTip(); }, true);
+    d.addEventListener('focusin', function (ev) { if (marks.length && !inUI(ev.target)) showTip(markAt(ev.target)); }, true);
+    d.addEventListener('focusout', function (ev) { if (tipFor && tipFor.contains(ev.target)) hideTip(); }, true);
+    sw.addEventListener('click', function () {
+      showing = !showing;
+      if (markStyle) markStyle.disabled = !showing;
+      sw.setAttribute('aria-checked', String(showing));
+      if (!showing) hideTip();
+    });
+    function closeRemoved(restoreFocus) {
+      if (rmBox.hidden) return;
+      rmBox.hidden = true;
+      chip.setAttribute('aria-expanded', 'false');
+      if (restoreFocus) chip.focus();
+    }
+    chip.addEventListener('click', function () {
+      if (!rmBox.hidden) { closeRemoved(false); return; }
+      rmBox.hidden = false;
+      chip.setAttribute('aria-expanded', 'true');
+    });
+
     /* ---------- keys ---------- */
     /* C adds a comment from anywhere on the page, never while typing in a field. */
     function shortcut(ev) {
@@ -1253,6 +1452,7 @@
         if (picking) { stopPicking(); toggle.focus(); }
         else if (draft) closeComposer();
         else if (activeId) closePopover(true);
+        else if (!rmBox.hidden) closeRemoved(true);
         else if (!panel.hidden) closePanel();
       } else shortcut(ev);
       ev.stopPropagation();
@@ -1263,6 +1463,8 @@
         if (picking) { ev.preventDefault(); stopPicking(); toggle.focus(); }
         else if (draft) closeComposer();
         else if (activeId) closePopover(true);
+        else if (!rmBox.hidden) closeRemoved(true);
+        else if (tipFor) hideTip();
         return;
       }
       if (shortcut(ev)) ev.stopPropagation();
@@ -1273,7 +1475,10 @@
       var sorted = rows.filter(function (r) { return r && typeof r === 'object' && r.id != null; })
         .sort(function (a, b) { return (Date.parse(a.created_at) || 0) - (Date.parse(b.created_at) || 0); });
       entries.forEach(function (e) { if (e.pin) e.pin.remove(); });
-      entries = sorted.map(function (row, i) { return { row: row, num: i + 1, target: resolve(row.anchor), pin: null }; });
+      entries = sorted.map(function (row, i) {
+        var note = !!row.anchor && row.anchor.type === 'page';
+        return { row: row, num: i + 1, note: note, target: note ? null : resolve(row.anchor), pin: null };
+      });
       var act = findEntry(activeId);
       if (activeId && act && act.target) renderPop(act);
     }
@@ -1308,12 +1513,13 @@
     /* Content that renders late can replace what a path pointed at, so anything not found gets one more look. */
     function retryMissing() {
       var changed = false;
-      entries.forEach(function (e) { if (!e.target) { var t = resolve(e.row.anchor); if (t) { e.target = t; changed = true; } } });
+      entries.forEach(function (e) { if (!e.target && !e.note) { var t = resolve(e.row.anchor); if (t) { e.target = t; changed = true; } } });
       if (changed) renderAll();
     }
 
     renderAll();
     load().then(function () { setTimeout(retryMissing, 1500); });
+    if (CHANGES) loadChanges();
     poll = setInterval(function () { if (!d.hidden) load(); }, POLL);
     w.addEventListener('focus', function () { load(); });
   }
