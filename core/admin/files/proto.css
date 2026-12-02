@@ -19,6 +19,8 @@
   --ring: var(--acc-ink);
   --good: oklch(48% 0.13 150); --bad: oklch(55% 0.19 28); --warn-ink: oklch(52% 0.12 60);
   --good-soft: oklch(94% 0.045 150); --bad-soft: oklch(94% 0.04 28); --warn-soft: oklch(93% 0.05 60);
+  /* Information blue: the review board's On the review site lane and its New page tag. */
+  --info: oklch(50% 0.14 250); --info-soft: oklch(94% 0.04 250);
   --shadow-card: none;
   --shadow-lift: 0 2px 4px rgba(0,0,0,.05), 0 14px 32px -12px rgba(0,0,0,.20);
   color: var(--ink); font-family: var(--font); -webkit-font-smoothing: antialiased;
@@ -34,6 +36,7 @@
   --acc-2: oklch(from var(--accent) min(calc(l + 0.14), 0.9) calc(c * .75) h); --acc-3: oklch(from var(--accent) min(calc(l + 0.26), 0.95) calc(c * .4) h);
   --good: oklch(76% 0.15 150); --bad: oklch(72% 0.16 28); --warn-ink: oklch(80% 0.11 70);
   --good-soft: oklch(28% 0.05 150); --bad-soft: oklch(28% 0.05 28); --warn-soft: oklch(30% 0.05 60);
+  --info: oklch(76% 0.12 250); --info-soft: oklch(28% 0.05 250);
   --shadow-card: none; --shadow-lift: 0 0 0 1px var(--t8), 0 14px 32px -12px rgba(0,0,0,.6);
 }
 * { box-sizing: border-box; margin: 0; }
@@ -242,6 +245,7 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .pill.good { background: var(--good-soft); color: oklch(36% 0.1 150); }
 .dark .pill.good { color: var(--good); } .pill.warn { background: var(--warn-soft); color: var(--warn-ink); }
 .pill.bad { background: var(--bad-soft); color: oklch(48% 0.17 28); } .dark .pill.bad { color: var(--bad); } .pill.neutral { background: var(--raised); color: var(--ink-2); } .pill.acc { background: var(--acc-soft); color: var(--acc-ink); }
+.pill.info { background: var(--info-soft); color: var(--info); }
 .ring { --s: 0; --c: oklch(72% 0.14 150); width: 40px; height: 40px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 12.5px; font-weight: 700; font-variant-numeric: tabular-nums;
   background: radial-gradient(closest-side, var(--card) 76%, transparent 78%), conic-gradient(var(--c) calc(var(--s) * 1%), var(--raised) 0); }
 .ring.warn { --c: var(--warn-ink); } .ring.bad { --c: var(--bad); }
@@ -806,14 +810,35 @@ tr.flash td { animation: flashbg 1.4s var(--ease); }
 .rb-status.bad { color: oklch(48% 0.17 28); }
 .dark .rb-status.bad { color: var(--bad); }
 .rb-back { margin-left: auto; color: var(--ink); font-size: 13px; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
-.rb-back:focus-visible, .rb-t:focus-visible, .rb-lanes:focus-visible, .rb-card .btn:focus-visible, .rb-panel .btn:focus-visible, .rb-panel .tog:focus-visible, .rb-panel a:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.rb-back:focus-visible, .rb-t:focus-visible, .rb-lanes:focus-visible, .rb-card .btn:focus-visible, .rb-panel .btn:focus-visible, .rb-panel .tog:focus-visible, .rb-panel a:focus-visible, .rb-menu button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .rb-lanes { display: grid; grid-template-columns: repeat(6, minmax(232px, 1fr)); gap: 12px; align-items: start; overflow-x: auto; padding-bottom: 6px; min-width: 0; }
 .rb-lane { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); }
 .rb-lane.rb-muted { border-style: dashed; background: transparent; }
-.rb-lane h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 12.5px; font-weight: 650; letter-spacing: .04em; color: var(--ink); }
+.rb-lane h2 { display: flex; align-items: center; gap: 8px; margin: 0; padding: 5px 8px; border-radius: 8px; font-size: 12.5px; font-weight: 650; letter-spacing: .04em; color: var(--rb-ink, var(--ink)); background: var(--rb-soft, transparent); }
+/* Lane colours, the same on every site (the site accent is not used). --rb-ink is the dot, the heading and each card's left
+   edge; --rb-soft the heading's fill. Only --info and --info-soft are tokens; the rest are lane-local. No page to review
+   keeps no colour. */
+.rb-lane[data-rb-lane="draft"] { --rb-ink: var(--ink-2); --rb-soft: var(--t3); }
+.dark .rb-lane[data-rb-lane="draft"] { --rb-soft: var(--t8); }
+.rb-lane[data-rb-lane="on_review_site"] { --rb-ink: var(--info); --rb-soft: var(--info-soft); }
+.rb-lane[data-rb-lane="needs_changes"] { --rb-ink: var(--warn-ink); --rb-soft: var(--warn-soft); }
+.rb-lane[data-rb-lane="approved"] { --rb-ink: oklch(40% 0.11 150); --rb-soft: var(--good-soft); }
+.dark .rb-lane[data-rb-lane="approved"] { --rb-ink: var(--good); }
+.rb-lane[data-rb-lane="shipped"] { --rb-ink: oklch(52% 0.08 150); --rb-soft: transparent; }
+.dark .rb-lane[data-rb-lane="shipped"] { --rb-ink: oklch(70% 0.08 150); }
+.rb-lane[data-rb-lane="shipped"] h2 { box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--rb-ink) 35%, transparent); }
+.rb-lane h2::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--rb-ink); }
+.rb-lane[data-rb-lane="no_page"] h2 { padding-left: 2px; }
+.rb-lane[data-rb-lane="no_page"] h2::before { content: none; }
+.rb-lane h2 .pill { margin-left: auto; padding: 0; background: transparent; color: inherit; font-variant-numeric: tabular-nums; }
 .rb-list { display: flex; flex-direction: column; gap: 8px; list-style: none; margin: 0; padding: 0; }
 .rb-empty { font-size: 12.5px; color: var(--ink-3); padding: 4px 2px; }
-.rb-card { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); box-shadow: var(--pill-shadow); min-width: 0; }
+.rb-card { position: relative; overflow: hidden; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); box-shadow: var(--pill-shadow); min-width: 0; cursor: pointer; }
+/* The lane's edge: a pseudo-element over the card's own padding, so nothing in the card moves. */
+.rb-card::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--rb-ink); pointer-events: none; }
+.rb-lane[data-rb-lane="no_page"] .rb-card::before { content: none; }
+.rb-card[aria-busy="true"] { opacity: .7; }
+.rb-card.rb-lifting { opacity: .45; }
 .rb-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; max-width: 100%; }
 .rb-t { min-height: 24px; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 13.5px; font-weight: 650; text-align: left; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; overflow-wrap: anywhere; }
 .rb-num { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
@@ -834,6 +859,37 @@ tr.flash td { animation: flashbg 1.4s var(--ease); }
 .rb-pph { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .rb-pp .switch { margin: 0; background: var(--card); }
 .rb-panel a { color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+/* Preview and Move to, the Move to menu (in the card's flow, so the card never clips it), and the lanes while a card is
+   dragged: the lanes it may go to outline under it, the others dim, refuse the drop and say why. */
+.rb-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.rb-card .btn.rb-pv { background: var(--card); box-shadow: inset 0 0 0 1px var(--line-2); text-decoration: none; }
+.rb-card .btn.rb-pv:hover { background: var(--raised); }
+.rb-card .btn.rb-pv[disabled] { opacity: .55; cursor: default; }
+.rb-card .btn.rb-mv { color: var(--ink-2); }
+.rb-menu { display: flex; flex-direction: column; min-width: 200px; max-width: 100%; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); box-shadow: var(--shadow-lift); cursor: default; }
+.rb-menu button { min-height: 32px; padding: 6px 10px; border: 0; border-radius: 7px; background: none; color: var(--ink); font: inherit; font-size: 13px; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.rb-menu button:hover, .rb-menu button:focus { background: var(--raised); }
+.rb-lane.rb-drop { outline: 2px solid var(--rb-ink); outline-offset: -1px; }
+.rb-lane.rb-no { cursor: not-allowed; }
+.rb-lane.rb-no > :not(.rb-why) { opacity: .45; }
+.rb-why { margin: 0; padding: 2px 4px; font-size: 12px; line-height: 1.4; color: var(--ink-2); }
+/* The panel: what changed per page, then the change log and the files. */
+.rb-pp > .btn, .rb-pp > .rb-pv { align-self: flex-start; }
+.rb-pp .btn.rb-pv { background: var(--card); box-shadow: inset 0 0 0 1px var(--line-2); text-decoration: none; }
+.rb-wc { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line-2); }
+.rb-wc[hidden] { display: none; }
+.rb-wc h4 { margin: 0; font-size: 11.5px; font-weight: 650; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-3); }
+.rb-wc .rb-meta, .rb-wc .rb-wstate { color: var(--ink-2); }
+.rb-wstate { margin: 0; font-size: 13px; font-weight: 650; color: var(--ink); }
+.rb-wnote { margin: 0; padding: 6px 9px; border-radius: 8px; background: var(--card); font-size: 12.5px; line-height: 1.4; color: var(--ink-2); overflow-wrap: anywhere; }
+.rb-bul, .rb-log ul { display: flex; flex-direction: column; gap: 5px; margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.45; color: var(--ink); overflow-wrap: anywhere; }
+.rb-k { font-weight: 650; }
+.rb-log { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; width: 100%; }
+.rb-log:empty { display: none; }
+.rb-log h3 { margin: 4px 0 0; font-size: 13px; }
+.rb-log ul { align-self: stretch; }
+.rb-log code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; word-break: break-all; }
+.rb-dim { color: var(--ink-3); }
 @container (max-width: 720px) {
   .rb-lanes { grid-template-columns: minmax(0, 1fr); overflow-x: visible; }
   .rb-back { margin-left: 0; }
