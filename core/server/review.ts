@@ -60,7 +60,18 @@
 //   POST ?action=approve    { pr, path, approved: boolean }. 200 { ok, page }: the client's approval of that page of that pull
 //                            request, kept with the head commit it was given on. 404 when the pull request has no such page.
 //                            { path, approved } alone still approves the open queue row of a page with no pull request, 200
-//                            { ok, row }. 400 for a non boolean approved; 404 with no open row.
+//                            { ok, row }. 400 for a non boolean approved; 404 with no open row. 403 unless canApproveReview.
+//   POST ?action=move       { pr, head, to, note?, comments? }. A drop on the review board (review-move.ts moveCard): to
+//                            approved approves every page at the head (and from Needs changes resolves the card's open review
+//                            comments), to on_review_site takes the approvals off or resolves those comments, to needs_changes
+//                            adds note as an open review comment on the card's first page with anchor { type: 'page' }. 200
+//                            { ok, card }, the card as the board now reads it (the same lane is 200 with no write). Else
+//                            { ok: false, code, message } with 409 head (head is not the pull request's head, before or
+//                            during the write; nothing is written), 409 comments (comments is not the count of the comments
+//                            it would resolve), 409 lane (Draft, Shipped and No page to review neither take nor give a card;
+//                            a site-wide card has no page for a note), 400 note (empty after trimming, or over BODY_MAX), 404
+//                            missing (not on the board). 400 for a pr that is not a whole number, or a head or to that is not
+//                            text. 403 unless canApproveReview.
 //   POST ?action=comment    also stores on_review, true on the review deploy.
 //   POST ?action=handoff    { page, changes?: true }. With changes true the link opens <path>?_4sa_changes=1. 200 { ok, url }: a one-time link, url = <ANALYTICS_REVIEW_URL's origin>/admin/api/
 //                            handoff?token=<t>&next=<page's path>, that signs this person in on the review site and opens
@@ -81,10 +92,13 @@ import { changesFor, cachedChanges } from './review-changes.ts';
 import { readBuildChanges } from './review-changes-store.ts';
 import { keyOf, pathOf } from './page-map.ts';
 import { FILE_BYTES, FILE_TYPES, FILES_PER_COMMENT, PART_BYTES, SITE_FILE_BYTES, sniffType } from './review-files.ts';
+import { BODY_MAX, moveCard, type MoveInput } from './review-move.ts';
 import { approvePage, approveQueued, listBoard, listQueue, queuePage, unqueuePage } from './review-queue.ts';
+import { canApproveReview } from './permissions.ts';
 import { db, guard, hit, isReviewSite, json, nowOf, sameOrigin, sessionEmail, type Env, type Query, type Row } from './shared.ts';
 
-export const BODY_MAX = 5_000;
+// BODY_MAX lives in review-move.ts, which the move route imports, so the two modules do not import each other.
+export { BODY_MAX };
 export const ANCHOR_BYTES = 8_192;
 export const WRITES_PER_MINUTE = 30;
 /** The most a write request may carry: a full comment and anchor fit well inside it. */
@@ -476,6 +490,19 @@ async function postHandoff(q: Query, env: Env, email: string, now: Date, b: Body
   return json({ ok: true, url: await mintHandoff(q, env, origin, email, next, now) });
 }
 
+const NO_APPROVE = 'Only someone who may approve can do that.';
+
+/** POST ?action=move: a drop on the review board (review-move.ts moveCard). */
+async function postMove(q: Query, email: string, now: Date, b: Body): Promise<Response> {
+  if (!canApproveReview(email)) return refuse(403, NO_APPROVE);
+  if (!Number.isInteger(b.pr) || typeof b.head !== 'string' || typeof b.to !== 'string') return refuse(400, 'Send pr, head and to.');
+  const input: MoveInput = { pr: b.pr as number, head: b.head, to: b.to as MoveInput['to'] };
+  if (b.note !== undefined && b.note !== null) input.note = typeof b.note === 'string' ? b.note : '';
+  if (typeof b.comments === 'number') input.comments = b.comments;
+  const r = await moveCard(q, input, email, now);
+  return r.ok ? json({ ok: true, card: r.card }) : json({ ok: false, code: r.code, message: r.message }, r.status);
+}
+
 async function route(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const method = request.method, params = url.searchParams, action = params.get('action') || '';
@@ -514,6 +541,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     case 'unqueue':
       return typeof b.path === 'string' && await unqueuePage(q, b.path, now) ? json({ ok: true, removed: true }) : refuse(404, 'That page is not in the review queue.');
     case 'approve': {
+      if (!canApproveReview(email)) return refuse(403, NO_APPROVE);
       if (typeof b.approved !== 'boolean') return refuse(400, 'approved must be true or false.');
       if (b.pr !== undefined) {
         const page = Number.isInteger(b.pr) && typeof b.path === 'string' ? await approvePage(q, b.pr as number, b.path, b.approved, email, now) : null;
@@ -523,6 +551,7 @@ async function route(request: Request, env: Env): Promise<Response> {
       return row ? json({ ok: true, row }) : refuse(404, 'That page is not in the review queue.');
     }
     case 'handoff': return postHandoff(q, env, email, now, b);
+    case 'move': return postMove(q, email, now, b);
     default: return refuse(400, 'That is not a review request.');
   }
 }

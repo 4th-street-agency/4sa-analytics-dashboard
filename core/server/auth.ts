@@ -11,8 +11,9 @@
 //                                longer allowed. A refused link keeps its page: /admin/?signin=expired&next=<page> when
 //                                safeNext(next) is not /.
 //   POST /admin/api/logout      ends the session and clears the cookie (and the review key on the review deploy)
-//   GET  /admin/api/me           { signedIn: true, email, env, canEditFunnels, reviewSite, people: [{ email, lastSignIn }] } or 401 { signedIn: false }
-//                                env is this deploy (production, preview or development), so the dashboard reads its events
+//   GET  /admin/api/me           { signedIn: true, email, env, canEditFunnels, canApproveReview, reviewSite, people: [{ email, lastSignIn }] } or 401 { signedIn: false }
+//                                env is this deploy (production, preview or development), so the dashboard reads its events;
+//                                canApproveReview says whether the review board's approvals and card moves are open to this person
 // Tokens and sessions are stored only as keyed hashes (HMAC with ANALYTICS_SECRET). A sign-in token is hashed under the
 // label token and a handoff token under handoff, so neither can be used as the other. Each is used in one UPDATE, so two
 // clicks at once cannot both sign in, and the allowlist is checked again when it is used.
@@ -31,7 +32,7 @@ import {
   allowed, clientIp, cookieValue, db, eventEnv, guard, hit, isProduction, isReviewSite, json, keyedHash, normalEmail, nowOf, randomToken,
   sameOrigin, sessionDays, sessionEmail, SESSION_COOKIE, signedOut, text, type Env, type Query
 } from './shared.ts';
-import { canEditFunnels } from './permissions.ts';
+import { canApproveReview, canEditFunnels } from './permissions.ts';
 
 export const TOKEN_MINUTES = 15;
 export const LOGIN_LIMIT = 5;
@@ -350,7 +351,7 @@ export async function me(request: Request, env: Env): Promise<Response> {
     if (request.method !== 'GET') return text('Use GET.', 405, { allow: 'GET' });
     const email = await sessionEmail(request, env);
     if (!email) return withCookies(signedOut(), MARKER_CLEAR, ...keyClear(env));
-    const body = { signedIn: true, email, env: eventEnv(env), canEditFunnels: canEditFunnels(email), people: await people(env), sessionDays: sessionDays(env), reviewSite: isReviewSite(env) };
+    const body = { signedIn: true, email, env: eventEnv(env), canEditFunnels: canEditFunnels(email), canApproveReview: canApproveReview(email), people: await people(env), sessionDays: sessionDays(env), reviewSite: isReviewSite(env) };
     const renewed = await renew(request, env);
     const res = json(body, 200, renewed);
     // The marker follows the session: set when this browser lacks it (signed in before the marker existed, or it was

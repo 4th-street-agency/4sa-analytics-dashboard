@@ -5,7 +5,7 @@ import { KEY_COOKIE, reviewKey } from '../server/review-key.ts';
 import { data } from '../server/data.ts';
 import { status } from '../server/status.ts';
 import type { Env } from '../server/shared.ts';
-import { makeEnv, newDb, NOW, SECRET, SITE, type Clock } from './helpers.ts';
+import { makeEnv, newDb, NOW, SECRET, signIn, SITE, type Clock } from './helpers.ts';
 
 let ipN = 0;
 const loginReq = (email: string, ip = `198.51.100.${++ipN % 250}`) => new Request(`${SITE}/admin/api/login`, {
@@ -80,6 +80,19 @@ test('auth end to end: request a link, verify once, the session works, a second 
   const people = await q('SELECT email, last_sign_in FROM a_people');
   assert.equal(people[0]!.email, 'person@sample.test');
   assert.ok(people[0]!.last_sign_in);
+});
+
+test('me says canApproveReview for a signed-in person', async () => {
+  const { q } = await newDb();
+  const env = makeEnv(q);
+  for (const email of ['person@sample.test', 'someone@team.sample.test']) {
+    const body = await (await me(get('/admin/api/me', await signIn(env, email)), env)).json();
+    assert.equal(body.signedIn, true);
+    assert.equal(body.canApproveReview, true, email);
+  }
+  const out = await me(get('/admin/api/me'), env);
+  assert.equal(out.status, 401);
+  assert.equal((await out.json()).canApproveReview, undefined, 'a signed-out answer says nothing about approving');
 });
 
 test('every admin endpoint refuses without a valid session', async () => {

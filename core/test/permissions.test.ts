@@ -16,3 +16,8 @@ test('suggestions, keywords and competitors: everyone signed in may change them,
   assert.equal(fromKeywords, permissions.canEditKeywords);
   assert.equal(fromCompetitors, permissions.canEditKeywords);
 });
+
+test('approving on the review board: everyone signed in may, the rule is in permissions.ts', () => {
+  assert.equal(permissions.canApproveReview('person@sample.test'), true);
+  assert.equal(permissions.canApproveReview('  '), false);
+});
