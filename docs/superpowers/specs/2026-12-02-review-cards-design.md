@@ -25,7 +25,7 @@ pull request changed in plain words, then see those same changes marked on the p
 
    | Lane | Colour |
    |---|---|
-   | Draft | neutral grey (`--ink-3` on `--raised`) |
+   | Draft | neutral grey (`--ink-2` on `--t3`, `--t8` in dark, as in the mockup) |
    | On the review site | blue, new tokens `--info` and `--info-soft` (hue about 250, light and dark like `--good`) |
    | Needs changes | amber (`--warn-ink`, `--warn-soft`) |
    | Approved | green (`--good`, `--good-soft`) |
