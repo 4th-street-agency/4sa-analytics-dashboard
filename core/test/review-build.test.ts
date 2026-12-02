@@ -531,6 +531,16 @@ test('two confirmations at once move key_gen once', async () => {
   assert.equal((await w.row()).key_gen, 1);
 });
 
+test('confirmBuild success records the build\'s main as current_main', async () => {
+  const w = await published();
+  assert.equal((await w.row()).current_main, null);
+  await confirmBuild(w.q, w.env, later(3), w.sha, 'success', null);
+  const r = await w.row();
+  assert.equal(r.status, 'current');
+  assert.equal(r.current_main, r.build_main);
+  assert.equal(r.current_main, 'main-1');
+});
+
 test('confirmBuild ignores a commit that is not the published build', async () => {
   const w = await published();
   await confirmBuild(w.q, w.env, later(3), 'some-other-sha', 'success', null);
@@ -549,6 +559,7 @@ test('confirmBuild success with a failing probe leaves the old build current', a
   assert.equal(r.status, 'probe_failed');
   assert.equal(r.sha, null, 'the last good build is still the one on record');
   assert.match(String(r.status_note), /Without a key, \/a answered 200/);
+  assert.equal(r.current_main, null, 'a probe failure leaves current_main unchanged');
   const { cards } = await listBoard(w.q, later(3));
   assert.ok(cards.every(c => c.builtHead === null));
 });

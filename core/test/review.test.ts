@@ -13,7 +13,7 @@ import { handle } from '../server/router.ts';
 import { keyedHash, type Env, type Query } from '../server/shared.ts';
 import { makeEnv, newDb, NOW, SECRET, signIn, SITE } from './helpers.ts';
 
-const REVIEW_TABLES = ['a_review_comments', 'a_review_files', 'a_review_status', 'a_review_signoff', 'a_review_queue', 'a_review_site'];
+const REVIEW_TABLES = ['a_review_comments', 'a_review_files', 'a_review_status', 'a_review_signoff', 'a_review_queue', 'a_review_site', 'a_review_changes', 'a_review_pr_log'];
 
 test('migrate twice creates the review tables once', async () => {
   const { q } = await newDb();

@@ -540,7 +540,7 @@ export async function confirmBuild(q: Query, env: Env, now: Date, sha: string, s
   const at = now.toISOString();
   const moved = await q(
     `UPDATE a_review_site SET key_gen = $2::int + 1, status = 'current', status_note = NULL, sha = $1::text, built_at = $3::timestamptz,
-       deployed = true, note = NULL, branches = '[]'::jsonb
+       deployed = true, note = NULL, branches = '[]'::jsonb, current_main = build_main
      WHERE ${waiting} AND key_gen = $2::int RETURNING id`, [sha, n, at]);
   if (!moved.length) return;
   await setReasons(q, new Map(), new Map(built.map(e => [e.pr, e.head])), now);
