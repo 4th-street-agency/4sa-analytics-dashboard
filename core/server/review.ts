@@ -41,6 +41,11 @@
 //                            (github-hook.ts): a build waiting for its deploy whose last start is over 2 minutes old is
 //                            confirmed from its review deployment (checkPublished), then maybeBuild runs when that
 //                            confirmed it, when rerun is set, or when the last build started over 10 minutes ago (or never).
+//   GET ?action=changes&pr=<n>&path=<p>  200 { ok, page?, commits, commitCount, files, fileCount, githubUrl }
+//                            (review-changes.ts changesFor): the pull request's commits and files, and what changed on one
+//                            of its pages, compared on Production between the live page (this request's origin) and the
+//                            review site's. page is left out without path. 400 for a pr that is not a whole number; 404
+//                            when the PR is not on the board, or path is neither one of its pages nor / on a site-wide card.
 //   A comment carries onReview: true when it was left on the review site. GET ?page=/x on the review deploy
 //                            (ANALYTICS_REVIEW_SITE=1) returns only the comments left on the review site, elsewhere only
 //                            the live ones. Without page, every open comment, each with onReview.
@@ -68,6 +73,7 @@ import { mintHandoff, reviewKeyCookies, reviewOrigin, withCookies } from './auth
 import { inBackground } from './github-hook.ts';
 import { keyClear } from './review-key.ts';
 import { checkPublished, maybeBuild } from './review-build.ts';
+import { changesFor } from './review-changes.ts';
 import { keyOf, pathOf } from './page-map.ts';
 import { FILE_BYTES, FILE_TYPES, FILES_PER_COMMENT, PART_BYTES, SITE_FILE_BYTES, sniffType } from './review-files.ts';
 import { approvePage, approveQueued, listBoard, listQueue, queuePage, unqueuePage } from './review-queue.ts';
@@ -419,9 +425,19 @@ async function buildWhenStale(q: Query, env: Env): Promise<void> {
   });
 }
 
-async function read(q: Query, env: Env, email: string, params: URLSearchParams, action: string): Promise<Response> {
+/** GET ?action=changes. The live page is read from this request's own origin: the board is read on Production, which is
+ * served from the live site's host. */
+async function getChanges(q: Query, env: Env, params: URLSearchParams, liveOrigin: string): Promise<Response> {
+  const raw = params.get('pr') ?? '';
+  if (!/^[0-9]{1,9}$/.test(raw)) return refuse(400, 'pr must be a pull request number.');
+  const answer = await changesFor(q, env, Number(raw), params.get('path') || null, liveOrigin, nowOf(env));
+  return answer ? json({ ok: true, ...answer }) : refuse(404, 'That pull request has no such page on the board.');
+}
+
+async function read(q: Query, env: Env, email: string, params: URLSearchParams, action: string, liveOrigin: string): Promise<Response> {
   const file = params.get('file');
   if (file !== null) return serveFile(q, file);
+  if (action === 'changes') return getChanges(q, env, params, liveOrigin);
   if (action === 'state') return json({ ok: true, ...(await reviewState(q)) });
   if (action === 'board') {
     const res = json({ ok: true, ...(await listBoard(q, nowOf(env))), reviewUrl: String(env.ANALYTICS_REVIEW_URL ?? '').trim() || null });
@@ -446,7 +462,8 @@ async function postHandoff(q: Query, env: Env, email: string, now: Date, b: Body
 }
 
 async function route(request: Request, env: Env): Promise<Response> {
-  const method = request.method, params = new URL(request.url).searchParams, action = params.get('action') || '';
+  const url = new URL(request.url);
+  const method = request.method, params = url.searchParams, action = params.get('action') || '';
   if (method !== 'GET' && method !== 'POST') return refuse(405, 'Use GET or POST.', { allow: 'GET, POST' });
   if (method === 'POST' && !sameOrigin(request)) return refuse(403, 'Review from the site itself.');
   const email = await sessionEmail(request, env);
@@ -455,7 +472,7 @@ async function route(request: Request, env: Env): Promise<Response> {
   const q = db(env);
   if (method === 'GET') {
     // On the review site every 200 read renews the key, as me does (empty elsewhere).
-    const res = await read(q, env, email, params, action);
+    const res = await read(q, env, email, params, action, url.origin);
     return res.status === 200 ? withCookies(res, ...await reviewKeyCookies(q, env)) : res;
   }
   // A part is not a write of its own: its upload was counted, and a 10 MB file takes four parts.
