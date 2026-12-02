@@ -405,6 +405,41 @@ export async function run({ open, ok, BASE, OUT, AXE, errors }) {
     await ctx.close();
   }
 
+  // ---- A redraw during a drag, or with Move to open, never leaves the board held: the next poll still redraws ----
+  for (const during of ['drag', 'menu']) {
+    const s = state(x => { x.moveDelay = 500; x.moveFail = 500; });
+    const { ctx, page } = await open(1280, 900, s, { url: URL_ });
+    await ready(page);
+    // Card 105's move fails after a moment. Meanwhile a drag starts on card 103, or its Move to menu opens; the failed
+    // move's redraw takes that card away.
+    await card(page, 105).locator('[data-rb-move]').click();
+    await page.locator('[data-rb-card="105"] [data-rb-to="on_review_site"]').click();
+    if (during === 'drag') await page.evaluate(() => document.querySelector('[data-rb-card="103"]').dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: new DataTransfer() })));
+    else { await card(page, 103).locator('[data-rb-move]').click(); await page.waitForSelector('[data-rb-card="103"] [role="menu"]'); }
+    await page.waitForFunction(() => /Could not save/.test((document.querySelector('[data-rb-say="105"]') || {}).textContent || '') && document.querySelector('[data-rb-lane="approved"] [data-rb-card="105"]'));
+    const held = await page.locator('.rb-no, .rb-drop, .rb-lifting, [data-rb-why], [role="menu"]').count();
+    // A reason no fixture card has, so only a redraw can show it.
+    const t = `Waiting on the next build (${during})`;
+    s.board.cards.find(k => k.pr === 101).reason = t;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    const redrawn = await page.waitForFunction(x => (document.querySelector('[data-rb-card="101"] [data-rb-reason]') || {}).textContent === x, t, { timeout: 3000 }).then(() => true, () => false);
+    ok(`review board: a move that fails while ${during === 'drag' ? 'another card is being dragged' : 'Move to is open on another card'} redraws with nothing left held, and the next poll redraws again`,
+      redrawn && held === 0, JSON.stringify({ redrawn, held }));
+    await ctx.close();
+  }
+  // ---- A shipped page path that another host could read (a backslash after the slash) gets no live link ----
+  {
+    const s = state(x => { x.board.cards.find(k => k.pr === 99).pages[0].path = '/\\evil.test'; });
+    const { ctx, page } = await open(1280, 900, s, { url: URL_ });
+    await ready(page);
+    const onCard = await card(page, 99).locator('[data-rb-live]').count();
+    await card(page, 99).locator('.rb-t').click();
+    await page.waitForSelector('.fx-host.fx-open [data-rb-panel="99"]');
+    const hrefs = await page.evaluate(() => [...document.querySelectorAll('a[href]')].map(a => a.getAttribute('href')).filter(h => /^\/[\\/]/.test(h)));
+    ok('review board: a shipped card whose page is /\\evil.test has no live Preview on the card or in the panel, and no link starts /\\ or //', onCard === 0 && hrefs.length === 0, JSON.stringify({ onCard, hrefs }));
+    await ctx.close();
+  }
+
   // ---- Empty lanes keep their headings ----
   {
     const s = state(x => { x.board.cards = x.board.cards.filter(k => k.pr === 104); });

@@ -44,8 +44,9 @@
   const fmt = n => Number(n || 0).toLocaleString('en-US');
   const plural = (n, one, many) => `${fmt(n)} ${n === 1 ? one : many || one + 's'}`;
   const safeUrl = u => (typeof u === 'string' && /^https?:\/\//.test(u) ? u : '');
-  // A page path of this site: one slash at the start, never two (that would be another host).
-  const sitePath = p => (typeof p === 'string' && /^\/(?!\/)/.test(p) ? p : '');
+  // A page path of this site: one slash at the start, never followed by a second slash or a backslash (a browser reads
+  // either as another host).
+  const sitePath = p => (typeof p === 'string' && /^\/(?![\/\\])/.test(p) ? p : '');
   const approver = () => { const r = (globalThis.AdminConfig || {}).review, a = r && typeof r === 'object' ? r.approver : ''; return typeof a === 'string' && a.trim() ? a.trim().slice(0, 60) : 'client'; };
   const canMove = () => { const me = typeof Proto.meNow === 'function' ? Proto.meNow() : null; return !!(me && me.canApproveReview === true); };
 
@@ -256,8 +257,13 @@
     const sig = () => JSON.stringify(cards);
     const shape = () => sig() + JSON.stringify(site);
     let shown = shape(), busy = 0;
+    let menu = null; // { pr, btn, el }: the open Move to menu
+    let dragging = null; // { k, to }: the card being dragged
     const FOCUS_KEYS = ['rbOpen', 'rbMove', 'rbPreview', 'rbLive'];
+    // A redraw replaces the cards, so a drag or an open menu on one of them can never end by itself: both end here, so
+    // neither leaves busy raised and the polls keep redrawing.
     const redraw = () => {
+      endDrag(); closeMenu(false);
       shown = shape();
       const a = document.activeElement, d = a && lanes.contains(a) && a.dataset ? FOCUS_KEYS.find(x => a.dataset[x]) : '';
       const key = d ? `[data-${d.replace(/[A-Z]/g, m => '-' + m.toLowerCase())}="${a.dataset[d]}"]` : '';
@@ -358,7 +364,6 @@
 
     // Move to: a small menu of the lanes the card may go to, right under its button. Arrow keys move, Escape closes it and
     // focus goes back to the button. It holds the board still while it is open.
-    let menu = null; // { pr, btn, el }
     function closeMenu(focusBack) {
       if (!menu) return;
       const m = menu; menu = null; busy--;
@@ -390,7 +395,6 @@
     document.addEventListener('pointerdown', e => { if (menu && !menu.el.contains(e.target) && !menu.btn.contains(e.target)) closeMenu(false); }, on);
 
     // Drag. Lanes the card may go to highlight under it; the others dim, refuse the drop (a "not allowed" cursor) and say why.
-    let dragging = null; // { k, to }
     const laneAt = e => (e.target && e.target.closest ? e.target.closest('[data-rb-lane]') : null);
     function endDrag() {
       if (!dragging) return;
