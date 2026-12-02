@@ -47,7 +47,10 @@ export function reasonKindOf(reason: string | null): ReasonKind | null {
 }
 export interface PrCard {
   pr: number; title: string; url: string; author: string; draft: boolean; head: string; builtHead: string | null; kind: 'new' | 'changed';
-  pages: PageCard[]; siteWide: boolean; column: Column; reason: string | null; reasonKind: ReasonKind | null; openComments: number; mergedAt: string | null; updatedAt: string;
+  pages: PageCard[]; siteWide: boolean; column: Column; reason: string | null; reasonKind: ReasonKind | null; openComments: number;
+  /** The ids of the open review comments counted in openComments, oldest first per page. A move that resolves them sends
+   * this set back, and is refused unless it is still the open set. */
+  openCommentIds: string[]; mergedAt: string | null; updatedAt: string;
   /** For a PR whose only row is path '' (no page, or a site-wide change): who approved it, and whether that approval was
    * given on an earlier head. Null and false for a PR with pages, whose approvals are on its pages. */
   approvedBy: string | null; approvedEarlier: boolean;
@@ -115,6 +118,16 @@ async function reviewCounts(q: Query): Promise<Map<string, number>> {
     n.set(k, (n.get(k) ?? 0) + Number(r.n));
   }
   return n;
+}
+
+/** The ids of the open review comments per page key, oldest first: the comments reviewCounts counts. */
+async function reviewIds(q: Query): Promise<Map<string, string[]>> {
+  const ids = new Map<string, string[]>();
+  for (const r of await q(`SELECT id::text AS id, page FROM a_review_comments WHERE NOT resolved AND deleted_at IS NULL AND on_review ORDER BY created_at, id`, [])) {
+    const k = pageKey(r.page);
+    ids.set(k, [...(ids.get(k) ?? []), String(r.id)]);
+  }
+  return ids;
 }
 
 const jsonOf = (v: unknown): unknown => { if (typeof v === 'string') { try { return JSON.parse(v); } catch { return null; } } return v; };
@@ -314,10 +327,11 @@ function pageCardOf(r: Row, comments: number): PageCard {
 /** The board: open PRs and PRs merged in the last 14 days, lowest PR number (the oldest) first, in their columns. */
 export async function listBoard(q: Query, now: Date): Promise<{ cards: PrCard[]; site: ReviewSite }> {
   const since = new Date(now.getTime() - SHIPPED_DAYS * DAY_MS).toISOString();
-  const [rows, counts, site] = await Promise.all([
+  const [rows, ids, site] = await Promise.all([
     q(`SELECT ${PR_COLS} FROM a_review_queue WHERE pr IS NOT NULL AND (${OPEN} OR (state = 'shipped' AND merged_at > $1::timestamptz)) ORDER BY pr, path, seq`, [since]),
-    reviewCounts(q), siteOf(q)
+    reviewIds(q), siteOf(q)
   ]);
+  const counts = new Map([...ids].map(([k, v]) => [k, v.length]));
   const byPr = new Map<number, Row[]>();
   for (const r of rows) { const n = Number(r.pr); byPr.set(n, [...(byPr.get(n) ?? []), r]); }
   const cards: PrCard[] = [];
@@ -328,6 +342,8 @@ export async function listBoard(q: Query, now: Date): Promise<{ cards: PrCard[];
     // A PR with no page keeps one row with path '': its approval (for a site-wide change) lives on that row.
     const gate = real.length ? pages : rs.map(r => pageCardOf(r, 0));
     const openComments = pages.reduce((n, p) => n + p.openComments, 0);
+    // Two spellings of one page are one key: each key's ids are taken once.
+    const openCommentIds = [...new Set(real.map(r => pageKey(r.path)))].flatMap(k => ids.get(k) ?? []);
     const head = String(first.head_sha ?? '');
     // PR-level facts from whichever row holds them, never from the row that happens to sort first by path.
     const builtHead = rs.map(r => textOrNull(r.built_head)).find(h => h !== null) ?? null;
@@ -347,7 +363,7 @@ export async function listBoard(q: Query, now: Date): Promise<{ cards: PrCard[];
       head, builtHead, kind: pages.length > 0 && pages.every(p => p.kind === 'new') ? 'new' : 'changed', pages, siteWide, column,
       reason: kept, reasonKind: reasonKindOf(kept),
       approvedBy: real.length ? null : gate[0]?.approvedBy ?? null, approvedEarlier: real.length ? false : gate[0]?.approvedEarlier ?? false,
-      openComments, mergedAt: isoOrNull(first.merged_at), updatedAt: rs.map(r => iso(r.updated_at)).sort().pop()!
+      openComments, openCommentIds, mergedAt: isoOrNull(first.merged_at), updatedAt: rs.map(r => iso(r.updated_at)).sort().pop()!
     });
   }
   return { cards, site };

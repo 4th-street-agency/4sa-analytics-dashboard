@@ -61,14 +61,15 @@
 //                            request, kept with the head commit it was given on. 404 when the pull request has no such page.
 //                            { path, approved } alone still approves the open queue row of a page with no pull request, 200
 //                            { ok, row }. 400 for a non boolean approved; 404 with no open row. 403 unless canApproveReview.
-//   POST ?action=move       { pr, head, to, note?, comments? }. A drop on the review board (review-move.ts moveCard): to
+//   POST ?action=move       { pr, head, to, note?, commentIds? }. A drop on the review board (review-move.ts moveCard): to
 //                            approved approves every page at the head (and from Needs changes resolves the card's open review
-//                            comments), to on_review_site takes the approvals off or resolves those comments, to needs_changes
-//                            adds note as an open review comment on the card's first page with anchor { type: 'page' }. 200
-//                            { ok, card }, the card as the board now reads it (the same lane is 200 with no write). Else
-//                            { ok: false, code, message } with 409 head (head is not the pull request's head, before or
-//                            during the write; nothing is written), 409 comments (comments is not the count of the comments
-//                            it would resolve), 409 lane (Draft, Shipped and No page to review neither take nor give a card;
+//                            comments), to on_review_site takes the approvals off, or resolves those comments (and takes the
+//                            approvals off when every page is approved at the head), to needs_changes adds note as an open
+//                            review comment on the card's first page with anchor { type: 'page' }. 200 { ok, card }, the card
+//                            as the board now reads it (the same lane is 200 with no write). Else { ok: false, code, message }
+//                            with 409 head (head is not the head of every open row of the pull request, before or during the
+//                            write; nothing is written), 409 comments (commentIds is not exactly the card's open comment ids,
+//                            its openCommentIds, which are the ones resolved), 409 lane (Draft, Shipped and No page to review neither take nor give a card;
 //                            a site-wide card has no page for a note), 400 note (empty after trimming, or over BODY_MAX), 404
 //                            missing (not on the board). 400 for a pr that is not a whole number, or a head or to that is not
 //                            text. 403 unless canApproveReview.
@@ -498,7 +499,7 @@ async function postMove(q: Query, email: string, now: Date, b: Body): Promise<Re
   if (!Number.isInteger(b.pr) || typeof b.head !== 'string' || typeof b.to !== 'string') return refuse(400, 'Send pr, head and to.');
   const input: MoveInput = { pr: b.pr as number, head: b.head, to: b.to as MoveInput['to'] };
   if (b.note !== undefined && b.note !== null) input.note = typeof b.note === 'string' ? b.note : '';
-  if (typeof b.comments === 'number') input.comments = b.comments;
+  if (Array.isArray(b.commentIds) && b.commentIds.every(x => typeof x === 'string')) input.commentIds = b.commentIds as string[];
   const r = await moveCard(q, input, email, now);
   return r.ok ? json({ ok: true, card: r.card }) : json({ ok: false, code: r.code, message: r.message }, r.status);
 }

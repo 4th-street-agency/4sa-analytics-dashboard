@@ -78,7 +78,7 @@ test('a head that moved is refused and nothing changes', async () => {
   const c1 = await comment(q2, '/a');
   const n0 = Number((await q2(`SELECT count(*)::int AS n FROM a_review_comments`))[0]!.n);
   const pushed2 = racing(q2, async q => { await q(`UPDATE a_review_queue SET head_sha = 'h1b' WHERE pr = 1`); });
-  assert.equal((await moveCard(pushed2, { pr: 1, head: 'h1', to: 'approved', comments: 1 }, EMAIL, NOW) as { code?: string }).code, 'head');
+  assert.equal((await moveCard(pushed2, { pr: 1, head: 'h1', to: 'approved', commentIds: [c1] }, EMAIL, NOW) as { code?: string }).code, 'head');
   assert.equal(await isOpen(q2, c1), true, 'the comment stays open');
   const q3 = await board();
   const pushed3 = racing(q3, async q => { await q(`UPDATE a_review_queue SET head_sha = 'h1b' WHERE pr = 1`); });
@@ -87,11 +87,32 @@ test('a head that moved is refused and nothing changes', async () => {
   assert.equal(Number((await q2(`SELECT count(*)::int AS n FROM a_review_comments`))[0]!.n), n0);
 });
 
+test('a sync caught part way, with the new head on one page row only, is a moved head and nothing changes', async () => {
+  // syncPrs writes a new head one page row at a time: /a still carries h1 when the move lands, /b already has h1b.
+  const oneRow = (q: Query) => racing(q, async q => { await q(`UPDATE a_review_queue SET head_sha = 'h1b' WHERE pr = 1 AND path = '/b'`); });
+  const q = await board();
+  assert.deepEqual(await moveCard(oneRow(q), { pr: 1, head: 'h1', to: 'approved' }, EMAIL, NOW), { ok: false, status: 409, code: 'head', message: HEAD_MOVED });
+  assert.deepEqual(await approvals(q), [['/a', null, null], ['/b', null, null]], '/a, which still carries h1, is not approved either');
+  const q2 = await board();
+  const c1 = await comment(q2, '/a');
+  const before = await q2(`SELECT path, updated_at FROM a_review_queue WHERE pr = 1 ORDER BY path`);
+  assert.deepEqual(await moveCard(oneRow(q2), { pr: 1, head: 'h1', to: 'on_review_site', commentIds: [c1] }, EMAIL, new Date(NOW.getTime() + 60_000)),
+    { ok: false, status: 409, code: 'head', message: HEAD_MOVED });
+  assert.equal(await isOpen(q2, c1), true, 'the comment stays open');
+  assert.deepEqual((await q2(`SELECT path, updated_at FROM a_review_queue WHERE pr = 1 ORDER BY path`)).map(r => r.updated_at), before.map(r => r.updated_at), 'no row is touched');
+  const q3 = await board();
+  assert.equal((await moveCard(oneRow(q3), { pr: 1, head: 'h1', to: 'needs_changes', note: 'Shorter intro' }, EMAIL, NOW) as { code?: string }).code, 'head');
+  assert.equal(Number((await q3(`SELECT count(*)::int AS n FROM a_review_comments`))[0]!.n), 0, 'no note is added');
+});
+
 test('needs_changes to approved resolves the counted comments and approves', async () => {
   const q = await board();
   const a = await comment(q, '/a'), b = await comment(q, '/B/');
-  assert.equal((await card(q)).column, 'needs_changes');
-  const r = await move(q, { to: 'approved', comments: 2 });
+  const read = await card(q);
+  assert.equal(read.column, 'needs_changes');
+  assert.deepEqual(read.openCommentIds, [a, b], 'the card lists the ids it counts');
+  assert.equal(read.openComments, 2);
+  const r = await move(q, { to: 'approved', commentIds: [b, a.toUpperCase()] });
   assert.ok(r.ok, JSON.stringify(r));
   assert.equal(r.card.column, 'approved');
   assert.equal(r.card.openComments, 0);
@@ -105,25 +126,72 @@ test('needs_changes to approved resolves the counted comments and approves', asy
   }
 });
 
-test('a comment count that does not match is refused and nothing is resolved', async () => {
+test('a comment set that does not match is refused and nothing is resolved', async () => {
   const q = await board();
   const a = await comment(q, '/a'), b = await comment(q, '/b');
-  for (const comments of [1, 3, undefined]) {
-    assert.deepEqual(await move(q, { to: 'approved', comments }), { ok: false, status: 409, code: 'comments', message: NEW_COMMENTS }, `comments ${comments}`);
-    assert.deepEqual(await move(q, { to: 'on_review_site', comments }), { ok: false, status: 409, code: 'comments', message: NEW_COMMENTS }, `comments ${comments}`);
+  const stranger = '00000000-0000-4000-8000-000000000009';
+  for (const commentIds of [[a], [a, b, stranger], [a, stranger], [a, a], [], undefined]) {
+    const label = JSON.stringify(commentIds);
+    assert.deepEqual(await move(q, { to: 'approved', commentIds }), { ok: false, status: 409, code: 'comments', message: NEW_COMMENTS }, label);
+    assert.deepEqual(await move(q, { to: 'on_review_site', commentIds }), { ok: false, status: 409, code: 'comments', message: NEW_COMMENTS }, label);
   }
   assert.equal(await isOpen(q, a), true);
   assert.equal(await isOpen(q, b), true);
   assert.deepEqual(await approvals(q), [['/a', null, null], ['/b', null, null]]);
-  // A comment that arrives after the count was read is never resolved by the confirm that did not count it.
+  // A comment that arrives after the set was read is never resolved by the confirm that did not see it.
   let late = '';
   const arriving = racing(q, async q => { late = await comment(q, '/a'); });
-  const r = await moveCard(arriving, { pr: 1, head: 'h1', to: 'on_review_site', comments: 2 }, EMAIL, NOW);
+  const r = await moveCard(arriving, { pr: 1, head: 'h1', to: 'on_review_site', commentIds: [a, b] }, EMAIL, NOW);
   assert.ok(r.ok, JSON.stringify(r));
   assert.equal(await isOpen(q, a), false);
   assert.equal(await isOpen(q, b), false);
   assert.equal(await isOpen(q, late), true, 'the late comment stays open');
   assert.equal(r.card.column, 'needs_changes', 'and it keeps the card in Needs changes');
+});
+
+test('a swap, one counted comment resolved elsewhere and one new comment in, keeps the count but is refused and nothing is resolved', async () => {
+  const q = await board();
+  const a = await comment(q, '/a'), b = await comment(q, '/b');
+  const seen = (await card(q)).openCommentIds;
+  assert.deepEqual(seen, [a, b]);
+  // After the board was read: someone resolves a on the page, and a new comment comes in.
+  await q(`UPDATE a_review_comments SET resolved = true, resolved_by = 'other@sample.test' WHERE id = $1::uuid`, [a]);
+  const c = await comment(q, '/a');
+  assert.equal((await card(q)).openComments, 2, 'the count is the same as when the board was read');
+  for (const to of ['approved', 'on_review_site'] as const) {
+    assert.deepEqual(await move(q, { to, commentIds: seen }), { ok: false, status: 409, code: 'comments', message: NEW_COMMENTS }, to);
+  }
+  assert.equal(await isOpen(q, b), true, 'the counted comment still open is not resolved');
+  assert.equal(await isOpen(q, c), true, 'the new comment is not resolved');
+  assert.equal((await q(`SELECT resolved_by FROM a_review_comments WHERE id = $1::uuid`, [a]))[0]!.resolved_by, 'other@sample.test');
+  assert.deepEqual(await approvals(q), [['/a', null, null], ['/b', null, null]]);
+  assert.equal((await card(q)).column, 'needs_changes');
+});
+
+test('needs_changes to on_review_site takes the approvals off when every page is approved, and keeps partial ones', async () => {
+  const q = await board();
+  assert.ok((await move(q, { to: 'approved' })).ok);
+  const c1 = await comment(q, '/a');
+  assert.equal((await card(q)).column, 'needs_changes', 'a comment after the approval moves the card');
+  const r = await move(q, { to: 'on_review_site', commentIds: [c1] });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(r.card.column, 'on_review_site', 'not Approved: the drop said On the review site');
+  assert.deepEqual(await approvals(q), [['/a', null, null], ['/b', null, null]]);
+  assert.equal(await isOpen(q, c1), false);
+  // One of two pages approved: the card lands On the review site anyway, so that approval stays.
+  const q2 = await board();
+  await q2(`UPDATE a_review_queue SET approved_by = 'person', approved_at = $1::timestamptz, approved_head = head_sha WHERE pr = 1 AND path = '/a'`, [NOW.toISOString()]);
+  const c2 = await comment(q2, '/b');
+  const r2 = await move(q2, { to: 'on_review_site', commentIds: [c2] });
+  assert.ok(r2.ok && r2.card.column === 'on_review_site', JSON.stringify(r2));
+  assert.deepEqual(await approvals(q2), [['/a', 'person', 'h1'], ['/b', null, null]]);
+  // An approval given at an earlier head does not count as approved, so it stays too.
+  const q3 = await board();
+  await q3(`UPDATE a_review_queue SET approved_by = 'person', approved_at = $1::timestamptz, approved_head = CASE WHEN path = '/a' THEN 'h0' ELSE head_sha END WHERE pr = 1`, [NOW.toISOString()]);
+  const c3 = await comment(q3, '/a');
+  const r3 = await move(q3, { to: 'on_review_site', commentIds: [c3] });
+  assert.ok(r3.ok && r3.card.column === 'on_review_site', JSON.stringify(r3));
+  assert.deepEqual(await approvals(q3), [['/a', 'person', 'h0'], ['/b', 'person', 'h1']]);
 });
 
 test('approved to on_review_site takes the approvals off', async () => {
@@ -145,7 +213,8 @@ test('needs_changes to on_review_site resolves only open review comments on the 
   const done = await comment(q, '/b', { resolved: true });
   const gone = await comment(q, '/b', { deleted: true });
   assert.equal((await card(q)).openComments, 1);
-  const r = await move(q, { to: 'on_review_site', comments: 1 });
+  assert.deepEqual((await card(q)).openCommentIds, [mine], 'live, other-page, resolved and deleted comments are not the card\'s');
+  const r = await move(q, { to: 'on_review_site', commentIds: [mine] });
   assert.ok(r.ok, JSON.stringify(r));
   assert.equal(r.card.column, 'on_review_site');
   assert.equal(await isOpen(q, mine), false);
@@ -237,7 +306,7 @@ test('a card in Draft, Shipped or No page to review cannot move', async () => {
   assert.deepEqual(cols, { 1: 'draft', 2: 'shipped', 3: 'no_page' });
   for (const [pr, from] of [[1, 'draft'], [2, 'shipped'], [3, 'no_page']] as const) {
     for (const to of ['approved', 'on_review_site', 'needs_changes'] as const) {
-      const r = await moveCard(q, { pr, head: `h${pr}`, to, note: 'A note', comments: 0 }, EMAIL, NOW);
+      const r = await moveCard(q, { pr, head: `h${pr}`, to, note: 'A note', commentIds: [] }, EMAIL, NOW);
       assert.deepEqual(r, { ok: false, status: 409, code: 'lane', message: REFUSED[from] }, `${from} to ${to}`);
     }
   }
