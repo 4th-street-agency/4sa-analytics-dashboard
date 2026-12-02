@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { changesFor, controlCookie, PAGE_BYTES, PAGE_HOPS, PAGE_TIMEOUT_MS, prLog } from '../server/review-changes.ts';
-import { readChanges, readLog, saveChanges } from '../server/review-changes-store.ts';
+import { readChanges, readLog, saveChanges, saveLog } from '../server/review-changes-store.ts';
 import { reviewKey } from '../server/review-key.ts';
 import { setReasons, syncPrs, type PrSnapshot } from '../server/review-queue.ts';
 import { reviewRoute } from '../server/review.ts';
@@ -408,4 +408,71 @@ test('route: a path that is not its page 404', async () => {
   assert.equal((await h.ask('pr=7&path=/pricing')).status, 404);
   assert.equal((await h.ask('pr=7&path=https://other.test/about')).status, 404);
   assert.equal(h.calls.length, 0);
+});
+
+// ---------- The review deploy reads stored results and never fetches ----------
+
+const STORED = { state: 'ready' as const, message: null, bullets: ABOUT_BULLETS as any, removed: 1, others: [], behind: false, comparedAt: NOW.toISOString() };
+const asReviewDeploy = (env: Env, over: Partial<Env> = {}): Env => ({ ...env, ANALYTICS_REVIEW_SITE: '1', VERCEL_GIT_COMMIT_SHA: 'gate1', ...over });
+
+async function reviewDeploy(over: Partial<Env> = {}) {
+  const h = await routeHarness();
+  const env = asReviewDeploy(h.env, over);
+  const cookie = await signIn(env);
+  const ask = (qs: string, e: Env = env) => reviewRoute(new Request(`${REVIEW}/admin/api/review?action=changes&${qs}`, { headers: { cookie } }), e);
+  return { ...h, env, ask };
+}
+
+test('the review deploy answers the stored result of its own build', async () => {
+  const h = await reviewDeploy();
+  await saveChanges(h.q, { pr: 7, path: '/about', head: 'h7', build: 'gate1' }, STORED, NOW);
+  const res = await h.ask('page=%2Fabout');
+  const b = await res.json() as any;
+  assert.equal(res.status, 200);
+  assert.deepEqual([b.ok, b.page], [true, STORED]);
+  assert.equal(h.calls.length, 0);
+});
+
+test("another build's result is not answered", async () => {
+  const h = await reviewDeploy();
+  await saveChanges(h.q, { pr: 7, path: '/about', head: 'h7', build: 'other' }, STORED, NOW);
+  assert.deepEqual(await (await h.ask('page=%2Fabout')).json(), { ok: true, page: null });
+});
+
+test('no stored result is page null, also with no build sha', async () => {
+  const h = await reviewDeploy();
+  assert.deepEqual(await (await h.ask('page=%2Fabout')).json(), { ok: true, page: null });
+  await saveChanges(h.q, { pr: 7, path: '/about', head: 'h7', build: 'gate1' }, STORED, NOW);
+  assert.deepEqual(await (await h.ask('page=%2Fabout', asReviewDeploy(h.env, { VERCEL_GIT_COMMIT_SHA: undefined }))).json(), { ok: true, page: null });
+});
+
+test('the review deploy never calls fetch, with page= or pr=&path=', async () => {
+  const h = await reviewDeploy({ fetch: (async () => { throw new Error('fetch must not be called'); }) as typeof fetch });
+  await saveLog(h.q, 7, 'h7', { commits: [commit(1)], commitCount: 1, files: [file(1)], fileCount: 1 }, NOW);
+  await saveChanges(h.q, { pr: 7, path: '/about', head: 'h7', build: 'gate1' }, STORED, NOW);
+  assert.equal((await h.ask('page=%2Fabout')).status, 200);
+  const res = await h.ask('pr=7&path=%2Fabout');
+  const b = await res.json() as any;
+  assert.equal(res.status, 200);
+  assert.equal(b.page, null);
+  assert.equal(b.commitCount, 1, 'commits come from the cache');
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.g.calls.length, 0, 'GitHub is not asked either');
+  const noPath = await (await h.ask('pr=7')).json() as any;
+  assert.ok(!('page' in noPath));
+});
+
+test('the review deploy with an uncached log answers null commits and files', async () => {
+  const h = await reviewDeploy();
+  const b = await (await h.ask('pr=7&path=%2Fabout')).json() as any;
+  assert.deepEqual([b.page, b.commits, b.files], [null, null, null]);
+  assert.equal(h.g.calls.length, 0);
+});
+
+test('on Production page= answers null and fetches nothing', async () => {
+  const h = await routeHarness();
+  const res = await h.ask('page=%2Fabout');
+  assert.deepEqual(await res.json(), { ok: true, page: null });
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.g.calls.length, 0);
 });

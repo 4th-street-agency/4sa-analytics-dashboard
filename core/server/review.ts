@@ -46,6 +46,10 @@
 //                            of its pages, compared on Production between the live page (this request's origin) and the
 //                            review site's. page is left out without path. 400 for a pr that is not a whole number; 404
 //                            when the PR is not on the board, or path is neither one of its pages nor / on a site-wide card.
+//   GET ?action=changes&page=<p>  200 { ok, page: PageResult | null }: on the review deploy the stored result of its own build
+//                            (VERCEL_GIT_COMMIT_SHA) for that page, null when there is none or the sha is unset; null
+//                            elsewhere. Never fetches a page. On the review deploy pr= answers page null (when path is given)
+//                            and the cached commits and files only (null when not cached), and never fetches or asks GitHub.
 //   A comment carries onReview: true when it was left on the review site. GET ?page=/x on the review deploy
 //                            (ANALYTICS_REVIEW_SITE=1) returns only the comments left on the review site, elsewhere only
 //                            the live ones. Without page, every open comment, each with onReview.
@@ -58,7 +62,7 @@
 //                            { path, approved } alone still approves the open queue row of a page with no pull request, 200
 //                            { ok, row }. 400 for a non boolean approved; 404 with no open row.
 //   POST ?action=comment    also stores on_review, true on the review deploy.
-//   POST ?action=handoff    { page }. 200 { ok, url }: a one-time link, url = <ANALYTICS_REVIEW_URL's origin>/admin/api/
+//   POST ?action=handoff    { page, changes?: true }. With changes true the link opens <path>?_4sa_changes=1. 200 { ok, url }: a one-time link, url = <ANALYTICS_REVIEW_URL's origin>/admin/api/
 //                            handoff?token=<t>&next=<page's path>, that signs this person in on the review site and opens
 //                            the page there (auth.ts mintHandoff and handoff). 409 when ANALYTICS_REVIEW_URL is unset, or
 //                            is not an https address without a user or password; 400 for a page pathOf refuses.
@@ -73,7 +77,8 @@ import { mintHandoff, reviewKeyCookies, reviewOrigin, withCookies } from './auth
 import { inBackground } from './github-hook.ts';
 import { keyClear } from './review-key.ts';
 import { checkPublished, maybeBuild } from './review-build.ts';
-import { changesFor } from './review-changes.ts';
+import { changesFor, cachedChanges } from './review-changes.ts';
+import { readBuildChanges } from './review-changes-store.ts';
 import { keyOf, pathOf } from './page-map.ts';
 import { FILE_BYTES, FILE_TYPES, FILES_PER_COMMENT, PART_BYTES, SITE_FILE_BYTES, sniffType } from './review-files.ts';
 import { approvePage, approveQueued, listBoard, listQueue, queuePage, unqueuePage } from './review-queue.ts';
@@ -426,11 +431,20 @@ async function buildWhenStale(q: Query, env: Env): Promise<void> {
 }
 
 /** GET ?action=changes. The live page is read from this request's own origin: the board is read on Production, which is
- * served from the live site's host. */
+ * served from the live site's host. The review deploy never fetches a page, so it is checked first: page= answers the
+ * stored result of this build, and pr= answers no page part and the cached commits and files only. */
 async function getChanges(q: Query, env: Env, params: URLSearchParams, liveOrigin: string): Promise<Response> {
+  const pageParam = params.get('page');
+  if (pageParam !== null && params.get('pr') === null) {
+    const path = pathOf(pageParam);
+    const build = String(env.VERCEL_GIT_COMMIT_SHA ?? '').trim();
+    return json({ ok: true, page: isReviewSite(env) && path && build ? await readBuildChanges(q, build, path) : null });
+  }
   const raw = params.get('pr') ?? '';
   if (!/^[0-9]{1,9}$/.test(raw)) return refuse(400, 'pr must be a pull request number.');
-  const answer = await changesFor(q, env, Number(raw), params.get('path') || null, liveOrigin, nowOf(env));
+  const answer = isReviewSite(env)
+    ? await cachedChanges(q, Number(raw), Boolean(params.get('path')), nowOf(env))
+    : await changesFor(q, env, Number(raw), params.get('path') || null, liveOrigin, nowOf(env));
   return answer ? json({ ok: true, ...answer }) : refuse(404, 'That pull request has no such page on the board.');
 }
 
@@ -458,7 +472,8 @@ async function postHandoff(q: Query, env: Env, email: string, now: Date, b: Body
   if (!origin) return refuse(409, 'The review site address is not an https address. Check ANALYTICS_REVIEW_URL in the site settings.');
   const page = typeof b.page === 'string' ? pathOf(b.page) : null;
   if (!page) return refuse(400, 'That is not a page of the site.');
-  return json({ ok: true, url: await mintHandoff(q, env, origin, email, page, now) });
+  const next = b.changes === true ? `${page}?_4sa_changes=1` : page;
+  return json({ ok: true, url: await mintHandoff(q, env, origin, email, next, now) });
 }
 
 async function route(request: Request, env: Env): Promise<Response> {

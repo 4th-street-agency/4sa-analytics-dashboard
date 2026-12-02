@@ -263,3 +263,19 @@ export async function changesFor(q: Query, env: Env, pr: number, path: string | 
   if (page !== null) answer.page = result;
   return answer;
 }
+
+/**
+ * The review deploy's answer to pr=: no fetch of any kind. The page part is null when a path was asked for (the review
+ * deploy answers its own page by page=), and the commits and files are the cached log at the card's head, else null.
+ * Null when the PR is not on the board.
+ */
+export async function cachedChanges(q: Query, pr: number, withPage: boolean, now: Date): Promise<ChangesAnswer | null> {
+  const card = (await listBoard(q, now)).cards.find(c => c.pr === pr);
+  if (!card) return null;
+  const log = await readLog(q, pr, card.head);
+  const answer: ChangesAnswer = {
+    commits: log?.commits ?? null, commitCount: log?.commitCount ?? 0, files: log?.files ?? null, fileCount: log?.fileCount ?? 0, githubUrl: card.url
+  };
+  if (withPage) answer.page = null;
+  return answer;
+}
