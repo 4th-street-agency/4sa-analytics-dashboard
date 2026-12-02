@@ -35,9 +35,19 @@ export interface ReviewSite {
 }
 export type Column = 'draft' | 'on_review_site' | 'needs_changes' | 'approved' | 'shipped' | 'no_page';
 export interface PageCard { path: string; kind: 'new' | 'changed'; approved: boolean; approvedBy: string | null; approvedEarlier: boolean; openComments: number }
+export type ReasonKind = 'clash' | 'preview_failed' | 'preview_pending';
+/** Which kind of reason holds a card back, read from the stored sentence. The sentences are written by review-build.ts, which
+ * imports this module, so they are matched as literals here. Anything else is null. */
+export function reasonKindOf(reason: string | null): ReasonKind | null {
+  if (reason === null) return null;
+  if (reason.startsWith('Clashes with ')) return 'clash';
+  if (reason === 'Its own preview build failed') return 'preview_failed';
+  if (reason === 'Its preview is still building' || reason === 'A newer version is building') return 'preview_pending';
+  return null;
+}
 export interface PrCard {
   pr: number; title: string; url: string; author: string; draft: boolean; head: string; builtHead: string | null; kind: 'new' | 'changed';
-  pages: PageCard[]; siteWide: boolean; column: Column; reason: string | null; openComments: number; mergedAt: string | null; updatedAt: string;
+  pages: PageCard[]; siteWide: boolean; column: Column; reason: string | null; reasonKind: ReasonKind | null; openComments: number; mergedAt: string | null; updatedAt: string;
   /** For a PR whose only row is path '' (no page, or a site-wide change): who approved it, and whether that approval was
    * given on an earlier head. Null and false for a PR with pages, whose approvals are on its pages. */
   approvedBy: string | null; approvedEarlier: boolean;
@@ -331,10 +341,11 @@ export async function listBoard(q: Query, now: Date): Promise<{ cards: PrCard[];
     else if (openComments > 0) column = 'needs_changes';
     else if (gate.length > 0 && gate.every(p => p.approved)) column = 'approved';
     else column = 'on_review_site';
+    const kept = column === 'draft' || column === 'no_page' ? reason : null;
     cards.push({
       pr, title: String(first.pr_title ?? ''), url: String(first.pr_url ?? ''), author: String(first.pr_author ?? ''), draft: first.pr_draft === true,
       head, builtHead, kind: pages.length > 0 && pages.every(p => p.kind === 'new') ? 'new' : 'changed', pages, siteWide, column,
-      reason: column === 'draft' || column === 'no_page' ? reason : null,
+      reason: kept, reasonKind: reasonKindOf(kept),
       approvedBy: real.length ? null : gate[0]?.approvedBy ?? null, approvedEarlier: real.length ? false : gate[0]?.approvedEarlier ?? false,
       openComments, mergedAt: isoOrNull(first.merged_at), updatedAt: rs.map(r => iso(r.updated_at)).sort().pop()!
     });

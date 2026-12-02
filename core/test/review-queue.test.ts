@@ -4,7 +4,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-ignore: plain JS module without types
 import { migrate } from '../db/migrate.mjs';
-import { approvePage, approveQueued, listBoard, listQueue, queuePage, recordBuild, setReasons, syncPrs, unqueuePage, type BuildReport, type PrSnapshot } from '../server/review-queue.ts';
+import { approvePage, approveQueued, listBoard, listQueue, queuePage, reasonKindOf, recordBuild, setReasons, syncPrs, unqueuePage, type BuildReport, type PrSnapshot } from '../server/review-queue.ts';
+import { NEWER_BUILDING, PREVIEW_FAILED, PREVIEW_PENDING, WORKFLOWS } from '../server/review-build.ts';
 import type { Query } from '../server/shared.ts';
 import { newDb, NOW } from './helpers.ts';
 
@@ -445,4 +446,22 @@ test('a PR whose only row is site-wide carries that row\'s approval on its card'
   await approvePage(q, 6, '/a', true, 'person@sample.test', NOW);
   assert.deepEqual([(await card(6)).approvedBy, (await card(6)).approvedEarlier], [null, false], 'a PR with pages keeps its approvals on its pages');
   assert.equal((await card(6)).pages[0]!.approvedBy, 'person');
+});
+
+test("reasonKind follows the build's sentences", async () => {
+  assert.equal(reasonKindOf(PREVIEW_FAILED), 'preview_failed');
+  assert.equal(reasonKindOf(PREVIEW_PENDING), 'preview_pending');
+  assert.equal(reasonKindOf(NEWER_BUILDING), 'preview_pending');
+  assert.equal(reasonKindOf('Clashes with #3 in src/a.astro'), 'clash');
+  assert.equal(reasonKindOf('Clashes with main'), 'clash');
+  assert.equal(reasonKindOf(WORKFLOWS), null);
+  assert.equal(reasonKindOf(null), null);
+  const { q } = await newDb();
+  await syncPrs(q, [snap(1, { reason: 'Clashes with main' }), snap(2)], NOW);
+  await setReasons(q, new Map([[2, null]]), new Map([[2, 'h2a']]), NOW);
+  const { cards } = await listBoard(q, NOW);
+  assert.equal(cards[0]!.column, 'draft');
+  assert.equal(cards[0]!.reasonKind, 'clash');
+  assert.equal(cards[1]!.column, 'on_review_site');
+  assert.equal(cards[1]!.reasonKind, null);
 });
