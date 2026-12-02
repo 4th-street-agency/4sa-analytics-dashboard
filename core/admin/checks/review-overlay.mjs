@@ -4,11 +4,14 @@
 // delete, upload and part (409 resume, 415 on bad bytes), 401 and 429. At 1440 light and 390 phone, then one dark run:
 // who sees it (no cookie, a direct visit, the page map marker kept in the tab), a pin, a quote, "Not found on this
 // version", Resolve and Delete, attachments in parts, the session ending, the C shortcut, hostile text, axe, touch
-// targets, the 30 second read and the read on focus, and the page map's link to it.
+// targets, the 30 second read and the read on focus, and the page map's link to it. Then what changed, from Preview
+// (_4sa_changes=1): the marks on the blocks the server's own tokenizer (server/review-blocks.ts) names, the "Was:" tip,
+// the removed chip, the Show changes switch, and a note left on the whole page.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mapFull } from '../fixtures/page-map.mjs';
+import { blocksOf, TEXT_MAX } from '../../server/review-blocks.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const HOST = fs.readFileSync(path.join(here, '..', 'fixtures', 'review-host.html'), 'utf8');
@@ -22,11 +25,48 @@ const PNG1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQV
 const PNG_HEAD = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const PART = 3_000_000;
 const sniff = b => (b.subarray(0, 4).equals(PNG_HEAD.subarray(0, 4)) ? 'image/png' : b.subarray(0, 5).toString('latin1') === '%PDF-' ? 'application/pdf' : null);
+// The host page's pictures: a flat tile, so the screenshots show where an image is.
+const PICTURE = '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100"><rect width="160" height="100" fill="#cfdcc8"/></svg>';
+
+// ---- What changed on /garden, as GET ?action=changes&page= answers it on the review deploy (review.ts, PageResult) ----
+const WAS_HOSTILE = '<img src=x onerror="window.__pwned = 1"> Tools <b>and</b> "kit"';
+const RM_HOSTILE = '<img src=x onerror="window.__pwned = 2"> Old <i>tip</i> & "note"';
+// Past TEXT_MAX: the server cuts the bullet, and the overlay matches it by prefix. Added to the page only in these runs.
+const LONG = Array.from({ length: 40 }, (_, i) => `Sow a short row of salad leaves in week ${i + 1}, so there is always something to pick.`).join(' ');
+const LONG_HTML = `<p id="long">${LONG}</p>`;
+const bullet = (change, what, text, was, nth) => ({ change, what, text, ...(was === undefined ? {} : { was }), ...(nth === undefined ? {} : { nth }) });
+// The filled button the marks must keep filled, and the fourth of four identical links (the bullet's nth is 3).
+const FILLED = '#order';
+const FOURTH = '.more a[href="/garden/chives"]';
+/** In page order. The marked ones, the selector each should land on; the rest mark nothing. */
+const MARKS = [
+  [bullet('changed', 'heading', 'Tools & supplies', WAS_HOSTILE), 'section[data-part="supplies"] h2'],
+  [bullet('changed', 'paragraph', 'A trowel, a fork and a good pair of gloves.', 'A trowel and gloves.'), '#kit'],
+  [bullet('added', 'paragraph', 'Water deeply and let the top inch dry out.'), '#water'],
+  [bullet('changed', 'image', 'Basil in a clay pot', 'basil.jpg'), 'img[alt="Basil in a clay pot"]'],
+  [bullet('added', 'image', 'trellis net.png'), 'img[role="presentation"]'],
+  [bullet('added', 'list item', 'Sow basil after the last frost and keep it warm.'), 'section[data-part="supplies"] li'],
+  [bullet('added', 'paragraph', 'Cover it if a cold night comes.'), 'section[data-part="supplies"] blockquote'],
+  [bullet('added', 'link', 'Tools'), 'nav a[href="/garden/tools"]'],
+  [bullet('changed', 'paragraph', LONG.slice(0, TEXT_MAX), 'Sow every two weeks.'), '#long'],
+  [bullet('added', 'paragraph', 'Don\u2019t crowd the pots: each plant\u2019s roots need room to spread.'), '#crowd'],
+  [bullet('added', 'link', 'Learn more', undefined, 3), FOURTH],
+  [bullet('added', 'button', 'Order a seed box'), FILLED]
+];
+const UNMARKED = [
+  bullet('added', 'paragraph', 'A paragraph that is not on this version.'),
+  // A link inside a paragraph is part of the paragraph, never a link block of its own.
+  bullet('added', 'link', 'the tool list')
+];
+const REMOVED = [bullet('removed', 'button', 'See the old planner'), bullet('removed', 'paragraph', RM_HOSTILE)];
+const changesOf = () => ({ '/garden': { state: 'ready', message: null, bullets: [MARKS[0][0], MARKS[1][0], REMOVED[0], MARKS[2][0], UNMARKED[0], MARKS[3][0], MARKS[4][0],
+  MARKS[5][0], MARKS[6][0], REMOVED[1], MARKS[7][0], UNMARKED[1], MARKS[9][0], MARKS[10][0], MARKS[11][0], MARKS[8][0]], removed: 2, others: [], behind: false, comparedAt: T } });
+const PAGE_NOTE = { id: 'pg1', page: '/garden', anchor: { type: 'page' }, body: 'Tighten the intro before this ships.', author: 'owner', mine: false, created_at: '2026-11-22T10:00:00.000Z' };
 
 /** What the server holds for this check: the comments per page, the files, and every write. */
 function seed() {
   return {
-    seq: 0, gets: 0, writes: [], uploads: {}, uploadCalls: [], parts: [], commentFail: [], loseName: null, down: false, noTip: false,
+    seq: 0, gets: 0, writes: [], uploads: {}, uploadCalls: [], parts: [], commentFail: [], loseName: null, down: false, noTip: false, changes: null, changeGets: [], long: false,
     comments: {
       '/garden': [
         { id: 'h1', page: '/garden', anchor: { type: 'pin', path: '#intro > h1:nth-of-type(1)', xPct: 0.2, yPct: 0.5, text: 'Plant a small kitchen garden', ctx: { heading: '<i>Plant</i> & grow', route: '/garden' } },
@@ -47,6 +87,7 @@ function seed() {
 function reviewAnswer(req, url, R, answer) {
   const m = req.method(), q = url.searchParams, action = q.get('action');
   if (R.down) return answer(500, { ok: false, message: 'Down.' });
+  if (m === 'GET' && action === 'changes') { R.changeGets.push(q.get('page')); return answer(200, { ok: true, page: (R.changes || {})[q.get('page')] || null }); }
   if (m === 'GET') { R.gets++; return answer(200, { ok: true, comments: R.comments[q.get('page')] || [] }); }
   if (action === 'upload') {
     const filename = q.get('filename'), size = Number(q.get('size'));
@@ -95,10 +136,12 @@ export function mock(ep, req, url, s, answer) {
 
 const hostHtml = R => {
   let html = R.noTip ? HOST.replace(/<!-- tip -->[\s\S]*?<!-- \/tip -->/, '') : HOST;
+  if (R.long) html = html.replace('</main>', `${LONG_HTML}\n</main>`);
   return html.replace('</body>', `${LOADER}\n</body>`);
 };
-const SR = 'document.querySelector("[data-review-ui]").shadowRoot';
-const inShadow = (page, fn, arg) => page.evaluate(`(${fn})(document.querySelector("[data-review-ui]") && ${SR}, ${JSON.stringify(arg === undefined ? null : arg)})`);
+// The overlay's host. With marks, a <style data-review-ui> sits in the head too, so the host is named by its tag.
+const SR = 'document.querySelector("div[data-review-ui]").shadowRoot';
+const inShadow = (page, fn, arg) => page.evaluate(`(${fn})(document.querySelector("div[data-review-ui]") && ${SR}, ${JSON.stringify(arg === undefined ? null : arg)})`);
 const axeRun = async page => {
   await page.waitForTimeout(300);
   if (!(await page.evaluate(() => !!window.axe))) await page.addScriptTag({ content: globalThis.__rvAxe });
@@ -115,6 +158,7 @@ export async function run({ open, ok, BASE, OUT, AXE, errors }) {
   async function wire(ctx, s) {
     await ctx.route(u => u.origin === ORIGIN && !u.pathname.startsWith('/admin'), r => {
       if (/favicon/.test(r.request().url())) return r.fulfill({ status: 204, body: '' });
+      if (/\.png$/.test(new URL(r.request().url()).pathname)) return r.fulfill({ status: 200, contentType: 'image/svg+xml', body: PICTURE });
       return r.fulfill({ status: 200, contentType: 'text/html', body: hostHtml(s.rvo) });
     });
     await ctx.route('**/admin/api/review**', r => {
@@ -139,7 +183,7 @@ export async function run({ open, ok, BASE, OUT, AXE, errors }) {
   const ui = page => page.evaluate(() => !!document.querySelector('[data-review-ui]'));
   // Polled from here, not with waitForFunction, so it also works under the fake clock.
   const ready = async page => {
-    const seen = await until(page, async () => /\(\d+\)/.test(await page.evaluate(() => { const x = document.querySelector('[data-review-ui]'), t = x && x.shadowRoot.querySelector('.toggle'); return t ? t.textContent : ''; })), 10000);
+    const seen = await until(page, async () => /\(\d+\)/.test(await page.evaluate(() => { const x = document.querySelector('div[data-review-ui]'), t = x && x.shadowRoot.querySelector('.toggle'); return t ? t.textContent : ''; })), 10000);
     if (!seen) throw new Error('the overlay did not load its comments');
   };
   const toggleText = page => inShadow(page, sr => sr.querySelector('.toggle').textContent);
@@ -456,6 +500,176 @@ export async function run({ open, ok, BASE, OUT, AXE, errors }) {
     ok('review overlay dark: axe, the open panel and card: 0 violations', v.length === 0, v.join('; '));
     await shot(page, 'dark-1440');
     await ctx.close();
+  }
+
+  // ---- What changed, from Preview: marks, the Was: tip, the removed chip, the switch, a note on the whole page ----
+  {
+    // The bullets are what the server's own tokenizer reads from the same page, so a mark that lands proves the two agree.
+    const served = blocksOf(hostHtml({ long: true })) || [];
+    const has = b => served.some(x => x.what === b.what && (x.text === b.text || (b.text.length === TEXT_MAX && x.text.startsWith(b.text))));
+    ok('review overlay changes: every bullet the check marks is a block the server reads from the host page (entity, no-break space, em, br, curly quotes as entities, both images, nested blocks), and the unmarked ones are not',
+      MARKS.every(([b]) => has(b)) && !UNMARKED.some(has), JSON.stringify(MARKS.filter(([b]) => !has(b)).map(([b]) => b.text.slice(0, 60))));
+    const more = served.filter(x => x.what === 'link' && x.text === 'Learn more').length;
+    ok('review overlay changes: the server reads four identical "Learn more" links on the host page, so nth 3 is the fourth', more === 4, String(more));
+
+    const CHG = '/garden?_4sa_review=1&_4sa_changes=1';
+    const marked = page => page.evaluate(() => document.querySelectorAll('._4sa-rv-changed').length);
+    const markedIs = (page, sels) => page.evaluate(list => {
+      const got = [...document.querySelectorAll('._4sa-rv-changed')];
+      return { n: got.length, want: list.length, same: list.every(sel => { const el = document.querySelector(sel); return !!el && got.includes(el); }),
+        styles: document.head.querySelectorAll('style[data-review-ui]').length };
+    }, sels);
+    const boxes = page => page.evaluate(sels => sels.map(sel => { const r = document.querySelector(sel).getBoundingClientRect(); return [r.left + scrollX, r.top + scrollY, r.width, r.height].map(v => Math.round(v * 100) / 100).join(); }), MARKS.map(m => m[1]));
+    const changeState = () => { const s = stat(); s.rvo.changes = changesOf(); s.rvo.long = true; s.rvo.comments['/garden'].push(PAGE_NOTE); return s; };
+    const waitMarks = page => until(page, async () => (await marked(page)) >= MARKS.length);
+    const tipOf = page => inShadow(page, sr => { const t = sr.querySelector('.was'); return t ? { shown: !t.hidden && t.getBoundingClientRect().height > 0, text: t.textContent, kids: t.children.length, box: t.getBoundingClientRect().toJSON() } : null; });
+
+    for (const [w, h, scheme] of [[1440, 900, 'light'], [390, 844, 'light'], [1440, 900, 'dark']]) {
+      const tag = `changes at ${w}px ${scheme}`;
+      // Before: the same page and width, opened without the flag.
+      const s0 = changeState();
+      const b0 = await site(w, h, s0, { scheme });
+      await ready(b0.page);
+      await b0.page.waitForTimeout(300);
+      const before = await boxes(b0.page);
+      const paint = page => page.evaluate(sels => sels.map(sel => { const c = getComputedStyle(document.querySelector(sel)); return { bg: c.backgroundColor, color: c.color, shadow: c.boxShadow }; }), ['section[data-part="supplies"] h2', FILLED]);
+      const paintBefore = await paint(b0.page);
+      if (w === 1440 && scheme === 'light') {
+        const none = await b0.page.evaluate(() => ({ marks: document.querySelectorAll('._4sa-rv-changed').length, style: document.querySelectorAll('style[data-review-ui]').length }));
+        const ui0 = await inShadow(b0.page, sr => ({ chip: !!sr.querySelector('.rmchip:not([hidden])'), sw: !!sr.querySelector('[role="switch"]:not([hidden])') }));
+        ok('review overlay changes: without _4sa_changes=1 there is no action=changes request, no mark, no mark style, no chip and no switch',
+          s0.rvo.changeGets.length === 0 && !b0.reqs.some(u => /action=changes/.test(u)) && none.marks === 0 && none.style === 0 && !ui0.chip && !ui0.sw, JSON.stringify({ gets: s0.rvo.changeGets, none, ui0 }));
+      }
+      await b0.ctx.close();
+
+      const s = changeState(), R = s.rvo;
+      const a = await site(w, h, s, { url: CHG, scheme });
+      const { page } = a;
+      await ready(page);
+      await waitMarks(page);
+      await page.waitForTimeout(200);
+      const m = await markedIs(page, MARKS.map(x => x[1]));
+      ok(`review overlay ${tag}: with _4sa_changes=1 the overlay asks for /garden's changes once, and marks the named blocks: the entity, the no-break space, em, br, curly quotes, both images, a list item and the block inside it, a nav link, the fourth "Learn more", a filled button, and a cut long paragraph`,
+        R.changeGets.join() === '/garden' && m.same && m.n === m.want && m.styles === 1, JSON.stringify({ gets: R.changeGets, m }));
+      ok(`review overlay ${tag}: a bullet not on the page and a link inside a paragraph mark nothing, and nothing breaks`,
+        m.n === MARKS.length && !(await page.evaluate(() => document.querySelector('section[data-part="supplies"] p:nth-of-type(3)').matches('._4sa-rv-changed, ._4sa-rv-changed *'))));
+      const after = await boxes(page);
+      ok(`review overlay ${tag}: every marked block keeps the box it had before the marks`, JSON.stringify(after) === JSON.stringify(before), JSON.stringify({ before, after }));
+      const lm = await page.evaluate(sel => [...document.querySelectorAll('.more a')].map(a => (a.matches(sel) ? 'want:' : '') + (a.classList.contains('_4sa-rv-changed') ? 'marked' : '-')), FOURTH);
+      ok(`review overlay ${tag}: of four identical "Learn more" links, the bullet with nth 3 marks the fourth, not the first`, lm.join() === '-,-,-,want:marked', lm.join());
+      const cs = await page.evaluate(() => { const c = getComputedStyle(document.querySelector('section[data-part="supplies"] h2')); return { o: `${c.outlineStyle} ${c.outlineWidth} ${c.outlineOffset}`, shadow: c.boxShadow }; });
+      const paintAfter = await paint(page);
+      ok(`review overlay ${tag}: a mark is a 2px solid outline 3px out and an inset tint, and never sets a background colour`,
+        cs.o === 'solid 2px 3px' && /inset/.test(cs.shadow) && paintAfter.every((x, i) => x.bg === paintBefore[i].bg && x.color === paintBefore[i].color),
+        JSON.stringify({ cs, paintBefore, paintAfter }));
+      ok(`review overlay ${tag}: the marked filled button keeps its own fill and text colour`, paintAfter[1].bg === paintBefore[1].bg && paintAfter[1].bg !== 'rgba(0, 0, 0, 0)' && /inset/.test(paintAfter[1].shadow),
+        JSON.stringify(paintAfter[1]));
+      if (!(await page.evaluate(() => !!window.axe))) await page.addScriptTag({ content: globalThis.__rvAxe });
+      const fc = await page.evaluate(async sel => { const r = await axe.run(document.querySelector(sel), { runOnly: { type: 'rule', values: ['color-contrast'] } }); return { pass: r.passes.length, fail: r.violations.length, unsure: r.incomplete.map(x => x.nodes.map(n => n.any.map(a => a.message).join(' ')).join(' ')) }; }, FILLED);
+      ok(`review overlay ${tag}: the marked filled button's text passes axe color-contrast`, fc.pass === 1 && fc.fail === 0 && fc.unsure.length === 0, JSON.stringify(fc));
+
+      // The Was: tip, on hover (and on a tap at phone width), as text.
+      await page.locator('section[data-part="supplies"] h2').evaluate(el => el.scrollIntoView({ block: 'center' }));
+      await page.hover('section[data-part="supplies"] h2');
+      await until(page, async () => { const t = await tipOf(page); return t && t.shown; });
+      const tip = await tipOf(page);
+      const hb = await page.evaluate(() => document.querySelector('section[data-part="supplies"] h2').getBoundingClientRect().toJSON());
+      ok(`review overlay ${tag}: hovering the changed heading shows "Was: <old wording>" just below it, as text`,
+        !!tip && tip.shown && tip.text === 'Was: ' + WAS_HOSTILE && tip.kids === 0 && !(await page.evaluate(() => window.__pwned)) && tip.box.top > hb.bottom && tip.box.top - hb.bottom < 20 && tip.box.left < hb.right,
+        JSON.stringify({ tip, hb }));
+      if (w === 1440 && scheme === 'light') await shot(page, 'changes-tip-1440');
+      // Near the bottom of the screen it goes above instead (at 1440, where nothing of the overlay sits under the heading).
+      if (w === 1440) {
+        await page.evaluate(() => { const r = document.querySelector('section[data-part="supplies"] h2').getBoundingClientRect(); scrollBy(0, r.bottom - innerHeight + 4); });
+        await page.mouse.move(1, 1);
+        await page.hover('section[data-part="supplies"] h2');
+        const low = await tipOf(page);
+        const lb = await page.evaluate(() => document.querySelector('section[data-part="supplies"] h2').getBoundingClientRect().toJSON());
+        ok(`review overlay ${tag}: with the heading at the bottom of the screen the tip sits just above it`, !!low && low.shown && low.box.bottom < lb.top && lb.top - low.box.bottom < 20, JSON.stringify({ low, lb }));
+      }
+      await page.hover('#water');
+      await page.waitForTimeout(100);
+      const addedTip = await tipOf(page);
+      ok(`review overlay ${tag}: an added block has no Was: tip`, !addedTip || !addedTip.shown, JSON.stringify(addedTip));
+      if (w === 390) {
+        await page.locator('#kit').scrollIntoViewIfNeeded();
+        await page.locator('#kit').dispatchEvent('pointerover', { pointerType: 'touch', bubbles: true });
+        await page.locator('#kit').dispatchEvent('pointerout', { pointerType: 'touch', bubbles: true });
+        const tapped = await tipOf(page);
+        await page.locator('#water').dispatchEvent('pointerover', { pointerType: 'touch', bubbles: true });
+        const away = await tipOf(page);
+        ok(`review overlay ${tag}: a tap on a changed paragraph shows its Was: tip and keeps it after the finger lifts; a tap elsewhere hides it`,
+          tapped && tapped.shown && tapped.text === 'Was: A trowel and gloves.' && away && !away.shown, JSON.stringify({ tapped, away }));
+      }
+
+      // The removed chip and its list, as text.
+      const chip = page.locator('.rmchip');
+      const chipText = await chip.textContent();
+      await chip.click();
+      await page.locator('[data-rv-removed] li').first().waitFor();
+      const rl = await inShadow(page, sr => { const l = sr.querySelector('[data-rv-removed]'); return { shown: !l.hidden, items: [...l.querySelectorAll('li')].map(x => x.textContent), kids: l.querySelectorAll('li *').length, exp: sr.querySelector('.rmchip').getAttribute('aria-expanded') }; });
+      ok(`review overlay ${tag}: the chip says "2 removed" and opens both removed items as text`,
+        chipText === '2 removed' && rl.shown && rl.exp === 'true' && JSON.stringify(rl.items) === JSON.stringify(['Removed button: "See the old planner"', `Removed paragraph: "${RM_HOSTILE}"`]) && rl.kids === 0 && !(await page.evaluate(() => window.__pwned)),
+        JSON.stringify({ chipText, rl }));
+      // At 390 the chip and the switch are big enough to tap and clear of the Comments button.
+      const fit = await inShadow(page, sr => {
+        const r = el => el.getBoundingClientRect(), t = r(sr.querySelector('.toggle'));
+        const meet = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+        return [sr.querySelector('.rmchip'), sr.querySelector('[role="switch"]')].map(el => { const b = r(el); return { w: Math.round(b.width), h: Math.round(b.height), clear: !meet(b, t), inside: b.left >= 0 && b.right <= innerWidth }; });
+      });
+      ok(`review overlay ${tag}: the chip and the switch are at least 24px, inside the screen and clear of the Comments button`, fit.every(f => f.w >= 24 && f.h >= 24 && f.clear && f.inside), JSON.stringify(fit));
+      if (w === 390) {
+        await page.setViewportSize({ width: 320, height: h });
+        const fit320 = await inShadow(page, sr => {
+          const r = el => el.getBoundingClientRect(), t = r(sr.querySelector('.toggle'));
+          const meet = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+          return { items: [sr.querySelector('.rmchip'), sr.querySelector('[role="switch"]'), sr.querySelector('[data-rv-removed]')].map(el => { const b = r(el); return { clear: !meet(b, t), inside: b.left >= 0 && b.right <= innerWidth }; }), doc: document.documentElement.scrollWidth, vw: innerWidth };
+        });
+        ok('review overlay changes at 320px: the chip, the switch and the removed list stay on screen and clear of the Comments button', fit320.items.every(f => f.clear && f.inside), JSON.stringify(fit320));
+        await page.setViewportSize({ width: w, height: h });
+      }
+      const va = await axeRun(page);
+      ok(`review overlay ${tag}: axe with the marks, the chip and its list open: 0 violations`, va.length === 0, va.join('; '));
+      await shot(page, `changes-${w}-${scheme}`);
+      await page.keyboard.press('Escape');
+      ok(`review overlay ${tag}: Escape closes the removed list and focus goes back to the chip`,
+        await inShadow(page, sr => sr.querySelector('[data-rv-removed]').hidden && sr.activeElement === sr.querySelector('.rmchip')));
+
+      // The switch: off takes the marks' style away, on brings it back.
+      const sw = page.locator('[role="switch"]');
+      const sw0 = { name: await sw.getAttribute('aria-checked'), text: await sw.textContent() };
+      await sw.click();
+      const off = await page.evaluate(() => getComputedStyle(document.querySelector('section[data-part="supplies"] h2')).outlineStyle);
+      await page.hover('section[data-part="supplies"] h2');
+      await page.waitForTimeout(100);
+      const offTip = await tipOf(page);
+      const swOff = await sw.getAttribute('aria-checked');
+      await sw.click();
+      const on = await page.evaluate(() => getComputedStyle(document.querySelector('section[data-part="supplies"] h2')).outlineStyle);
+      ok(`review overlay ${tag}: "Show changes" starts on; off takes the outline away (no tip either), on brings it back`,
+        sw0.name === 'true' && /Show changes/.test(sw0.text) && off === 'none' && swOff === 'false' && (!offTip || !offTip.shown) && on === 'solid' && (await sw.getAttribute('aria-checked')) === 'true',
+        JSON.stringify({ sw0, off, swOff, offTip, on }));
+
+      // A note on the whole page: at the top of the list, never under "Not found on this version", no bubble.
+      await page.mouse.move(1, 1);
+      await page.locator('.toggle').click();
+      const pn = await inShadow(page, sr => ({
+        first: (sr.querySelector('.list:not(.missing .list) > [data-rv-item]') || { getAttribute: () => null }).getAttribute('data-rv-item'),
+        firstText: (sr.querySelector('.list:not(.missing .list) > [data-rv-item]') || {}).textContent || '',
+        missing: [...sr.querySelectorAll('.missing [data-rv-item]')].map(x => x.getAttribute('data-rv-item')),
+        missingShown: !sr.querySelector('.missing').hidden, pin: !!sr.querySelector('[data-rv-pin="pg1"]'), count: sr.querySelector('.toggle').textContent }));
+      ok(`review overlay ${tag}: a comment anchored to the page is listed first as a note on the page, not under "Not found on this version", with no bubble`,
+        pn.first === 'pg1' && pn.firstText.includes('Tighten the intro before this ships.') && !pn.missing.includes('pg1') && !pn.missingShown && !pn.pin && pn.count === 'Comments (3)', JSON.stringify(pn));
+      const vp = await axeRun(page);
+      ok(`review overlay ${tag}: axe with the panel open over the marks: 0 violations`, vp.length === 0, vp.join('; '));
+      if (w === 1440 && scheme === 'light') await shot(page, 'changes-panel-1440');
+      // The changes are read once: a focus reads the comments again, not the changes.
+      const g0 = R.gets;
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await until(page, () => R.gets > g0);
+      ok(`review overlay ${tag}: the changes are read once on load, not again on focus`, R.changeGets.length === 1, R.changeGets.join());
+      await a.ctx.close();
+    }
   }
 
   // ---- The 30 second read ----

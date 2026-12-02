@@ -653,6 +653,28 @@ ALTER TABLE a_review_site ADD COLUMN IF NOT EXISTS status_note text;
 -- main's commit when the build reset review-build onto it: a build cut short resumes only while main is still there.
 ALTER TABLE a_review_site ADD COLUMN IF NOT EXISTS build_main text;
 
+-- Review cards (v0.18.1): what changed on a page, kept per PR page (the last one before a merge survives), and the
+-- commits and files of a PR at one head. current_main is main's commit of the build last confirmed current
+-- (build_main belongs to whichever build ran last, so it cannot answer "behind").
+CREATE TABLE IF NOT EXISTS a_review_changes (
+  pr int NOT NULL,
+  path text NOT NULL,
+  head text NOT NULL,
+  build text NOT NULL,
+  result jsonb NOT NULL,
+  compared_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (pr, path, head, build)
+);
+CREATE INDEX IF NOT EXISTS a_review_changes_build ON a_review_changes (build, path, compared_at DESC);
+CREATE TABLE IF NOT EXISTS a_review_pr_log (
+  pr int NOT NULL,
+  head text NOT NULL,
+  log jsonb NOT NULL,
+  fetched_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (pr, head)
+);
+ALTER TABLE a_review_site ADD COLUMN IF NOT EXISTS current_main text;
+
 -- GitHub webhook deliveries already handled, so a delivery sent twice is acted on once.
 CREATE TABLE IF NOT EXISTS a_github_events (
   delivery text PRIMARY KEY,

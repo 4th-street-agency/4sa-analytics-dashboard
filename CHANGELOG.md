@@ -2,6 +2,23 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [0.18.1] 2026-12-02: review board cards
+
+### Added
+
+- **Lane colours.** Each lane of the Review board has its own colour, the same on every site, in light and dark: grey for Draft, blue for On the review site, amber for Needs changes, green for Approved and a quieter green for Shipped. No page to review stays muted. The lane name stays on screen, so colour is never the only signal.
+- **Tags on each card**, at most four: New page, Changed page or Site-wide, Draft PR, Clash, Preview failed, and the number of open comments.
+- **One-click Preview with marks.** Preview replaces "Open to comment". It opens the card's first page on the review site, signed in through the one-time handoff link, with what changed marked on the page: an outline and a soft tint on each changed or added block, "Was: <old wording>" on hover or tap, a chip that lists what was removed, and a "Show changes" switch. A Shipped card's Preview opens the live page. Until a card is on the review site its Preview waits, with "Preview opens once this is on the review site."
+- **What changed.** A click anywhere on a card opens its panel. For each page, a plain list of the headings, paragraphs, list items, buttons, links and images that changed, were added or were removed, worked out on the live dashboard by comparing the live page with the review site's page. A new page lists its main headings.
+- **The change log and the files.** For each pull request, its commits (newest first, at most 20) and its changed files with their line counts (at most 20), then a link to the full diff on GitHub. No code is shown in the dashboard.
+- **Drag and Move to.** A card can be dragged to another lane, or moved with its Move to menu from the keyboard or on a phone. Approved approves every page; On the review site takes the approvals off, or resolves the open comments after a confirm; Needs changes asks "What needs changing?" and adds the answer as a comment. Draft, Shipped and No page to review refuse a drop and say why. A pull request that changed since the board was read is refused with "This pull request changed. The board has refreshed."
+
+### Fixed
+
+- **The review tool test now checks core tools by name**, so a site with its own tools passes.
+
+**Action needed:** run the migration (INSTALL step 3, safe to run twice) before the Production deploy. Until it runs, What changed, the change log and the files do not load on the board, and pages open from Preview without marks. No new setting: the existing GitHub token already reads commits and files. A compare can take up to about 10 seconds plus GitHub's time; the function's `maxDuration` from INSTALL step 4 covers it.
+
 ## [0.18.0] 2026-12-01: a review board and a self-running review site
 
 ### Added

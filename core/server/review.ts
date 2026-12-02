@@ -41,6 +41,15 @@
 //                            (github-hook.ts): a build waiting for its deploy whose last start is over 2 minutes old is
 //                            confirmed from its review deployment (checkPublished), then maybeBuild runs when that
 //                            confirmed it, when rerun is set, or when the last build started over 10 minutes ago (or never).
+//   GET ?action=changes&pr=<n>&path=<p>  200 { ok, page?, commits, commitCount, files, fileCount, githubUrl }
+//                            (review-changes.ts changesFor): the pull request's commits and files, and what changed on one
+//                            of its pages, compared on Production between the live page (this request's origin) and the
+//                            review site's. page is left out without path. 400 for a pr that is not a whole number; 404
+//                            when the PR is not on the board, or path is neither one of its pages nor / on a site-wide card.
+//   GET ?action=changes&page=<p>  200 { ok, page: PageResult | null }: on the review deploy the stored result of its own build
+//                            (VERCEL_GIT_COMMIT_SHA) for that page, null when there is none or the sha is unset; null
+//                            elsewhere. Never fetches a page. On the review deploy pr= answers page null (when path is given)
+//                            and the cached commits and files only (null when not cached), and never fetches or asks GitHub.
 //   A comment carries onReview: true when it was left on the review site. GET ?page=/x on the review deploy
 //                            (ANALYTICS_REVIEW_SITE=1) returns only the comments left on the review site, elsewhere only
 //                            the live ones. Without page, every open comment, each with onReview.
@@ -51,9 +60,21 @@
 //   POST ?action=approve    { pr, path, approved: boolean }. 200 { ok, page }: the client's approval of that page of that pull
 //                            request, kept with the head commit it was given on. 404 when the pull request has no such page.
 //                            { path, approved } alone still approves the open queue row of a page with no pull request, 200
-//                            { ok, row }. 400 for a non boolean approved; 404 with no open row.
+//                            { ok, row }. 400 for a non boolean approved; 404 with no open row. 403 unless canApproveReview.
+//   POST ?action=move       { pr, head, to, note?, commentIds? }. A drop on the review board (review-move.ts moveCard): to
+//                            approved approves every page at the head (and from Needs changes resolves the card's open review
+//                            comments), to on_review_site takes the approvals off, or resolves those comments (and takes the
+//                            approvals off when every page is approved at the head), to needs_changes adds note as an open
+//                            review comment on the card's first page with anchor { type: 'page' }. 200 { ok, card }, the card
+//                            as the board now reads it (the same lane is 200 with no write). Else { ok: false, code, message }
+//                            with 409 head (head is not the head of every open row of the pull request, before or during the
+//                            write; nothing is written), 409 comments (commentIds is not exactly the card's open comment ids,
+//                            its openCommentIds, which are the ones resolved), 409 lane (Draft, Shipped and No page to review neither take nor give a card;
+//                            a site-wide card has no page for a note), 400 note (empty after trimming, or over BODY_MAX), 404
+//                            missing (not on the board). 400 for a pr that is not a whole number, or a head or to that is not
+//                            text. 403 unless canApproveReview.
 //   POST ?action=comment    also stores on_review, true on the review deploy.
-//   POST ?action=handoff    { page }. 200 { ok, url }: a one-time link, url = <ANALYTICS_REVIEW_URL's origin>/admin/api/
+//   POST ?action=handoff    { page, changes?: true }. With changes true the link opens <path>?_4sa_changes=1. 200 { ok, url }: a one-time link, url = <ANALYTICS_REVIEW_URL's origin>/admin/api/
 //                            handoff?token=<t>&next=<page's path>, that signs this person in on the review site and opens
 //                            the page there (auth.ts mintHandoff and handoff). 409 when ANALYTICS_REVIEW_URL is unset, or
 //                            is not an https address without a user or password; 400 for a page pathOf refuses.
@@ -68,12 +89,17 @@ import { mintHandoff, reviewKeyCookies, reviewOrigin, withCookies } from './auth
 import { inBackground } from './github-hook.ts';
 import { keyClear } from './review-key.ts';
 import { checkPublished, maybeBuild } from './review-build.ts';
+import { changesFor, cachedChanges } from './review-changes.ts';
+import { readBuildChanges } from './review-changes-store.ts';
 import { keyOf, pathOf } from './page-map.ts';
 import { FILE_BYTES, FILE_TYPES, FILES_PER_COMMENT, PART_BYTES, SITE_FILE_BYTES, sniffType } from './review-files.ts';
+import { BODY_MAX, moveCard, type MoveInput } from './review-move.ts';
 import { approvePage, approveQueued, listBoard, listQueue, queuePage, unqueuePage } from './review-queue.ts';
+import { canApproveReview } from './permissions.ts';
 import { db, guard, hit, isReviewSite, json, nowOf, sameOrigin, sessionEmail, type Env, type Query, type Row } from './shared.ts';
 
-export const BODY_MAX = 5_000;
+// BODY_MAX lives in review-move.ts, which the move route imports, so the two modules do not import each other.
+export { BODY_MAX };
 export const ANCHOR_BYTES = 8_192;
 export const WRITES_PER_MINUTE = 30;
 /** The most a write request may carry: a full comment and anchor fit well inside it. */
@@ -419,9 +445,28 @@ async function buildWhenStale(q: Query, env: Env): Promise<void> {
   });
 }
 
-async function read(q: Query, env: Env, email: string, params: URLSearchParams, action: string): Promise<Response> {
+/** GET ?action=changes. The live page is read from this request's own origin: the board is read on Production, which is
+ * served from the live site's host. The review deploy never fetches a page, so it is checked first: page= answers the
+ * stored result of this build, and pr= answers no page part and the cached commits and files only. */
+async function getChanges(q: Query, env: Env, params: URLSearchParams, liveOrigin: string): Promise<Response> {
+  const pageParam = params.get('page');
+  if (pageParam !== null && params.get('pr') === null) {
+    const path = pathOf(pageParam);
+    const build = String(env.VERCEL_GIT_COMMIT_SHA ?? '').trim();
+    return json({ ok: true, page: isReviewSite(env) && path && build ? await readBuildChanges(q, build, path) : null });
+  }
+  const raw = params.get('pr') ?? '';
+  if (!/^[0-9]{1,9}$/.test(raw)) return refuse(400, 'pr must be a pull request number.');
+  const answer = isReviewSite(env)
+    ? await cachedChanges(q, Number(raw), Boolean(params.get('path')), nowOf(env))
+    : await changesFor(q, env, Number(raw), params.get('path') || null, liveOrigin, nowOf(env));
+  return answer ? json({ ok: true, ...answer }) : refuse(404, 'That pull request has no such page on the board.');
+}
+
+async function read(q: Query, env: Env, email: string, params: URLSearchParams, action: string, liveOrigin: string): Promise<Response> {
   const file = params.get('file');
   if (file !== null) return serveFile(q, file);
+  if (action === 'changes') return getChanges(q, env, params, liveOrigin);
   if (action === 'state') return json({ ok: true, ...(await reviewState(q)) });
   if (action === 'board') {
     const res = json({ ok: true, ...(await listBoard(q, nowOf(env))), reviewUrl: String(env.ANALYTICS_REVIEW_URL ?? '').trim() || null });
@@ -442,11 +487,26 @@ async function postHandoff(q: Query, env: Env, email: string, now: Date, b: Body
   if (!origin) return refuse(409, 'The review site address is not an https address. Check ANALYTICS_REVIEW_URL in the site settings.');
   const page = typeof b.page === 'string' ? pathOf(b.page) : null;
   if (!page) return refuse(400, 'That is not a page of the site.');
-  return json({ ok: true, url: await mintHandoff(q, env, origin, email, page, now) });
+  const next = b.changes === true ? `${page}?_4sa_changes=1` : page;
+  return json({ ok: true, url: await mintHandoff(q, env, origin, email, next, now) });
+}
+
+const NO_APPROVE = 'Only someone who may approve can do that.';
+
+/** POST ?action=move: a drop on the review board (review-move.ts moveCard). */
+async function postMove(q: Query, email: string, now: Date, b: Body): Promise<Response> {
+  if (!canApproveReview(email)) return refuse(403, NO_APPROVE);
+  if (!Number.isInteger(b.pr) || typeof b.head !== 'string' || typeof b.to !== 'string') return refuse(400, 'Send pr, head and to.');
+  const input: MoveInput = { pr: b.pr as number, head: b.head, to: b.to as MoveInput['to'] };
+  if (b.note !== undefined && b.note !== null) input.note = typeof b.note === 'string' ? b.note : '';
+  if (Array.isArray(b.commentIds) && b.commentIds.every(x => typeof x === 'string')) input.commentIds = b.commentIds as string[];
+  const r = await moveCard(q, input, email, now);
+  return r.ok ? json({ ok: true, card: r.card }) : json({ ok: false, code: r.code, message: r.message }, r.status);
 }
 
 async function route(request: Request, env: Env): Promise<Response> {
-  const method = request.method, params = new URL(request.url).searchParams, action = params.get('action') || '';
+  const url = new URL(request.url);
+  const method = request.method, params = url.searchParams, action = params.get('action') || '';
   if (method !== 'GET' && method !== 'POST') return refuse(405, 'Use GET or POST.', { allow: 'GET, POST' });
   if (method === 'POST' && !sameOrigin(request)) return refuse(403, 'Review from the site itself.');
   const email = await sessionEmail(request, env);
@@ -455,7 +515,7 @@ async function route(request: Request, env: Env): Promise<Response> {
   const q = db(env);
   if (method === 'GET') {
     // On the review site every 200 read renews the key, as me does (empty elsewhere).
-    const res = await read(q, env, email, params, action);
+    const res = await read(q, env, email, params, action, url.origin);
     return res.status === 200 ? withCookies(res, ...await reviewKeyCookies(q, env)) : res;
   }
   // A part is not a write of its own: its upload was counted, and a 10 MB file takes four parts.
@@ -482,6 +542,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     case 'unqueue':
       return typeof b.path === 'string' && await unqueuePage(q, b.path, now) ? json({ ok: true, removed: true }) : refuse(404, 'That page is not in the review queue.');
     case 'approve': {
+      if (!canApproveReview(email)) return refuse(403, NO_APPROVE);
       if (typeof b.approved !== 'boolean') return refuse(400, 'approved must be true or false.');
       if (b.pr !== undefined) {
         const page = Number.isInteger(b.pr) && typeof b.path === 'string' ? await approvePage(q, b.pr as number, b.path, b.approved, email, now) : null;
@@ -491,6 +552,7 @@ async function route(request: Request, env: Env): Promise<Response> {
       return row ? json({ ok: true, row }) : refuse(404, 'That page is not in the review queue.');
     }
     case 'handoff': return postHandoff(q, env, email, now, b);
+    case 'move': return postMove(q, email, now, b);
     default: return refuse(400, 'That is not a review request.');
   }
 }

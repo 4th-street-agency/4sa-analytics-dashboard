@@ -19,7 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
-import { allowedUrl, blockedAddress, guardedFetch } from '../server/guarded-fetch.ts';
+import { allowedUrl, blockedAddress, guardedFetch, guardedFollow } from '../server/guarded-fetch.ts';
 import { rawFetch } from '../server/audit-checks.ts';
 import { sitemapPages } from '../server/content-index.ts';
 import { checkSettings } from '../server/prompts.ts';
@@ -189,6 +189,32 @@ test('M2: redirects stop after 5 hops', async () => {
   const f = (async () => { n++; return new Response('', { status: 302, headers: { location: `https://sample.test/hop${n}` } }); }) as unknown as typeof fetch;
   assert.equal(await guardedFetch({ fetch: f, lookup: fakeDns() } as any, 'https://sample.test/'), null);
   assert.equal(n, 6, 'the first request and 5 redirects');
+});
+
+test('M2: guardedFollow with maxHops 3 refuses the fourth', async () => {
+  let n = 0;
+  const f = (async () => { n++; return new Response('', { status: 302, headers: { location: `https://sample.test/hop${n}` } }); }) as unknown as typeof fetch;
+  assert.equal(await guardedFollow({ fetch: f, lookup: fakeDns() } as any, 'https://sample.test/', { maxHops: 3 }), null);
+  assert.equal(n, 4, 'the first request and 3 redirects');
+  // Three redirects and then a page is answered.
+  let m = 0;
+  const g = (async () => (++m <= 3 ? new Response('', { status: 302, headers: { location: `https://sample.test/hop${m}` } }) : new Response('page'))) as unknown as typeof fetch;
+  const hit = await guardedFollow({ fetch: g, lookup: fakeDns() } as any, 'https://sample.test/', { maxHops: 3 });
+  assert.equal(hit?.url, 'https://sample.test/hop3');
+  assert.equal(await hit!.res.text(), 'page');
+});
+
+test('M2: guardedFollow answers null when follow returns false, and never fetches that hop', async () => {
+  const seen: string[] = [];
+  const asked: string[] = [];
+  const f = (async (url: string) => { seen.push(url); return url === 'https://sample.test/' ? new Response('', { status: 301, headers: { location: '/admin/?next=%2F' } }) : new Response('sign in'); }) as unknown as typeof fetch;
+  const follow = (from: URL, to: URL) => { asked.push(`${from.href} -> ${to.href}`); return false; };
+  assert.equal(await guardedFollow({ fetch: f, lookup: fakeDns() } as any, 'https://sample.test/', { follow }), null);
+  assert.deepEqual(seen, ['https://sample.test/']);
+  assert.deepEqual(asked, ['https://sample.test/ -> https://sample.test/admin/?next=%2F'], 'follow sees both URLs, resolved');
+  // Without follow, the same hop is followed as before.
+  const hit = await guardedFollow({ fetch: f, lookup: fakeDns() } as any, 'https://sample.test/');
+  assert.equal(hit?.url, 'https://sample.test/admin/?next=%2F');
 });
 
 test('M2: the content index refuses a sitemap redirect to 127.0.0.1 (real fetch, loopback only)', async () => {

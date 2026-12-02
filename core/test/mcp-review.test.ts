@@ -7,6 +7,7 @@ import { handle } from '../server/router.ts';
 import { hashKey, newKey, prefixOf } from '../server/agent-keys.ts';
 import type { Env, Query } from '../server/shared.ts';
 import { makeEnv, newDb, SITE } from './helpers.ts';
+import { coreToolProblems } from './core-tools.mjs';
 
 const MASTER = 'mcp-key-for-tests-0123456789-abcdefgh';
 
@@ -148,10 +149,11 @@ test('the two queue tools answer that pages come from pull requests, and change 
   assert.equal((await q(`SELECT count(*)::int AS n FROM a_review_queue`, []))[0]!.n, 0);
 });
 
-test('there are 59 tools and report_review_build is gone', async () => {
+test('every core tool is listed once and report_review_build is gone', async () => {
   const { env } = await setup();
   const names = ((await rpc(env, MASTER, 'tools/list')).result.tools as any[]).map(t => t.name);
-  assert.equal(names.length, 59);
+  // A site may add tools of its own, so the core list is checked by name, never by length.
+  assert.deepEqual(coreToolProblems(names), { missing: [], twice: [] });
   assert.ok(!names.includes('report_review_build'));
 });
 

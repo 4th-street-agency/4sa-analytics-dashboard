@@ -421,6 +421,10 @@ Every change to a setting below needs the Owner's yes, as in step 7. Refer to se
 
 Open a pull request, and it appears. Nobody queues a page and nobody runs a script. The webhook tells the dashboard, which reads the pull request, builds the review site and moves the card to "On the review site". The card says why a pull request is not there yet, for example its preview is still building, or it clashes with another pull request. Pull requests from forks are never shown and never built, because the review deploy holds production settings. Shipping an approved page is still a pull request merged on the Owner's yes, as in step 9.
 
+### Preview, What changed and moving cards
+
+There is nothing new to set. Preview on a card opens its page on the review site, signed in, with what changed marked on the page; a Shipped card's Preview opens the live page. A click on a card opens its panel: what changed on each page, worked out on the live dashboard by comparing the live page with the review site's, then the pull request's commits and files from the GitHub token of item 2. Cards move by dragging them to another lane, or with Move to: Approved approves every page, On the review site takes the approvals off or resolves the open comments, and Needs changes adds a comment. Draft, Shipped and No page to review come from GitHub and take no drop.
+
 ### Verify before telling the client
 
 Run these from a shell that is signed out of everything. `<review address>` is the review site, `<live domain>` the live site, `/some-page` any page the review site serves:
@@ -445,7 +449,7 @@ curl -sI https://<live domain>/some-page
 
 Then by hand, signed in as someone on the allowlist:
 
-- On the live dashboard's Review board, open a card with "Open to comment". It lands on the page on the review address with the comment overlay on, with no second sign-in email.
+- On the live dashboard's Review board, press Preview on a card in On the review site. It opens the page on the review address in a new tab, with the comment overlay on and what changed marked, with no second sign-in email.
 - Leave a comment there. It shows on the page map labelled as a review comment, and the card's count goes up by one.
 - Send a form on the review site only if its destination is a test one (step 7). Confirm nothing arrived at the real destination.
 - Open the dashboard's Traffic for the review visit: it is stored as a preview visit and is not counted in the live figures.

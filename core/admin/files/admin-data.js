@@ -4,7 +4,7 @@
    Proto.data(p)                     synchronous getter: the loaded object for that period (null until it has loaded).
    Proto.me()  Proto.status()        /admin/api/me and /admin/api/status.
    Proto.login(email)  Proto.logout()
-   Proto.meNow()                     the last /me answer (null before it), so pages can read canEditFunnels.
+   Proto.meNow()                     the last /me answer (null before it), so pages can read canEditFunnels and canApproveReview.
    Proto.env()                       this deploy, from /me: 'production', 'preview' or 'development'. Data and status
                                      are read for it, so a Preview shows its own events (production until /me answers).
    Proto.sitePages()                 the site's own pages from its sitemap, for the funnel editor's page picker.
@@ -53,6 +53,10 @@
    Proto.board()  Proto.approvePage(pr, path, approved)
                                      GET review?action=board (read fresh) and POST review?action=approve { pr, path, approved }
                                      (path '' for a site-wide change with no page). The board is page-review-board.js's.
+   Proto.changes(pr, path)  Proto.moveCard(body)
+                                     GET review?action=changes&pr=<pr>[&path=<path>] (read fresh): what changed on one page of a
+                                     pull request, its commits and its files. POST review?action=move { pr, head, to, note?,
+                                     commentIds? }: a card moved to another lane. moveCard resolves like Proto.write.
    Failures reject with an HttpError: status 401 means signed out, 0 means the network failed.
 
    Endpoint shapes follow docs/mvp-contract.md. Where the contract is open, this file accepts the likely forms and
@@ -142,7 +146,7 @@
     b = b || {};
     const email = b.email || (b.user && b.user.email) || '';
     const signedIn = b.signedIn !== undefined ? !!b.signedIn : !!email;
-    lastMe = { signedIn, email, env: ENVS.includes(b.env) ? b.env : 'production', people: Array.isArray(b.people) ? b.people : null, canEditFunnels: signedIn && b.canEditFunnels === true, sessionDays: Number(b.sessionDays) || 30, reviewSite: signedIn && b.reviewSite === true };
+    lastMe = { signedIn, email, env: ENVS.includes(b.env) ? b.env : 'production', people: Array.isArray(b.people) ? b.people : null, canEditFunnels: signedIn && b.canEditFunnels === true, sessionDays: Number(b.sessionDays) || 30, reviewSite: signedIn && b.reviewSite === true, canApproveReview: signedIn && b.canApproveReview === true };
     return lastMe;
   };
   P.meNow = () => lastMe;
@@ -318,6 +322,10 @@
   // site-wide change with no page.
   P.board = () => P.get('review?action=board', { force: true });
   P.approvePage = (pr, path, approved) => P.write('POST', 'review?action=approve', { pr, path, approved: !!approved });
+  // What changed: the page part only when a path is given (a site-wide card asks once with none). Read fresh: the answer
+  // changes as the review site is rebuilt.
+  P.changes = (pr, path) => P.get(`review?action=changes&pr=${encodeURIComponent(pr)}${path ? `&path=${encodeURIComponent(path)}` : ''}`, { force: true });
+  P.moveCard = body => P.write('POST', 'review?action=move', body);
 
   // ---------- Page modules that several files add to ----------
   // Defined here, not in proto-app.js, because the page files run before it. proto-app.js reads P.pageLoader and

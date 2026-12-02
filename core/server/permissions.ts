@@ -46,3 +46,9 @@ export function canManageAgentKeys(email: string): boolean {
 export function canEditAbTests(email: string): boolean {
   return email.trim().length > 0;
 }
+
+/** True when this signed-in email may approve pages on the review board and move its cards between lanes: everyone who
+ * can sign in. */
+export function canApproveReview(email: string): boolean {
+  return email.trim().length > 0;
+}

@@ -13,7 +13,7 @@ import { handle } from '../server/router.ts';
 import { keyedHash, type Env, type Query } from '../server/shared.ts';
 import { makeEnv, newDb, NOW, SECRET, signIn, SITE } from './helpers.ts';
 
-const REVIEW_TABLES = ['a_review_comments', 'a_review_files', 'a_review_status', 'a_review_signoff', 'a_review_queue', 'a_review_site'];
+const REVIEW_TABLES = ['a_review_comments', 'a_review_files', 'a_review_status', 'a_review_signoff', 'a_review_queue', 'a_review_site', 'a_review_changes', 'a_review_pr_log'];
 
 test('migrate twice creates the review tables once', async () => {
   const { q } = await newDb();
@@ -702,4 +702,24 @@ test('a refused handoff sends the person to sign in and keeps the page', async (
   // A sign-in link that is refused still goes to the card without a page.
   const verifyRefused = await verify(new Request(`${SITE}/admin/api/verify?token=not-a-real-token&next=%2Fnew-guide`), review);
   assert.equal(verifyRefused.headers.get('location'), '/admin/?signin=expired');
+});
+
+test('handoff with changes carries _4sa_changes=1 in next', async () => {
+  const { live, cookie, open, review } = await handoffSetup();
+  const post = (body: unknown) => reviewRoute(new Request(`${SITE}/admin/api/review?action=handoff`, {
+    method: 'POST', headers: { origin: SITE, cookie, 'content-type': 'application/json' }, body: JSON.stringify(body) }), live);
+  const res = await post({ page: '/about', changes: true });
+  const url = ((await res.json()) as any).url as string;
+  assert.equal(new URL(url).searchParams.get('next'), '/about?_4sa_changes=1');
+  const landed = await open(url, review);
+  assert.equal(landed.headers.get('location'), '/about?_4sa_changes=1&_4sa_review=1');
+});
+
+test('handoff without changes, or with changes not true, is unchanged', async () => {
+  const { live, cookie } = await handoffSetup();
+  for (const body of [{ page: '/about' }, { page: '/about', changes: false }, { page: '/about', changes: 'yes' }]) {
+    const res = await reviewRoute(new Request(`${SITE}/admin/api/review?action=handoff`, {
+      method: 'POST', headers: { origin: SITE, cookie, 'content-type': 'application/json' }, body: JSON.stringify(body) }), live);
+    assert.equal(new URL(((await res.json()) as any).url).searchParams.get('next'), '/about', JSON.stringify(body));
+  }
 });

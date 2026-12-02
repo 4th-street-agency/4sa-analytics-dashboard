@@ -92,3 +92,16 @@ test('a v0.17 database being upgraded loses the old open-path index', async () =
   const idx = (await q(`SELECT indexname FROM pg_indexes WHERE tablename = 'a_review_queue' AND indexname LIKE 'a_review_queue_open%' ORDER BY indexname`)).map(r => String(r.indexname));
   assert.deepEqual(idx, ['a_review_queue_open_pr_path']);
 });
+
+test('the review cards migration: two tables and current_main, safe to run twice', async () => {
+  const { q } = await newDb();
+  await migrate(q);
+  await migrate(q);
+  const names = (await q(`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('a_review_changes', 'a_review_pr_log')`)).map(r => String(r.table_name)).sort();
+  assert.deepEqual(names, ['a_review_changes', 'a_review_pr_log']);
+  const add = `INSERT INTO a_review_changes (pr, path, head, build, result) VALUES (1, '/about', 'h1', 'b1', '{}'::jsonb)`;
+  await q(add);
+  await assert.rejects(q(add), 'a second row with the same key is refused');
+  const col = (await q(`SELECT is_nullable FROM information_schema.columns WHERE table_name = 'a_review_site' AND column_name = 'current_main'`))[0];
+  assert.equal(col?.is_nullable, 'YES');
+});

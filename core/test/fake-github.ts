@@ -12,7 +12,10 @@ export interface FakeState {
   /** Branch name to commit sha. Seed `main` here; review and review-build appear once written. */
   refs: Record<string, string>;
   /** Changed files per pull request number. */
-  prFiles: Record<number, { name: string; status: FileStatus | 'copied' | 'changed' }[]>;
+  prFiles: Record<number, { name: string; status: FileStatus | 'copied' | 'changed'; additions?: number; deletions?: number }[]>;
+  /** Commits per pull request number, oldest first as GitHub sends them; only the first 250 are served, as GitHub does.
+   * An author written "name:Sam" has no account login, so only the commit's author name is sent. */
+  prCommits: Record<number, { sha: string; message: string; author: string; at: string }[]>;
   /** Commit status contexts per sha, as the combined status endpoint lists them. */
   statuses: Record<string, { context: string; state: 'success' | 'pending' | 'failure' | 'error' }[]>;
   /** Deployments per sha, newest first, each with its newest status state and the ref it was made for (a branch name, or
@@ -52,7 +55,7 @@ const reply = (status: number, body?: unknown) =>
 
 export function fakeGitHub(seed: Partial<FakeState> = {}) {
   const state: FakeState = {
-    repo: 'o/r', prs: [], refs: {}, prFiles: {}, statuses: {}, deployments: {}, conflicts: [], merged: [], files: {}, headFiles: {},
+    repo: 'o/r', prs: [], refs: {}, prFiles: {}, prCommits: {}, statuses: {}, deployments: {}, conflicts: [], merged: [], files: {}, headFiles: {},
     unauthorized: false, refWrites: [], ...seed
   };
   const calls: FakeCall[] = [];
@@ -93,7 +96,14 @@ export function fakeGitHub(seed: Partial<FakeState> = {}) {
       return reply(200, page(rows, u).map(prJson));
     }
     if (method === 'GET' && (m = path.match(/^\/pulls\/(\d+)\/files$/))) {
-      return reply(200, page(state.prFiles[Number(m[1]!)] ?? [], u).map(f => ({ filename: f.name, status: f.status })));
+      return reply(200, page(state.prFiles[Number(m[1]!)] ?? [], u).map(f => ({ filename: f.name, status: f.status, additions: f.additions ?? 0, deletions: f.deletions ?? 0 })));
+    }
+    if (method === 'GET' && (m = path.match(/^\/pulls\/(\d+)\/commits$/))) {
+      const rows = (state.prCommits[Number(m[1]!)] ?? []).slice(0, 250);
+      return reply(200, page(rows, u).map(c => {
+        const nameOnly = c.author.startsWith('name:');
+        return { sha: c.sha, author: nameOnly ? null : { login: c.author }, commit: { message: c.message, author: { name: nameOnly ? c.author.slice(5) : c.author, date: c.at } } };
+      }));
     }
     if (method === 'GET' && (m = path.match(/^\/commits\/([^/]+)\/status$/))) {
       return reply(200, { statuses: state.statuses[m[1]!] ?? [] });

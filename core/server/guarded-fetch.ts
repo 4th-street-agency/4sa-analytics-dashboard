@@ -2,6 +2,8 @@
 // llms.txt, the content index's sitemap and the brief's sitemap), so the server is never sent to its own network.
 //   guardedFetch(env, url, init)   a GET through env.fetch with redirect: 'manual', each hop checked before it is
 //                                  fetched, at most MAX_HOPS redirects. null when a hop is refused or there are too many.
+//   guardedFollow(env, url, init)  the same, with the URL it ended at. init.maxHops lowers the redirect limit, and
+//                                  init.follow(from, to) may refuse a hop the address rules allow (null, as a refused hop).
 //   allowedUrl(env, url)           why a URL may not be fetched, or null: http or https only, port 80 or 443 only, a
 //                                  public host name (audit-checks.ts publicHost), and every address it resolves to public
 //   blockedAddress(ip)             true for loopback, 0.0.0.0/8, RFC 1918, link-local, CGNAT, ULA, multicast, reserved
@@ -64,17 +66,30 @@ export async function guardedFetch(env: Env, url: string, init: { headers?: Reco
   return (await guardedFollow(env, url, init))?.res ?? null;
 }
 
+export interface FollowInit {
+  headers?: Record<string, string>;
+  signal?: AbortSignal;
+  /** The most redirects followed, MAX_HOPS when left out. */
+  maxHops?: number;
+  /** Asked before each redirect is followed; false refuses the hop (null). Every allowed hop is followed when left out. */
+  follow?: (from: URL, to: URL) => boolean;
+}
+
 /** guardedFetch, and the URL the redirects ended at (the page that answered). */
-export async function guardedFollow(env: Env, url: string, init: { headers?: Record<string, string>; signal?: AbortSignal } = {}): Promise<{ res: Response; url: string } | null> {
+export async function guardedFollow(env: Env, url: string, init: FollowInit = {}): Promise<{ res: Response; url: string } | null> {
   const f = env.fetch || fetch;
+  const hops = init.maxHops ?? MAX_HOPS;
   let target = url;
-  for (let hop = 0; hop <= MAX_HOPS; hop++) {
+  for (let hop = 0; hop <= hops; hop++) {
     if (await allowedUrl(env, target)) return null;
     const r = await f(target, { method: 'GET', headers: init.headers, signal: init.signal, redirect: 'manual' });
     const loc = r.status >= 300 && r.status < 400 ? r.headers.get('location') : null;
     if (!loc) return { res: r, url: target };
     try { await r.body?.cancel(); } catch { /* nothing to free */ }
-    try { target = new URL(loc, target).toString(); } catch { return null; }
+    let next: URL;
+    try { next = new URL(loc, target); } catch { return null; }
+    if (init.follow && !init.follow(new URL(target), next)) return null;
+    target = next.toString();
   }
   return null;
 }

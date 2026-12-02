@@ -87,6 +87,38 @@ test('prFiles stops at 3000 files', async () => {
   assert.equal((await gh(envFor(g)).prFiles(1)).length, 3000);
 });
 
+test('prCommits pages, caps at 250 and answers newest first', async () => {
+  const many = Array.from({ length: 300 }, (_, i) => ({ sha: `c${i}`, message: `m${i}`, author: 'dev', at: '2026-12-01T00:00:00Z' }));
+  const g = fakeGitHub({ prCommits: { 7: many } });
+  const out = await gh(envFor(g)).prCommits(7);
+  assert.equal(out.length, 250);
+  assert.equal(out[0]!.sha, 'c249');
+  assert.equal(out[249]!.sha, 'c0');
+  assert.equal(g.calls.filter(c => c.path.startsWith('/pulls/7/commits')).length, 3);
+  assert.ok(g.calls.some(c => c.path === '/pulls/7/commits?per_page=100&page=3'));
+});
+
+test("prCommits takes the login, else the commit author's name", async () => {
+  const g = fakeGitHub({ prCommits: { 7: [
+    { sha: 'a', message: 'one', author: 'name:Sam Sample', at: '2026-12-01T01:00:00Z' },
+    { sha: 'b', message: 'two', author: 'samsample', at: '2026-12-01T02:00:00Z' }
+  ] } });
+  const out = await gh(envFor(g)).prCommits(7);
+  assert.deepEqual(out, [
+    { sha: 'b', message: 'two', author: 'samsample', at: '2026-12-01T02:00:00Z' },
+    { sha: 'a', message: 'one', author: 'Sam Sample', at: '2026-12-01T01:00:00Z' }
+  ]);
+});
+
+test('prFiles carries additions and deletions', async () => {
+  const g = fakeGitHub({ prFiles: { 7: [{ name: 'a.md', status: 'modified', additions: 12, deletions: 3 }, { name: 'b.md', status: 'added' }] } });
+  const files = await gh(envFor(g)).prFiles(7);
+  assert.deepEqual(files, [
+    { name: 'a.md', status: 'modified', additions: 12, deletions: 3 },
+    { name: 'b.md', status: 'added', additions: 0, deletions: 0 }
+  ]);
+});
+
 test('previewState reads Vercel contexts, then deployments', async () => {
   const g = fakeGitHub({
     statuses: {
