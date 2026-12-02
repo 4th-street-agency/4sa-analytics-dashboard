@@ -1,0 +1,201 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Review board cards</title>
+<style>/* 4SA analytics dashboard prototype, Health direction v3. Shared styles. */
+:root { --h: 255; --accent: #5E6673; --logo-ink: #fff; --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+  --spring: cubic-bezier(.32,.72,0,1); --ease: cubic-bezier(.25,.1,.25,1); }
+.scope {
+  --t0: oklch(99.4% 0.003 var(--h)); --t1: oklch(97.6% 0.007 var(--h)); --t2: oklch(95.6% 0.010 var(--h));
+  --t3: oklch(92.0% 0.014 var(--h)); --t4: oklch(86.0% 0.018 var(--h)); --t5: oklch(70.0% 0.024 var(--h));
+  --t6: oklch(55.0% 0.028 var(--h)); --t7: oklch(40.0% 0.028 var(--h)); --t8: oklch(29.0% 0.024 var(--h));
+  --t9: oklch(22.0% 0.020 var(--h)); --t10: oklch(17.0% 0.016 var(--h)); --t11: oklch(13.0% 0.012 var(--h));
+  --canvas: var(--t1); --card: var(--t0); --raised: var(--t2); --line: var(--t3); --line-2: var(--t4);
+  --ink: var(--t10); --ink-2: oklch(42% 0.026 var(--h)); --ink-3: oklch(46% 0.026 var(--h));
+  /* Map ring tones (Topic map, Keyword map), lightest first: the light steps here, dark steps under .dark. */
+  --mp-0: var(--t1); --mp-1: var(--t2); --mp-2: var(--t3); --mp-3: var(--t4); --mp-4: var(--t5);
+  --glass: color-mix(in oklch, var(--t0) 64%, transparent); --glass-edge: rgba(255,255,255,.75);
+  --pill: var(--t0); --pill-shadow: 0 1px 2px rgba(0,0,0,.06), 0 2px 8px -2px rgba(0,0,0,.10);
+  --thumb-shadow: 0 1px 2px rgba(0,0,0,.08), 0 0 0 .5px rgba(0,0,0,.06);
+  --acc: var(--accent); --acc-ink: oklch(from var(--accent) 0.50 c h); --acc-soft: oklch(from var(--accent) 0.95 0.035 h);
+  /* Stacked series 2 and 3 step down in lightness from the accent, so each is 3:1 or more against the card and they stay apart. */
+  --acc-2: oklch(from var(--accent) calc(l - 0.15) calc(c * .85) h); --acc-3: oklch(from var(--accent) calc(l - 0.28) calc(c * .6) h);
+  --ring: var(--acc-ink);
+  --good: oklch(48% 0.13 150); --bad: oklch(55% 0.19 28); --warn-ink: oklch(52% 0.12 60);
+  --good-soft: oklch(94% 0.045 150); --bad-soft: oklch(94% 0.04 28); --warn-soft: oklch(93% 0.05 60);
+  --shadow-card: none;
+  --shadow-lift: 0 2px 4px rgba(0,0,0,.05), 0 14px 32px -12px rgba(0,0,0,.20);
+  color: var(--ink); font-family: var(--font); -webkit-font-smoothing: antialiased;
+}
+.scope.dark {
+  --canvas: var(--t11); --card: var(--t10); --raised: var(--t9); --line: var(--t9); --line-2: var(--t8);
+  --ink: var(--t1); --ink-2: oklch(80% 0.02 var(--h)); --ink-3: oklch(70% 0.022 var(--h));
+  --mp-0: var(--t9); --mp-1: oklch(25.5% 0.022 var(--h)); --mp-2: var(--t8); --mp-3: oklch(34% 0.026 var(--h)); --mp-4: var(--t6);
+  --glass: color-mix(in oklch, var(--t10) 58%, transparent); --glass-edge: rgba(255,255,255,.10);
+  --pill: var(--t8); --pill-shadow: 0 1px 2px rgba(0,0,0,.3);
+  --thumb-shadow: 0 1px 1px rgba(0,0,0,.3);
+  --acc-ink: oklch(from var(--accent) 0.76 c h); --acc-soft: oklch(from var(--accent) 0.27 0.055 h);
+  --acc-2: oklch(from var(--accent) min(calc(l + 0.14), 0.9) calc(c * .75) h); --acc-3: oklch(from var(--accent) min(calc(l + 0.26), 0.95) calc(c * .4) h);
+  --good: oklch(76% 0.15 150); --bad: oklch(72% 0.16 28); --warn-ink: oklch(80% 0.11 70);
+  --good-soft: oklch(28% 0.05 150); --bad-soft: oklch(28% 0.05 28); --warn-soft: oklch(30% 0.05 60);
+  --shadow-card: none; --shadow-lift: 0 0 0 1px var(--t8), 0 14px 32px -12px rgba(0,0,0,.6);
+}
+</style><style>
+.scope { --info: oklch(50% 0.14 250); --info-soft: oklch(94% 0.04 250); --ship: oklch(52% 0.08 150); }
+.scope.dark { --info: oklch(76% 0.12 250); --info-soft: oklch(28% 0.05 250); --ship: oklch(70% 0.08 150); }
+* { box-sizing: border-box; margin: 0; }
+body { margin: 0; background: #e9e9ec; font-family: var(--font); }
+.frame { padding: 20px 16px 28px; background: var(--canvas); }
+.cap { font: 600 12px/1.4 var(--font); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); margin: 0 0 10px; }
+.lanes { display: grid; grid-template-columns: repeat(6, minmax(210px, 1fr)); gap: 12px; overflow-x: auto; padding-bottom: 6px; }
+.lane { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); }
+.lane.muted { border-style: dashed; background: transparent; }
+.lh { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 8px; font-size: 12.5px; font-weight: 650; letter-spacing: .03em; color: var(--c-ink); background: var(--c-soft); }
+.lh i { width: 8px; height: 8px; border-radius: 50%; background: var(--c-ink); }
+.lh b { margin-left: auto; font-weight: 600; opacity: .8; font-variant-numeric: tabular-nums; }
+.l-draft { --c-ink: var(--ink-2); --c-soft: var(--t3); }
+.dark .l-draft { --c-soft: var(--t8); }
+.l-review { --c-ink: var(--info); --c-soft: var(--info-soft); }
+.l-changes { --c-ink: var(--warn-ink); --c-soft: var(--warn-soft); }
+.l-approved { --c-ink: oklch(40% 0.11 150); --c-soft: var(--good-soft); }
+.dark .l-approved { --c-ink: var(--good); }
+.l-shipped { --c-ink: var(--ship); --c-soft: transparent; }
+.l-shipped .lh { box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--ship) 35%, transparent); }
+.l-none { --c-ink: var(--ink-3); --c-soft: transparent; }
+.card { position: relative; display: flex; flex-direction: column; gap: 7px; padding: 11px 12px 11px 15px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); box-shadow: var(--pill-shadow); cursor: pointer; overflow: hidden; }
+.card::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--c-ink); }
+.l-none .card::before { display: none; }
+.top { display: flex; gap: 8px; align-items: baseline; }
+.t { font-size: 13.5px; font-weight: 650; color: var(--ink); }
+.n { font-size: 12px; color: var(--ink-3); }
+.tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.pill { display: inline-flex; font-size: 11px; font-weight: 650; padding: 2px 7px; border-radius: 6px; }
+.pill.neutral { background: var(--raised); color: var(--ink-2); }
+.pill.info { background: var(--info-soft); color: var(--info); }
+.pill.warn { background: var(--warn-soft); color: var(--warn-ink); }
+.pill.bad { background: var(--bad-soft); color: oklch(48% 0.17 28); }
+.dark .pill.bad { color: var(--bad); }
+.pages { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.pages code { font-size: 12px; color: var(--ink-2); }
+.meta { font-size: 12px; color: var(--ink-3); }
+.reason { font-size: 12px; color: var(--warn-ink); }
+.btn { align-self: flex-start; font: 600 12.5px var(--font); padding: 5px 11px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--card); color: var(--ink); }
+.btn[disabled] { opacity: .55; }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px; margin-top: 22px; align-items: start; }
+.panel { padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); display: flex; flex-direction: column; gap: 12px; }
+.panel h3 { font-size: 15px; color: var(--ink); }
+.panel h4 { font-size: 12px; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-3); margin-top: 4px; }
+.panel ul { padding-left: 18px; display: flex; flex-direction: column; gap: 5px; font-size: 13px; line-height: 1.45; color: var(--ink); }
+.panel .k { font-weight: 650; }
+.panel .muted { color: var(--ink-3); }
+.panel a { color: var(--ink); font-size: 13px; font-weight: 600; }
+.note { font-size: 12.5px; padding: 6px 9px; border-radius: 8px; background: var(--raised); color: var(--ink-2); }
+.site { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: #fff; color: #1d1d1f; font-family: Georgia, serif; position: relative; }
+.site .bar { font: 12px var(--font); padding: 7px 12px; background: #f2f2f4; color: #555; border-bottom: 1px solid #e3e3e6; }
+.site .pg { padding: 22px 26px 30px; display: flex; flex-direction: column; gap: 12px; }
+.site h1 { font-size: 26px; } .site p { font: 15px/1.55 var(--font); color: #333; }
+.site .cta { align-self: flex-start; font: 600 14px var(--font); padding: 9px 16px; border-radius: 999px; background: #1d1d1f; color: #fff; }
+.mark { outline: 2px solid oklch(55% 0.14 250); outline-offset: 3px; background: oklch(95% 0.035 250); border-radius: 4px; position: relative; }
+.was { position: absolute; left: 0; top: calc(100% + 8px); z-index: 2; font: 12.5px/1.4 var(--font); background: #1d1d1f; color: #fff; padding: 6px 9px; border-radius: 7px; white-space: nowrap; }
+.chips { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 6px; font: 600 12px var(--font); }
+.chips span { padding: 6px 10px; border-radius: 999px; background: #1d1d1f; color: #fff; box-shadow: 0 4px 14px rgba(0,0,0,.2); }
+.chips .on { background: oklch(50% 0.14 250); }
+@media (max-width: 900px) { .row { grid-template-columns: 1fr; } }
+</style>
+<style>
+.drag { display: grid; grid-template-columns: repeat(4, minmax(210px, 1fr)); gap: 12px; overflow-x: auto; }
+.slot { height: 74px; border: 1.5px dashed var(--line-2); border-radius: 12px; }
+.lane.drop { outline: 2px solid var(--c-ink); outline-offset: -1px; }
+.lane.drop .ghost { border-style: dashed; opacity: .55; }
+.lane.no { opacity: .45; }
+.lane.no .why { font-size: 12px; color: var(--ink-2); padding: 2px 4px; }
+.lifted { transform: rotate(-2deg) translate(-150px, 70px); box-shadow: var(--shadow-lift); position: relative; z-index: 3; width: 220px; }
+.menu { margin-top: 6px; display: inline-flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; background: var(--card); box-shadow: var(--shadow-lift); font-size: 13px; overflow: hidden; }
+.menu span { padding: 7px 12px; color: var(--ink); } .menu span.off { color: var(--ink-3); }
+</style></head><body>
+<div class="scope frame"><p class="cap">1. Lanes and cards, light</p><div class="lanes">
+<section class="lane l-draft"><div class="lh"><i></i>Draft<b>1</b></div>
+ <div class="card"><div class="top"><span class="t">Pricing page refresh</span><span class="n">#186</span></div>
+ <div class="tags"><span class="pill neutral">Changed page</span><span class="pill neutral">Draft PR</span></div>
+ <ul class="pages"><li><code>/pricing</code></li></ul>
+ <button class="btn" disabled>Preview</button><p class="meta">Preview opens once this is on the review site.</p></div></section>
+<section class="lane l-review"><div class="lh"><i></i>On the review site<b>2</b></div>
+ <div class="card"><div class="top"><span class="t">New case study page</span><span class="n">#184</span></div>
+ <div class="tags"><span class="pill info">New page</span><span class="pill neutral">2 comments</span></div>
+ <ul class="pages"><li><code>/work/harbor-rebrand</code></li></ul><button class="btn">Preview</button></div>
+ <div class="card"><div class="top"><span class="t">About page wording</span><span class="n">#185</span></div>
+ <div class="tags"><span class="pill neutral">Changed page</span></div>
+ <ul class="pages"><li><code>/about</code></li></ul><button class="btn">Preview</button></div></section>
+<section class="lane l-changes"><div class="lh"><i></i>Needs changes<b>1</b></div>
+ <div class="card"><div class="top"><span class="t">Services hero copy</span><span class="n">#182</span></div>
+ <div class="tags"><span class="pill neutral">Changed page</span><span class="pill warn">Clash</span><span class="pill neutral">4 comments</span></div>
+ <ul class="pages"><li><code>/services</code></li></ul>
+ <p class="reason">Clashes with #185 in one file. Update it from main.</p><button class="btn">Preview</button></div></section>
+<section class="lane l-approved"><div class="lh"><i></i>Approved<b>1</b></div>
+ <div class="card"><div class="top"><span class="t">Contact form note</span><span class="n">#183</span></div>
+ <div class="tags"><span class="pill neutral">Changed page</span></div>
+ <ul class="pages"><li><code>/contact</code></li></ul><p class="meta">1 of 1 page approved</p><button class="btn">Preview</button></div></section>
+<section class="lane l-shipped"><div class="lh"><i></i>Shipped<b>2</b></div>
+ <div class="card"><div class="top"><span class="t">Footer links</span><span class="n">#164</span></div>
+ <div class="tags"><span class="pill neutral">Site-wide</span></div><p class="meta">Shipped 1 Dec</p><button class="btn">Preview</button></div></section>
+<section class="lane muted l-none"><div class="lh"><i></i>No page to review<b>1</b></div>
+ <div class="card"><div class="top"><span class="t">Update build tooling</span><span class="n">#180</span></div><p class="meta">Changes no page.</p></div></section>
+</div>
+<div class="row">
+<div><p class="cap">3. The page from Preview, on the review site</p>
+<div class="site"><div class="bar">review site /about</div><div class="pg">
+<h1><span class="mark">A small studio for brands that want to be remembered<span class="was">Was: A design studio for growing brands</span></span></h1>
+<p>We have worked with founders and marketing teams since 2014.</p>
+<p><span class="mark">Every project starts with a two week discovery sprint, so the work is grounded in what your customers actually say.</span></p>
+<span class="cta mark">Book a free strategy call</span>
+</div><div class="chips"><span>1 removed</span><span class="on">Show changes: on</span></div></div></div>
+<div><p class="cap">2. Click a card: the panel</p>
+<div class="panel"><h3>About page wording <span class="n">#185</span></h3>
+<p class="meta">On the review site. By the site team. <a href="#">View the pull request</a></p>
+<h4>What changed on /about</h4>
+<ul><li><span class="k">Changed heading:</span> "A design studio for growing brands" is now "A small studio for brands that want to be remembered"</li>
+<li><span class="k">Added paragraph:</span> "Every project starts with a two week discovery sprint, so the work is grounded in..."</li>
+<li><span class="k">Changed button:</span> "Book a free consult" is now "Book a free strategy call"</li>
+<li><span class="k">Removed paragraph:</span> "Based in two cities."</li></ul>
+<button class="btn">Preview /about</button>
+<h4>Change log</h4>
+<ul><li>Tighten the hero line <span class="muted">2 hours ago</span></li><li>Add the discovery sprint paragraph <span class="muted">yesterday</span></li></ul>
+<h4>Files changed</h4>
+<ul><li><code>src/pages/about.astro</code> <span class="muted">+6 −4</span></li><li><code>src/content/site.json</code> <span class="muted">+1 −1</span></li></ul>
+<a href="#">See the full diff on GitHub</a></div></div></div></div>
+<div class="scope frame"><p class="cap">5. Dragging #185 from On the review site</p>
+<div class="drag">
+<section class="lane l-review"><div class="lh"><i></i>On the review site<b>1</b></div><div class="slot"></div>
+<div class="card"><div class="top"><span class="t">New case study page</span><span class="n">#184</span></div><button class="btn">Preview</button>
+<div class="menu"><span>Move to Approved</span><span>Move to Needs changes</span><span class="off">Shipped: merge in GitHub</span></div></div></section>
+<section class="lane l-approved drop"><div class="lh"><i></i>Approved<b>1</b></div>
+<div class="card ghost"><div class="top"><span class="t">About page wording</span><span class="n">#185</span></div><p class="meta">Drop to approve /about</p></div>
+<div class="card lifted"><div class="top"><span class="t">About page wording</span><span class="n">#185</span></div><div class="tags"><span class="pill neutral">Changed page</span></div></div></section>
+<section class="lane l-shipped no"><div class="lh"><i></i>Shipped<b>2</b></div><p class="why">Shipping is a merge in GitHub, on the Owner's yes.</p></section>
+<section class="lane l-draft no"><div class="lh"><i></i>Draft<b>1</b></div><p class="why">Draft comes from GitHub.</p></section>
+</div></div><div class="scope dark frame"><p class="cap">4. Lanes and cards, dark</p><div class="lanes">
+<section class="lane l-draft"><div class="lh"><i></i>Draft<b>1</b></div>
+ <div class="card"><div class="top"><span class="t">Pricing page refresh</span><span class="n">#186</span></div>
+ <div class="tags"><span class="pill neutral">Changed page</span><span class="pill neutral">Draft PR</span></div>
+ <ul class="pages"><li><code>/pricing</code></li></ul>
+ <button class="btn" disabled>Preview</button><p class="meta">Preview opens once this is on the review site.</p></div></section>
+<section class="lane l-review"><div class="lh"><i></i>On the review site<b>2</b></div>
+ <div class="card"><div class="top"><span class="t">New case study page</span><span class="n">#184</span></div>
+ <div class="tags"><span class="pill info">New page</span><span class="pill neutral">2 comments</span></div>
+ <ul class="pages"><li><code>/work/harbor-rebrand</code></li></ul><button class="btn">Preview</button></div>
+ <div class="card"><div class="top"><span class="t">About page wording</span><span class="n">#185</span></div>
+ <div class="tags"><span class="pill neutral">Changed page</span></div>
+ <ul class="pages"><li><code>/about</code></li></ul><button class="btn">Preview</button></div></section>
+<section class="lane l-changes"><div class="lh"><i></i>Needs changes<b>1</b></div>
+ <div class="card"><div class="top"><span class="t">Services hero copy</span><span class="n">#182</span></div>
+ <div class="tags"><span class="pill neutral">Changed page</span><span class="pill warn">Clash</span><span class="pill neutral">4 comments</span></div>
+ <ul class="pages"><li><code>/services</code></li></ul>
+ <p class="reason">Clashes with #185 in one file. Update it from main.</p><button class="btn">Preview</button></div></section>
+<section class="lane l-approved"><div class="lh"><i></i>Approved<b>1</b></div>
+ <div class="card"><div class="top"><span class="t">Contact form note</span><span class="n">#183</span></div>
+ <div class="tags"><span class="pill neutral">Changed page</span></div>
+ <ul class="pages"><li><code>/contact</code></li></ul><p class="meta">1 of 1 page approved</p><button class="btn">Preview</button></div></section>
+<section class="lane l-shipped"><div class="lh"><i></i>Shipped<b>2</b></div>
+ <div class="card"><div class="top"><span class="t">Footer links</span><span class="n">#164</span></div>
+ <div class="tags"><span class="pill neutral">Site-wide</span></div><p class="meta">Shipped 1 Dec</p><button class="btn">Preview</button></div></section>
+<section class="lane muted l-none"><div class="lh"><i></i>No page to review<b>1</b></div>
+ <div class="card"><div class="top"><span class="t">Update build tooling</span><span class="n">#180</span></div><p class="meta">Changes no page.</p></div></section>
+</div></div>
+</body></html>
