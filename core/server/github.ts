@@ -37,6 +37,7 @@ export interface Pr {
 }
 
 export type FileStatus = 'added' | 'modified' | 'removed' | 'renamed';
+export interface PrFile { name: string; status: FileStatus; additions: number; deletions: number }
 export type PreviewState = 'success' | 'pending' | 'failure' | 'none';
 export type MergeResult = { ok: true; sha: string } | { ok: false; conflict: true };
 
@@ -147,15 +148,36 @@ export function gh(env: Env) {
       return out;
     },
 
-    async prFiles(n: number): Promise<{ name: string; status: FileStatus }[]> {
-      const out: { name: string; status: FileStatus }[] = [];
+    async prFiles(n: number): Promise<PrFile[]> {
+      const out: PrFile[] = [];
       for (let page = 1; page <= MAX_FILES / 100; page++) {
         const { data } = await call('GET', `/pulls/${n}/files?per_page=100&page=${page}`);
         const rows: Json[] = Array.isArray(data) ? data : [];
-        for (const row of rows) out.push({ name: String(row.filename), status: fileStatus(row.status) });
+        for (const row of rows) {
+          out.push({ name: String(row.filename), status: fileStatus(row.status), additions: Number(row.additions) || 0, deletions: Number(row.deletions) || 0 });
+        }
         if (rows.length < 100) break;
       }
       return out.slice(0, MAX_FILES);
+    },
+
+    /** A pull request's commits, newest first. GitHub lists at most 250, oldest first, so three pages of 100 cover them. */
+    async prCommits(n: number): Promise<{ sha: string; message: string; author: string; at: string }[]> {
+      const out: { sha: string; message: string; author: string; at: string }[] = [];
+      for (let page = 1; page <= 3; page++) {
+        const { data } = await call('GET', `/pulls/${n}/commits?per_page=100&page=${page}`);
+        const rows: Json[] = Array.isArray(data) ? data : [];
+        for (const row of rows) {
+          out.push({
+            sha: String(row.sha ?? ''),
+            message: String(row.commit?.message ?? ''),
+            author: String(row.author?.login ?? row.commit?.author?.name ?? ''),
+            at: String(row.commit?.author?.date ?? '')
+          });
+        }
+        if (rows.length < 100) break;
+      }
+      return out.reverse();
     },
 
     async previewState(sha: string): Promise<PreviewState> {
