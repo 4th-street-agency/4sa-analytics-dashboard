@@ -36,11 +36,14 @@
  *
  * A comment anchored { type: 'page' } is a note on the whole page: listed first, never under "Not found", no bubble.
  *
- * WHAT CHANGED. From Preview the URL carries _4sa_changes=1. Each changed or added bullet marks the first unmarked block
- * of its kind whose text is the bullet's, read as core/server/review-blocks.ts reads it: whitespace collapsed, the text of
- * a nested text block left out, a link or button inside a text block part of that block (never one of its own), an image
- * by its alt or else its file name, a bullet cut at TEXT_MAX matched by prefix. A bullet not found marks nothing. The
- * mark is a class, styled by one <style data-review-ui> in the head (outline and background only, so nothing moves).
+ * WHAT CHANGED. From Preview the URL carries _4sa_changes=1. Each changed or added bullet marks a block of its kind whose
+ * text is the bullet's, read as core/server/review-blocks.ts reads it: whitespace collapsed, the text of a nested text
+ * block left out, a link or button inside a text block part of that block (never one of its own), an image by its alt or
+ * else its file name (none for a data: or blob: address), a bullet cut at TEXT_MAX matched by prefix. Of several such
+ * blocks it marks the bullet's nth (0 is the first); when there is no nth, or that one is past the end or already
+ * marked, the first unmarked one. A bullet not found marks nothing. The mark is a class, styled by one
+ * <style data-review-ui> in the head: an outline and an inset tint (a box-shadow over the block's own background, never
+ * its background colour, so a filled button keeps its fill and its text contrast), so nothing moves.
  * A changed block shows "Was: <old>" on hover, tap or focus; a chip lists what was removed; "Show changes" turns the
  * mark style off and on.
  *
@@ -83,7 +86,7 @@
   var TEXT_MAX = 1000;
   var QUOTE_MAX = 120;
   var MARK = '_4sa-rv-changed';
-  var MARK_CSS = '.' + MARK + '{outline:2px solid oklch(55% 0.14 250)!important;outline-offset:3px!important;background-color:oklch(95% 0.035 250)!important}';
+  var MARK_CSS = '.' + MARK + '{outline:2px solid oklch(55% 0.14 250)!important;outline-offset:3px!important;box-shadow:inset 0 0 0 100vmax oklch(60% 0.14 250 / .16)!important}';
   /* The blocks of review-blocks.ts: a text block's own text leaves out the text blocks inside it. */
   var TEXT_SEL = 'h1,h2,h3,h4,h5,h6,p,blockquote,figcaption,td,th,dt,dd,li';
   var TEXT_TAG = /^(h[1-6]|p|blockquote|figcaption|td|th|dt|dd|li)$/;
@@ -1329,6 +1332,7 @@
       return norm(out);
     }
     function fileName(src) {
+      if (/^\s*(?:data|blob):/i.test(src)) return '';
       var path = src.split(/[?#]/)[0] || '', last = path.slice(path.lastIndexOf('/') + 1).trim();
       try { return decodeURIComponent(last); } catch (e) { return last; }
     }
@@ -1358,13 +1362,13 @@
       bullets.forEach(function (b) {
         if (b.change !== 'changed' && b.change !== 'added') return;
         var list = pool[b.what] || (pool[b.what] = candidates(b.what));
-        for (var i = 0; i < list.length; i++) {
-          if (list[i].used || !sameText(b.text, list[i].text)) continue;
-          list[i].used = true;
-          list[i].el.classList.add(MARK);
-          marks.push({ el: list[i].el, was: b.change === 'changed' && typeof b.was === 'string' ? b.was : null });
-          return;
-        }
+        var same = list.filter(function (x) { return sameText(b.text, x.text); });
+        var nth = typeof b.nth === 'number' && b.nth >= 0 && Math.floor(b.nth) === b.nth ? same[b.nth] : null;
+        var hit = nth && !nth.used ? nth : same.filter(function (x) { return !x.used; })[0];
+        if (!hit) return;
+        hit.used = true;
+        hit.el.classList.add(MARK);
+        marks.push({ el: hit.el, was: b.change === 'changed' && typeof b.was === 'string' ? b.was : null });
       });
       if (marks.length) {
         markStyle = d.createElement('style');

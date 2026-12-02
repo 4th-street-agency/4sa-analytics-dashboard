@@ -34,7 +34,10 @@ const RM_HOSTILE = '<img src=x onerror="window.__pwned = 2"> Old <i>tip</i> & "n
 // Past TEXT_MAX: the server cuts the bullet, and the overlay matches it by prefix. Added to the page only in these runs.
 const LONG = Array.from({ length: 40 }, (_, i) => `Sow a short row of salad leaves in week ${i + 1}, so there is always something to pick.`).join(' ');
 const LONG_HTML = `<p id="long">${LONG}</p>`;
-const bullet = (change, what, text, was) => (was === undefined ? { change, what, text } : { change, what, text, was });
+const bullet = (change, what, text, was, nth) => ({ change, what, text, ...(was === undefined ? {} : { was }), ...(nth === undefined ? {} : { nth }) });
+// The filled button the marks must keep filled, and the fourth of four identical links (the bullet's nth is 3).
+const FILLED = '#order';
+const FOURTH = '.more a[href="/garden/chives"]';
 /** In page order. The marked ones, the selector each should land on; the rest mark nothing. */
 const MARKS = [
   [bullet('changed', 'heading', 'Tools & supplies', WAS_HOSTILE), 'section[data-part="supplies"] h2'],
@@ -45,7 +48,10 @@ const MARKS = [
   [bullet('added', 'list item', 'Sow basil after the last frost and keep it warm.'), 'section[data-part="supplies"] li'],
   [bullet('added', 'paragraph', 'Cover it if a cold night comes.'), 'section[data-part="supplies"] blockquote'],
   [bullet('added', 'link', 'Tools'), 'nav a[href="/garden/tools"]'],
-  [bullet('changed', 'paragraph', LONG.slice(0, TEXT_MAX), 'Sow every two weeks.'), '#long']
+  [bullet('changed', 'paragraph', LONG.slice(0, TEXT_MAX), 'Sow every two weeks.'), '#long'],
+  [bullet('added', 'paragraph', 'Don\u2019t crowd the pots: each plant\u2019s roots need room to spread.'), '#crowd'],
+  [bullet('added', 'link', 'Learn more', undefined, 3), FOURTH],
+  [bullet('added', 'button', 'Order a seed box'), FILLED]
 ];
 const UNMARKED = [
   bullet('added', 'paragraph', 'A paragraph that is not on this version.'),
@@ -54,7 +60,7 @@ const UNMARKED = [
 ];
 const REMOVED = [bullet('removed', 'button', 'See the old planner'), bullet('removed', 'paragraph', RM_HOSTILE)];
 const changesOf = () => ({ '/garden': { state: 'ready', message: null, bullets: [MARKS[0][0], MARKS[1][0], REMOVED[0], MARKS[2][0], UNMARKED[0], MARKS[3][0], MARKS[4][0],
-  MARKS[5][0], MARKS[6][0], REMOVED[1], MARKS[7][0], UNMARKED[1], MARKS[8][0]], removed: 2, others: [], behind: false, comparedAt: T } });
+  MARKS[5][0], MARKS[6][0], REMOVED[1], MARKS[7][0], UNMARKED[1], MARKS[9][0], MARKS[10][0], MARKS[11][0], MARKS[8][0]], removed: 2, others: [], behind: false, comparedAt: T } });
 const PAGE_NOTE = { id: 'pg1', page: '/garden', anchor: { type: 'page' }, body: 'Tighten the intro before this ships.', author: 'owner', mine: false, created_at: '2026-11-22T10:00:00.000Z' };
 
 /** What the server holds for this check: the comments per page, the files, and every write. */
@@ -501,8 +507,10 @@ export async function run({ open, ok, BASE, OUT, AXE, errors }) {
     // The bullets are what the server's own tokenizer reads from the same page, so a mark that lands proves the two agree.
     const served = blocksOf(hostHtml({ long: true })) || [];
     const has = b => served.some(x => x.what === b.what && (x.text === b.text || (b.text.length === TEXT_MAX && x.text.startsWith(b.text))));
-    ok('review overlay changes: every bullet the check marks is a block the server reads from the host page (entity, no-break space, em, br, both images, nested blocks), and the unmarked ones are not',
+    ok('review overlay changes: every bullet the check marks is a block the server reads from the host page (entity, no-break space, em, br, curly quotes as entities, both images, nested blocks), and the unmarked ones are not',
       MARKS.every(([b]) => has(b)) && !UNMARKED.some(has), JSON.stringify(MARKS.filter(([b]) => !has(b)).map(([b]) => b.text.slice(0, 60))));
+    const more = served.filter(x => x.what === 'link' && x.text === 'Learn more').length;
+    ok('review overlay changes: the server reads four identical "Learn more" links on the host page, so nth 3 is the fourth', more === 4, String(more));
 
     const CHG = '/garden?_4sa_review=1&_4sa_changes=1';
     const marked = page => page.evaluate(() => document.querySelectorAll('._4sa-rv-changed').length);
@@ -524,6 +532,8 @@ export async function run({ open, ok, BASE, OUT, AXE, errors }) {
       await ready(b0.page);
       await b0.page.waitForTimeout(300);
       const before = await boxes(b0.page);
+      const paint = page => page.evaluate(sels => sels.map(sel => { const c = getComputedStyle(document.querySelector(sel)); return { bg: c.backgroundColor, color: c.color, shadow: c.boxShadow }; }), ['section[data-part="supplies"] h2', FILLED]);
+      const paintBefore = await paint(b0.page);
       if (w === 1440 && scheme === 'light') {
         const none = await b0.page.evaluate(() => ({ marks: document.querySelectorAll('._4sa-rv-changed').length, style: document.querySelectorAll('style[data-review-ui]').length }));
         const ui0 = await inShadow(b0.page, sr => ({ chip: !!sr.querySelector('.rmchip:not([hidden])'), sw: !!sr.querySelector('[role="switch"]:not([hidden])') }));
@@ -539,14 +549,24 @@ export async function run({ open, ok, BASE, OUT, AXE, errors }) {
       await waitMarks(page);
       await page.waitForTimeout(200);
       const m = await markedIs(page, MARKS.map(x => x[1]));
-      ok(`review overlay ${tag}: with _4sa_changes=1 the overlay asks for /garden's changes once, and marks the named blocks: the entity, the no-break space, em, br, both images, a list item and the block inside it, a nav link, and a cut long paragraph`,
+      ok(`review overlay ${tag}: with _4sa_changes=1 the overlay asks for /garden's changes once, and marks the named blocks: the entity, the no-break space, em, br, curly quotes, both images, a list item and the block inside it, a nav link, the fourth "Learn more", a filled button, and a cut long paragraph`,
         R.changeGets.join() === '/garden' && m.same && m.n === m.want && m.styles === 1, JSON.stringify({ gets: R.changeGets, m }));
       ok(`review overlay ${tag}: a bullet not on the page and a link inside a paragraph mark nothing, and nothing breaks`,
         m.n === MARKS.length && !(await page.evaluate(() => document.querySelector('section[data-part="supplies"] p:nth-of-type(3)').matches('._4sa-rv-changed, ._4sa-rv-changed *'))));
       const after = await boxes(page);
       ok(`review overlay ${tag}: every marked block keeps the box it had before the marks`, JSON.stringify(after) === JSON.stringify(before), JSON.stringify({ before, after }));
-      const cs = await page.evaluate(() => { const c = getComputedStyle(document.querySelector('section[data-part="supplies"] h2')); return { o: `${c.outlineStyle} ${c.outlineWidth} ${c.outlineOffset}`, bg: c.backgroundColor }; });
-      ok(`review overlay ${tag}: a mark is a 2px solid outline 3px out and a soft background`, cs.o === 'solid 2px 3px' && cs.bg !== 'rgba(0, 0, 0, 0)', JSON.stringify(cs));
+      const lm = await page.evaluate(sel => [...document.querySelectorAll('.more a')].map(a => (a.matches(sel) ? 'want:' : '') + (a.classList.contains('_4sa-rv-changed') ? 'marked' : '-')), FOURTH);
+      ok(`review overlay ${tag}: of four identical "Learn more" links, the bullet with nth 3 marks the fourth, not the first`, lm.join() === '-,-,-,want:marked', lm.join());
+      const cs = await page.evaluate(() => { const c = getComputedStyle(document.querySelector('section[data-part="supplies"] h2')); return { o: `${c.outlineStyle} ${c.outlineWidth} ${c.outlineOffset}`, shadow: c.boxShadow }; });
+      const paintAfter = await paint(page);
+      ok(`review overlay ${tag}: a mark is a 2px solid outline 3px out and an inset tint, and never sets a background colour`,
+        cs.o === 'solid 2px 3px' && /inset/.test(cs.shadow) && paintAfter.every((x, i) => x.bg === paintBefore[i].bg && x.color === paintBefore[i].color),
+        JSON.stringify({ cs, paintBefore, paintAfter }));
+      ok(`review overlay ${tag}: the marked filled button keeps its own fill and text colour`, paintAfter[1].bg === paintBefore[1].bg && paintAfter[1].bg !== 'rgba(0, 0, 0, 0)' && /inset/.test(paintAfter[1].shadow),
+        JSON.stringify(paintAfter[1]));
+      if (!(await page.evaluate(() => !!window.axe))) await page.addScriptTag({ content: globalThis.__rvAxe });
+      const fc = await page.evaluate(async sel => { const r = await axe.run(document.querySelector(sel), { runOnly: { type: 'rule', values: ['color-contrast'] } }); return { pass: r.passes.length, fail: r.violations.length, unsure: r.incomplete.map(x => x.nodes.map(n => n.any.map(a => a.message).join(' ')).join(' ')) }; }, FILLED);
+      ok(`review overlay ${tag}: the marked filled button's text passes axe color-contrast`, fc.pass === 1 && fc.fail === 0 && fc.unsure.length === 0, JSON.stringify(fc));
 
       // The Was: tip, on hover (and on a tap at phone width), as text.
       await page.locator('section[data-part="supplies"] h2').evaluate(el => el.scrollIntoView({ block: 'center' }));
