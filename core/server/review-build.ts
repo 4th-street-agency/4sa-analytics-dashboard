@@ -538,10 +538,16 @@ export async function confirmBuild(q: Query, env: Env, now: Date, sha: string, s
     return;
   }
   const at = now.toISOString();
-  const moved = await q(
+  // current_main comes with the v0.18.1 migration. Before it runs (42703, no such column) the same update is made
+  // without it, so a deploy that goes out before the migration still confirms its builds.
+  const makeCurrent = (withMain: boolean) => q(
     `UPDATE a_review_site SET key_gen = $2::int + 1, status = 'current', status_note = NULL, sha = $1::text, built_at = $3::timestamptz,
-       deployed = true, note = NULL, branches = '[]'::jsonb, current_main = build_main
+       deployed = true, note = NULL, branches = '[]'::jsonb${withMain ? ', current_main = build_main' : ''}
      WHERE ${waiting} AND key_gen = $2::int RETURNING id`, [sha, n, at]);
+  const moved = await makeCurrent(true).catch((err: unknown) => {
+    if (err && typeof err === 'object' && (err as { code?: unknown }).code === '42703') return makeCurrent(false);
+    throw err;
+  });
   if (!moved.length) return;
   await setReasons(q, new Map(), new Map(built.map(e => [e.pr, e.head])), now);
   // setReasons cannot clear a head, so a PR that was in the last build and is not in this one is cleared here.

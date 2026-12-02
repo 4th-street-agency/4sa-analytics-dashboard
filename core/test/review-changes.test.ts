@@ -63,10 +63,10 @@ const htmlOf = (body: string) => `<!doctype html><html><head><title>T</title></h
 const LIVE_ABOUT = htmlOf(`<h1>About us</h1><p>We fix doors every day.</p><button>See pricing</button><img src="/img/a.jpg" alt="">`);
 const REVIEW_ABOUT = htmlOf(`<h1>About our team</h1><p>We fix doors every day.</p><p>Same day visits.</p><img src="/img/b.jpg" alt="">`);
 const ABOUT_BULLETS = [
-  { change: 'changed', what: 'heading', text: 'About our team', was: 'About us' },
+  { change: 'changed', what: 'heading', text: 'About our team', was: 'About us', nth: 0 },
   { change: 'removed', what: 'button', text: 'See pricing' },
-  { change: 'added', what: 'paragraph', text: 'Same day visits.' },
-  { change: 'changed', what: 'image', text: 'b.jpg', was: 'a.jpg' }
+  { change: 'added', what: 'paragraph', text: 'Same day visits.', nth: 0 },
+  { change: 'changed', what: 'image', text: 'b.jpg', was: 'a.jpg', nth: 0 }
 ];
 
 type Answer = Response | (() => Response | Promise<Response>);
@@ -151,12 +151,40 @@ test('a live 404 is new_page with one bullet per h1 and h2', async () => {
   const a = (await h.read())!;
   assert.equal(a.page?.state, 'new_page');
   assert.deepEqual(a.page?.bullets, [
-    { change: 'added', what: 'heading', text: 'New guide' },
-    { change: 'added', what: 'heading', text: 'Step one' },
-    { change: 'added', what: 'heading', text: 'Step two' }
+    { change: 'added', what: 'heading', text: 'New guide', nth: 0 },
+    { change: 'added', what: 'heading', text: 'Step one', nth: 0 },
+    { change: 'added', what: 'heading', text: 'Step two', nth: 0 }
   ]);
   assert.equal(a.page?.removed, 0);
   assert.equal(await h.stored(), 1);
+});
+
+test('a page the PR adds is new_page whatever the live site answers, and the live page is not fetched', async () => {
+  const h = await harness();
+  await syncPrs(h.q, [snapOf(7, { pages: [{ path: '/about', kind: 'new' }] })], NOW);
+  await setReasons(h.q, new Map(), new Map([[7, 'h7']]), NOW);
+  // A soft 404: the live site answers 200 with its not found page.
+  h.pages[`${LIVE}/about`] = () => new Response(htmlOf('<h1>Page not found</h1><p>Try the home page.</p>'));
+  h.pages[`${REVIEW}/about`] = () => new Response(htmlOf('<h1>New guide</h1><h3>Step one</h3><h2>Step one</h2><p>Text</p>'));
+  const a = (await h.read())!;
+  assert.equal(a.page?.state, 'new_page');
+  assert.deepEqual(a.page?.bullets, [
+    { change: 'added', what: 'heading', text: 'New guide', nth: 0 },
+    { change: 'added', what: 'heading', text: 'Step one', nth: 1 }
+  ], 'nth counts every heading of the review page, the h3 too');
+  assert.equal(a.page?.removed, 0);
+  assert.ok(!h.calls.some(c => c.url.startsWith(LIVE)), 'the live page is not read for a new page');
+  assert.equal(await h.stored(), 1);
+});
+
+test('three identical links on the live page and four on the review page store an added link with nth 3', async () => {
+  const h = await harness();
+  const more = '<a href="/more">Learn more</a>';
+  h.pages[`${LIVE}/about`] = () => new Response(htmlOf(`<h1>About us</h1>${more.repeat(3)}`));
+  h.pages[`${REVIEW}/about`] = () => new Response(htmlOf(`<h1>About us</h1>${more.repeat(4)}`));
+  const a = (await h.read())!;
+  assert.deepEqual(a.page?.bullets, [{ change: 'added', what: 'link', text: 'Learn more', nth: 3 }]);
+  assert.deepEqual((await readChanges(h.q, { pr: 7, path: '/about', head: 'h7', build: 'gate1' }))?.bullets, a.page?.bullets, 'the stored result carries nth');
 });
 
 test('the same wording is no_change', async () => {
@@ -209,6 +237,24 @@ test('a redirect to /admin on the review site is an error and nothing is compare
   // Fixed, the next read compares.
   h.pages[`${REVIEW}/about`] = () => new Response(REVIEW_ABOUT);
   assert.equal((await h.read())!.page?.state, 'ready');
+});
+
+test('only /admin and the paths under it are refused: /administration is followed', async () => {
+  const h = await harness();
+  h.pages[`${REVIEW}/about`] = redirect('/administration/about');
+  h.pages[`${REVIEW}/administration/about`] = () => new Response(REVIEW_ABOUT);
+  const a = (await h.read())!;
+  assert.equal(a.page?.state, 'ready');
+  assert.deepEqual(a.page?.bullets, ABOUT_BULLETS);
+  assert.ok(h.calls.some(c => c.url === `${REVIEW}/administration/about`));
+  await h.q(`UPDATE a_review_site SET sha = 'gate2'`);
+  h.calls.length = 0;
+  h.pages[`${REVIEW}/about`] = redirect('/admin');
+  h.pages[`${REVIEW}/admin`] = () => new Response(htmlOf('<h1>Sign in</h1>'));
+  const b = (await h.read())!;
+  assert.equal(b.page?.state, 'error');
+  assert.match(b.page!.message!, /sign-in/);
+  assert.ok(!h.calls.some(c => c.url === `${REVIEW}/admin`), '/admin itself is never fetched');
 });
 
 test('www and bare redirects are followed; another host is refused; a fourth hop is refused', async () => {
@@ -304,12 +350,23 @@ test('others names another built PR on the same page and every built site-wide P
   assert.deepEqual((await h.read())!.page?.others, [8, 9]);
 });
 
-test('behind is true when main moved past current_main', async () => {
-  const h = await harness();
-  h.g.state.refs.main = 'm2';
-  assert.equal((await h.read())!.page?.behind, true);
-  await h.q(`UPDATE a_review_site SET sha = 'gate2', current_main = NULL`);
-  assert.equal((await h.read())!.page?.behind, false, 'unknown when no build was confirmed since the migration');
+test('behind is worked out on each read: Production\'s commit against current_main, with no GitHub call', async () => {
+  const h = await harness({ VERCEL_GIT_COMMIT_SHA: 'm2' });
+  const refs = () => h.g.calls.filter(c => c.path.includes('/git/')).length;
+  const first = (await h.read())!;
+  assert.equal(first.page?.behind, true, 'Production is at m2, the review build at m1');
+  assert.equal(refs(), 0, 'no GitHub call for it');
+  const fetched = h.calls.length;
+  const asOf = (over: Partial<Env>) => changesFor(h.q, { ...h.env, ...over }, 7, '/about', LIVE, NOW);
+  // The stored result answers the next reads; behind follows the deploy and the row, not what was stored.
+  assert.equal((await asOf({ VERCEL_GIT_COMMIT_SHA: 'm1' }))!.page?.behind, false, 'the same commit is not behind');
+  assert.equal((await asOf({ VERCEL_GIT_COMMIT_SHA: undefined }))!.page?.behind, false, 'an unknown deploy commit is not behind');
+  assert.equal((await asOf({ VERCEL_GIT_COMMIT_SHA: 'm2' }))!.page?.behind, true);
+  assert.equal(h.calls.length, fetched, 'every read after the first is the stored result');
+  assert.equal((await readChanges(h.q, { pr: 7, path: '/about', head: 'h7', build: 'gate1' }))?.bullets.length, ABOUT_BULLETS.length, 'the stored result keeps the rest');
+  await h.q(`UPDATE a_review_site SET current_main = NULL`);
+  assert.equal((await asOf({ VERCEL_GIT_COMMIT_SHA: 'm2' }))!.page?.behind, false, 'unknown when no build was confirmed since the migration');
+  assert.equal(refs(), 0);
 });
 
 test('a shipped card reads its last stored result and never fetches; with none, page is null', async () => {
@@ -337,7 +394,7 @@ test('GitHub down answers commits null and the page part still works', async () 
   const a = (await h.read())!;
   assert.deepEqual([a.commits, a.commitCount, a.files, a.fileCount], [null, 0, null, 0]);
   assert.equal(a.page?.state, 'ready');
-  assert.equal(a.page?.behind, false, 'unknown when GitHub fails');
+  assert.equal(a.page?.behind, false);
 });
 
 test('off Production the page part says so and nothing is fetched', async () => {

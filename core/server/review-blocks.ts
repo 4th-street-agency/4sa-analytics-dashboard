@@ -4,7 +4,9 @@
 
 export type BlockKind = 'heading' | 'paragraph' | 'list item' | 'button' | 'link' | 'image';
 export interface Block { what: BlockKind; text: string; level?: number }
-export interface Bullet { change: 'changed' | 'added' | 'removed'; what: BlockKind; text: string; was?: string }
+/** nth, on a changed or added bullet: which block of the review page it is among those of the same kind and full text (0
+ * is the first), counted before the cut to TEXT_MAX, so the overlay marks that one of several identical blocks. */
+export interface Bullet { change: 'changed' | 'added' | 'removed'; what: BlockKind; text: string; was?: string; nth?: number }
 
 export const MAX_BLOCKS = 3000;
 export const MAX_CELLS = 4_000_000;
@@ -21,15 +23,25 @@ const TEXT_BLOCKS: Record<string, BlockKind> = {
   li: 'list item'
 };
 
+// Latin-1, code points 160 to 255 in order, then the marks pages use most. The browser knows every HTML entity; these are
+// the ones a page is likely to hold, and one this table lacks stays as written.
+const LATIN1 = ('nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute ' +
+  'micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil ' +
+  'Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute ' +
+  'Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute ' +
+  'icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml').split(' ');
 const ENTITIES: Record<string, string> = {
-  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', hellip: '…', mdash: '\u2014', ndash: '\u2013',
-  lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', copy: '©', reg: '®', trade: '™'
+  ...Object.fromEntries(LATIN1.map((name, i) => [name, String.fromCharCode(160 + i)])),
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', hellip: '\u2026', mdash: '\u2014', ndash: '\u2013',
+  lsquo: '\u2018', rsquo: '\u2019', ldquo: '\u201c', rdquo: '\u201d', sbquo: '\u201a', bdquo: '\u201e', trade: '\u2122',
+  bull: '\u2022', rarr: '\u2192', larr: '\u2190', uarr: '\u2191', darr: '\u2193', euro: '\u20ac', dagger: '\u2020', Dagger: '\u2021',
+  prime: '\u2032', Prime: '\u2033', minus: '\u2212', thinsp: '\u2009', ensp: '\u2002', emsp: '\u2003', zwj: '\u200d', zwnj: '\u200c'
 };
 
 function decode(s: string): string {
   if (!s.includes('&')) return s;
-  return s.replace(/&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|([a-zA-Z]+));/g, (whole, dec?: string, hex?: string, name?: string) => {
-    if (name) return ENTITIES[name] ?? whole;
+  return s.replace(/&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|([a-zA-Z][a-zA-Z0-9]*));/g, (whole, dec?: string, hex?: string, name?: string) => {
+    if (name) return Object.hasOwn(ENTITIES, name) ? ENTITIES[name] as string : whole;
     const code = dec !== undefined ? parseInt(dec, 10) : parseInt(hex as string, 16);
     if (!(code > 0 && code <= 0x10ffff)) return whole;
     return String.fromCodePoint(code);
@@ -49,7 +61,9 @@ function attrsOf(raw: string): Record<string, string> {
   return out;
 }
 
+/** The file name at the end of an image's address. A data: or blob: address has none: the picture is in the address. */
 function fileName(src: string): string {
+  if (/^\s*(?:data|blob):/i.test(src)) return '';
   const path = src.split(/[?#]/)[0] ?? '';
   const last = path.slice(path.lastIndexOf('/') + 1).trim();
   try { return decodeURIComponent(last); } catch { return last; }
@@ -199,6 +213,9 @@ export function compareBlocks(live: Block[], review: Block[]): Bullet[] | null {
   const key = (b: Block) => `${b.what}\0${b.text}`;
   const a = live.map(key);
   const b = review.map(key);
+  // nth of each review block: how many blocks of the same kind and full text come before it.
+  const seen = new Map<string, number>();
+  const nthOf = b.map(k => { const n = seen.get(k) ?? 0; seen.set(k, n + 1); return n; });
 
   let start = 0;
   while (start < a.length && start < b.length && a[start] === b[start]) start++;
@@ -224,17 +241,20 @@ export function compareBlocks(live: Block[], review: Block[]): Bullet[] | null {
 
   const bullets: Bullet[] = [];
   let removed: Block[] = [];
-  let added: Block[] = [];
+  // The review blocks added since the last match, by their index in review.
+  let added: number[] = [];
   const flush = () => {
     const used = new Array<boolean>(removed.length).fill(false);
     const adds: Bullet[] = [];
-    for (const x of added) {
+    for (const at of added) {
+      const x = review[at] as Block;
+      const nth = nthOf[at] ?? 0;
       const k = removed.findIndex((r, idx) => !used[idx] && r.what === x.what);
       const r = removed[k];
       if (r) {
         used[k] = true;
-        adds.push({ change: 'changed', what: x.what, text: cut(x.text), was: cut(r.text) });
-      } else adds.push({ change: 'added', what: x.what, text: cut(x.text) });
+        adds.push({ change: 'changed', what: x.what, text: cut(x.text), was: cut(r.text), nth });
+      } else adds.push({ change: 'added', what: x.what, text: cut(x.text), nth });
     }
     removed.forEach((r, k) => { if (!used[k]) bullets.push({ change: 'removed', what: r.what, text: cut(r.text) }); });
     bullets.push(...adds);
@@ -249,7 +269,7 @@ export function compareBlocks(live: Block[], review: Block[]): Bullet[] | null {
     const y = review[start + j];
     if (x && y && i < n && j < m && a[start + i] === b[start + j]) { flush(); i++; j++; }
     else if (x && i < n && (j >= m || at(i + 1, j) >= at(i, j + 1))) { removed.push(x); i++; }
-    else if (y) { added.push(y); j++; }
+    else if (y) { added.push(start + j); j++; }
     else break;
   }
   flush();

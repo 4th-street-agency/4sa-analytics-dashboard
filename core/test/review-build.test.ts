@@ -541,6 +541,19 @@ test('confirmBuild success records the build\'s main as current_main', async () 
   assert.equal(r.current_main, 'main-1');
 });
 
+test('confirmBuild success before the migration (no current_main column) still makes the build current', async () => {
+  const w = await published();
+  await w.q(`ALTER TABLE a_review_site DROP COLUMN current_main`);
+  await confirmBuild(w.q, w.env, later(3), w.sha, 'success', null);
+  const r = await w.row();
+  assert.equal(r.status, 'current');
+  assert.equal(r.sha, w.sha);
+  assert.equal(r.key_gen, 1);
+  assert.ok(!('current_main' in r));
+  const { cards } = await listBoard(w.q, later(3));
+  assert.deepEqual(cards.map(c => [c.pr, c.column, c.builtHead]), [[1, 'on_review_site', 'sha-1'], [2, 'on_review_site', 'sha-2']]);
+});
+
 test('confirmBuild ignores a commit that is not the published build', async () => {
   const w = await published();
   await confirmBuild(w.q, w.env, later(3), 'some-other-sha', 'success', null);

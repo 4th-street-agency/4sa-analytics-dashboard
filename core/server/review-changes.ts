@@ -3,12 +3,15 @@
 //   prLog          the commits and files at one head, cached (a_review_pr_log).
 //   controlCookie  the core A/B test cookies that pin a page to its control, so a running test never reads as a change.
 //   fetchPage      one page through the guarded fetch: 10 seconds, 2 MB, 3 redirects within the host or its bare and www
-//                  forms, https kept, never into /admin (the review gate sends a missing or old key to its sign-in there).
+//                  forms, https kept, never into /admin or a path under it (the review gate sends a missing or old key to
+//                  its sign-in there).
 //   changesFor     the board panel's answer for a PR, and for one of its pages when a path is given. In this order: a
 //                  Shipped card reads its last stored result; off Production nothing is compared; a PR not built at its
 //                  head, or a review site with no confirmed build, is not_built; a stored result for (pr, path, head,
 //                  build) is answered as is; else both pages are fetched and compared, and ready, new_page and no_change
-//                  are stored.
+//                  are stored. A page the PR adds (kind new) is new_page from the review page alone: the live page is not
+//                  read, so a live "not found" page answered with 200 never reads as removed blocks. behind is worked out
+//                  on every answer (behindNow), never read from the stored row.
 // The review key cookie is made here, on the server, and goes only to the review site. It is never logged, answered or
 // put in a sentence; error sentences name the site and the reason, never an address.
 import { ConfigError, isProduction, type Env, type Query } from './shared.ts';
@@ -116,7 +119,7 @@ export async function fetchPage(env: Env, url: string, cookie: string): Promise<
       refused.why = 'off_site';
       return false;
     }
-    if (to.pathname.startsWith('/admin')) { refused.why = 'sign_in'; return false; }
+    if (to.pathname === '/admin' || to.pathname.startsWith('/admin/')) { refused.why = 'sign_in'; return false; }
     return true;
   };
   try {
@@ -163,15 +166,17 @@ function fetchSentence(site: Site, why: FetchError): string {
 const empty = (state: 'not_built' | 'error', message: string | null): PageResult =>
   ({ state, message, bullets: [], removed: 0, others: [], behind: false, comparedAt: null });
 
-/** The card's own spelling of the page asked for: one of its pages (any case, any trailing slash), or / on a site-wide
- * card. Null for anything else, so nothing but a page of the card is ever fetched. */
-function pageOfCard(card: PrCard, raw: string): string | null {
+interface CardPage { path: string; kind: 'new' | 'changed' }
+
+/** The card's own spelling of the page asked for, with its kind: one of its pages (any case, any trailing slash), or / on
+ * a site-wide card (a changed page). Null for anything else, so nothing but a page of the card is ever fetched. */
+function pageOfCard(card: PrCard, raw: string): CardPage | null {
   if (!raw.startsWith('/') || raw.startsWith('//')) return null;
   const p = pathOf(raw);
   if (!p) return null;
   const hit = card.pages.find(x => keyOf(x.path) === keyOf(p));
-  if (hit) return hit.path;
-  return card.siteWide && p === '/' ? '/' : null;
+  if (hit) return { path: hit.path, kind: hit.kind };
+  return card.siteWide && p === '/' ? { path: '/', kind: 'changed' } : null;
 }
 
 /** Other PRs in the review build that change this page (an open row for the path with a built head), and every built
@@ -184,29 +189,30 @@ async function othersOf(q: Query, pr: number, path: string): Promise<number[]> {
   return rows.map(r => Number(r.pr));
 }
 
-/** True when main has moved past the main of the build last confirmed. False when either is unknown or GitHub fails. */
-async function behindOf(env: Env, currentMain: string | null): Promise<boolean> {
-  if (!currentMain) return false;
-  try {
-    const main = await gh(env).refSha('main');
-    return main !== null && main !== currentMain;
-  } catch {
-    return false;
-  }
+/** True when this is Production, its deploy commit (VERCEL_GIT_COMMIT_SHA) is known, the main of the build last confirmed
+ * (current_main) is known, and the two differ: the live site has moved past the review site. False otherwise. No GitHub
+ * call: it is worked out on every answer from the deploy and the row. */
+function behindNow(env: Env, currentMain: string | null): boolean {
+  const live = String(env.VERCEL_GIT_COMMIT_SHA ?? '').trim();
+  return isProduction(env) && !!live && !!currentMain && live !== currentMain;
 }
 
-/** Compares the two pages: a sentence when either fetch failed or the page is too long, else the bullets. */
-function compare(live: PageFetch, review: PageFetch): { state: 'ready' | 'new_page' | 'no_change'; bullets: Bullet[] } | string {
-  if ('error' in live) return fetchSentence('live', live.error);
-  if (live.status !== 200 && live.status !== 404) return `${SITE_NAME.live} answered ${live.status} for this page.`;
+/** The bullets of a new page: one per h1 and h2 of the review page, nth counted among all its blocks. */
+function newPage(after: Block[]): { state: 'new_page'; bullets: Bullet[] } {
+  const all = compareBlocks([], after) ?? [];
+  return { state: 'new_page', bullets: all.filter((_, i) => after[i]?.what === 'heading' && (after[i]?.level === 1 || after[i]?.level === 2)) };
+}
+
+/** Compares the two pages: a sentence when either fetch failed or the page is too long, else the bullets. live is null for
+ * a page the PR adds, which is new_page whatever the live site holds there. */
+function compare(live: PageFetch | null, review: PageFetch): { state: 'ready' | 'new_page' | 'no_change'; bullets: Bullet[] } | string {
+  if (live && 'error' in live) return fetchSentence('live', live.error);
+  if (live && live.status !== 200 && live.status !== 404) return `${SITE_NAME.live} answered ${live.status} for this page.`;
   if ('error' in review) return fetchSentence('review', review.error);
   if (review.status !== 200) return `${SITE_NAME.review} answered ${review.status} for this page.`;
   const after = blocksOf(review.html);
   if (!after) return TOO_MANY_BLOCKS;
-  if (live.status === 404) {
-    const headings = after.filter((b: Block) => b.what === 'heading' && (b.level === 1 || b.level === 2));
-    return { state: 'new_page', bullets: compareBlocks([], headings) ?? [] };
-  }
+  if (!live || live.status === 404) return newPage(after);
   const before = blocksOf(live.html);
   if (!before) return TOO_MANY_BLOCKS;
   const bullets = compareBlocks(before, after);
@@ -214,32 +220,41 @@ function compare(live: PageFetch, review: PageFetch): { state: 'ready' | 'new_pa
   return { state: bullets.length ? 'ready' : 'no_change', bullets };
 }
 
-/** The page part of the answer, in the order set out at the top of this file. */
-async function pageChanges(q: Query, env: Env, card: PrCard, path: string, liveOrigin: string, now: Date): Promise<PageResult | null> {
-  if (card.column === 'shipped') return readLastChanges(q, card.pr, path);
+/** The page part of the answer, in the order set out at the top of this file. behind is set on every answer from the
+ * deploy and the row; the stored result keeps the rest. */
+async function pageChanges(q: Query, env: Env, card: PrCard, page: CardPage, liveOrigin: string, now: Date): Promise<PageResult | null> {
+  const path = page.path;
+  const siteRow = async () => (await q(`SELECT sha, key_gen, current_main FROM a_review_site WHERE id = 1`, []))[0];
+  const withBehind = (r: PageResult, row: Record<string, unknown> | undefined): PageResult =>
+    ({ ...r, behind: behindNow(env, row?.current_main === null || row?.current_main === undefined ? null : String(row.current_main)) });
+  if (card.column === 'shipped') {
+    const last = await readLastChanges(q, card.pr, path);
+    return last && withBehind(last, isProduction(env) ? await siteRow() : undefined);
+  }
   if (!isProduction(env)) return empty('error', OFF_PRODUCTION);
-  const site = (await q(`SELECT sha, key_gen, current_main FROM a_review_site WHERE id = 1`, []))[0];
+  const site = await siteRow();
   const build = site?.sha === null || site?.sha === undefined ? '' : String(site.sha);
   if (card.builtHead !== card.head || !build) return empty('not_built', null);
   const key: ChangesKey = { pr: card.pr, path, head: card.head, build };
   const stored = await readChanges(q, key);
-  if (stored) return stored;
+  if (stored) return withBehind(stored, site);
   const origin = reviewOrigin(env);
   if (!origin) return empty('error', NO_REVIEW_SITE);
   const control = await controlCookie(q, path);
   const reviewCookie = [`${KEY_COOKIE}=${reviewKey(env, Number(site?.key_gen ?? 0) || 0)}`, control].filter(Boolean).join('; ');
-  const [live, review] = await Promise.all([fetchPage(env, liveOrigin + path, control), fetchPage(env, origin + path, reviewCookie)]);
+  const [live, review] = await Promise.all([
+    page.kind === 'new' ? Promise.resolve(null) : fetchPage(env, liveOrigin + path, control),
+    fetchPage(env, origin + path, reviewCookie)
+  ]);
   const done = compare(live, review);
   if (typeof done === 'string') return empty('error', done);
   const bullets = done.bullets.slice(0, MAX_BULLETS);
-  const currentMain = site?.current_main === null || site?.current_main === undefined ? null : String(site.current_main);
-  const [others, behind] = await Promise.all([othersOf(q, card.pr, path), behindOf(env, currentMain)]);
   const result: PageResult = {
     state: done.state, message: null, bullets, removed: done.bullets.filter(b => b.change === 'removed').length,
-    others, behind, comparedAt: now.toISOString()
+    others: await othersOf(q, card.pr, path), behind: false, comparedAt: now.toISOString()
   };
   await saveChanges(q, key, result, now);
-  return result;
+  return withBehind(result, site);
 }
 
 /**

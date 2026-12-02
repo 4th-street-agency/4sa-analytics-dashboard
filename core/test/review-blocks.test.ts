@@ -124,11 +124,11 @@ test('equal pages give no bullets', () => {
 });
 
 test('a changed heading is one changed bullet with was', () => {
-  assert.deepEqual(compareBlocks([h('Old'), p('Same')], [h('New'), p('Same')]), [{ change: 'changed', what: 'heading', text: 'New', was: 'Old' }]);
+  assert.deepEqual(compareBlocks([h('Old'), p('Same')], [h('New'), p('Same')]), [{ change: 'changed', what: 'heading', text: 'New', was: 'Old', nth: 0 }]);
 });
 
 test('an added paragraph', () => {
-  assert.deepEqual(compareBlocks([h('A')], [h('A'), p('Fresh')]), [{ change: 'added', what: 'paragraph', text: 'Fresh' }]);
+  assert.deepEqual(compareBlocks([h('A')], [h('A'), p('Fresh')]), [{ change: 'added', what: 'paragraph', text: 'Fresh', nth: 0 }]);
 });
 
 test('a removed button', () => {
@@ -139,15 +139,15 @@ test('two removed then two added of the same kinds pair in order', () => {
   const live = [h('Top'), p('a1'), p('a2'), btn('End')];
   const review = [h('Top'), p('b1'), p('b2'), btn('End')];
   assert.deepEqual(compareBlocks(live, review), [
-    { change: 'changed', what: 'paragraph', text: 'b1', was: 'a1' },
-    { change: 'changed', what: 'paragraph', text: 'b2', was: 'a2' }
+    { change: 'changed', what: 'paragraph', text: 'b1', was: 'a1', nth: 0 },
+    { change: 'changed', what: 'paragraph', text: 'b2', was: 'a2', nth: 0 }
   ]);
 });
 
 test('a removed heading and an added paragraph stay removed and added', () => {
   assert.deepEqual(compareBlocks([p('keep'), h('Gone'), btn('End')], [p('keep'), p('New'), btn('End')]), [
     { change: 'removed', what: 'heading', text: 'Gone' },
-    { change: 'added', what: 'paragraph', text: 'New' }
+    { change: 'added', what: 'paragraph', text: 'New', nth: 0 }
   ]);
 });
 
@@ -160,7 +160,7 @@ test('a 3000 item list with one changed item answers one changed bullet', () => 
   const live = Array.from({ length: 3000 }, (_, i) => li(`item ${i}`));
   const review = live.map((b, i) => (i === 1500 ? li('item changed') : b));
   const t0 = Date.now();
-  assert.deepEqual(compareBlocks(live, review), [{ change: 'changed', what: 'list item', text: 'item changed', was: 'item 1500' }]);
+  assert.deepEqual(compareBlocks(live, review), [{ change: 'changed', what: 'list item', text: 'item changed', was: 'item 1500', nth: 0 }]);
   assert.ok(Date.now() - t0 < 2000);
 });
 
@@ -176,8 +176,8 @@ test('bullets are in review page order, removed ones where they were', () => {
   assert.deepEqual(compareBlocks(live, review), [
     { change: 'removed', what: 'paragraph', text: 'gone1' },
     { change: 'removed', what: 'paragraph', text: 'gone2' },
-    { change: 'changed', what: 'button', text: 'New', was: 'Old' },
-    { change: 'added', what: 'paragraph', text: 'added' }
+    { change: 'changed', what: 'button', text: 'New', was: 'Old', nth: 0 },
+    { change: 'added', what: 'paragraph', text: 'added', nth: 0 }
   ]);
 });
 
@@ -200,4 +200,45 @@ test('a slash ending an unquoted attribute value does not self close the tag', (
   assert.deepEqual(must('<a href=/about/>Team</a>'), [link('Team')]);
   assert.deepEqual(must('<a href="/about/" >Team</a><a href="/x"/>Gone</a>'), [link('Team')]);
   assert.deepEqual(must('<p/><p>Next</p>'), [p('Next')]);
+});
+
+test('named entities: Latin-1 from nbsp to yuml, and the common marks', () => {
+  assert.deepEqual(must('<p>Caf&eacute; &middot; next &rarr; &euro;5 at 20&deg;</p>'), [p('Café · next → €5 at 20°')]);
+  assert.deepEqual(must('<p>&iexcl;&frac12;&sup2;&yuml;&Yacute;&times;&divide;</p>'), [p('¡½²ÿÝ×÷')]);
+  assert.deepEqual(must('<p>&bull;&larr;&uarr;&darr;&pound;&yen;&cent;&plusmn;&sect;&para;&laquo;&raquo;</p>'), [p('•←↑↓£¥¢±§¶«»')]);
+  assert.deepEqual(must('<p>&sbquo;&bdquo;&dagger;&Dagger;&prime;&Prime;&minus;</p>'), [p('‚„†‡′″−')]);
+  assert.deepEqual(must('<p>a&thinsp;b&ensp;c&emsp;d e&zwj;f&zwnj;g&shy;h</p>'), [p('a b c d e‍f‌g­h')]);
+  assert.deepEqual(must('<p>Don&rsquo;t, it&#8217;s</p>'), [p('Don’t, it’s')]);
+});
+
+test('an image with a data: or blob: source and no alt has no file name, and is dropped', () => {
+  assert.deepEqual(must('<img src="data:image/png;base64,iVBORw0KGgo=">'), []);
+  assert.deepEqual(must('<img src="blob:https://sample.test/1b2c-3d">'), []);
+  assert.deepEqual(must('<img src=" DATA:image/gif;base64,R0lG">'), []);
+  assert.deepEqual(must('<img src="data:image/png;base64,iVBO" alt="Chart">'), [{ what: 'image', text: 'Chart' }]);
+  assert.deepEqual(must('<img src="/img/data-room.png">'), [{ what: 'image', text: 'data-room.png' }]);
+});
+
+test('nth is the occurrence of an added or changed block among the review blocks of the same kind and text', () => {
+  const l = (): Block => link('Learn more');
+  assert.deepEqual(compareBlocks([l(), l(), l()], [l(), l(), l(), l()]), [{ change: 'added', what: 'link', text: 'Learn more', nth: 3 }]);
+  assert.deepEqual(compareBlocks([p('a'), l(), p('b')], [l(), p('a'), l(), p('b')]), [{ change: 'added', what: 'link', text: 'Learn more', nth: 0 }]);
+  // A paragraph with the same text is another kind, so it does not count.
+  assert.deepEqual(compareBlocks([p('Learn more'), h('Old')], [p('Learn more'), l(), h('New'), l()]), [
+    { change: 'added', what: 'link', text: 'Learn more', nth: 0 },
+    { change: 'changed', what: 'heading', text: 'New', was: 'Old', nth: 0 },
+    { change: 'added', what: 'link', text: 'Learn more', nth: 1 }
+  ]);
+  assert.deepEqual(compareBlocks([h('Old'), p('Old')], [h('Same'), h('Same')]), [
+    { change: 'removed', what: 'paragraph', text: 'Old' },
+    { change: 'changed', what: 'heading', text: 'Same', was: 'Old', nth: 0 },
+    { change: 'added', what: 'heading', text: 'Same', nth: 1 }
+  ]);
+});
+
+test('nth counts the full text, before the cut to TEXT_MAX', () => {
+  const base = 'z'.repeat(TEXT_MAX);
+  const one = p(base + ' one'), two = p(base + ' two');
+  const bullets = compareBlocks([one], [one, two, two]);
+  assert.deepEqual(bullets?.map(b => [b.change, b.text.length, b.nth]), [['added', TEXT_MAX, 0], ['added', TEXT_MAX, 1]]);
 });
