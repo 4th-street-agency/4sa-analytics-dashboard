@@ -2,6 +2,14 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [0.19.2] 2026-12-03: C types in every field again
+
+### Fixed
+
+- **The C shortcut on the review overlay no longer eats the letter c.** The overlay decided "is this person typing?" from where the key landed. A text field inside a closed shadow root (many chat widgets and embedded forms are built that way) hides itself from the page, so a c typed there was cancelled and the "click a spot" banner opened instead. The overlay now leaves the key alone and starts a comment only when that key typed nothing, which the browser itself reports. Pressing C on the page, away from any field, still starts a comment, and typing in inputs, contenteditable areas and the comment box works as before.
+
+**Action needed:** none. Update the package; no migration or setting changes.
+
 ## [0.19.1] 2026-12-03: review site robots check in INSTALL
 
 ### Fixed

@@ -367,15 +367,25 @@ export async function run({ open, ok, BASE, OUT, AXE, errors }) {
     await page.keyboard.type('c');
     const typing = await inShadow(page, sr => ({ banner: !sr.querySelector('.banner').hidden, comp: !sr.querySelector('.comp').hidden }));
     const field = await page.evaluate(() => ({ find: document.querySelector('#find').value, notes: document.querySelector('[contenteditable]').textContent }));
+    // A field in a closed shadow root (chat widgets often use one) hides itself from the event: C must still type there.
+    await page.evaluate(() => {
+      const x = document.createElement('div'); x.id = 'rv-closed'; document.body.append(x);
+      const r = x.attachShadow({ mode: 'closed' }); r.innerHTML = '<textarea aria-label="Chat"></textarea>';
+      window.__rvClosed = r; r.querySelector('textarea').focus();
+    });
+    await page.keyboard.type('cat');
+    await page.waitForTimeout(50);
+    const closed = await page.evaluate(() => ({ v: window.__rvClosed.querySelector('textarea').value, banner: !document.querySelector('[data-review-ui]').shadowRoot.querySelector('.banner').hidden }));
+    await page.evaluate(() => { document.getElementById('rv-closed').remove(); delete window.__rvClosed; });
     await page.evaluate(() => { document.activeElement.blur(); getSelection().removeAllRanges(); });
     await page.keyboard.press('c');
-    const picking = await inShadow(page, sr => !sr.querySelector('.banner').hidden);
+    const picking = await until(page, () => inShadow(page, sr => !sr.querySelector('.banner').hidden), 2000);
     await clickAt(page, '#intro p');
     await page.locator('.comp textarea').waitFor();
     await page.locator('.comp textarea').type('c');
     const inComp = await inShadow(page, sr => ({ v: sr.querySelector('.comp textarea').value, banner: !sr.querySelector('.banner').hidden }));
-    ok(`review overlay ${tag}: C starts a comment (pick a spot, then the composer), but not while typing in an input, a contenteditable or the composer`,
-      !typing.banner && !typing.comp && field.find === 'c' && field.notes.length === 'Jot ideas here.'.length + 1 && picking && inComp.v === 'c' && !inComp.banner, JSON.stringify({ typing, field, picking, inComp }));
+    ok(`review overlay ${tag}: C starts a comment (pick a spot, then the composer), but not while typing in an input, a contenteditable, a field in a closed shadow root or the composer`,
+      !typing.banner && !typing.comp && field.find === 'c' && field.notes.length === 'Jot ideas here.'.length + 1 && closed.v === 'cat' && !closed.banner && picking && inComp.v === 'c' && !inComp.banner, JSON.stringify({ typing, field, closed, picking, inComp }));
 
     // ---- 8. Attachments: a 7 MB png in 3 parts and a small pdf; a lost answer resumes on 409; a failed Post sends no file twice ----
     await page.locator('.comp textarea').fill('See the layout and the brief.');

@@ -1440,15 +1440,23 @@
     });
 
     /* ---------- keys ---------- */
-    /* C adds a comment from anywhere on the page, never while typing in a field. */
+    /* C adds a comment from anywhere on the page, never while typing in a field. A field inside a closed shadow root
+     * (chat widgets often use one) hides itself from the event, so the key is never cancelled here: the browser types
+     * it if it can, and the shortcut runs only when that key typed nothing (no beforeinput or input in the same task). */
     function shortcut(ev) {
-      if (ev.key !== 'c' && ev.key !== 'C') return false;
-      if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.repeat) return false;
+      if (ev.key !== 'c' && ev.key !== 'C') return;
+      if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.repeat || ev.isComposing || ev.keyCode === 229) return;
       var path = ev.composedPath ? ev.composedPath() : [];
-      if (picking || draft || isTyping(path[0] || ev.target) || isTyping(d.activeElement)) return false;
-      ev.preventDefault();
-      beginAdd();
-      return true;
+      if (picking || draft || isTyping(path[0] || ev.target) || isTyping(d.activeElement)) return;
+      var typed = false;
+      var mark = function () { typed = true; };
+      d.addEventListener('beforeinput', mark, true);
+      d.addEventListener('input', mark, true);
+      setTimeout(function () {
+        d.removeEventListener('beforeinput', mark, true);
+        d.removeEventListener('input', mark, true);
+        if (!typed && !picking && !draft) beginAdd();
+      }, 0);
     }
     /* Keys typed in this UI stop at its root, so the page's own shortcuts never see them. */
     rv.addEventListener('keydown', function (ev) {
@@ -1471,7 +1479,7 @@
         else if (tipFor) hideTip();
         return;
       }
-      if (shortcut(ev)) ev.stopPropagation();
+      shortcut(ev);
     }, true);
 
     /* ---------- data ---------- */
