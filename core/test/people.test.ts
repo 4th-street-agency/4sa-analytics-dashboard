@@ -1,7 +1,7 @@
 // Settings, People: POST and DELETE /admin/api/people (people.ts) and the sources people() reports (auth.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { me, people, type Person } from '../server/auth.ts';
+import { handoff, login, me, mintHandoff, people, verify, type Person } from '../server/auth.ts';
 import { ADDED_MAX, peopleRoute } from '../server/people.ts';
 import { handle } from '../server/router.ts';
 import { allowed, sessionEmail, type Env, type Query } from '../server/shared.ts';
@@ -364,4 +364,101 @@ test('DELETE still removes when the a_mcp_keys table is missing', async () => {
   assert.equal(res.status, 200);
   assert.equal((await res.json()).ok, true);
   assert.notEqual((await row(q, 'guest@example.com'))?.removed_at, null);
+});
+
+
+// A sign-in link for email, minted by the real login route and not used yet.
+async function linkFor(env: Env, email: string): Promise<string> {
+  let link = '';
+  const e2 = { ...env, RESEND_API_KEY: undefined, VERCEL_ENV: 'preview', log: (m: string) => { link = m.slice(m.indexOf('http')); } };
+  await login(new Request(`${SITE}/admin/api/login`, {
+    method: 'POST', headers: { 'content-type': 'application/json', origin: SITE, 'x-forwarded-for': '198.51.100.77' }, body: JSON.stringify({ email })
+  }), e2);
+  assert.ok(link.startsWith(`${SITE}/admin/api/verify?token=`), 'a link was minted');
+  return link;
+}
+
+test('remove then add again: the old session stays signed out', async () => {
+  const { env, cookie } = await setup();
+  assert.equal((await peopleRoute(post({ email: 'guest@example.com' }, cookie), env)).status, 200);
+  const guest = await signIn(env, 'guest@example.com');
+  assert.equal(await sessionEmail(get('/admin/api/me', guest), env), 'guest@example.com');
+
+  assert.equal((await peopleRoute(del('guest@example.com', cookie), env)).status, 200);
+  assert.equal((await peopleRoute(post({ email: 'guest@example.com' }, cookie), env)).status, 200);
+  assert.equal(await allowed(env, 'guest@example.com'), true, 'added again');
+  assert.equal(await sessionEmail(get('/admin/api/me', guest), env), null, 'the cookie from before the removal stays dead');
+  assert.equal((await me(get('/admin/api/me', guest), env)).status, 401);
+  const fresh = await signIn(env, 'guest@example.com');
+  assert.equal(await sessionEmail(get('/admin/api/me', fresh), env), 'guest@example.com', 'a new sign-in works');
+});
+
+test('remove then add again: a sign-in link and a handoff link minted before the removal stay dead', async () => {
+  const { q, env, cookie } = await setup();
+  await grant(q, 'guest@example.com');
+  const signinLink = await linkFor(env, 'guest@example.com');
+  const review = { ...env, ANALYTICS_REVIEW_SITE: '1' };
+  const handoffLink = await mintHandoff(q, env, 'https://review.sample.test', 'guest@example.com', '/new-guide', env.now!());
+  const otherLink = await linkFor(env, 'other@team.sample.test');
+
+  assert.equal((await peopleRoute(del('guest@example.com', cookie), env)).status, 200);
+  assert.equal((await peopleRoute(post({ email: 'guest@example.com' }, cookie), env)).status, 200);
+
+  const v = await verify(new Request(signinLink), env);
+  assert.equal(v.status, 303);
+  assert.equal(v.headers.get('location'), '/admin/?signin=expired');
+  assert.deepEqual(v.headers.getSetCookie(), []);
+  const h = await handoff(new Request(handoffLink), review);
+  assert.equal(h.status, 303);
+  assert.equal(h.headers.get('location'), '/admin/?signin=expired&next=%2Fnew-guide');
+  assert.deepEqual(h.headers.getSetCookie(), []);
+  assert.equal((await verify(new Request(otherLink), env)).headers.get('location'), '/admin/', 'someone else\'s link still works');
+});
+
+test('DELETE ends every session of the removed person and leaves other people signed in', async () => {
+  const { q, env, cookie } = await setup();
+  await grant(q, 'guest@example.com');
+  await signIn(env, 'guest@example.com');
+  await signIn(env, 'guest@example.com');
+  assert.equal((await q(`SELECT count(*)::int AS n FROM a_sessions WHERE email = 'guest@example.com'`))[0]?.n, 2);
+  assert.equal((await peopleRoute(del('guest@example.com', cookie), env)).status, 200);
+  assert.equal((await q(`SELECT count(*)::int AS n FROM a_sessions WHERE email = 'guest@example.com'`))[0]?.n, 0);
+  assert.equal(await sessionEmail(get('/admin/api/me', cookie), env), OWNER, 'the owner stays signed in');
+});
+
+test('POST at the cap holds when another add lands between the check and the write', async () => {
+  const { q, env, cookie } = await setup();
+  await q(`INSERT INTO a_access (email, added_by) SELECT 'p' || g || '@example.com', 'owner@sample.test' FROM generate_series(1, 199) g`);
+  // Another request adds the 200th person just before this request writes.
+  let raced = false;
+  const racing: Query = async (text, params) => {
+    if (!raced && /INSERT INTO a_access/.test(text)) {
+      raced = true;
+      await q(`INSERT INTO a_access (email, added_by) VALUES ('racer@example.com', 'owner@sample.test')`);
+    }
+    return q(text, params);
+  };
+  const res = await peopleRoute(post({ email: 'new@example.com' }, cookie), { ...env, db: racing });
+  assert.equal(raced, true);
+  assert.equal(res.status, 409);
+  assert.deepEqual(await res.json(), { ok: false, message: FULL_MSG });
+  assert.equal((await q(`SELECT count(*)::int AS n FROM a_access WHERE removed_at IS NULL`))[0]?.n, 200);
+  assert.equal(await row(q, 'new@example.com'), undefined);
+});
+
+test('the review site refuses POST and DELETE before the session, and writes nothing', async () => {
+  const { q, env, cookie } = await setup();
+  await grant(q, 'guest@example.com');
+  const review = { ...env, ANALYTICS_REVIEW_SITE: '1' };
+  for (const c of [cookie, undefined]) {
+    const p = await peopleRoute(post({ email: 'new@example.com' }, c), review);
+    assert.equal(p.status, 403);
+    assert.deepEqual(await p.json(), { ok: false, message: 'Change people on the live dashboard.' });
+    const d = await peopleRoute(del('guest@example.com', c), review);
+    assert.equal(d.status, 403);
+    assert.deepEqual(await d.json(), { ok: false, message: 'Change people on the live dashboard.' });
+  }
+  assert.equal((await peopleRoute(new Request(URL_, { method: 'GET', headers: { cookie, origin: SITE } }), review)).status, 405, 'the method check comes first');
+  assert.equal(await row(q, 'new@example.com'), undefined);
+  assert.equal((await row(q, 'guest@example.com'))?.removed_at, null);
 });

@@ -299,12 +299,27 @@ try {
     const d = writes.find(x => x.method === 'DELETE');
     ok('Remove asks once, then sends DELETE with the email', asked.length === 1 && asked[0] === 'Remove guest@sample.test? They are signed out on their next visit.' && !!d && /\/people\?email=guest%40sample\.test$/.test(d.url), JSON.stringify({ asked, url: d && d.url }));
     await ctx.close();
-    // The review site: the list shows, the form does not.
+    // The review site: the list shows, the form and Remove do not.
     const r = { signedIn: true, meExtra: { people: PEOPLE, reviewSite: true } };
     const rv = await open(1280, 900, r, { url: peopleUrl });
     await rv.page.waitForSelector('.pg-settings [data-people-card] .pgs-item');
-    ok('On the review site the list shows and the form does not', await rv.page.locator('.pgs-item').count() >= 4 && await rv.page.locator('[data-people-add]').count() === 0 && await rv.page.locator('[data-people-remove]').count() === 1);
+    ok('On the review site the list shows and the form and Remove do not', await rv.page.locator('.pgs-item').count() >= 4 && await rv.page.locator('[data-people-add]').count() === 0 && await rv.page.locator('[data-people-remove]').count() === 0);
     await rv.ctx.close();
+    // The signed-in person's own added row has no Remove. A Remove answered 404 drops that row and shows the message.
+    {
+      const SELF = [
+        { email: 'Owner@sample.test', source: 'added', lastSignIn: '', addedBy: 'staff@agency.sample.test', addedAt: 'Dec 3, 8:00 AM' },
+        { email: 'gone@sample.test', source: 'added', lastSignIn: '', addedBy: 'staff@agency.sample.test', addedAt: 'Dec 3, 8:15 AM' }
+      ];
+      const g = await open(1280, 900, { signedIn: true, meExtra: { people: SELF } }, { url: peopleUrl, routes: p => p.route('**/admin/api/people**', route => json(route, 404, { ok: false, message: 'That person was not added here.' })) });
+      await g.page.waitForSelector('.pg-settings [data-people-card] .pgs-item');
+      ok('An added entry for the signed-in address has no Remove', await rowOf(g.page, 'Owner@sample.test').count() === 1 && await rowOf(g.page, 'Owner@sample.test').locator('[data-people-remove]').count() === 0 && await g.page.locator('[data-people-remove]').count() === 1);
+      g.page.on('dialog', d => d.accept());
+      await g.page.locator('[data-people-remove="gone@sample.test"]').click();
+      await g.page.waitForFunction(() => (document.querySelector('[data-people-add] .pgs-msg') || {}).textContent === 'That person was not added here.', null, { timeout: 5000 }).catch(() => {});
+      ok('A Remove answered 404 drops that row and shows the message', await rowOf(g.page, 'gone@sample.test').count() === 0 && await rowOf(g.page, 'Owner@sample.test').count() === 1 && (await g.page.locator('[data-people-add] .pgs-msg').innerText()) === 'That person was not added here.');
+      await g.ctx.close();
+    }
     // No list from the server: the allowlist note stays, and the form is there.
     const n = await open(390, 800, { signedIn: true, meExtra: { people: null } }, { url: peopleUrl });
     await n.page.waitForSelector('.pg-settings [data-people-card]');

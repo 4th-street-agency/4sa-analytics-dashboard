@@ -139,7 +139,14 @@
   // Who can sign in: a list from /admin/api/me or /admin/api/status when the server sends one, otherwise a note.
   const personOf = x => typeof x === 'string' ? { who: x } : Array.isArray(x) ? { who: String(x[0]), last: x[2] || x[1] || '' } : x && typeof x === 'object' ? { who: String(x.email || x.who || ''), last: x.lastSignIn || x.last_sign_in || '', source: x.source || '', addedBy: x.addedBy || '', addedAt: x.addedAt || '' } : { who: '' };
   // The list after an Add or Remove answer, for the person signed in; the page redraws from it and keeps it across pages.
+  // It is kept with the list it replaced (from me or status), so a newer list from the server wins over it.
   let peopleNow = null, peopleMsg = '', peopleCtx = null;
+  const peopleFrom = ctx => {
+    const { status, me } = ctx, src = (status && status.people) || (me && me.people) || null;
+    const you = me && me.email ? me.email.toLowerCase() : '';
+    const fresh = !!peopleNow && peopleNow.you === you && peopleNow.src === src;
+    return { you, src, raw: fresh ? peopleNow.list : (src || []) };
+  };
   const sub = (c, p) => {
     const isDomain = p.who.startsWith('@'), tail = p.last ? `Last sign-in ${c.esc(p.last)}` : '';
     if (!p.source) return isDomain ? 'Domain rule. Each person signs in on their own.' : p.last ? `Last sign-in ${c.esc(p.last)}` : 'Can sign in';
@@ -153,9 +160,8 @@
       ${c.muted('They can sign in at their next visit with a link sent to this address. No email is sent now.')}
       <p class="pgs-msg" role="status" aria-live="polite">${c.esc(peopleMsg)}</p></form>`;
   function peopleBody(ctx) {
-    const { c, status, me } = ctx;
-    const you = me && me.email ? me.email.toLowerCase() : '';
-    const raw = peopleNow && peopleNow.you === you ? peopleNow.list : ((status && status.people) || (me && me.people) || []);
+    const { c, me } = ctx;
+    const { you, raw } = peopleFrom(ctx);
     const list = raw.map(personOf).filter(p => p.who);
     const mine = Proto.meNow && Proto.meNow(), review = !!(mine && mine.reviewSite === true);
     const days = (mine && mine.sessionDays) || 30;
@@ -168,7 +174,8 @@
     }
     return `<div class="pgs-list">${list.map(p => {
       const who = p.who, isDomain = who.startsWith('@');
-      const rm = p.source === 'added' ? `<span class="pgs-side"><button type="button" class="btn" data-people-remove="${c.esc(who)}" aria-label="Remove ${c.esc(who)}">Remove</button></span>` : '';
+      // Remove only for someone added here, never for yourself, and never on the review site.
+      const rm = !review && p.source === 'added' && who.toLowerCase() !== you ? `<span class="pgs-side"><button type="button" class="btn" data-people-remove="${c.esc(who)}" aria-label="Remove ${c.esc(who)}">Remove</button></span>` : '';
       return `<div class="pgs-item"><div class="name">${isDomain ? `Anyone with an <code>${c.esc(who)}</code> address` : c.esc(who)}${who.toLowerCase() === you ? '<span class="pgs-you">You</span>' : ''}</div>${rm}
         <div class="sub">${sub(c, p)}</div></div>`;
     }).join('')}</div>${form}<div class="pgs-foot">${note}</div>`;
@@ -182,11 +189,16 @@
   async function sendPeople(method, url, body) {
     const r = await fetch(url, { method, credentials: 'same-origin', headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
     let a = null; try { a = await r.json(); } catch (err) { /* no body */ }
-    return { ok: r.ok && !!a && a.ok !== false, message: (a && a.message) || '', people: a && Array.isArray(a.people) ? a.people : null };
+    return { ok: r.ok && !!a && a.ok !== false, status: r.status, message: (a && a.message) || '', people: a && Array.isArray(a.people) ? a.people : null };
   }
-  function peopleDone(r, focusSel) {
+  function peopleDone(r, focusSel, gone) {
     peopleMsg = r.message || (r.ok ? '' : 'Could not save. Try again.');
-    if (r.ok && r.people && peopleCtx) { const me = peopleCtx.me; peopleNow = { you: me && me.email ? me.email.toLowerCase() : '', list: r.people }; }
+    if (peopleCtx) {
+      const { you, src, raw } = peopleFrom(peopleCtx);
+      if (r.ok && r.people) peopleNow = { you, src, list: r.people };
+      // 404: that person is no longer added here, so their row goes too.
+      else if (r.status === 404 && gone) peopleNow = { you, src, list: raw.filter(x => personOf(x).who.toLowerCase() !== gone.toLowerCase()) };
+    }
     const host = document.querySelector('.pg-settings [data-people-card]');
     if (host && peopleCtx) { host.innerHTML = peopleCtx.c.card({ title: 'People', icon: 'users', body: peopleBody(peopleCtx) }); peopleMsg = ''; }
     const el = document.querySelector(focusSel); if (el) el.focus();
@@ -213,7 +225,7 @@
       peopleBusy = true;
       let r; try { r = await sendPeople('DELETE', `${API}/people?email=${encodeURIComponent(email)}`); } catch (err) { r = { ok: false, message: 'Could not reach the dashboard. Try again.' }; }
       peopleBusy = false;
-      peopleDone(r, '.pg-settings [data-people-email]');
+      peopleDone(r, '.pg-settings [data-people-email]', email);
     });
   }
 
