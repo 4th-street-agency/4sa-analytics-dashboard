@@ -52,6 +52,15 @@ CREATE TABLE IF NOT EXISTS a_people (
   last_sign_in timestamptz
 );
 
+-- People added on Settings, People. A row grants sign-in while removed_at is null. a_people is only the sign-in record.
+CREATE TABLE IF NOT EXISTS a_access (
+  email text PRIMARY KEY CHECK (email = lower(email)),
+  added_by text NOT NULL,
+  added_at timestamptz NOT NULL DEFAULT now(),
+  removed_by text,
+  removed_at timestamptz
+);
+
 CREATE TABLE IF NOT EXISTS a_tokens (
   hash text PRIMARY KEY,
   email text NOT NULL,

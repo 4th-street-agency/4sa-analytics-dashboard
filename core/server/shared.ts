@@ -318,7 +318,8 @@ export function normalEmail(raw: unknown): string | null {
   if (!LOCAL_PART.test(local) || local.startsWith('.') || local.endsWith('.') || local.includes('..')) return null;
   return validHost(domain) ? email : null;
 }
-export function allowed(env: Env, email: string): boolean {
+/** True when ANALYTICS_ALLOWLIST lets this address in, by an exact entry or an @domain rule. */
+export function allowedByEnv(env: Env, email: string): boolean {
   const domain = email.split('@')[1];
   for (const token of String(env.ANALYTICS_ALLOWLIST || '').split(/[,;\s]+/)) {
     const entry = token.trim().toLowerCase();
@@ -328,16 +329,49 @@ export function allowed(env: Env, email: string): boolean {
   return false;
 }
 
-/** The signed-in email for this request, or null. Expired sessions and people removed from the allowlist get null. */
+/** True for the Postgres error a query gets when its table does not exist yet (the migration has not run). */
+export function isMissingTable(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { code?: unknown }).code === '42P01';
+}
+
+/**
+ * True when this address may sign in: the env allowlist first (no query), else an active grant in a_access. Before the
+ * migration has made a_access, only the env allowlist counts. A row in a_people never grants anything.
+ */
+export async function allowed(env: Env, email: string, q?: Query): Promise<boolean> {
+  const address = email.trim().toLowerCase();
+  if (allowedByEnv(env, address)) return true;
+  try {
+    const rows = await (q ?? db(env))(`SELECT 1 FROM a_access WHERE email = $1::text AND removed_at IS NULL`, [address]);
+    return rows.length > 0;
+  } catch (err) {
+    if (isMissingTable(err)) return false;
+    throw err;
+  }
+}
+
+/**
+ * The signed-in email for this request, or null. Expired sessions, people removed from the allowlist and people whose
+ * grant was removed get null. One query reads the session and the grant; before the migration it reads the session only.
+ */
 export async function sessionEmail(request: Request, env: Env): Promise<string | null> {
   const token = cookieValue(request, SESSION_COOKIE);
   if (!token || token.length > 100) return null;
-  const rows = await db(env)(
-    `SELECT email FROM a_sessions WHERE hash = $1::text AND expires_at > $2::timestamptz`,
-    [keyedHash(env, 'session', token), nowOf(env).toISOString()]
-  );
+  const q = db(env), params = [keyedHash(env, 'session', token), nowOf(env).toISOString()];
+  let rows: Row[];
+  try {
+    rows = await q(
+      `SELECT s.email, EXISTS (SELECT 1 FROM a_access a WHERE a.email = s.email AND a.removed_at IS NULL) AS granted
+       FROM a_sessions s WHERE s.hash = $1::text AND s.expires_at > $2::timestamptz`,
+      params
+    );
+  } catch (err) {
+    if (!isMissingTable(err)) throw err;
+    rows = await q(`SELECT email FROM a_sessions WHERE hash = $1::text AND expires_at > $2::timestamptz`, params);
+  }
   const email = rows[0]?.email;
-  return typeof email === 'string' && allowed(env, email) ? email : null;
+  if (typeof email !== 'string') return null;
+  return allowedByEnv(env, email) || rows[0]?.granted === true ? email : null;
 }
 
 export const signedOut = (): Response => json({ signedIn: false, error: 'Sign in to see this.' }, 401);

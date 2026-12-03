@@ -198,7 +198,7 @@ export async function login(request: Request, env: Env): Promise<Response> {
     // let anyone lock the owner out of the sign-in form by asking for links to their address from other IPs.
     if (byEmail > LOGIN_LIMIT) return json({ ok: true, message: SENT });
 
-    if (allowed(env, email)) {
+    if (await allowed(env, email, q)) {
       const token = randomToken();
       await q(`INSERT INTO a_tokens (hash, email, expires_at) VALUES ($1::text, $2::text, $3::timestamptz)`,
         [keyedHash(env, 'token', token), email, new Date(now.getTime() + TOKEN_MINUTES * 60_000).toISOString()]);
@@ -243,7 +243,7 @@ async function useToken(q: Query, env: Env, label: 'token' | 'handoff', token: s
     [keyedHash(env, label, token), now.toISOString()]
   );
   const email = rows[0]?.email;
-  return typeof email === 'string' && allowed(env, email) ? email : null;
+  return typeof email === 'string' && await allowed(env, email, q) ? email : null;
 }
 
 /** Starts a session for email: the session row and last sign-in, then the set-cookie values to send: the session, the
@@ -294,11 +294,12 @@ export async function handoff(request: Request, env: Env): Promise<Response> {
 /** Who can sign in: each allowlist entry, then people who signed in through a domain rule, with their last sign-in. */
 export async function people(env: Env): Promise<Array<{ email: string; lastSignIn: string }>> {
   const entries = [...new Set(String(env.ANALYTICS_ALLOWLIST || '').split(/[,;\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean))];
-  const rows = await db(env)(`SELECT email, last_sign_in FROM a_people WHERE last_sign_in IS NOT NULL ORDER BY last_sign_in DESC`, []);
+  const q = db(env);
+  const rows = await q(`SELECT email, last_sign_in FROM a_people WHERE last_sign_in IS NOT NULL ORDER BY last_sign_in DESC`, []);
   const tz = env.ANALYTICS_TIMEZONE || 'America/Chicago';
   const last = new Map<string, string>();
   for (const r of rows) {
-    if (typeof r.email !== 'string' || !allowed(env, r.email) || !r.last_sign_in) continue;
+    if (typeof r.email !== 'string' || !r.last_sign_in || !await allowed(env, r.email, q)) continue;
     let when = '';
     try { when = new Date(r.last_sign_in as string).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: tz }); } catch { /* left blank */ }
     last.set(r.email, when);
