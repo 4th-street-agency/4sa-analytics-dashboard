@@ -50,6 +50,21 @@ const wording = (out, where) => {
 // Read only and a funnel editor, so both versions of every page are built.
 const MES = [{ signedIn: true, email: 'a@b.co', people: null, canEditFunnels: false }, { signedIn: true, email: 'a@b.co', people: null, canEditFunnels: true }];
 let fail = 0, runs = 0;
+// People: no list, the old { email, lastSignIn } shape, and the Person shape with a source. None may throw, and an added person has a Remove.
+{
+  const shapes = [null, [{ email: 'a@b.co', lastSignIn: 'Dec 2' }, { email: '@agency.test', lastSignIn: '' }, 'c@d.co'],
+    [{ email: 'a@b.co', source: 'hosting', lastSignIn: 'Dec 2' }, { email: '@agency.test', source: 'hosting', lastSignIn: '' }, { email: 'e@agency.test', source: 'domain', lastSignIn: 'Dec 1' }, { email: 'g@x.test', source: 'added', lastSignIn: '', addedBy: 'a@b.co', addedAt: 'Dec 3' }]];
+  for (const [i, people] of shapes.entries()) {
+    try {
+      const out = ctx.Proto.pages.settings.pages.people({ p: 28, d: ctx.Proto.normalize(sample(28), 28), c: ctx.Proto.c, role: 'team', group: 'settings', page: 'people', query: {}, status: { ...status, people: null }, me: { ...MES[0], people } });
+      if (typeof out !== 'string' || !out.includes('People')) throw new Error('returned no People card');
+      if (i === 2 && !(out.includes('data-people-remove="g@x.test"') && out.includes('Added by a@b.co, Dec 3') && out.includes('Set in hosting'))) throw new Error('new shape not drawn');
+      if (i < 2 && out.includes('data-people-remove')) throw new Error('Remove on an old-shape entry');
+      if (!out.includes('data-people-add')) throw new Error('no Add person form');
+      runs++;
+    } catch (err) { console.log(`FAIL settings/people shape ${i}: ${err.message}`); fail++; }
+  }
+}
 const pages = ctx.Proto.pages;
 for (const g of Object.keys(pages)) if (!SUBS[g]) { console.log(`FAIL page module "${g}" is not part of the MVP`); fail++; }
 for (const g of Object.keys(SUBS)) if (!pages[g]) { console.log(`FAIL page module "${g}" is missing`); fail++; }

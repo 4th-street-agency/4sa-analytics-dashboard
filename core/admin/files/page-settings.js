@@ -117,6 +117,13 @@
 .fx .pgs-scope legend { font-size: 13px; font-weight: 500; margin-bottom: 6px; padding: 0; }
 .fx .pgs-scope label { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; align-items: start; min-height: 24px; padding: 7px 2px; font-size: 14px; line-height: 1.4; cursor: pointer; }
 .fx .pgs-scope input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--accent); }
+.pg-settings .pgs-people-add { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.pg-settings .pgs-people-add label { display: block; font-size: 12.5px; font-weight: 650; color: var(--ink-2); margin-bottom: 6px; }
+.pg-settings .pgs-people-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.pg-settings .pgs-people-row input { flex: 1 1 240px; min-width: 0; }
+.pg-settings .pgs-people-row input { font: inherit; font-size: 14px; color: var(--ink); background: var(--card); border: 1px solid var(--line-2); border-radius: 10px; height: 38px; padding: 0 12px; transition: border-color .15s, box-shadow .15s; }
+.pg-settings .pgs-people-row input:hover { border-color: var(--ink-3); }
+.pg-settings .pgs-people-row input:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--acc-soft), 0 0 0 1px var(--accent); }
 .fx .pgs-scope small { display: block; color: var(--ink-3); font-size: 12.5px; }
 </style>`;
   const wrap = parts => `${STYLE}<div class="pg-settings">${parts.join('')}</div>`;
@@ -130,24 +137,84 @@
   const pillOf = (c, kind, word) => c.pill(STATE[kind] || kind, word);
 
   // Who can sign in: a list from /admin/api/me or /admin/api/status when the server sends one, otherwise a note.
-  const personOf = x => typeof x === 'string' ? { who: x } : Array.isArray(x) ? { who: String(x[0]), last: x[2] || x[1] || '' } : x && typeof x === 'object' ? { who: String(x.email || x.who || ''), last: x.lastSignIn || x.last_sign_in || '' } : { who: '' };
-  function peopleCard(ctx) {
+  const personOf = x => typeof x === 'string' ? { who: x } : Array.isArray(x) ? { who: String(x[0]), last: x[2] || x[1] || '' } : x && typeof x === 'object' ? { who: String(x.email || x.who || ''), last: x.lastSignIn || x.last_sign_in || '', source: x.source || '', addedBy: x.addedBy || '', addedAt: x.addedAt || '' } : { who: '' };
+  // The list after an Add or Remove answer, for the person signed in; the page redraws from it and keeps it across pages.
+  let peopleNow = null, peopleMsg = '', peopleCtx = null;
+  const sub = (c, p) => {
+    const isDomain = p.who.startsWith('@'), tail = p.last ? `Last sign-in ${c.esc(p.last)}` : '';
+    if (!p.source) return isDomain ? 'Domain rule. Each person signs in on their own.' : p.last ? `Last sign-in ${c.esc(p.last)}` : 'Can sign in';
+    if (p.source === 'domain') return tail || 'Can sign in';
+    const head = p.source === 'added' ? `Added by ${c.esc(p.addedBy)}${p.addedAt ? `, ${c.esc(p.addedAt)}` : ''}` : isDomain ? 'Domain rule. Each person signs in on their own.' : 'Set in hosting';
+    return head + (tail ? `. ${tail}` : '');
+  };
+  const addForm = c => `<form class="pgs-people-add" data-people-add novalidate>
+      <label for="people-email">Add person</label>
+      <div class="pgs-people-row"><input id="people-email" type="email" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="name@example.com" data-people-email>${c.btn('Add', { kind: 'primary', attrs: 'type="submit"' })}</div>
+      ${c.muted('They can sign in at their next visit with a link sent to this address. No email is sent now.')}
+      <p class="pgs-msg" role="status" aria-live="polite">${c.esc(peopleMsg)}</p></form>`;
+  function peopleBody(ctx) {
     const { c, status, me } = ctx;
-    const list = ((status && status.people) || (me && me.people) || []).map(personOf).filter(p => p.who);
     const you = me && me.email ? me.email.toLowerCase() : '';
-    const days = (Proto.meNow && Proto.meNow() && Proto.meNow().sessionDays) || 30;
+    const raw = peopleNow && peopleNow.you === you ? peopleNow.list : ((status && status.people) || (me && me.people) || []);
+    const list = raw.map(personOf).filter(p => p.who);
+    const mine = Proto.meNow && Proto.meNow(), review = !!(mine && mine.reviewSite === true);
+    const days = (mine && mine.sessionDays) || 30;
     const note = c.muted(`People sign in with a link sent to their email. A browser stays signed in for ${days} days after its last visit to the dashboard. The sign-in page gives the same answer whether or not an address is allowed, so it never shows who has access.`) +
       `<div class="pgs-int">${c.btn('Sign out of every browser', { attrs: 'type="button" data-signout-all' })}</div>`;
+    const form = review ? '' : addForm(c);
     if (!list.length) {
-      return c.card({ title: 'People', icon: 'users', body:
-        (you ? `<p>You are signed in as <strong>${c.esc(me.email)}</strong>.</p>` : '') +
-        c.muted(`Who can sign in is set on the server by <code>ANALYTICS_ALLOWLIST</code>, a comma separated list of email addresses and <code>@domain</code> entries. Change it in your hosting settings, then redeploy.`) + `<div class="pgs-foot">${note}</div>` });
+      return (you ? `<p>You are signed in as <strong>${c.esc(me.email)}</strong>.</p>` : '') +
+        c.muted(`Who can sign in is set on the server by <code>ANALYTICS_ALLOWLIST</code>, a comma separated list of email addresses and <code>@domain</code> entries. Change it in your hosting settings, then redeploy.${review ? '' : ' You can also add one person at a time below.'}`) + form + `<div class="pgs-foot">${note}</div>`;
     }
-    return c.card({ title: 'People', icon: 'users', body: `<div class="pgs-list">${list.map(({ who, last }) => {
-      const isDomain = who.startsWith('@');
-      return `<div class="pgs-item"><div class="name">${isDomain ? `Anyone with an <code>${c.esc(who)}</code> address` : c.esc(who)}${who.toLowerCase() === you ? '<span class="pgs-you">You</span>' : ''}</div>
-        <div class="sub">${isDomain ? 'Domain rule. Each person signs in on their own.' : last ? `Last sign-in ${c.esc(last)}` : 'Can sign in'}</div></div>`;
-    }).join('')}</div><div class="pgs-foot">${note}</div>` });
+    return `<div class="pgs-list">${list.map(p => {
+      const who = p.who, isDomain = who.startsWith('@');
+      const rm = p.source === 'added' ? `<span class="pgs-side"><button type="button" class="btn" data-people-remove="${c.esc(who)}" aria-label="Remove ${c.esc(who)}">Remove</button></span>` : '';
+      return `<div class="pgs-item"><div class="name">${isDomain ? `Anyone with an <code>${c.esc(who)}</code> address` : c.esc(who)}${who.toLowerCase() === you ? '<span class="pgs-you">You</span>' : ''}</div>${rm}
+        <div class="sub">${sub(c, p)}</div></div>`;
+    }).join('')}</div>${form}<div class="pgs-foot">${note}</div>`;
+  }
+  function peopleCard(ctx) {
+    peopleCtx = ctx;
+    return `<div data-people-card>${ctx.c.card({ title: 'People', icon: 'users', body: peopleBody(ctx) })}</div>`;
+  }
+  // Add and Remove: one write, then the list is drawn again from the answer's people.
+  let peopleBusy = false;
+  async function sendPeople(method, url, body) {
+    const r = await fetch(url, { method, credentials: 'same-origin', headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+    let a = null; try { a = await r.json(); } catch (err) { /* no body */ }
+    return { ok: r.ok && !!a && a.ok !== false, message: (a && a.message) || '', people: a && Array.isArray(a.people) ? a.people : null };
+  }
+  function peopleDone(r, focusSel) {
+    peopleMsg = r.message || (r.ok ? '' : 'Could not save. Try again.');
+    if (r.ok && r.people && peopleCtx) { const me = peopleCtx.me; peopleNow = { you: me && me.email ? me.email.toLowerCase() : '', list: r.people }; }
+    const host = document.querySelector('.pg-settings [data-people-card]');
+    if (host && peopleCtx) { host.innerHTML = peopleCtx.c.card({ title: 'People', icon: 'users', body: peopleBody(peopleCtx) }); peopleMsg = ''; }
+    const el = document.querySelector(focusSel); if (el) el.focus();
+  }
+  if (globalThis.document) {
+    document.addEventListener('submit', async e => {
+      const f = e.target.closest && e.target.closest('.pg-settings [data-people-add]');
+      if (!f) return;
+      e.preventDefault();
+      if (peopleBusy) return;
+      const input = f.querySelector('[data-people-email]'), email = input.value.trim(), msg = f.querySelector('.pgs-msg');
+      if (!email) { msg.textContent = 'Type an email address first.'; input.focus(); return; }
+      peopleBusy = true;
+      let r; try { r = await sendPeople('POST', `${API}/people`, { email }); } catch (err) { r = { ok: false, message: 'Could not reach the dashboard. Try again.' }; }
+      peopleBusy = false;
+      if (!r.ok) { msg.textContent = r.message || 'Could not save. Try again.'; input.focus(); return; }
+      peopleDone(r, '.pg-settings [data-people-email]');
+    });
+    document.addEventListener('click', async e => {
+      const b = e.target.closest && e.target.closest('.pg-settings [data-people-remove]');
+      if (!b || peopleBusy) return;
+      const email = b.getAttribute('data-people-remove');
+      if (!confirm(`Remove ${email}? They are signed out on their next visit.`)) return;
+      peopleBusy = true;
+      let r; try { r = await sendPeople('DELETE', `${API}/people?email=${encodeURIComponent(email)}`); } catch (err) { r = { ok: false, message: 'Could not reach the dashboard. Try again.' }; }
+      peopleBusy = false;
+      peopleDone(r, '.pg-settings [data-people-email]');
+    });
   }
 
   // ---------- Company (Your site) ----------
