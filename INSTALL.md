@@ -224,7 +224,7 @@ Set `ANALYTICS_TIMEZONE` to the same zone in step 7. The two must match: the das
 | `RESEND_API_KEY` | From the client's Resend account (see below) |
 | `ADMIN_EMAIL_FROM` | For example `<Site name> Analytics <analytics@mail.<domain>>` |
 
-**Add person and Remove.** Settings, People adds one full email address, from any domain. It takes effect at that person's next sign-in, with no redeploy, and sends no email. It needs the migration from step 3. Remove applies only to people added there. `@domain` rules and anyone set in hosting are changed only in `ANALYTICS_ALLOWLIST`.
+**Add person and Remove.** Settings, People adds one full email address, from any domain. It takes effect at that person's next sign-in, with no redeploy, and sends no email. It needs the migration from step 3. Remove applies only to people added there. It ends their access on their next request and revokes any agent keys they made; a review site page they already opened can stay open to them for up to 12 hours, until its key cookie expires. `@domain` rules and anyone set in hosting are changed only in `ANALYTICS_ALLOWLIST`.
 
 **Smallest key set.** Monid first, fewest keys: a site runs every feature on one Monid key and the Google pair, plus the settings every install has. That is:
 

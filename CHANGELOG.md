@@ -4,7 +4,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ## [0.19.0] 2026-12-03: add people from the dashboard
 
-Settings, People gains **Add person**: one full email address, from any domain, added from the dashboard with no redeploy. It takes effect at that person's next sign-in, and no email is sent. **Remove** ends the access of anyone added there; people set in hosting show "Set in hosting" and have no Remove. `@domain` rules stay in `ANALYTICS_ALLOWLIST` in the hosting settings.
+Settings, People gains **Add person**: one full email address, from any domain, added from the dashboard with no redeploy. It takes effect at that person's next sign-in, and no email is sent. **Remove** ends the access of anyone added there, and revokes the agent keys they made; people set in hosting show "Set in hosting" and have no Remove. `@domain` rules stay in `ANALYTICS_ALLOWLIST` in the hosting settings.
 
 **Action needed:** run the migration (INSTALL step 3, safe to run twice) before or with the update. Until it runs, Add person says the database update is needed, and everyone in the hosting allowlist signs in as before.
 
