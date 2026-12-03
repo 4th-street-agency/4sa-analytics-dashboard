@@ -44,6 +44,9 @@ import { agentKeys } from './agent-keys.ts';
 // Page map imports.
 import { pageMapRoute } from './page-map.ts';
 
+// Settings, People imports.
+import { peopleRoute } from './people.ts';
+
 // Review imports.
 import { reviewRoute, reviewSite } from './review.ts';
 import { handoff } from './auth.ts';
@@ -90,6 +93,9 @@ export const ROUTES: Record<string, Handler> = {
 
   // Page map
   'page-map': pageMapRoute,
+
+  // Settings, People: POST adds one address, DELETE ?email= removes one added here (people.ts).
+  people: peopleRoute,
 
   // Review
   review: reviewRoute,

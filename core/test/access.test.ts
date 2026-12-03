@@ -1,7 +1,7 @@
 // Access granted from the dashboard (a_access): allowed(), sessionEmail() and sign-in links, with and without the table.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { login, me, verify } from '../server/auth.ts';
+import { handoff, login, me, mintHandoff, verify } from '../server/auth.ts';
 import { status } from '../server/status.ts';
 import { allowed, allowedByEnv, isMissingTable, sessionEmail, type Env, type Query } from '../server/shared.ts';
 import { makeEnv, newDb, signIn, SITE } from './helpers.ts';
@@ -144,4 +144,46 @@ test('sessionEmail, me, status, login and verify work with the a_access table mi
   // A domain rule person too.
   const domainCookie = await signIn(env, 'any@team.sample.test');
   assert.equal(await sessionEmail(get('/admin/api/me', domainCookie), env), 'any@team.sample.test');
+
+  // login answers an unknown address exactly as it answers an env address.
+  let links = 0;
+  const e2 = { ...env, VERCEL_ENV: 'preview', log: (m: string) => { if (m.includes('http')) links++; } };
+  const ask = async (email: string, ip: string) => {
+    const res = await login(new Request(`${SITE}/admin/api/login`, {
+      method: 'POST', headers: { 'content-type': 'application/json', origin: SITE, 'x-forwarded-for': ip },
+      body: JSON.stringify({ email })
+    }), e2);
+    return { status: res.status, body: await res.text() };
+  };
+  const known = await ask('owner@sample.test', '198.51.100.41');
+  assert.equal(links, 1, 'the env address gets a link');
+  const unknown = await ask('stranger@example.com', '198.51.100.42');
+  assert.equal(links, 1, 'the unknown address gets none');
+  assert.equal(known.status, 200);
+  assert.deepEqual(unknown, known);
+
+  // me still answers when a_people holds someone the env allowlist does not cover, and leaves them out.
+  await q(`INSERT INTO a_people (email, added_by, last_sign_in) VALUES ('former@example.com', 'allowlist', now())`);
+  const meAgain = await me(get('/admin/api/me', cookie), env);
+  assert.equal(meAgain.status, 200);
+  const people = (await meAgain.json()).people.map((p: { email: string }) => p.email);
+  assert.ok(!people.includes('former@example.com'), 'a sign-in record alone is never listed');
+});
+
+test('handoff: a review link minted for a granted guest before removal is refused after removal', async () => {
+  const { q, env } = await setup();
+  await grant(q, 'guest@example.com');
+  const review = { ...env, ANALYTICS_REVIEW_SITE: '1' };
+  const origin = 'https://review.sample.test';
+  const works = await mintHandoff(q, env, origin, 'guest@example.com', '/new-guide', env.now!());
+  const late = await mintHandoff(q, env, origin, 'guest@example.com', '/new-guide', env.now!());
+  const ok = await handoff(new Request(works), review);
+  assert.equal(ok.status, 303);
+  assert.equal(ok.headers.get('location'), '/new-guide?_4sa_review=1', 'the link works while they are added');
+
+  await removeGrant(q, 'guest@example.com');
+  const res = await handoff(new Request(late), review);
+  assert.equal(res.status, 303);
+  assert.equal(res.headers.get('location'), '/admin/?signin=expired&next=%2Fnew-guide');
+  assert.deepEqual(res.headers.getSetCookie(), []);
 });
