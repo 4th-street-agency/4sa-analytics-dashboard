@@ -432,9 +432,11 @@ There is nothing new to set. Preview on a card opens its page on the review site
 Run these from a shell that is signed out of everything. `<review address>` is the review site, `<live domain>` the live site, `/some-page` any page the review site serves:
 
 ```bash
-# 1. With no cookie, a page goes to sign in and says noindex.
+# 1. With no cookie, a page goes to sign in.
 curl -sI https://<review address>/some-page
-#    expect: 307, location: /admin/?next=/some-page, x-robots-tag: noindex, nofollow
+#    expect: 307, location: /admin/?next=/some-page (or /admin/?next=%2Fsome-page)
+#    The 307 may say x-robots-tag: noindex (Vercel's own header on a .vercel.app address) or have no
+#    x-robots-tag at all: Vercel does not add the gate's headers to a redirect. That is expected.
 
 # 2. A wrong key gets the same answer.
 curl -sI -H 'cookie: a_review_key=wrong' https://<review address>/some-page
@@ -448,6 +450,8 @@ curl -sI https://<review address>/robots.txt
 curl -sI https://<live domain>/some-page
 #    expect: 200 and no x-robots-tag from the gate
 ```
+
+Pages that pass the gate say `x-robots-tag: noindex, nofollow`. Every review build checks this for you with the current key before it goes live, and a build that fails the check is not kept, so there is nothing to run by hand for it.
 
 Then by hand, signed in as someone on the allowlist:
 

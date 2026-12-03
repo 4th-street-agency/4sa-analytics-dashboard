@@ -2,6 +2,14 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [0.19.1] 2026-12-03: review site robots check in INSTALL
+
+### Fixed
+
+- **INSTALL step 13, Verify before telling the client.** The first check no longer expects `x-robots-tag: noindex, nofollow` on the 307 a signed-out visitor gets. Vercel does not add the gate's headers to a redirect, so a real review site answers that 307 with Vercel's own `noindex` on a `.vercel.app` address, or with no robots header on its own domain. Pages that pass the gate still say `noindex, nofollow`, and every review build already checks that before it goes live.
+
+**Action needed:** none. Docs only; no code, migration or setting changes.
+
 ## [0.19.0] 2026-12-03: add people from the dashboard
 
 Settings, People gains **Add person**: one full email address, from any domain, added from the dashboard with no redeploy. It takes effect at that person's next sign-in, and no email is sent. **Remove** ends the access of anyone added there, and revokes the agent keys they made; people set in hosting show "Set in hosting" and have no Remove. `@domain` rules stay in `ANALYTICS_ALLOWLIST` in the hosting settings.
