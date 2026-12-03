@@ -207,7 +207,7 @@ Set `ANALYTICS_TIMEZONE` to the same zone in step 7. The two must match: the das
 | Name | Value |
 |---|---|
 | `ANALYTICS_SECRET` | A random value: run `openssl rand -base64 32` and paste the output |
-| `ANALYTICS_ALLOWLIST` | Who can sign in, comma separated: full emails and `@domain` entries, for example `owner@client.com,@4thstreetagency.com` |
+| `ANALYTICS_ALLOWLIST` | Who can sign in from hosting, comma separated: full emails and `@domain` entries, for example `owner@client.com,@4thstreetagency.com`. People added on Settings, People are kept in the database, not here |
 | `ANALYTICS_TIMEZONE` | The zone from step 1, for example `America/Chicago` |
 | `ANALYTICS_DEFAULT_FUNNEL` | Optional, see step 3. Only when the main form is not on `/contact` |
 | `ANALYTICS_SESSION_DAYS` | Optional. Days a signed-in browser stays signed in after its last visit to the dashboard, from 1 to 90. Default 30 |
@@ -223,6 +223,8 @@ Set `ANALYTICS_TIMEZONE` to the same zone in step 7. The two must match: the das
 | `ANALYTICS_INTERNAL_IPS` | Optional. The office or home addresses of the team and the client, as single addresses or ranges such as `192.0.2.0/24`, comma separated. Their visits are tagged internal and left out of the figures |
 | `RESEND_API_KEY` | From the client's Resend account (see below) |
 | `ADMIN_EMAIL_FROM` | For example `<Site name> Analytics <analytics@mail.<domain>>` |
+
+**Add person and Remove.** Settings, People adds one full email address, from any domain. It takes effect at that person's next sign-in, with no redeploy, and sends no email. It needs the migration from step 3. Remove applies only to people added there. It ends their access on their next request and revokes any agent keys they made; a review site page they already opened can stay open to them for up to 12 hours, until its key cookie expires. `@domain` rules and anyone set in hosting are changed only in `ANALYTICS_ALLOWLIST`.
 
 **Smallest key set.** Monid first, fewest keys: a site runs every feature on one Monid key and the Google pair, plus the settings every install has. That is:
 
