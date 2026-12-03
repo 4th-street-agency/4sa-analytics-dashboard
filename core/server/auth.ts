@@ -11,9 +11,11 @@
 //                                longer allowed. A refused link keeps its page: /admin/?signin=expired&next=<page> when
 //                                safeNext(next) is not /.
 //   POST /admin/api/logout      ends the session and clears the cookie (and the review key on the review deploy)
-//   GET  /admin/api/me           { signedIn: true, email, env, canEditFunnels, canApproveReview, reviewSite, people: [{ email, lastSignIn }] } or 401 { signedIn: false }
+//   GET  /admin/api/me           { signedIn: true, email, env, canEditFunnels, canApproveReview, reviewSite, people: Person[] } or 401 { signedIn: false }
 //                                env is this deploy (production, preview or development), so the dashboard reads its events;
-//                                canApproveReview says whether the review board's approvals and card moves are open to this person
+//                                canApproveReview says whether the review board's approvals and card moves are open to this person;
+//                                people is who can sign in, each { email, source: 'hosting' | 'added' | 'domain', lastSignIn,
+//                                addedBy?, addedAt? } (people() below). POST and DELETE /admin/api/people change it (people.ts).
 // Tokens and sessions are stored only as keyed hashes (HMAC with ANALYTICS_SECRET). A sign-in token is hashed under the
 // label token and a handoff token under handoff, so neither can be used as the other. Each is used in one UPDATE, so two
 // clicks at once cannot both sign in, and the allowlist is checked again when it is used.
@@ -29,7 +31,7 @@
 // 401.
 import { keyClear, keyCookie } from './review-key.ts';
 import {
-  allowed, clientIp, cookieValue, db, eventEnv, guard, hit, isProduction, isReviewSite, json, keyedHash, normalEmail, nowOf, randomToken,
+  allowed, allowedByEnv, clientIp, cookieValue, db, eventEnv, guard, hit, isMissingTable, isProduction, isReviewSite, json, keyedHash, normalEmail, nowOf, randomToken,
   sameOrigin, sessionDays, sessionEmail, SESSION_COOKIE, signedOut, text, type Env, type Query
 } from './shared.ts';
 import { canApproveReview, canEditFunnels } from './permissions.ts';
@@ -198,7 +200,7 @@ export async function login(request: Request, env: Env): Promise<Response> {
     // let anyone lock the owner out of the sign-in form by asking for links to their address from other IPs.
     if (byEmail > LOGIN_LIMIT) return json({ ok: true, message: SENT });
 
-    if (allowed(env, email)) {
+    if (await allowed(env, email, q)) {
       const token = randomToken();
       await q(`INSERT INTO a_tokens (hash, email, expires_at) VALUES ($1::text, $2::text, $3::timestamptz)`,
         [keyedHash(env, 'token', token), email, new Date(now.getTime() + TOKEN_MINUTES * 60_000).toISOString()]);
@@ -243,7 +245,7 @@ async function useToken(q: Query, env: Env, label: 'token' | 'handoff', token: s
     [keyedHash(env, label, token), now.toISOString()]
   );
   const email = rows[0]?.email;
-  return typeof email === 'string' && allowed(env, email) ? email : null;
+  return typeof email === 'string' && await allowed(env, email, q) ? email : null;
 }
 
 /** Starts a session for email: the session row and last sign-in, then the set-cookie values to send: the session, the
@@ -291,20 +293,44 @@ export async function handoff(request: Request, env: Env): Promise<Response> {
   });
 }
 
-/** Who can sign in: each allowlist entry, then people who signed in through a domain rule, with their last sign-in. */
-export async function people(env: Env): Promise<Array<{ email: string; lastSignIn: string }>> {
+/** One entry on Settings, People. source says where the access comes from: hosting (ANALYTICS_ALLOWLIST, an @domain
+ * entry included), added (granted on Settings, People, with who added it and when) or domain (signed in through an
+ * @domain rule). lastSignIn, and addedAt for added people, are dates in ANALYTICS_TIMEZONE, '' when not known. */
+export type Person = { email: string; source: 'hosting' | 'added' | 'domain'; lastSignIn: string; addedBy?: string; addedAt?: string };
+
+/**
+ * Who can sign in: each allowlist entry, then each active grant newest first, then the other people who signed in
+ * through a domain rule. An address the allowlist covers is listed only for the allowlist, so it has no Remove. Two
+ * queries; before the migration the grants are left out and nothing throws.
+ */
+export async function people(env: Env): Promise<Person[]> {
   const entries = [...new Set(String(env.ANALYTICS_ALLOWLIST || '').split(/[,;\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean))];
-  const rows = await db(env)(`SELECT email, last_sign_in FROM a_people WHERE last_sign_in IS NOT NULL ORDER BY last_sign_in DESC`, []);
+  const q = db(env);
   const tz = env.ANALYTICS_TIMEZONE || 'America/Chicago';
+  const when = (v: unknown): string => {
+    if (!v) return '';
+    try { return new Date(v as string).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: tz }); } catch { return ''; }
+  };
+  const [signIns, grants] = await Promise.all([
+    q(`SELECT email, last_sign_in FROM a_people WHERE last_sign_in IS NOT NULL ORDER BY last_sign_in DESC`, []),
+    q(`SELECT email, added_by, added_at FROM a_access WHERE removed_at IS NULL ORDER BY added_at DESC, email`, [])
+      .catch((err: unknown) => { if (isMissingTable(err)) return []; throw err; })
+  ]);
   const last = new Map<string, string>();
-  for (const r of rows) {
-    if (typeof r.email !== 'string' || !allowed(env, r.email) || !r.last_sign_in) continue;
-    let when = '';
-    try { when = new Date(r.last_sign_in as string).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: tz }); } catch { /* left blank */ }
-    last.set(r.email, when);
+  for (const r of signIns) if (typeof r.email === 'string') last.set(r.email, when(r.last_sign_in));
+
+  const out: Person[] = entries.map(e => ({ email: e, source: 'hosting', lastSignIn: e.startsWith('@') ? '' : last.get(e) || '' }));
+  const listed = new Set(entries);
+  for (const r of grants) {
+    if (typeof r.email !== 'string' || listed.has(r.email) || allowedByEnv(env, r.email)) continue;
+    listed.add(r.email);
+    out.push({ email: r.email, source: 'added', lastSignIn: last.get(r.email) || '', addedBy: String(r.added_by ?? ''), addedAt: when(r.added_at) });
   }
-  const out = entries.map(e => ({ email: e, lastSignIn: e.startsWith('@') ? '' : last.get(e) || '' }));
-  for (const [email, when] of last) if (!entries.includes(email)) out.push({ email, lastSignIn: when });
+  for (const [email, lastSignIn] of last) {
+    if (listed.has(email) || !allowedByEnv(env, email)) continue;
+    listed.add(email);
+    out.push({ email, source: 'domain', lastSignIn });
+  }
   return out;
 }
 

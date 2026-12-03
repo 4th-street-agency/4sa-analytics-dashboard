@@ -252,6 +252,82 @@ try {
     await m.ctx.close();
   }
 
+  // 2b. Settings, People: Add person and Remove (sample.test addresses only)
+  {
+    const PEOPLE = [
+      { email: 'owner@sample.test', source: 'hosting', lastSignIn: 'Dec 2, 9:00 AM' },
+      { email: '@agency.sample.test', source: 'hosting', lastSignIn: '' },
+      { email: 'staff@agency.sample.test', source: 'domain', lastSignIn: 'Dec 1, 4:10 PM' },
+      { email: 'guest@sample.test', source: 'added', lastSignIn: '', addedBy: 'owner@sample.test', addedAt: 'Dec 3, 8:15 AM' }
+    ];
+    const axeP = async page => { await page.addScriptTag({ content: AXE }); return page.evaluate(async () => (await axe.run(document.querySelector('.pg-settings'), { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'] } })).violations.map(x => `${x.id}: ${x.nodes.map(n => n.target.join(' ')).slice(0, 3).join(' | ')}`)); };
+    const rowOf = (page, who) => page.locator('.pgs-item', { hasText: who });
+    const peopleUrl = BASE + '#/settings/people';
+    const s = { signedIn: true, meExtra: { people: PEOPLE } };
+    const writes = [];
+    const { ctx, page } = await open(1280, 900, s, { url: peopleUrl, routes: p => p.route('**/admin/api/people**', async route => {
+      const req = route.request(); let body = null; try { body = req.postDataJSON(); } catch (err) { /* DELETE */ }
+      writes.push({ method: req.method(), url: req.url(), body, type: req.headers()['content-type'] || '' });
+      if (req.method() === 'POST' && body && body.email === 'bad') return json(route, 400, { ok: false, message: 'Add one full email address. Domain rules are set in hosting.' });
+      if (req.method() === 'POST') return json(route, 200, { ok: true, message: 'Added new@sample.test. They can sign in at their next visit.', people: [...PEOPLE, { email: body.email, source: 'added', lastSignIn: '', addedBy: 'owner@sample.test', addedAt: 'Dec 3, 9:30 AM' }] });
+      return json(route, 200, { ok: true, people: PEOPLE.filter(x => x.email !== 'guest@sample.test') });
+    }) });
+    await page.waitForSelector('.pg-settings [data-people-card] .pgs-item');
+    const hostRow = await rowOf(page, 'owner@sample.test').first().innerText(), domRow = await rowOf(page, 'Anyone with an').innerText();
+    ok('People shows Set in hosting with no Remove for hosting entries', /Set in hosting\. Last sign-in Dec 2, 9:00 AM/.test(hostRow) && /Domain rule\. Each person signs in on their own\./.test(domRow) && /Last sign-in Dec 1, 4:10 PM/.test(await rowOf(page, 'staff@agency.sample.test').innerText()) && await rowOf(page, 'owner@sample.test').first().locator('[data-people-remove]').count() === 0 && await page.locator('[data-people-remove]').count() === 1, hostRow);
+    const addRow = await rowOf(page, 'guest@sample.test').innerText();
+    ok('An added person shows Added by and a Remove button', /Added by owner@sample\.test, Dec 3, 8:15 AM/.test(addRow) && !/Last sign-in/.test(addRow) && await page.locator('[data-people-remove="guest@sample.test"]').count() === 1, addRow);
+    const shape = await page.evaluate(() => { const i = document.querySelector('[data-people-email]'); return { type: i.type, ac: i.autocomplete, label: document.querySelector('label[for="' + i.id + '"]').textContent, help: document.querySelector('[data-people-add]').innerText, status: document.querySelector('[data-people-add] .pgs-msg').getAttribute('role') }; });
+    ok('the Add person form has its label, help line and a polite status line', shape.type === 'email' && shape.ac === 'off' && shape.label === 'Add person' && /They can sign in at their next visit with a link sent to this address\. No email is sent now\./.test(shape.help) && shape.status === 'status', JSON.stringify(shape));
+    await page.screenshot({ path: path.join(OUT, 'people-light-1280.png') });
+    { const v = await axeP(page); ok('axe on People (light): 0 violations', v.length === 0, v.join(', ')); }
+    { const dk = await open(1280, 900, { signedIn: true, meExtra: { people: PEOPLE } }, { url: peopleUrl, scheme: 'dark' });
+      await dk.page.waitForSelector('.pg-settings [data-people-card] .pgs-item'); await dk.page.waitForTimeout(450);
+      await dk.page.screenshot({ path: path.join(OUT, 'people-dark-1280.png') });
+      const v = await axeP(dk.page); ok('axe on People (dark): 0 violations', v.length === 0, v.join(', ')); await dk.ctx.close(); }
+    await page.locator('[data-people-email]').fill('new@sample.test'); await page.locator('[data-people-add] button[type=submit]').click();
+    await page.waitForSelector('.pgs-item:has-text("new@sample.test")');
+    const w = writes.find(x => x.method === 'POST');
+    ok('Add person posts { email } and redraws from the answer', !!w && JSON.stringify(w.body) === '{"email":"new@sample.test"}' && /application\/json/.test(w.type) && /Added by owner@sample\.test, Dec 3, 9:30 AM/.test(await rowOf(page, 'new@sample.test').innerText()) && /Added new@sample\.test/.test(await page.locator('[data-people-add] .pgs-msg').innerText()), JSON.stringify(w));
+    await page.locator('[data-people-email]').fill('bad'); await page.locator('[data-people-add] button[type=submit]').click();
+    await page.waitForFunction(() => document.querySelector('[data-people-add] .pgs-msg').textContent.length > 0 && /Domain rules/.test(document.querySelector('[data-people-add] .pgs-msg').textContent));
+    ok('A refused add shows its message in the status line', (await page.locator('[data-people-add] .pgs-msg').innerText()) === 'Add one full email address. Domain rules are set in hosting.' && await page.locator('.pgs-item:has-text("bad")').count() === 0);
+    let asked = [];
+    page.on('dialog', d => { asked.push(d.message()); d.accept(); });
+    await page.locator('[data-people-remove="guest@sample.test"]').click();
+    await page.waitForFunction(() => !document.querySelector('[data-people-remove="guest@sample.test"]'));
+    const d = writes.find(x => x.method === 'DELETE');
+    ok('Remove asks once, then sends DELETE with the email', asked.length === 1 && asked[0] === 'Remove guest@sample.test? They are signed out on their next visit.' && !!d && /\/people\?email=guest%40sample\.test$/.test(d.url), JSON.stringify({ asked, url: d && d.url }));
+    await ctx.close();
+    // The review site: the list shows, the form and Remove do not.
+    const r = { signedIn: true, meExtra: { people: PEOPLE, reviewSite: true } };
+    const rv = await open(1280, 900, r, { url: peopleUrl });
+    await rv.page.waitForSelector('.pg-settings [data-people-card] .pgs-item');
+    ok('On the review site the list shows and the form and Remove do not', await rv.page.locator('.pgs-item').count() >= 4 && await rv.page.locator('[data-people-add]').count() === 0 && await rv.page.locator('[data-people-remove]').count() === 0);
+    await rv.ctx.close();
+    // The signed-in person's own added row has no Remove. A Remove answered 404 drops that row and shows the message.
+    {
+      const SELF = [
+        { email: 'Owner@sample.test', source: 'added', lastSignIn: '', addedBy: 'staff@agency.sample.test', addedAt: 'Dec 3, 8:00 AM' },
+        { email: 'gone@sample.test', source: 'added', lastSignIn: '', addedBy: 'staff@agency.sample.test', addedAt: 'Dec 3, 8:15 AM' }
+      ];
+      const g = await open(1280, 900, { signedIn: true, meExtra: { people: SELF } }, { url: peopleUrl, routes: p => p.route('**/admin/api/people**', route => json(route, 404, { ok: false, message: 'That person was not added here.' })) });
+      await g.page.waitForSelector('.pg-settings [data-people-card] .pgs-item');
+      ok('An added entry for the signed-in address has no Remove', await rowOf(g.page, 'Owner@sample.test').count() === 1 && await rowOf(g.page, 'Owner@sample.test').locator('[data-people-remove]').count() === 0 && await g.page.locator('[data-people-remove]').count() === 1);
+      g.page.on('dialog', d => d.accept());
+      await g.page.locator('[data-people-remove="gone@sample.test"]').click();
+      await g.page.waitForFunction(() => (document.querySelector('[data-people-add] .pgs-msg') || {}).textContent === 'That person was not added here.', null, { timeout: 5000 }).catch(() => {});
+      ok('A Remove answered 404 drops that row and shows the message', await rowOf(g.page, 'gone@sample.test').count() === 0 && await rowOf(g.page, 'Owner@sample.test').count() === 1 && (await g.page.locator('[data-people-add] .pgs-msg').innerText()) === 'That person was not added here.');
+      await g.ctx.close();
+    }
+    // No list from the server: the allowlist note stays, and the form is there.
+    const n = await open(390, 800, { signedIn: true, meExtra: { people: null } }, { url: peopleUrl });
+    await n.page.waitForSelector('.pg-settings [data-people-card]');
+    const nt = await n.page.locator('.pg-settings').innerText();
+    ok('With no people list the allowlist note stays, with a line about adding one person and the form', /ANALYTICS_ALLOWLIST/.test(nt) && /You can also add one person at a time below\./.test(nt) && await n.page.locator('[data-people-add]').count() === 1 && await n.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await n.ctx.close();
+  }
+
   // 3. Period switch refetches, and the period lives in the URL
   {
     const s = { signedIn: true }; const { ctx, page } = await open(1440, 900, s);

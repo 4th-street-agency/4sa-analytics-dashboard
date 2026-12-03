@@ -150,6 +150,34 @@ test('unknown emails get the same response as allowed ones, and no email is sent
   assert.equal((await q(`SELECT count(*)::int AS n FROM a_tokens WHERE email = 'stranger@elsewhere.example'`))[0]!.n, 0);
 });
 
+test('login: a granted, an env-allowed and an unknown address get the same status and body', async () => {
+  const { q } = await newDb();
+  const { env, sent } = withMail(makeEnv(q));
+  await q(`INSERT INTO a_access (email, added_by) VALUES ('guest@example.com', 'person@sample.test')`);
+  const answers: Array<{ status: number; body: string }> = [];
+  for (const email of ['guest@example.com', 'person@sample.test', 'stranger@elsewhere.example']) {
+    const res = await login(loginReq(email), env);
+    answers.push({ status: res.status, body: await res.text() });
+  }
+  assert.deepEqual(answers.map(a => a.status), [200, 200, 200]);
+  assert.equal(answers[0]!.body, answers[1]!.body);
+  assert.equal(answers[1]!.body, answers[2]!.body);
+  assert.equal(JSON.parse(answers[0]!.body).ok, true);
+  assert.deepEqual(sent.map(s => s.body.to[0]), ['guest@example.com', 'person@sample.test']);
+  assert.equal((await q(`SELECT count(*)::int AS n FROM a_tokens WHERE email = 'stranger@elsewhere.example'`))[0]!.n, 0);
+});
+
+test('login keeps its minimum wait for granted, env-allowed and unknown addresses alike', async () => {
+  const { q } = await newDb();
+  const { env } = withMail(makeEnv(q, { loginMinMs: 150 }));
+  await q(`INSERT INTO a_access (email, added_by) VALUES ('guest@example.com', 'person@sample.test')`);
+  for (const email of ['guest@example.com', 'person@sample.test', 'stranger@elsewhere.example']) {
+    const started = Date.now();
+    assert.equal((await login(loginReq(email), env)).status, 200);
+    assert.ok(Date.now() - started >= 145, `${email} waited the minimum`);
+  }
+});
+
 test('sign-in rate limit trips after 5 per 15 minutes, for an address and for an IP, alike for unknown addresses', async () => {
   const { q } = await newDb();
   const clock: Clock = { now: new Date(NOW) };
