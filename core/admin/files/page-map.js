@@ -178,7 +178,7 @@
   }
   // The board's cards, for the one line strip: their lane is all this page reads of them.
   const BD = { cards: [] };
-  const BOARD_LANES = [['draft', 'Draft'], ['on_review_site', 'On the review site'], ['needs_changes', 'Needs changes'], ['approved', 'Approved'], ['shipped', 'Shipped'], ['no_page', 'No page to review']];
+  const BOARD_LANES = [['draft', 'Draft'], ['on_review_site', 'Ready to review'], ['needs_changes', 'Needs changes'], ['approved', 'Approved'], ['shipped', 'Shipped'], ['no_page', 'No page to review']];
   function ingestBoard(b) {
     if (!b || typeof b !== 'object' || b.ok === false || !Array.isArray(b.cards)) return false;
     BD.cards = b.cards.filter(k => k && typeof k === 'object' && BOARD_LANES.some(l => l[0] === k.column));
@@ -192,7 +192,7 @@
   const rowTitle = r => String(r.title || r.path);
   const signature = () => QU.rows.map(r => r.kind + ':' + keyOf(r.path)).sort().join('|');
   function stateText(r) {
-    if (r.state === 'on_review_site') return 'On the review site';
+    if (r.state === 'on_review_site') return 'Ready to review';
     if (r.state !== 'clash') return 'Waiting for the review site';
     const why = r.clash && r.clash.reason;
     if (why === 'build') return 'Not on the review site yet: the review site does not build with this page.';

@@ -398,7 +398,7 @@ async function queueChecks({ open, ready, ok, BASE, OUT, AXE, errors, writes }) 
       return { text: q.querySelector('[data-pm-q-sum]').innerText.replace(/\s+/g, ' '), href: a.getAttribute('href'), link: a.textContent, rows: q.querySelectorAll('li, [data-pm-q-row]').length, h: q.getBoundingClientRect().height, above: q.getBoundingClientRect().bottom <= bar.getBoundingClientRect().top + 1 };
     });
     ok('page map review: the strip is one line: "Review board", the count in each lane, and a link to #/page-map/board, above the toolbar',
-      strip.text === 'Review board 2 Draft, 2 On the review site, 1 Needs changes, 1 Approved, 1 Shipped, 1 No page to review Open the Review board' && /^#\/page-map\/board/.test(strip.href) && strip.link === 'Open the Review board' && strip.rows === 0 && strip.h < 60 && strip.above, JSON.stringify(strip));
+      strip.text === 'Review board 2 Draft, 2 Ready to review, 1 Needs changes, 1 Approved, 1 Shipped, 1 No page to review Open the Review board' && /^#\/page-map\/board/.test(strip.href) && strip.link === 'Open the Review board' && strip.rows === 0 && strip.h < 60 && strip.above, JSON.stringify(strip));
     await page.screenshot({ path: path.join(OUT, 'page-map-review-strip-1440.png') });
     await page.addScriptTag({ content: AXE });
     const v = await axeRun(page);

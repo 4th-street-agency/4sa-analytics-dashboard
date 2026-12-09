@@ -1,6 +1,6 @@
 /* Page map, Review board (#/page-map/board). Reads GET /admin/api/review?action=board (core/server/review-queue.ts:
    { ok, cards: PrCard[], site: ReviewSite, reviewUrl }) as ctx.x: one card per open pull request of the site's own
-   repository, plus the ones merged in the last 14 days, in six lanes (Draft, On the review site, Needs changes, Approved,
+   repository, plus the ones merged in the last 14 days, in six lanes (Draft, Ready to review, Needs changes, Approved,
    Shipped, No page to review). Each lane has its colour (proto.css, by data-rb-lane); each card its tags (kind, Draft PR,
    Clash, Preview failed, comments; at most four) and a Preview: on the review site, Needs changes and Approved it reads what
    changed (GET ?action=changes&pr&path, so the review site has the page's marks) and then asks for a handoff (POST
@@ -16,7 +16,7 @@
    is in flight. Everything from a page or from GitHub is set as text. Only dashboard CSS variables and the page map's own
    components, so dark mode follows (styles in proto.css, rb-). */
 (function () {
-  const LANES = [['draft', 'Draft'], ['on_review_site', 'On the review site'], ['needs_changes', 'Needs changes'], ['approved', 'Approved'], ['shipped', 'Shipped'], ['no_page', 'No page to review']];
+  const LANES = [['draft', 'Draft'], ['on_review_site', 'Ready to review'], ['needs_changes', 'Needs changes'], ['approved', 'Approved'], ['shipped', 'Shipped'], ['no_page', 'No page to review']];
   const LANE_NAME = Object.fromEntries(LANES);
   const OPEN_LANES = new Set(['on_review_site', 'needs_changes', 'approved']);
   const KIND_LABEL = { new: 'New page', changed: 'Changed page' };

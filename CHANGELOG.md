@@ -2,6 +2,14 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [0.19.3] 2026-12-09: Ready to review
+
+### Changed
+
+- **The review board's "On the review site" lane is now "Ready to review".** The same words show on the page map's board strip, on a queued page's pill, and in the Move to menu ("Move to Ready to review"). Sentences about the review site itself keep their wording, for example "Preview opens once this is on the review site." and the "On the review site" label on a comment left there. The column value stays `on_review_site` in the API, the database and the MCP `list_review_queue` tool, so nothing that reads the board changes.
+
+**Action needed:** none. Update the package; no migration or setting changes.
+
 ## [0.19.2] 2026-12-03: C types in every field again
 
 ### Fixed

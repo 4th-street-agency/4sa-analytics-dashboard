@@ -421,7 +421,7 @@ Every change to a setting below needs the Owner's yes, as in step 7. Refer to se
 
 ### How pages reach the board
 
-Open a pull request, and it appears. Nobody queues a page and nobody runs a script. The webhook tells the dashboard, which reads the pull request, builds the review site and moves the card to "On the review site". The card says why a pull request is not there yet, for example its preview is still building, or it clashes with another pull request. Pull requests from forks are never shown and never built, because the review deploy holds production settings. Shipping an approved page is still a pull request merged on the Owner's yes, as in step 9.
+Open a pull request, and it appears. Nobody queues a page and nobody runs a script. The webhook tells the dashboard, which reads the pull request, builds the review site and moves the card to "Ready to review". The card says why a pull request is not there yet, for example its preview is still building, or it clashes with another pull request. Pull requests from forks are never shown and never built, because the review deploy holds production settings. Shipping an approved page is still a pull request merged on the Owner's yes, as in step 9.
 
 ### Preview, What changed and moving cards
 
@@ -455,7 +455,7 @@ Pages that pass the gate say `x-robots-tag: noindex, nofollow`. Every review bui
 
 Then by hand, signed in as someone on the allowlist:
 
-- On the live dashboard's Review board, press Preview on a card in On the review site. It opens the page on the review address in a new tab, with the comment overlay on and what changed marked, with no second sign-in email.
+- On the live dashboard's Review board, press Preview on a card in Ready to review. It opens the page on the review address in a new tab, with the comment overlay on and what changed marked, with no second sign-in email.
 - Leave a comment there. It shows on the page map labelled as a review comment, and the card's count goes up by one.
 - Send a form on the review site only if its destination is a test one (step 7). Confirm nothing arrived at the real destination.
 - Open the dashboard's Traffic for the review visit: it is stored as a preview visit and is not counted in the live figures.

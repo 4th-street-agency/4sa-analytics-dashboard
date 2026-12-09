@@ -17,7 +17,7 @@ export function mock(ep, req, url, s, answer) {
 
 const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'];
 const axeRun = async page => { await page.waitForTimeout(450); return page.evaluate(async tags => (await axe.run(document, { runOnly: { type: 'tag', values: tags } })).violations.map(x => `${x.id}: ${x.nodes.map(n => n.target.join(' ')).slice(0, 3).join(' | ')}`), AXE_TAGS); };
-const LANE_NAMES = ['Draft', 'On the review site', 'Needs changes', 'Approved', 'Shipped', 'No page to review'];
+const LANE_NAMES = ['Draft', 'Ready to review', 'Needs changes', 'Approved', 'Shipped', 'No page to review'];
 const state = mut => { const s = { signedIn: true, board: boardData() }; s.board.cards.push(failedCard()); if (mut) mut(s); return s; };
 const card = (page, pr) => page.locator(`[data-rb-card="${pr}"]`);
 const lane = (page, id) => page.locator(`[data-rb-lane="${id}"]`);
@@ -91,7 +91,7 @@ export async function run({ open, ok, BASE, OUT, AXE, errors }) {
     const { ctx, page } = await open(1280, 900, s, { url: URL_ });
     await ready(page);
     const lanes = await page.evaluate(() => [...document.querySelectorAll('[data-rb-lane]')].map(l => ({ id: l.dataset.rbLane, h: l.querySelector('h2').firstChild.textContent.trim(), n: l.querySelector('h2 .pill').textContent, cards: [...l.querySelectorAll('[data-rb-card]')].map(c => c.dataset.rbCard) })));
-    ok('review board: six lanes in order, Draft, On the review site, Needs changes, Approved, Shipped, No page to review', lanes.map(l => l.h).join('|') === LANE_NAMES.join('|'), JSON.stringify(lanes.map(l => l.h)));
+    ok('review board: six lanes in order, Draft, Ready to review, Needs changes, Approved, Shipped, No page to review', lanes.map(l => l.h).join('|') === LANE_NAMES.join('|'), JSON.stringify(lanes.map(l => l.h)));
     ok('review board: each PR is in the lane its column names, and the lane count matches',
       lanes.map(l => l.id + ':' + l.cards.join(',') + ':' + l.n).join(' ') === 'draft:101,102,108:3 on_review_site:103,107:2 needs_changes:104:1 approved:105:1 shipped:99:1 no_page:106:1', JSON.stringify(lanes));
     ok('review board: the page title is Review board', (await page.locator('#title').innerText()) === 'Review board', await page.locator('#title').innerText());
@@ -183,7 +183,7 @@ export async function run({ open, ok, BASE, OUT, AXE, errors }) {
     await page.waitForFunction(() => [...document.querySelectorAll('.fx-host [data-rb-wc]')].every(n => n.dataset.rbState && n.dataset.rbState !== 'loading') && document.querySelector('.fx-host [data-rb-log] h3'));
     ok('review board: a click on the card\'s page list opens the side panel', true);
     const pn = await page.evaluate(() => { const f = document.querySelector('.fx-host'); return { title: f.querySelector('.fx-head h2').textContent, sw: [...f.querySelectorAll('[data-rb-approve]')].map(x => x.dataset.rbApprove + '=' + x.getAttribute('aria-checked')), pr: !!f.querySelector('a[href^="https://github.sample.test/"]'), stage: (f.querySelector('[data-rb-stage]') || {}).textContent } });
-    ok('review board: the side panel has the PR title, its stage, and one approval switch per page, off', pn.title === '#103 Sample new guide' && pn.stage === 'On the review site' && pn.sw.join() === '/guides/sample-new-guide=false,/guides/second-guide=false' && pn.pr, JSON.stringify(pn));
+    ok('review board: the side panel has the PR title, its stage, and one approval switch per page, off', pn.title === '#103 Sample new guide' && pn.stage === 'Ready to review' && pn.sw.join() === '/guides/sample-new-guide=false,/guides/second-guide=false' && pn.pr, JSON.stringify(pn));
     const wc = await page.evaluate(() => [...document.querySelectorAll('.fx-host [data-rb-wc]')].map(n => ({ path: n.dataset.rbWc, bullets: [...n.querySelectorAll('.rb-bul > li')].map(li => li.textContent), more: (n.querySelector('[data-rb-more]') || {}).textContent || '', others: (n.querySelector('[data-rb-others]') || {}).textContent || '', behind: (n.querySelector('[data-rb-behind]') || {}).textContent || '', at: (n.querySelector('[data-rb-at]') || {}).textContent || '' })));
     const [w1, w2] = wc;
     ok('review board: the panel lists what changed, as plain bullets',
@@ -284,7 +284,7 @@ export async function run({ open, ok, BASE, OUT, AXE, errors }) {
     const { ctx, page } = await open(1280, 900, s, { url: URL_ });
     await ready(page);
     const dg = await page.evaluate(() => [...document.querySelectorAll('[data-rb-card]')].map(n => n.dataset.rbCard + ':' + (n.getAttribute('draggable') === 'true' ? 'drag' : '-')));
-    ok('review board: cards drag only where they have a move (On the review site, Needs changes, Approved)', dg.join(' ') === '101:- 102:- 108:- 103:drag 107:drag 104:drag 105:drag 99:- 106:-', dg.join(' '));
+    ok('review board: cards drag only where they have a move (Ready to review, Needs changes, Approved)', dg.join(' ') === '101:- 102:- 108:- 103:drag 107:drag 104:drag 105:drag 99:- 106:-', dg.join(' '));
     await hold(page, 103, 'approved');
     const held = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('[data-rb-lane]')].map(l => [l.dataset.rbLane, { no: l.classList.contains('rb-no'), drop: l.classList.contains('rb-drop'), why: (l.querySelector('[data-rb-why]') || {}).textContent || '' }])));
     ok('review board: while dragging, lanes that refuse carry rb-no and say why; the lane under the card is highlighted',
@@ -342,7 +342,7 @@ export async function run({ open, ok, BASE, OUT, AXE, errors }) {
     await cf.waitFor();
     await cf.locator('[data-save]').click();
     await page.waitForFunction(() => document.querySelector('[data-rb-lane="on_review_site"] [data-rb-card="104"]') && !document.querySelector('.fx-host'));
-    ok('review board: Needs changes to On the review site confirms "Mark 2 open comments resolved?"', writes(s).pop() === 'move:{"pr":104,"head":"h104","to":"on_review_site","commentIds":["cm-104-a","cm-104-b"]}', writes(s).join(' | '));
+    ok('review board: Needs changes to Ready to review confirms "Mark 2 open comments resolved?"', writes(s).pop() === 'move:{"pr":104,"head":"h104","to":"on_review_site","commentIds":["cm-104-a","cm-104-b"]}', writes(s).join(' | '));
     // A moved head: the card goes back, the board is read again, and the card says why.
     s.moveFail = 'head';
     const g0 = s.boardGets;
@@ -381,7 +381,7 @@ export async function run({ open, ok, BASE, OUT, AXE, errors }) {
     await page.keyboard.press('Enter');
     await page.waitForSelector('[data-rb-card="105"] [role="menu"]');
     const items = await page.evaluate(() => ({ items: [...document.querySelectorAll('[data-rb-card="105"] [role="menuitem"]')].map(x => x.textContent), focus: document.activeElement.textContent, exp: document.querySelector('[data-rb-card="105"] [data-rb-move]').getAttribute('aria-expanded') }));
-    ok('review board: Move to opens a menu of the lanes it may go to, focus on the first', items.items.join('|') === 'Move to On the review site|Move to Needs changes' && items.focus === 'Move to On the review site' && items.exp === 'true', JSON.stringify(items));
+    ok('review board: Move to opens a menu of the lanes it may go to, focus on the first', items.items.join('|') === 'Move to Ready to review|Move to Needs changes' && items.focus === 'Move to Ready to review' && items.exp === 'true', JSON.stringify(items));
     await page.addScriptTag({ content: AXE });
     const vm = await axeRun(page);
     ok('review board: axe, light, with the Move to menu open: 0 violations', vm.length === 0, vm.join('; '));
@@ -393,7 +393,7 @@ export async function run({ open, ok, BASE, OUT, AXE, errors }) {
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.querySelector('[data-rb-lane="on_review_site"] [data-rb-card="105"]'));
     await page.waitForTimeout(150);
-    ok('review board: "Move to On the review site" by keyboard writes the move', writes(s).pop() === 'move:{"pr":105,"head":"h105","to":"on_review_site"}' && (await laneOf(page, 105)) === 'on_review_site', writes(s).join(' | '));
+    ok('review board: "Move to Ready to review" by keyboard writes the move', writes(s).pop() === 'move:{"pr":105,"head":"h105","to":"on_review_site"}' && (await laneOf(page, 105)) === 'on_review_site', writes(s).join(' | '));
     await ctx.close();
   }
   {

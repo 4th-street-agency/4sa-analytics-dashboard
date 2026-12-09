@@ -19,7 +19,7 @@
   --ring: var(--acc-ink);
   --good: oklch(48% 0.13 150); --bad: oklch(55% 0.19 28); --warn-ink: oklch(52% 0.12 60);
   --good-soft: oklch(94% 0.045 150); --bad-soft: oklch(94% 0.04 28); --warn-soft: oklch(93% 0.05 60);
-  /* Information blue: the review board's On the review site lane and its New page tag. */
+  /* Information blue: the review board's Ready to review lane and its New page tag. */
   --info: oklch(50% 0.14 250); --info-soft: oklch(94% 0.04 250);
   --shadow-card: none;
   --shadow-lift: 0 2px 4px rgba(0,0,0,.05), 0 14px 32px -12px rgba(0,0,0,.20);
