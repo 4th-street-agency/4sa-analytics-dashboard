@@ -273,8 +273,8 @@ async function funnels(q: Query, envName: string, w: Window, tz: string, interna
 }
 
 // ---------- Building the Proto.data shape ----------
-interface Attr { channel: string; source: string; medium: string; campaign: string; referrer: string; platform: string | null }
-function attr(r: { channel: string | null; referrer_host: string | null; utm_source: string | null; utm_medium?: string | null; utm_campaign?: string | null }): Attr {
+export interface Attr { channel: string; source: string; medium: string; campaign: string; referrer: string; platform: string | null }
+export function attr(r: { channel: string | null; referrer_host: string | null; utm_source: string | null; utm_medium?: string | null; utm_campaign?: string | null }): Attr {
   const channel = r.channel || 'Unassigned';
   return {
     channel,

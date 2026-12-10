@@ -2,6 +2,18 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [0.20.0] 2026-12-10: Traffic and leads for agents
+
+### Added
+
+- **`get_traffic`, a read-only agent tool for visits and sources.** For a date range (`from` and `to`, or `days`, default the last 28), it gives visitors, sessions and pageviews with the calls, form sends and email clicks on each row, as the total or by day, page or source (channel, source, medium, campaign). The previous range of the same length comes with it. `path` limits it to visitors who viewed one page (`match: starts` for a section). `conversionPath` counts the visitors who reached a page, such as a thank you page, as conversions, by source and by landing page. Each visitor counts once, under the source of their first visit in the range, and test traffic, internal traffic and removed leads are left out, so with no filter the numbers equal the Traffic and Leads pages.
+- **`list_leads`, a read-only agent tool for the lead log.** Every call, form send and email click in a date range, newest first, with the time, page, landing page, source, device and the number, address or form name, and whether the site counts that kind as a lead. No visitor is identified. Filters: `kind`, `path`, `limit` (up to 500).
+- **The agent connection's instructions point at the A/B tools.** `list_ab_tests` and `get_ab_test` already give each version's visitors, leads, conversion rate and the verdict; the instructions now name them next to the two new tools.
+
+Both tools are free and read only, so read-only agent keys get them too. The tool list is 61 tools.
+
+**Action needed:** none. Update the package; no migration or setting changes.
+
 ## [0.19.3] 2026-12-10: Ready to review
 
 ### Changed

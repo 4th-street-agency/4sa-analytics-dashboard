@@ -3,12 +3,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CORE_TOOLS, coreToolProblems } from './core-tools.mjs';
 
-test('there are 59 core tools, none twice', () => {
-  assert.equal(CORE_TOOLS.length, 59);
-  assert.equal(new Set(CORE_TOOLS).size, 59);
+test('there are 61 core tools, none twice', () => {
+  assert.equal(CORE_TOOLS.length, 61);
+  assert.equal(new Set(CORE_TOOLS).size, 61);
 });
 
-test('the 59 plus 2 of a site\'s own pass', () => {
+test('the 61 plus 2 of a site\'s own pass', () => {
   assert.deepEqual(coreToolProblems([...CORE_TOOLS, 'lead_service_a', 'lead_service_b']), { missing: [], twice: [] });
 });
 
