@@ -83,6 +83,14 @@ test('bad windows answer a tool error with the dashboard words, and days over 36
   assert.equal(g.inputSchema.properties.days.maximum, 365);
   assert.equal(l.inputSchema.properties.days.maximum, 365);
   assert.deepEqual([l.inputSchema.properties.limit.minimum, l.inputSchema.properties.limit.maximum], [1, 500]);
+  // The call itself is refused too: arguments are checked against the schema before a tool runs.
+  for (const name of ['get_traffic', 'list_leads']) {
+    const over = await tool(env, name, { days: 400 });
+    assert.equal(over.isError, true, `${name}: 400 days is refused`);
+    assert.match(over.data.error, /at most 365/);
+  }
+  const many = await tool(env, 'list_leads', { limit: 501 });
+  assert.equal(many.isError, true, 'list_leads: limit 501 is refused');
 });
 
 test('list_leads answers the leads without any visitor id', async () => {
