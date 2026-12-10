@@ -2,11 +2,16 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
-## [0.19.3] 2026-12-09: Ready to review
+## [0.19.3] 2026-12-10: Ready to review
 
 ### Changed
 
 - **The review board's "On the review site" lane is now "Ready to review".** The same words show on the page map's board strip, on a queued page's pill, and in the Move to menu ("Move to Ready to review"). Sentences about the review site itself keep their wording, for example "Preview opens once this is on the review site." and the "On the review site" label on a comment left there. The column value stays `on_review_site` in the API, the database and the MCP `list_review_queue` tool, so nothing that reads the board changes.
+
+### Fixed
+
+- **INSTALL, step 13: Vercel's sign-in protection on the review site.** Item 6 no longer offers a custom subdomain on the `review` branch as a way around Vercel Authentication. Standard Protection covers custom domains on preview branches too, so the fix is to turn Vercel Authentication off for the project, or use a plan or setting that leaves the review address unprotected. "Verify before telling the client" now says that a 302 to `vercel.com/sso-api` means the protection is on again.
+- **INSTALL, step 13: check a setting saved.** `vercel env update` without `--yes` can end without saving and without an error. Items 3 and 6 now say to check each setting's `updatedAt` (names and dates only, never values) and redeploy Production after any change to `GITHUB_TOKEN` or `GITHUB_WEBHOOK_SECRET`.
 
 **Action needed:** none. Update the package; no migration or setting changes.
 

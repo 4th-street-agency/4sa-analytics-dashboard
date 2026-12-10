@@ -395,7 +395,7 @@ Every change to a setting below needs the Owner's yes, as in step 7. Refer to se
    - Contents: read and write
 
    Contents write is needed to move the `review` and `review-build` branches. The dashboard writes only those two. If the client's GitHub plan allows it, protect main as well. If GitHub later stops accepting the token, the board says so and nothing else breaks.
-3. **Set three settings on Production.** `GITHUB_REPO` (as `owner/name`), `GITHUB_TOKEN` and `GITHUB_WEBHOOK_SECRET` (a long random string the Owner makes). The Owner pastes the values at the prompt, never into chat.
+3. **Set three settings on Production.** `GITHUB_REPO` (as `owner/name`), `GITHUB_TOKEN` and `GITHUB_WEBHOOK_SECRET` (a long random string the Owner makes). The Owner pastes the values at the prompt, never into chat. Then check each one saved: `vercel env update` without `--yes` can end without saving and without an error. List the names and their dates, never the values, with `vercel api "/v10/projects/<project>/env?teamId=<team>" | jq '.envs[] | {key, target, updatedAt}'` and confirm each `updatedAt` is from the last few minutes. Redeploy Production afterwards, because a deploy reads its settings when it starts. Do the same after any later change to `GITHUB_TOKEN` or `GITHUB_WEBHOOK_SECRET`.
 4. **Add the webhook** in the repo's GitHub settings. The payload URL is `https://<live domain>/admin/api/github`, on the exact host the site serves with no redirect, because GitHub does not follow redirects. The content type is `application/json` and the secret is the `GITHUB_WEBHOOK_SECRET` value. The events are Pull requests, Pushes and Deployment statuses. Then open Recent deliveries and check the first one answers 200.
 5. **Set Vercel's Ignored Build Step**, so the intermediate `review-build` branch never deploys. In the project's Settings, Git, Ignored Build Step, use a custom command. Exit 0 skips the build and exit 1 builds. The command is:
 
@@ -404,7 +404,7 @@ Every change to a setting below needs the Owner's yes, as in step 7. Refer to se
    ```
 
    If the project already has an Ignored Build Step command, combine the two so that if either one skips, the build skips. For example, `[ "$VERCEL_GIT_COMMIT_REF" = "review-build" ] || <existing command>`, where the existing command exits 0 to skip. This changes which branches build. It does not change the live site.
-6. **The v0.17.0 review branch settings stand.** Create the `review` branch once by pushing it, so Vercel gives it its fixed branch address, `<project>-git-review-<team>.vercel.app`. Open that address in a signed-out browser. If it loads, even to a 404, it is reachable. If Vercel's own sign-in protection stops it, the Owner chooses between a custom subdomain assigned to the `review` branch and turning that protection off for the project. Do not leave Vercel Authentication on in front of a client. Then, in Vercel, Environment Variables:
+6. **The v0.17.0 review branch settings stand.** Create the `review` branch once by pushing it, so Vercel gives it its fixed branch address, `<project>-git-review-<team>.vercel.app`. Open that address in a signed-out browser. If it loads, even to a 404, it is reachable. If Vercel's own sign-in protection stops it, the Owner turns Vercel Authentication off for the project (Settings, Deployment Protection), or uses a plan or protection setting that leaves that address unprotected. A custom subdomain assigned to the `review` branch does not get around it: Standard Protection covers custom domains on preview branches as well, and on one site such a subdomain stayed behind Vercel's sign-in until protection was turned off for the project. Do not leave Vercel Authentication on in front of a client; the review site's own gate keeps it private. After changing any setting below, check it saved and redeploy, as in item 3. Then, in Vercel, Environment Variables:
    - `DATABASE_URL`, `ANALYTICS_SECRET`, `RESEND_API_KEY`, `ADMIN_EMAIL_FROM` and `ANALYTICS_ALLOWLIST`, each for the Preview environment and the git branch `review` only, with the same value as Production. `ANALYTICS_SECRET` must be the Production value. The CLI form, which prints nothing, is `vercel env add <NAME> preview review`.
    - `ANALYTICS_REVIEW_SITE=1` on `review` only. Never on Production or other Preview branches. Anything other than exactly `1` leaves the gate off.
    - `ANALYTICS_REVIEW_URL` on Production: the review site's address, with `https://` and no trailing path.
@@ -437,6 +437,8 @@ curl -sI https://<review address>/some-page
 #    expect: 307, location: /admin/?next=/some-page (or /admin/?next=%2Fsome-page)
 #    The 307 may say x-robots-tag: noindex (Vercel's own header on a .vercel.app address) or have no
 #    x-robots-tag at all: Vercel does not add the gate's headers to a redirect. That is expected.
+#    A 302 to https://vercel.com/sso-api means Vercel Authentication is on again in front of the review
+#    site. Turn it off as in step 13, item 6, then run this again.
 
 # 2. A wrong key gets the same answer.
 curl -sI -H 'cookie: a_review_key=wrong' https://<review address>/some-page
