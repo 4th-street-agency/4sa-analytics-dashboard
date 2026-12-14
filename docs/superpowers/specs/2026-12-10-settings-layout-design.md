@@ -1,6 +1,6 @@
 # Settings layout: design
 
-Status: direction A (one card per group) picked by Isaac on 2026-12-10. Short design, awaiting approval.
+Status: direction B (two columns) picked by Isaac on 2026-12-14, with a small status pill on each row, polished with the impeccable polish pass. Isaac asked for the PR directly.
 
 ## Why
 
@@ -8,12 +8,13 @@ The Settings pages feel cramped, Connections most of all (Isaac, 2026-12-10, fro
 
 ## Goals
 
-- Connections becomes one card per group, each with a title and a one-line description:
+- Connections becomes four sections in two columns: the section's title and a one-line description on the left, its rows on the right. One column when the page is narrow.
   - **Your site and search:** Your site, Search Console.
   - **Platforms:** Monid, Embeddings, PageSpeed Insights, Scheduled jobs.
   - **Agent access:** the URL with Copy URL, the keys, Create agent key. This is its own card now, taken out of the Platforms list.
   - **Dashboard:** Tracking, Database, Email, Time zone, Internal traffic.
-  - The note "Keys are kept in your hosting settings..." stays, under the last card.
+  - The note "Keys are kept in your hosting settings..." stays, under the last section.
+- Status stays a small pill at the top right of each row, never a bar across it (Isaac, 2026-12-14: the B sketch stretched it across the row).
 - Every row gets room. The name and status pill sit on the first line, the description on its own line, the setting names (`Uses MONID_API_KEY`) on a quieter line of their own, then the row's buttons. Rows have 16px padding and an 8px gap before the buttons.
 - The same row and spacing rules apply to the other four Settings pages:
   - Company: more space between fields.
@@ -33,8 +34,8 @@ The Settings pages feel cramped, Connections most of all (Isaac, 2026-12-10, fro
 
 ## Approaches
 
-- **A, one card per group** (picked). It matches how the dashboard's other pages already use cards and needs no new layout pattern.
-- B, two columns (group title on the left, rows on the right). It is calmer on wide screens but needs a separate narrow layout, and no other page uses it.
+- A, one card per group. It matches how the dashboard's other pages already use cards and needs no new layout pattern. Picked on 2026-12-10, then replaced by B.
+- **B, two columns** (picked 2026-12-14). Group title on the left, rows on the right. It is calmer on wide screens and needs a one-column fallback when narrow.
 
 ## Left to the builder
 
