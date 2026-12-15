@@ -230,6 +230,8 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     ok('r2 pages: the Run all popover lists prompts, platforms, this month and the cost', /Prompts/.test(await rp.innerText()) && /This month/.test(await rp.innerText()) && /\$0\.12/.test(await rp.innerText()));
     await rp.getByRole('button', { name: /^Run \d+ prompts now/ }).click();
     await page.waitForFunction(() => /Checked \d+ of \d+/.test(document.querySelector('[data-pr-msg]').textContent));
+    // The status line is written just before the prompts are asked for again, so give that request time to arrive.
+    for (let i = 0; i < 50 && s.promptGets <= getsBefore; i++) await page.waitForTimeout(100);
     ok('r2 pages: run all loops until nothing is left: two POSTs with one since, then the prompts are read again', s.runAllCalls === 2 && s.runAllBodies[0].since === s.runAllBodies[1].since && !!s.runAllBodies[0].since && s.promptGets > getsBefore, JSON.stringify({ calls: s.runAllCalls, gets: [getsBefore, s.promptGets] }));
     ok('r2 pages: a status line says how many were checked', /Checked 2 of 2/.test(await page.locator('[data-pr-msg]').innerText()), await page.locator('[data-pr-msg]').innerText());
     // The schedule saves the cadence.
