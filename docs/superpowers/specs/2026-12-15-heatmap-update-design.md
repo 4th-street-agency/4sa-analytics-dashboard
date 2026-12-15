@@ -98,6 +98,8 @@ Rules for all of Phase 2: new columns may be empty, old trackers keep working, a
 - Production stays the default. `env: preview` stays, only when asked for, because testing a site before launch uses it.
 - The cache lives in the server's memory, so Phase 1 has no migration.
 - Retention stays 90 days. Two ranges of two weeks fit.
+- Found while planning: a button 6 or more levels deep and its inner parts are stored under paths that do not line up. They become one row when the live page can be read, and stay apart when it cannot, because merging on the path alone could join two different cards.
+- Compare is in the agent tool only for now. The admin page gets no compare control in this release.
 
 ## Acceptance checks for Phase 1
 
