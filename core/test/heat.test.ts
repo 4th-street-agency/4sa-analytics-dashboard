@@ -1,9 +1,11 @@
 // Heatmaps API: the route's guards (401, 405, 400, 503 before the migration), the page list, click groups, form field
-// clicks, the top elements, scroll bands, the window's day bounds, env, device, test and internal traffic left out, and
-// the heat-retention job. Nothing reaches the network.
+// clicks, the top elements, scroll bands and reach, clicks and pageviews per device, the small sample note, names from the
+// live page, the running A/B test, the window's day bounds, env, device, test and internal traffic left out, and the
+// heat-retention job. Nothing reaches the network.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { heatDays, heatmaps, heatRetentionJob, RETENTION_BATCH } from '../server/heat.ts';
+import { clearPageCache } from '../server/heat-page.ts';
 import { jobIds } from '../server/jobs.ts';
 import type { Env, Query } from '../server/shared.ts';
 import { makeEnv, newDb, signIn, SITE } from './helpers.ts';
@@ -22,6 +24,9 @@ async function clicks(q: Query, list: Click[]) {
     }
   }
 }
+const TENS = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+/** The devices part of an answer: [clicks, views] for desktop, tablet and mobile. */
+const devices = (d = [0, 0], t = [0, 0], m = [0, 0]) => ({ desktop: { clicks: d[0], views: d[1] }, tablet: { clicks: t[0], views: t[1] }, mobile: { clicks: m[0], views: m[1] } });
 let pvn = 0;
 interface Scroll { ts?: string; env?: string; path?: string; device?: string; depth: number; test?: boolean; internal?: boolean }
 async function scrolls(q: Query, list: Scroll[]) {
@@ -89,8 +94,9 @@ test('no clicks at all: path is null, everything is empty, scroll has zero share
   const r = await call();
   assert.equal(r.status, 200);
   assert.deepEqual(r.body, {
-    ok: true, from: '2026-09-23', to: '2026-10-20', device: 'desktop', pages: [], path: null, total: 0, fallback: 0, fields: 0, clicks: [], elements: [],
-    scroll: { views: 0, bands: [25, 50, 75, 100].map(pct => ({ pct, reached: 0, share: 0 })) }, retentionDays: 90
+    ok: true, from: '2026-09-23', to: '2026-10-20', device: 'desktop', pages: [], path: null, devices: devices(), total: 0, small: true, names: 'path', runningTest: null,
+    fallback: 0, fields: 0, clicks: [], elements: [],
+    scroll: { views: 0, bands: [25, 50, 75, 100].map(pct => ({ pct, reached: 0, share: 0 })), reach: TENS.map(pct => ({ pct, reached: 0, share: 0 })) }, retentionDays: 90
   });
 });
 
@@ -109,7 +115,7 @@ test('pages order by clicks then path; the path defaults to the first; clicks gr
   ]);
   const r = await call();
   assert.equal(r.status, 200);
-  assert.deepEqual(r.body.pages, [{ path: '/services', clicks: 9 }, { path: '/about', clicks: 2 }, { path: '/pricing', clicks: 2 }, { path: '/', clicks: 1 }]);
+  assert.deepEqual(r.body.pages, [['/services', 9], ['/about', 2], ['/pricing', 2], ['/', 1]].map(([path, n]) => ({ path, clicks: n, devices: devices([n as number, 0]) })));
   assert.equal(r.body.path, '/services');
   assert.equal(r.body.total, 9);
   assert.equal(r.body.fields, 3);
@@ -120,7 +126,8 @@ test('pages order by clicks then path; the path defaults to the first; clicks gr
   assert.deepEqual(fields.map((c: any) => [c.rx, c.ry, c.x, c.y, c.n]), [[null, null, 0.33, 400, 2], [null, null, 0.33, 520, 1]], 'field clicks group by x to 2 places and y to 10 px');
   assert.deepEqual(r.body.clicks.map((c: any) => c.n), [4, 2, 2, 1], 'most clicked first');
   assert.deepEqual(r.body.elements, [
-    { s: '#cta', count: 4, share: 0.444 }, { s: '#email', count: 3, share: 0.333 }, { s: 'nav > a:nth-of-type(2)', count: 2, share: 0.222 }
+    { s: '#cta', count: 4, share: 0.444, label: '#cta', labelExact: false, interactive: 'unknown' }, { s: '#email', count: 3, share: 0.333, label: '#email', labelExact: false, interactive: 'yes' },
+    { s: 'nav > a:nth-of-type(2)', count: 2, share: 0.222, label: 'Link 2, in menu bar', labelExact: false, interactive: 'yes' }
   ]);
 });
 
@@ -155,7 +162,7 @@ test('device, env, test and internal rows are kept apart', async () => {
   assert.deepEqual(desk.body.elements.map((e: any) => e.s), ['a']);
   assert.equal(desk.body.total, 3);
   assert.equal(desk.body.scroll.views, 1);
-  assert.deepEqual(desk.body.pages, [{ path: '/', clicks: 6 }], 'the page list counts every device, production only, not test or internal');
+  assert.deepEqual(desk.body.pages, [{ path: '/', clicks: 6, devices: devices([3, 1], [1, 0], [2, 1]) }], 'the page list counts every device, production only, not test or internal');
   const mob = await call('?device=mobile');
   assert.deepEqual([mob.body.device, mob.body.total, mob.body.elements[0].s, mob.body.scroll.views], ['mobile', 2, 'b', 1]);
   const tab = await call('?device=tablet');
@@ -186,9 +193,83 @@ test('scroll bands: depths 10, 30, 60 and 100 reach 25% 3 of 4, 50% 2 of 4, 75% 
   await scrolls(q, [{ path: '/about', depth: 100 }]);
   const r = await call();
   assert.equal(r.body.path, '/services');
-  assert.deepEqual(r.body.scroll, { views: 4, bands: [
+  assert.deepEqual(r.body.scroll.bands, [
     { pct: 25, reached: 3, share: 0.75 }, { pct: 50, reached: 2, share: 0.5 }, { pct: 75, reached: 1, share: 0.25 }, { pct: 100, reached: 1, share: 0.25 }
-  ] });
+  ]);
+  assert.equal(r.body.scroll.views, 4);
+  assert.deepEqual(r.body.scroll.reach, [4, 3, 3, 2, 2, 2, 1, 1, 1, 1].map((reached, i) => ({ pct: TENS[i], reached, share: reached / 4 })), 'and every tenth of the page');
+});
+
+test('device counts add up to the page total, and views per device come from scroll rows', async () => {
+  const { q, call } = await setup();
+  await clicks(q, [{ n: 3 }, { device: 'tablet' }, { device: 'mobile', n: 2 }, { path: '/b', device: 'mobile', n: 4 }, { path: '/b', device: 'mobile', env: 'preview', n: 9 }]);
+  await scrolls(q, [{ depth: 10 }, { depth: 20 }, { depth: 30, device: 'mobile' }, { depth: 30, path: '/no-clicks' }, { depth: 30, internal: true }]);
+  const r = await call();
+  assert.deepEqual(r.body.pages, [{ path: '/', clicks: 6, devices: devices([3, 2], [1, 0], [2, 1]) }, { path: '/b', clicks: 4, devices: devices([0, 0], [0, 0], [4, 0]) }]);
+  for (const p of r.body.pages) assert.equal(Object.values(p.devices).reduce((a: number, d: any) => a + d.clicks, 0), p.clicks);
+  assert.deepEqual(r.body.devices, r.body.pages[0].devices);
+  assert.deepEqual((await call('?path=/no-clicks')).body.devices, devices([0, 1]), 'a page with pageviews and no clicks still says so');
+});
+
+test('small sample: fewer than 100 pageviews or 50 clicks on the page and device', async () => {
+  const { q, call } = await setup();
+  const add = async (path: string, views: number, n: number) => { await clicks(q, [{ path, n }]); await scrolls(q, Array.from({ length: views }, () => ({ path, depth: 50 }))); };
+  await add('/ok', 100, 50);
+  await add('/few-views', 99, 50);
+  await add('/few-clicks', 100, 49);
+  assert.deepEqual(await Promise.all(['/ok', '/few-views', '/few-clicks'].map(async p => (await call('?path=' + p)).body.small)), [false, true, true]);
+  assert.equal((await call('?path=/ok&device=mobile')).body.small, true, 'the other devices do not count');
+});
+
+test('grouping happens before the cut to 20', async () => {
+  const { q, call } = await setup();
+  const at = 'main:nth-of-type(1) > ';
+  await clicks(q, [...Array.from({ length: 25 }, (_, i) => ({ s: `${at}button:nth-of-type(1) > span:nth-of-type(${i + 1})` })), ...Array.from({ length: 20 }, (_, i) => ({ s: `${at}a:nth-of-type(${i + 1})`, n: 2 }))]);
+  const r = await call();
+  assert.equal(r.body.elements.length, 20);
+  assert.deepEqual([r.body.elements[0].s, r.body.elements[0].count, r.body.elements[0].share, r.body.total], [`${at}button:nth-of-type(1)`, 25, 0.385, 65]);
+});
+
+const LIVE = '<!doctype html><html><body><main><section><h2>Plans</h2><a href="/quote">Get a quote</a></section></main></body></html>';
+async function withPage(answer: () => Response | Promise<Response> = () => new Response(LIVE)) {
+  clearPageCache();
+  const calls: string[] = [];
+  const s = await setup({ fetch: (async (input: any) => { calls.push(String(input)); return answer(); }) as typeof fetch });
+  for (const env of ['production', 'preview']) await clicks(s.q, [{ env, path: '/pricing', s: 'main:nth-of-type(1) > section:nth-of-type(1) > a:nth-of-type(1)', n: 2 }]);
+  return { ...s, calls };
+}
+
+test('names come from the live page only with labels=1, for production', async () => {
+  const { call, calls } = await withPage();
+  const plain = await call();
+  assert.deepEqual([plain.body.names, plain.body.elements[0].label, calls.length], ['path', 'Link 1, in section 1', 0], 'no labels, no fetch');
+  const preview = await call('?labels=1&env=preview');
+  assert.deepEqual([preview.body.names, calls.length], ['path', 0], 'a preview never reads a page');
+  const r = await call('?labels=1');
+  assert.deepEqual([r.body.names, r.body.elements], ['page', [{ s: 'main:nth-of-type(1) > section:nth-of-type(1) > a:nth-of-type(1)', count: 2, share: 1, label: 'Get a quote (Plans)', labelExact: true, interactive: 'yes' }]]);
+  assert.deepEqual(calls, ['https://sample.test/pricing']);
+  assert.equal((await call('?labels=1&device=mobile')).body.names, 'path', 'no clicks on this device, so nothing to name');
+});
+
+test('with the page refused, redirected or broken, the heatmap still answers with the paths in words', async () => {
+  for (const answer of [() => new Response('no', { status: 503 }), () => new Response('', { status: 302, headers: { location: '/' } }), () => { throw new Error('down'); }]) {
+    const { call } = await withPage(answer);
+    const r = await call('?labels=1');
+    assert.equal(r.status, 200);
+    assert.deepEqual([r.body.names, r.body.total, r.body.elements[0].label, r.body.elements[0].labelExact], ['path', 2, 'Link 1, in section 1', false]);
+  }
+});
+
+test('a running test on the page is named, until it stops', async () => {
+  const { q, call } = await setup();
+  await clicks(q, [{ path: '/pricing' }]);
+  await q(`INSERT INTO a_ab_tests (id, name, control_path, variants, status, created_by) VALUES ('abcdef1234', 'Pricing headline', '/pricing', '[]', 'running', 'x'), ('abcdef9999', 'Other', '/about', '[]', 'running', 'x')`);
+  assert.deepEqual((await call()).body.runningTest, { id: 'abcdef1234', name: 'Pricing headline' });
+  await q(`UPDATE a_ab_tests SET status = 'stopped'`);
+  assert.equal((await call()).body.runningTest, null);
+  await q('DROP TABLE a_ab_tests');
+  const r = await call();
+  assert.deepEqual([r.status, r.body.runningTest], [200, null], 'and without the A/B tables the heatmap still answers');
 });
 
 test('the click list stops at 3000 groups', async () => {
