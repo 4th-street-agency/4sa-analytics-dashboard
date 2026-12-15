@@ -20,7 +20,9 @@ All notable changes to this package are documented here. The format follows [Kee
 ### Good to know
 
 - A button nested 6 or more levels deep joins its inner parts only when the live page can be read. Otherwise they stay separate rows, because joining them could mix two different buttons.
-- The first look at a page's heatmap fetches that page from the live site. Nothing that records clicks has changed.
+- A page whose HTML has mistakes a browser would repair, such as a tag that is never closed, gets approximate names only. So does a page that now redirects or is gone.
+- For agents, `labelExact` means the name matches the page's HTML. A script that adds elements to the page can shift it. The Heatmaps page checks for this and marks the name approximate.
+- The first look at a page's heatmap fetches that page from the live site, never `/admin` or `/api`. Nothing that records clicks has changed.
 
 **Action needed:** none. Update the package; no migration or setting changes.
 

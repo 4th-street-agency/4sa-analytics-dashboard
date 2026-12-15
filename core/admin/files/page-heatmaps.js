@@ -64,8 +64,7 @@
   const acts = n => isControl(n) || (n.localName === 'area' && n.hasAttribute('href')) || (/^(audio|video)$/.test(n.localName) && n.hasAttribute('controls')) || n.hasAttribute('onclick')
     || ACT_ROLES.test(collapse(n.getAttribute('role')).split(' ')[0].toLowerCase()) || (n.hasAttribute('tabindex') && parseInt(n.getAttribute('tabindex'), 10) >= 0);
   function interactiveOf(el) {
-    if (isField(el)) return true;
-    for (let n = el; n && n.nodeType === 1 && n.localName !== 'body'; n = n.parentElement) if (acts(n)) return true;
+    for (let n = el; n && n.nodeType === 1 && n.localName !== 'body'; n = n.parentElement) if (acts(n) || isField(n)) return true;
     return false;
   }
   function nameOf(doc, el) {
