@@ -1,7 +1,7 @@
 // Heatmap rows as controls: the tracker's click paths, grouped into one row per button or link, named as the page names
 // it, and marked interactive or not. Pure: heat.ts reads the rows and the page (heat-page.ts) and hands both in.
 //   groupRows(rows, total, body)  every group, most clicks first, then by path. body null: the page could not be read.
-//   keyedRows(rows, total, body)  the same by key. One page and one path always give one key, so two ranges line up.
+//   keyedRows(rows, total, body)  the same, in that order, by key. One page and one path always give one key, so two ranges line up.
 // How a path becomes a row:
 //   One match on the page: the row is the nearest a, button, summary, label, or role button or link, at or above it; else
 //   the element itself. Rows are told apart by element, not by path: two deep buttons can share one path.
@@ -155,6 +155,8 @@ function spotOf(r: RawRow, body: PageNode | null): Spot {
   return at[0] && settled(at[0]) ? on(at[0], false) : lost('yes', s.split(' > ').slice(0, last + 1).join(' > '));
 }
 
+const order = (a: HeatElement, b: HeatElement) => b.count - a.count || (a.s < b.s ? -1 : a.s > b.s ? 1 : a.label < b.label ? -1 : 1);
+
 export function keyedRows(rows: RawRow[], total: number, body: PageNode | null): Map<string, HeatElement> {
   const out = new Map<string, HeatElement>();
   const names = new Map<string, string>();
@@ -173,9 +175,7 @@ export function keyedRows(rows: RawRow[], total: number, body: PageNode | null):
     if (at.interactive !== e.interactive && e.interactive === 'no') e.interactive = at.interactive;
   }
   for (const e of out.values()) e.share = total ? r3(e.count / total) : 0;
-  return out;
+  return new Map([...out].sort((a, b) => order(a[1], b[1])));
 }
 
-const order = (a: HeatElement, b: HeatElement) => b.count - a.count || (a.s < b.s ? -1 : a.s > b.s ? 1 : a.label < b.label ? -1 : 1);
-
-export const groupRows = (rows: RawRow[], total: number, body: PageNode | null): HeatElement[] => [...keyedRows(rows, total, body).values()].sort(order);
+export const groupRows = (rows: RawRow[], total: number, body: PageNode | null): HeatElement[] => [...keyedRows(rows, total, body).values()];

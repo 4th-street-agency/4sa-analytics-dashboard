@@ -21,11 +21,16 @@
 //   scroll    views: pageviews with a scroll depth; bands: how many reached 25, 50, 75 and 100 percent, and the share;
 //             reach: the same for every tenth of the page
 //   fallback  always 0 here; the admin page counts the clicks it had to place by page position
+// For the agent tool (mcp.ts get_heatmap) only:
+//   keptFrom(env, tz)   the first day whose rows are all still stored
+//   readPositions(...)  clicks by place on the page: x in whole percent of its width, y to 10 px, at most POSITIONS_MAX
+//   compareHeat(...)    an earlier range against a Heat: each control's share and clicks per 100 pageviews, and the reach,
+//                       now minus before. A figure with nothing to work it out from is null, never 0.
 // Retention: the heat-retention job (daily) deletes rows older than ANALYTICS_HEAT_DAYS (1 to 365, default 90) from
 // both tables, RETENTION_BATCH rows a statement, until a batch is short or the run's time is up.
-import { timezone, windowOf } from './data.ts';
+import { addDays, localDate, timezone, windowOf } from './data.ts';
 import { siteOrigin } from './gaps.ts';
-import { groupRows, type HeatElement, type RawRow } from './heat-elements.ts';
+import { groupRows, keyedRows, type HeatElement, type RawRow } from './heat-elements.ts';
 import { pageTree } from './heat-page.ts';
 import type { PageNode } from './html-tree.ts';
 import { registerJob, type Job, type JobContext } from './jobs.ts';
@@ -34,6 +39,7 @@ import { db, guard, json, nowOf, sessionEmail, signedOut, text, type Env, type Q
 export const PAGES_MAX = 200;
 export const CLICKS_MAX = 3000;
 export const ELEMENTS_MAX = 20;
+export const POSITIONS_MAX = 100;
 export const DEFAULT_HEAT_DAYS = 90;
 export const RETENTION_BATCH = 5000;
 export const DEVICES = ['desktop', 'tablet', 'mobile'] as const;
@@ -53,6 +59,7 @@ const refuse = (status: number, message: string) => json({ ok: false, message },
 const num = (v: unknown) => Number(v) || 0;
 const nul = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
+const r1 = (v: number) => Math.round(v * 10) / 10;
 
 /** ANALYTICS_HEAT_DAYS: how many days heat rows are kept, a whole number from 1 to 365. Anything else is 90. */
 export function heatDays(env: Env): number {
@@ -61,6 +68,10 @@ export function heatDays(env: Env): number {
   const n = Number(raw);
   return n >= 1 && n <= 365 ? n : DEFAULT_HEAT_DAYS;
 }
+
+/** The first day, in the site's time zone, whose rows are all still stored. The retention job removes rows by the hour they
+ * were stored, so the day it has reached is no longer whole. */
+export const keptFrom = (env: Env, tz: string): string => addDays(localDate(new Date(nowOf(env).getTime() - heatDays(env) * 86_400_000 - 1), tz), 1);
 
 /** The page a path names: no query string, no fragment, no trailing slash (except "/"). Null when it is not a path. */
 export function cleanHeatPath(raw: string): string | null {
@@ -103,6 +114,8 @@ const CLICKS_SQL = `WITH c AS (
 const TOTALS_SQL = `SELECT count(*)::int AS total, (count(*) FILTER (WHERE rx IS NULL))::int AS fields FROM a_heat_clicks WHERE ${PAGE}`;
 const ELEMENTS_SQL = `SELECT selector AS s, (rx IS NULL) AS field, count(*)::int AS n FROM a_heat_clicks WHERE ${PAGE}
   GROUP BY 1, 2 ORDER BY n DESC, 1, 2`;
+const POSITIONS_SQL = `SELECT round(px::numeric * 100)::int AS x, (round(py / 10.0) * 10)::int AS y, count(*)::int AS n FROM a_heat_clicks
+  WHERE ${PAGE} AND px IS NOT NULL AND py IS NOT NULL GROUP BY 1, 2 ORDER BY n DESC, 2, 1 LIMIT ${POSITIONS_MAX}`;
 const SCROLL_SQL = `SELECT count(*)::int AS views, ${[...new Set([...BANDS, ...REACH])].map(b => `(count(*) FILTER (WHERE depth >= ${b}))::int AS b${b}`).join(', ')}
   FROM a_heat_scroll WHERE ${PAGE}`;
 
@@ -172,6 +185,59 @@ export async function readHeat(q: Query, env: Env, envName: string, from: string
   out.scroll = scrollOf(scroll[0]);
   out.small = isSmall(out.scroll.views, out.total);
   return out;
+}
+
+// ---------- The agent tool: positions and compare ----------
+
+export async function readPositions(q: Query, envName: string, tz: string, h: Heat): Promise<Array<{ x: number; y: number; n: number }>> {
+  if (h.path === null) return [];
+  return (await q(POSITIONS_SQL, [envName, h.from, h.to, tz, h.path, h.device])).map(r => ({ x: num(r.x), y: num(r.y), n: num(r.n) }));
+}
+
+/** One control in one range. share: of the range's clicks, null when it has none. per100: clicks per 100 pageviews with a
+ * scroll depth, null when it has none. */
+export interface Part { count: number; share: number | null; per100: number | null }
+export interface HeatCompare {
+  from: string; to: string; clicks: number; views: number; small: boolean;
+  elements: Array<{ s: string; label: string; labelExact: boolean; now: Part; before: Part; sharePoints: number | null; per100: number | null }>;
+  reach: Array<{ pct: number; now: number | null; before: number | null; points: number | null }>;
+}
+
+/** now's page and device in an earlier range, and the changes: every control in the top ELEMENTS_MAX of either range. body
+ * is asked once, so both ranges are grouped and named from one read of the page. Null when now has no page. */
+export async function compareHeat(q: Query, envName: string, tz: string, now: Heat, before: { from: string; to: string },
+  body?: (path: string) => Promise<PageNode | null>): Promise<HeatCompare | null> {
+  const { path, device } = now;
+  if (path === null) return null;
+  const base = [envName, before.from, before.to, tz];
+  const [rowsNow, rowsBefore, scrolled] = await Promise.all([readElements(q, [envName, now.from, now.to, tz], path, device), readElements(q, base, path, device), q(SCROLL_SQL, [...base, path, device])]);
+  const tree = body && (rowsNow.length || rowsBefore.length) ? await body(path) : null;
+  const side = (rows: RawRow[], scroll: Heat['scroll']) => {
+    const clicks = rows.reduce((a, r) => a + r.n, 0);
+    return { clicks, scroll, rows: keyedRows(rows, clicks, tree) };
+  };
+  type Side = ReturnType<typeof side>;
+  const a = side(rowsNow, now.scroll), b = side(rowsBefore, scrollOf(scrolled[0]));
+  const rate = (n: number, of: number, per: number) => (of ? n / of * per : null);
+  const change = (x: number | null, y: number | null) => (x === null || y === null ? null : r1(x - y));
+  const part = (x: Side, count: number): Part => {
+    const share = rate(count, x.clicks, 1), per100 = rate(count, x.scroll.views, 100);
+    return { count, share: share === null ? null : r3(share), per100: per100 === null ? null : r1(per100) };
+  };
+  const top = new Set([a, b].flatMap(x => [...x.rows.keys()].slice(0, ELEMENTS_MAX)));
+  const elements = [...top].map(key => {
+    const n = a.rows.get(key), o = b.rows.get(key), e = (n?.labelExact ? n : o?.labelExact ? o : n ?? o) as HeatElement;
+    const x = n?.count ?? 0, y = o?.count ?? 0;
+    return {
+      s: e.s, label: e.label, labelExact: e.labelExact, now: part(a, x), before: part(b, y),
+      sharePoints: change(rate(x, a.clicks, 100), rate(y, b.clicks, 100)), per100: change(rate(x, a.scroll.views, 100), rate(y, b.scroll.views, 100))
+    };
+  }).sort((x, y) => y.now.count - x.now.count || y.before.count - x.before.count || (x.s < y.s ? -1 : 1));
+  const reach = a.scroll.reach.map((x, i) => {
+    const y = b.scroll.reach[i]?.reached ?? 0, n = rate(x.reached, a.scroll.views, 1), o = rate(y, b.scroll.views, 1);
+    return { pct: x.pct, now: n === null ? null : r3(n), before: o === null ? null : r3(o), points: change(rate(x.reached, a.scroll.views, 100), rate(y, b.scroll.views, 100)) };
+  });
+  return { from: before.from, to: before.to, clicks: b.clicks, views: b.scroll.views, small: isSmall(b.scroll.views, b.clicks), elements, reach };
 }
 
 export async function heatmaps(request: Request, env: Env): Promise<Response> {
