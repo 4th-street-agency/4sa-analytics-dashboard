@@ -26,7 +26,7 @@ const META = {
   'section:nth-of-type(2) > div[data-plan="pro"] > button:nth-of-type(1)': { label: 'Button 1, in [data-plan="pro"]', labelExact: false, interactive: 'unknown' },
   'main:nth-of-type(1) > section:nth-of-type(1) > a:nth-of-type(1)': { label: 'Link 1, in section 1', labelExact: false, interactive: 'unknown' },
   'form:nth-of-type(1) > label:nth-of-type(1) > input:nth-of-type(1)': { label: 'Field 1, in label', labelExact: false, interactive: 'yes' },
-  'section:nth-of-type(1)': { label: '<b>Bold</b>', labelExact: true, interactive: 'no' },
+  'p:nth-of-type(1)': { label: '<b>Bold</b>', labelExact: true, interactive: 'no' },
   'footer:nth-of-type(1) > a:nth-of-type(1)': { label: 'Link 1, in footer', labelExact: false, interactive: 'unknown' }
 };
 const FIELD = 'form:nth-of-type(1) > label:nth-of-type(1) > input:nth-of-type(1)';
@@ -39,7 +39,7 @@ const BASE = [
   { s: 'section:nth-of-type(2) > div[data-plan="pro"] > button:nth-of-type(1)', rx: 0.5, ry: 0.5, x: 0.52, y: 900, h: 2400, n: 48 },
   { s: 'main:nth-of-type(1) > section:nth-of-type(1) > a:nth-of-type(1)', rx: 0.5, ry: 0.5, x: 0.3, y: 1500, h: 2400, n: 9 },
   { s: FIELD, rx: null, ry: null, x: 0.4, y: 1860, h: 2400, n: 18 },
-  { s: 'section:nth-of-type(1)', rx: 0.8, ry: 0.2, x: 0.8, y: 120, h: 2400, n: 12 },
+  { s: 'p:nth-of-type(1)', rx: 0.8, ry: 0.2, x: 0.8, y: 60, h: 2400, n: 12 },
   { s: 'footer:nth-of-type(1) > a:nth-of-type(1)', rx: 0.5, ry: 0.5, x: 0.2, y: 2200, h: 2400, n: 7 }
 ];
 const K = { desktop: 1, tablet: 0.75, mobile: 0.5 };

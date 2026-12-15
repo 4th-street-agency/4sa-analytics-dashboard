@@ -52,22 +52,35 @@
   }
   const textOf = el => collapse(rawText(el));
   const closest = (el, sel) => el.closest(sel);
-  const headingIn = el => { const h = el.querySelector(HEADING); return h ? textOf(h) : ''; };
+  // The first heading with text, in page order (an empty heading is passed over).
+  const headingIn = el => { for (const h of el.querySelectorAll(HEADING)) { const t = textOf(h); if (t) return t; } return ''; };
   function controlOf(el) {
     for (let n = el; n && n.nodeType === 1 && n.localName !== 'body'; n = n.parentElement) if (isControl(n)) return n;
     return null;
   }
+  // Does a click here do something? The control tags and roles, an area with a link, audio or video with controls, an
+  // onclick, a tabindex of 0 or more, on the element or an ancestor below body. Only the note uses it, never a name.
+  const ACT_ROLES = /^(button|link|tab|menuitem|menuitemcheckbox|menuitemradio|option|checkbox|radio|switch)$/;
+  const acts = n => isControl(n) || (n.localName === 'area' && n.hasAttribute('href')) || (/^(audio|video)$/.test(n.localName) && n.hasAttribute('controls')) || n.hasAttribute('onclick')
+    || ACT_ROLES.test(collapse(n.getAttribute('role')).split(' ')[0].toLowerCase()) || (n.hasAttribute('tabindex') && parseInt(n.getAttribute('tabindex'), 10) >= 0);
+  function interactiveOf(el) {
+    if (isField(el)) return true;
+    for (let n = el; n && n.nodeType === 1 && n.localName !== 'body'; n = n.parentElement) if (acts(n)) return true;
+    return false;
+  }
   function nameOf(doc, el) {
-    const control = controlOf(el), node = control || el;
+    // A field is named as itself, never by the control around it.
+    const control = isField(el) ? null : controlOf(el), node = control || el;
     const own = collapse(node.getAttribute('aria-label')), title = collapse(node.getAttribute('title'));
     let name;
     if (isField(node)) {
-      const lab = closest(node, 'label') || (node.id ? doc.querySelector(`label[for="${CSS.escape(node.id)}"]`) : null);
+      // A label that points at the field by for comes before the label around it.
+      const lab = (node.id ? Array.from(doc.querySelectorAll('label[for]')).find(l => l.getAttribute('for') === node.id) : null) || closest(node, 'label');
       name = own || title || (lab && textOf(lab)) || collapse(node.getAttribute('placeholder'));
     } else {
       const readable = control || /^(h[1-6]|p|li|span)$/.test(node.localName);
-      const img = node.localName === 'img' ? node : node.querySelector('img[alt]:not([alt=""])');
-      name = own || (readable ? textOf(node) : headingIn(node)) || (img ? collapse(img.getAttribute('alt')) : '') || title;
+      const alt = [node, ...node.querySelectorAll('img')].map(i => (i.localName === 'img' ? collapse(i.getAttribute('alt')) : '')).find(Boolean) || '';
+      name = own || (readable ? textOf(node) : headingIn(node)) || alt || title;
     }
     if (!name) return '';
     let place = '';
@@ -112,12 +125,14 @@
     const out = [], D = x.devices && typeof x.devices === 'object' ? x.devices : {};
     const sizes = DEVICES.map(d => {
       const v = D[d[0]], cl = v && count(v.clicks), vw = v && count(v.views);
-      return cl === null || vw === null || !v ? '' : `${d[1]} ${O().plural(cl, 'click')}, ${O().plural(vw, 'pageview')}.`;
+      if (cl === null || vw === null || !v) return '';
+      return cl > 0 && vw === 0 ? `${d[1]} ${O().plural(cl, 'click')}, pageviews not recorded.` : `${d[1]} ${O().plural(cl, 'click')}, ${O().plural(vw, 'pageview')}.`;
     }).filter(Boolean);
     if (sizes.length) out.push(`<p class="hm-sizes" data-hm-sizes>${c.esc(sizes.join(' '))}</p>`);
     if (x.small === true) {
       const cur = D[device] || {}, views = count(cur.views) !== null ? count(cur.views) : count(x.scroll && x.scroll.views) || 0, clicks = count(cur.clicks) !== null ? count(cur.clicks) : count(x.total) || 0;
-      out.push(`<p class="hm-note" data-hm-small>${c.esc(`Small sample: ${O().plural(views, 'pageview')} and ${O().plural(clicks, 'click')}. Treat this as a hint, not a result.`)}</p>`);
+      const seen = clicks > 0 && views === 0 ? 'pageviews not recorded' : O().plural(views, 'pageview');
+      out.push(`<p class="hm-note" data-hm-small>${c.esc(`Small sample: ${seen} and ${O().plural(clicks, 'click')}. Treat this as a hint, not a result.`)}</p>`);
     }
     const t = x.runningTest;
     if (t && typeof t === 'object' && t.name) out.push(`<p class="hm-note" data-hm-running>${c.esc(`The A/B test ${t.name} is running on this page, so clicks on its versions are mixed here.`)}</p>`);
@@ -267,10 +282,12 @@
       const sx = doc.defaultView ? doc.defaultView.scrollX : 0, sy = doc.defaultView ? doc.defaultView.scrollY : 0;
       let moved = 0, fields = 0;
       const points = [];
+      const away = shownElsewhere();
       (Array.isArray(x.clicks) ? x.clicks : []).forEach(cl => {
         const n = Number(cl.n) || 0; if (!n) return;
         const atPage = () => points.push({ x: (Number(cl.x) || 0) * docW, y: Number(cl.y) || 0, n });
         if (cl.rx == null || cl.ry == null) { fields += n; atPage(); return; }
+        if (away) { atPage(); return; }
         let el = null;
         try { el = doc.querySelector(cl.s); } catch (err) { el = null; }
         const r = el && el.getBoundingClientRect();
@@ -282,6 +299,7 @@
       const bands = (x.scroll && Array.isArray(x.scroll.bands) && x.scroll.views) ? x.scroll.bands : [];
       folds.innerHTML = bands.map(b => `<div class="hm-fold${b.pct === 100 ? ' end' : ''}" data-pct="${+b.pct}"><span>${Proto.c.esc(`${O().pct(b.share)} of pageviews reached here`)}</span></div>`).join('');
       const say = [];
+      if (away) say.push(`The page shown ended on ${away}, not ${path}, so names and outlines are not taken from it, and clicks are drawn at their page positions.`);
       if (moved) say.push(`${O().plural(moved, 'click')} drawn at ${moved === 1 ? 'its' : 'their'} page position because the element changed.`);
       if (fields) say.push(`${O().plural(fields, 'click')} on form fields drawn at ${fields === 1 ? 'its' : 'their'} page position. What people type is never recorded.`);
       if (H === MAX_H) say.push(`The page is drawn to its first ${O().fmt(MAX_H)} px.`);
@@ -294,23 +312,52 @@
     const fieldRows = new Set(), clickRows = new Set();
     fieldRows.known = Array.isArray(x.clicks);
     (fieldRows.known ? x.clicks : []).forEach(cl => { if (cl && typeof cl.s === 'string') (cl.rx == null ? fieldRows : clickRows).add(clean(cl.s)); });
-    // A row whose path matches one element here is read from it: an approximate name takes the page's own name, and an
-    // interactive unknown or no is corrected. Text only; the count, the order and the path under it do not change.
+    // Where the frame ended up, when it is not the page asked for (a redirect): its path, else ''. Trailing slash ignored.
+    const norm = p => String(p).replace(/\/+$/, '') || '/';
+    function shownElsewhere() {
+      try { const u = new URL(doc.URL); return u.origin === location.origin && norm(u.pathname) === norm(path) ? '' : u.pathname; } catch (err) { return '?'; }
+    }
+    // Names and corrections are taken from the frame only when the server read this page (names is page) and the frame
+    // ended on it. Otherwise every row is the server's.
+    const trusted = () => x.names === 'page' && !shownElsewhere();
+    const named = e => typeof e.label === 'string' && e.label !== '';
+    // Each pass starts from the server's row, so a path that stops being unique goes back to what was sent.
+    function reset(b, e) {
+      b.querySelector('.hm-el-n').textContent = named(e) ? e.label : e.s;
+      b.querySelectorAll('.hm-el-note').forEach(n => n.remove());
+      const html = rowNotes(named(e) && e.labelExact === false, e.interactive === 'no');
+      if (html) b.querySelector('.hm-el-s').insertAdjacentHTML('beforebegin', html);
+    }
+    function setNotes(b, approx, noninteractive) {
+      b.querySelectorAll('.hm-el-note').forEach(n => n.remove());
+      const html = rowNotes(approx, noninteractive);
+      if (html) b.querySelector('.hm-el-s').insertAdjacentHTML('beforebegin', html);
+    }
+    // A row whose path matches one element here is read from it: an approximate name takes the page's own name, an
+    // interactive unknown or no is corrected, and an exact name the page contradicts is kept but marked approximate.
+    // Text only; the count, the order and the path under it do not change.
     function refine() {
+      const ok = trusted();
       root.querySelectorAll('[data-hm-el]').forEach(b => {
         const e = (x.elements || [])[+b.dataset.hmEl];
-        if (!e || e.labelExact !== false || typeof e.s !== 'string') return;
+        if (!e) return;
+        reset(b, e);
+        // A path whose attribute value was dropped has a length we do not know, so it is not read from the page.
+        if (!ok || typeof e.s !== 'string' || /\[data-loader-instance-id\]/.test(e.s) || typeof e.labelExact !== 'boolean') return;
         // Field rows are told from the clicks (a field's click has no rx). When that cannot be told, the row is left as sent.
         const asField = fieldRows.has(clean(e.s));
         if (!fieldRows.known || (asField && clickRows.has(clean(e.s)))) return;
         const all = findAll(doc, e.s), hit = all.length === 1 ? all[0] : null;
-        if (!hit || isField(hit) !== asField) return;
-        const name = nameOf(doc, hit), node = controlOf(hit) || hit;
-        const interactive = e.interactive === 'yes' ? 'yes' : isField(node) || isControl(node) ? 'yes' : 'no';
+        if (!hit) return;
+        if (e.labelExact) {
+          if (named(e) && (isField(hit) !== asField || nameOf(doc, hit) !== e.label)) setNotes(b, true, e.interactive === 'no');
+          return;
+        }
+        if (isField(hit) !== asField) return;
+        const name = nameOf(doc, hit);
         if (name) b.querySelector('.hm-el-n').textContent = name;
-        b.querySelectorAll('.hm-el-note').forEach(n => n.remove());
-        const html = rowNotes(!name, interactive === 'no');
-        if (html) b.querySelector('.hm-el-s').insertAdjacentHTML('beforebegin', html);
+        const yes = e.interactive === 'yes' || interactiveOf(hit);
+        setNotes(b, !name, !yes);
       });
     }
     function settle() {
@@ -340,9 +387,15 @@
       root.querySelectorAll('[data-hm-el][aria-pressed]').forEach(o => o.removeAttribute('aria-pressed'));
       if (!e) return;
       if (gone) { notes.innerHTML = `<p>${Proto.c.esc('The page is not shown here, so the element cannot be outlined.')}</p>`; return; }
-      const el = doc ? findAll(doc, e.s)[0] || null : null;
+      const away = shownElsewhere();
+      if (away) { mark.hidden = true; notes.innerHTML = `<p>${Proto.c.esc(`The page shown ended on ${away}, not ${path}, so the element cannot be pointed out.`)}</p>`; return; }
+      // One match is the element. With several, the one whose name is the row's shown name, if exactly one is.
+      const all = findAll(doc, e.s), shown = (b.querySelector('.hm-el-n') || {}).textContent || e.s;
+      const hits = all.length > 1 ? all.filter(n => nameOf(doc, n) === shown) : all;
+      if (all.length > 1 && hits.length !== 1) { mark.hidden = true; notes.innerHTML = `<p>${Proto.c.esc('This path matches more than one place on the page, so it cannot be pointed out.')}</p>`; return; }
+      const el = hits[0] || null;
       const r = el && el.getBoundingClientRect();
-      if (!r || (!r.width && !r.height)) { mark.hidden = true; notes.innerHTML = `<p>${Proto.c.esc(`${(b.querySelector('.hm-el-n') || {}).textContent || e.s} is not on the page any more, so its clicks are drawn at their page position.`)}</p>`; return; }
+      if (!r || (!r.width && !r.height)) { mark.hidden = true; notes.innerHTML = `<p>${Proto.c.esc(`${shown} is not on the page any more, so its clicks are drawn at their page position.`)}</p>`; return; }
       b.setAttribute('aria-pressed', 'true');
       const sx = doc.defaultView.scrollX, sy = doc.defaultView.scrollY;
       Object.assign(mark.style, { left: `${r.left + sx - 4}px`, top: `${r.top + sy - 4}px`, width: `${r.width + 8}px`, height: `${r.height + 8}px` });
