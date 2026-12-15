@@ -15,6 +15,9 @@ const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'];
 // iframes: false, so axe does not wait on the site's page in the frame (it is the site's, not the dashboard's).
 const axeRun = async page => { await page.waitForTimeout(450); return page.evaluate(async tags => (await axe.run({ exclude: [['iframe']] }, { iframes: false, runOnly: { type: 'tag', values: tags } })).violations.map(x => `${x.id}: ${x.nodes.map(n => n.target.join(' ')).slice(0, 3).join(' | ')}`), AXE_TAGS); };
 const wide = page => page.evaluate(() => ({ doc: document.documentElement.scrollWidth, vw: innerWidth }));
+// The test page's clicks over its four pages, as the fixture sums them.
+const PAGES_TOTAL = heatFull().pages.reduce((a, p) => a + p.clicks, 0);
+const DEV = heatFull().devices;
 const MIGRATE = 'Heatmaps need the database migration. Run it (INSTALL.md step 3), then reload.';
 
 const TEST_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Pricing</title><style>
@@ -34,7 +37,7 @@ export function mock(ep, req, url, s, answer) {
   (s.heatGets = s.heatGets || []).push({ device, path: url.searchParams.get('path'), p: url.searchParams.get('p'), labels: url.searchParams.get('labels') });
   if (s.heatStatus) return answer(s.heatStatus, { ok: false, message: MIGRATE });
   if (s.heatEmpty) return answer(200, heatEmpty(device));
-  return answer(200, s.heatSmall ? heatSmall(p) : s.heatOld ? heatOld(device, p) : heatFull(device, p));
+  return answer(200, s.heatSmall ? heatSmall(p) : s.heatOld ? heatOld(device, p) : heatFull(device, p, s.heatExtra || []));
 }
 
 // The site's own pages, same origin as the dashboard: /pricing frames, /denied refuses.
@@ -76,7 +79,7 @@ export async function run({ open, ok, BASE, OUT, AXE, errors }) {
     ok('optimize: the menu runs Content, Optimize, Page map, with the Optimize icon', i >= 0 && m.nav[i + 1] === 'Optimize' && m.nav[i + 2] === 'Page map' && m.icon, m.nav.join(', '));
     ok('optimize: Optimize lists Heatmaps and A/B tests', m.kids.join() === 'Heatmaps,A/B tests', m.kids.join());
     ok('optimize: the summary has one card per page, each a link, with its figures',
-      m.cards.length === 2 && /^Heatmaps Open/.test(m.cards[0]) && /731 clicks on 4 pages/.test(m.cards[0]) && /^A\/B tests Open/.test(m.cards[1]) && /1 test running, of 5 at once\. 1 draft, 1 finished\./.test(m.cards[1]) && /Variant B, 87% likely to be best/.test(m.cards[1]),
+      m.cards.length === 2 && /^Heatmaps Open/.test(m.cards[0]) && m.cards[0].includes(`${PAGES_TOTAL.toLocaleString('en-US')} clicks on 4 pages`) && /^A\/B tests Open/.test(m.cards[1]) && /1 test running, of 5 at once\. 1 draft, 1 finished\./.test(m.cards[1]) && /Variant B, 87% likely to be best/.test(m.cards[1]),
       m.cards.join(' | '));
     ok('optimize: the summary keeps the period control, and reads heatmaps for it and the test list', m.period && m.title === 'Optimize' && s.hits.some(h => h === 'GET heatmaps?p=28') && s.hits.some(h => /^GET data\?/.test(h)), s.hits.join(' | '));
     await page.locator('.pg-op-area').first().click();
@@ -121,18 +124,27 @@ export async function run({ open, ok, BASE, OUT, AXE, errors }) {
       !!by('Pricing (top menu)') && !!by('Contact (top menu)') && !!by('Contact us (footer)') && !!by('Choose (Pro)') && !!by('Email address'), L.rows.map(r => r.name).join(' | '));
     ok('heatmaps: counts and order are the server\'s, however the names were refined', L.rows.map(r => r.count).join() === want.map(e => e.count.toLocaleString('en-US')).join() && L.rows.map(r => r.path).join() === want.map(e => e.s).join(), L.rows.map(r => `${r.name}=${r.count}`).join(' | '));
     ok('heatmaps: a name that stays approximate says "Approximate name", a refined or exact one does not',
-      /Approximate name/.test(by('Link, in section .gone').notes) && !/Approximate name/.test(by('Pricing (top menu)').notes) && !/Approximate name/.test(by('Get a quote').notes), JSON.stringify(L.rows.map(r => [r.name, r.notes])));
+      /Approximate name/.test(by('Link 1, in section 1').notes) && !/Approximate name/.test(by('Pricing (top menu)').notes) && !/Approximate name/.test(by('Get a quote').notes), JSON.stringify(L.rows.map(r => [r.name, r.notes])));
     ok('heatmaps: a click on a non-interactive element says so, in words', /Clicks on a non-interactive element/.test(by('<b>Bold</b>').notes) && !/non-interactive/.test(by('Get a quote').notes), JSON.stringify(by('<b>Bold</b>')));
     ok('heatmaps: a name holding markup shows as text, with no element made from it', by('<b>Bold</b>').bold === 0 && L.rows.some(r => r.name === '<b>Bold</b>'), JSON.stringify(by('<b>Bold</b>')));
     ok('heatmaps: a form field is named from its label, and what was typed never reaches the dashboard', !!by('Email address') && !/typed@/.test(L.html) && !/typed@/.test(L.text), L.html.length + '');
-    ok('heatmaps: the sizes line, per device, under the device buttons', L.sizes === 'Desktop 230 clicks, 820 pageviews. Tablet 11 clicks, 615 pageviews. Mobile 100 clicks, 410 pageviews.', L.sizes);
-    ok('heatmaps: the page picker says the clicks are for all devices', L.pick[0] === '/pricing, 341 clicks, all devices' && L.pick.every(t => /clicks, all devices$/.test(t)), L.pick.join(' | '));
+    ok('heatmaps: the sizes line, per device, under the device buttons', L.sizes === `Desktop ${DEV.desktop.clicks} clicks, ${DEV.desktop.views} pageviews. Tablet ${DEV.tablet.clicks} clicks, ${DEV.tablet.views} pageviews. Mobile ${DEV.mobile.clicks} clicks, ${DEV.mobile.views} pageviews.`, L.sizes);
+    ok('heatmaps: the page picker says the clicks are for all devices', L.pick[0] === `/pricing, ${DEV.desktop.clicks + DEV.tablet.clicks + DEV.mobile.clicks} clicks, all devices` && L.pick.every(t => /clicks, all devices$/.test(t)), L.pick.join(' | '));
     ok('heatmaps: no small sample note with enough data; the running test is named', !L.small && L.running === 'The A/B test Pricing headline is running on this page, so clicks on its versions are mixed here.', JSON.stringify({ small: L.small, running: L.running }));
     // A name built in the frame is the name the server builds from the same HTML.
     const PARITY = [['nav:nth-of-type(1) > a:nth-of-type(2)', false], ['footer:nth-of-type(1) > a:nth-of-type(1)', false], ['section:nth-of-type(2) > div:nth-of-type(1) > button:nth-of-type(1)', false], ['form:nth-of-type(1) > label:nth-of-type(1) > input:nth-of-type(1)', true], ['#hero-cta', false], ['footer:nth-of-type(1) > a:nth-of-type(2)', false], ['nav:nth-of-type(1) > button:nth-of-type(1)', false]];
     const server = PARITY.map(([sel, field]) => { const r = groupRows([{ s: sel, field, n: 1 }], 1, treeOf(TEST_PAGE)); return r[0].labelExact ? r[0].label : null; });
     const browser = await page.evaluate(sels => { const f = document.querySelector('[data-hm-frame]').contentDocument; return sels.map(sel => Proto.opt.nameOf(f, f.querySelector(sel))); }, PARITY.map(p => p[0]));
     ok('heatmaps: a name built in the frame equals the server\'s for the same HTML: top menu link, footer link, section button, field, id, two labels in one link, a button with only an aria-label', server.every(Boolean) && JSON.stringify(server) === JSON.stringify(browser), JSON.stringify({ server, browser }));
+    // The figures agree with each other on screen: three devices make the page, the chosen device makes the list, and the
+    // list makes the total.
+    const N = t => +String(t).replace(/,/g, '');
+    const sz = /Desktop ([\d,]+) clicks, ([\d,]+) pageviews\. Tablet ([\d,]+) clicks, ([\d,]+) pageviews\. Mobile ([\d,]+) clicks, ([\d,]+) pageviews\./.exec(L.sizes) || [];
+    const pg = /, ([\d,]+) clicks, all devices$/.exec(L.pick[0]) || [];
+    const head = await page.evaluate(() => ({ list: (document.querySelector('.hm-side .card .chead, .hm-side .card header') || document.querySelector('.hm-side .card')).innerText, scroll: [...document.querySelectorAll('.hm-side .card')][1].innerText }));
+    const listTotal = N((/([\d,]+) clicks/.exec(head.list) || [])[1]), views = N((/([\d,]+) pageviews/.exec(head.scroll) || [])[1]);
+    ok('heatmaps: on screen, three devices add up to the page, the chosen device to the list, and the list rows to its total, with its pageviews in the scroll card',
+      N(sz[1]) + N(sz[3]) + N(sz[5]) === N(pg[1]) && N(sz[1]) === listTotal && L.rows.reduce((a, r) => a + N(r.count), 0) === listTotal && N(sz[2]) === views, JSON.stringify({ sz: sz.slice(1), pg: pg[1], listTotal, views }));
     ok('heatmaps: the hint under the list', L.hint === 'Names come from the page as it is now. Select one to find it on the page.', L.hint);
     ok('heatmaps: pageviews, never visits, anywhere on the page', !/\bvisit/i.test(L.text), (L.text.match(/.{20}\bvisit.{10}/i) || [''])[0]);
     ok('heatmaps: nothing shows undefined, NaN or null', !/undefined|NaN|\bnull\b/.test(L.text), L.text.slice(0, 200));
@@ -164,6 +176,28 @@ export async function run({ open, ok, BASE, OUT, AXE, errors }) {
     await page.waitForFunction(() => /p=7/.test(location.hash));
     await page.waitForTimeout(200);
     ok('heatmaps: the period control refetches with p=7', s.heatGets[s.heatGets.length - 1].p === '7', JSON.stringify(s.heatGets.slice(-1)));
+    await ctx.close();
+  }
+
+  // After a redesign: a complete path is looked for from body only, and a click row never takes a field's name.
+  {
+    const DEEP = 'div:nth-of-type(1) > button:nth-of-type(1)';
+    const extra = [
+      { s: DEEP, rx: 0.5, ry: 0.5, x: 0.5, y: 900, h: 2400, n: 5, meta: { label: 'Button 1, in box 1', labelExact: false, interactive: 'unknown' } },
+      { s: 'form:nth-of-type(1) > label:nth-of-type(1) > input:nth-of-type(1)', rx: 0.5, ry: 0.5, x: 0.4, y: 1860, h: 2400, n: 4, meta: { label: 'Field 1, in label', labelExact: false, interactive: 'unknown' } }
+    ];
+    const s = { signedIn: true, heat: true, heatExtra: extra };
+    const { ctx, page } = await open(1440, 1000, s, { url: BASE + '#/optimize/heatmaps?path=/pricing', routes: routes(abList()) });
+    await drawn(page);
+    await page.waitForFunction(() => [...document.querySelectorAll('.hm-el-n')].some(x => x.textContent === 'Pricing (top menu)'), null, { timeout: 5000 }).catch(() => {});
+    const rows = await page.evaluate(() => [...document.querySelectorAll('.hm-el')].map(b => ({ name: b.querySelector('.hm-el-n').textContent, notes: (b.querySelector('.hm-el-note') || { textContent: '' }).textContent, path: b.querySelector('.hm-el-s').textContent })));
+    const deep = rows.find(r => r.path === DEEP);
+    const field = rows.filter(r => r.path.endsWith('input:nth-of-type(1)'));
+    ok('heatmaps: a complete path whose only match is deeper in the page stays approximate, with the server\'s words', !!deep && deep.name === 'Button 1, in box 1' && /Approximate name/.test(deep.notes), JSON.stringify(deep));
+    ok('heatmaps: a click row whose path now leads to an input stays approximate, and so does a field row it cannot be told from', field.length === 2 && field.every(r => r.name === 'Field 1, in label' && /Approximate name/.test(r.notes)), JSON.stringify(field));
+    await page.locator('.hm-el', { has: page.locator(`.hm-el-s:text-is("${DEEP}")`) }).click();
+    const note = await page.locator('[data-hm-notes]').innerText();
+    ok('heatmaps: selecting a complete path with no match from body says it is not on the page any more, and outlines nothing', /Button 1, in box 1 is not on the page any more/.test(note) && await page.evaluate(() => document.querySelector('[data-hm-mark]').hidden), note);
     await ctx.close();
   }
 
@@ -215,7 +249,7 @@ export async function run({ open, ok, BASE, OUT, AXE, errors }) {
     const t = await page.evaluate(() => ({ small: (document.querySelector('[data-hm-small]') || { innerText: '' }).innerText.replace(/\s+/g, ' ').trim(), text: document.querySelector('#content').innerText,
       cut: [...document.querySelectorAll('.hm-el')].filter(e => e.scrollWidth > e.clientWidth + 1).length }));
     ok('optimize: 390 px wide, no sideways scroll on the summary or Heatmaps', a.doc <= a.vw && b.doc <= b.vw, JSON.stringify({ a, b }));
-    ok('heatmaps: a small sample says so, with the numbers for the device', t.small === 'Small sample: 75 pageviews and 100 clicks. Treat this as a hint, not a result.', t.small);
+    ok('heatmaps: a small sample says so, with the numbers for the device', t.small === `Small sample: 75 pageviews and ${heatSmall().devices.mobile.clicks} clicks. Treat this as a hint, not a result.`, t.small);
     ok('heatmaps: at 390 px no row is wider than its card', t.cut === 0, String(t.cut));
     await page.screenshot({ path: path.join(OUT, 'heatmaps-390.png'), fullPage: true });
     await ctx.close();

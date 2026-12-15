@@ -82,6 +82,15 @@
   }
   Proto.opt.nameOf = nameOf;
 
+  // ---------- Finding a row's element in the frame ----------
+  // The rules of spotOf in core/server/heat-elements.ts: a complete path (no id, fewer than 6 levels, at most 90 characters)
+  // starts at body, so it is looked for only there; any other path as it is. The one function both the names and the
+  // outline use, so the list never outlines a different element than it names.
+  const isComplete = s => { const segs = String(s).split(/\s*>\s*/); return segs.length < 6 && s.length <= 90 && !/#[A-Za-z0-9_-]/.test((segs[0] || '').replace(/\[[^\]]*\]/g, '')); };
+  function findAll(doc, s) {
+    try { return Array.from(doc.querySelectorAll(isComplete(s) ? `body > ${s}` : s)); } catch (err) { return []; }
+  }
+
   function failed(c) {
     return `<div class="pg-hm">${Proto.loadError('optimize', 'heatmaps') === 503 ? O().migrateCard(c, 'Heatmaps need a database update') : O().errCard('the heatmap')}</div>`;
   }
@@ -281,15 +290,21 @@
       refine();
       fit();
     }
+    const clean = t => String(t).replace(/\[(data-loader-instance-id)="[^"]*"\]/g, '[$1]');
+    const fieldRows = new Set(), clickRows = new Set();
+    fieldRows.known = Array.isArray(x.clicks);
+    (fieldRows.known ? x.clicks : []).forEach(cl => { if (cl && typeof cl.s === 'string') (cl.rx == null ? fieldRows : clickRows).add(clean(cl.s)); });
     // A row whose path matches one element here is read from it: an approximate name takes the page's own name, and an
     // interactive unknown or no is corrected. Text only; the count, the order and the path under it do not change.
     function refine() {
       root.querySelectorAll('[data-hm-el]').forEach(b => {
         const e = (x.elements || [])[+b.dataset.hmEl];
         if (!e || e.labelExact !== false || typeof e.s !== 'string') return;
-        let hit = null;
-        try { const all = doc.querySelectorAll(e.s); hit = all.length === 1 ? all[0] : null; } catch (err) { hit = null; }
-        if (!hit) return;
+        // Field rows are told from the clicks (a field's click has no rx). When that cannot be told, the row is left as sent.
+        const asField = fieldRows.has(clean(e.s));
+        if (!fieldRows.known || (asField && clickRows.has(clean(e.s)))) return;
+        const all = findAll(doc, e.s), hit = all.length === 1 ? all[0] : null;
+        if (!hit || isField(hit) !== asField) return;
         const name = nameOf(doc, hit), node = controlOf(hit) || hit;
         const interactive = e.interactive === 'yes' ? 'yes' : isField(node) || isControl(node) ? 'yes' : 'no';
         if (name) b.querySelector('.hm-el-n').textContent = name;
@@ -325,8 +340,7 @@
       root.querySelectorAll('[data-hm-el][aria-pressed]').forEach(o => o.removeAttribute('aria-pressed'));
       if (!e) return;
       if (gone) { notes.innerHTML = `<p>${Proto.c.esc('The page is not shown here, so the element cannot be outlined.')}</p>`; return; }
-      let el = null;
-      try { el = doc && doc.querySelector(e.s); } catch (err) { el = null; }
+      const el = doc ? findAll(doc, e.s)[0] || null : null;
       const r = el && el.getBoundingClientRect();
       if (!r || (!r.width && !r.height)) { mark.hidden = true; notes.innerHTML = `<p>${Proto.c.esc(`${(b.querySelector('.hm-el-n') || {}).textContent || e.s} is not on the page any more, so its clicks are drawn at their page position.`)}</p>`; return; }
       b.setAttribute('aria-pressed', 'true');
