@@ -75,6 +75,30 @@ test('/admin, /api and anything under them are never fetched, however they are w
   assert.equal(s.calls.length, 1, 'a page that only starts with the same letters is read');
 });
 
+test('a path that is /admin or /api under any spelling, or cannot be read cleanly, is never fetched', async () => {
+  const s = setup({});
+  for (const path of ['/%61dmin/%zz', '/a%2f..%2fadmin', '/%2561dmin', '/%252561dmin/x', '/API/x', '/%41PI', '/admin%2fx', '/x/%2e%2e/admin', '/x%5c..%5capi%5cy', '/.%2fadmin', '//admin', '/%2fadmin', '/admin%00', '/ok/%zz', '/ok%', '/ok/%ff', `/${'%25'.repeat(1)}${'25'.repeat(12)}61dmin`]) assert.equal(await s.read(path), null, path);
+  assert.deepEqual(s.calls, []);
+  for (const path of ['/administration', '/apiary', '/blog/admin', '/caf%C3%A9']) await s.read(path);
+  assert.equal(s.calls.length, 4, 'other pages are read');
+});
+
+test('a redirect to /admin or /api is refused before it is asked for', async () => {
+  for (const at of ['/api/x', '/API/x', '/Admin/x', '/%61dmin', '/admin%2fx', '/x/%2e%2e/api', '/%zz']) {
+    const s = setup({ '/work': to(at, 302) });
+    assert.equal(await s.read('/work'), null, at);
+    assert.deepEqual(s.calls, [`${SITE}/work`], at);
+  }
+  const s = setup({ '/work': to('/work/', 308), '/work/': to('/api/x', 302) });
+  assert.equal(await s.read('/work'), null);
+  assert.equal(s.calls.length, 2, 'the second hop is checked too');
+});
+
+test('two paths that cannot be written as a page are not the same page', async () => {
+  const s = setup({ '//b': to(`${SITE}//other`, 302), '//other': page('<a>Other</a>') });
+  assert.equal(await s.read('/a/..//b'), null);
+});
+
 test('a page that never answers gives null in about 4 seconds, wherever it hangs', async () => {
   const s = setup({ '/hang': never, '/half': () => new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('<body><a>')); } })) });
   const dns = makeEnv(q, { lookup: never, fetch: (async () => new Response('')) as unknown as typeof fetch });

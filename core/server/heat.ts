@@ -10,7 +10,8 @@
 //   path      the asked path (no query, no fragment, no trailing slash), else the first page, else null
 //   devices   the same counts for that path
 //   small     true when the path has fewer than SMALL.views views or SMALL.clicks clicks on the asked device: a hint only
-//   names     page when the elements are named from the live page, path when it was not asked for or could not be read
+//   names     page when the elements are named from the live page, path when it was not asked for, could not be read for
+//             sure (html-tree.ts) or took too much work
 //   runningTest  the A/B test running on that path, whose versions' clicks are mixed here, else null
 //   clicks    the asked device's clicks on that path, grouped by selector and place inside the element (rx, ry to 2
 //             places), with x, y and h the group's average page position for drawing when the selector no longer
@@ -19,18 +20,19 @@
 //   elements  the top ELEMENTS_MAX controls with their share of all the page's clicks (3 places): clicks on the parts of
 //             one button or link are one row, named and grouped by heat-elements.ts before the list is cut
 //   scroll    views: pageviews with a scroll depth; bands: how many reached 25, 50, 75 and 100 percent, and the share;
-//             reach: the same for every tenth of the page
+//             reach: the same for every tenth of the page, with reached and share null when there are no views
 //   fallback  always 0 here; the admin page counts the clicks it had to place by page position
 // For the agent tool (mcp.ts get_heatmap) only:
 //   keptFrom(env, tz)   the first day whose rows are all still stored
 //   readPositions(...)  clicks by place on the page: x in whole percent of its width, y to 10 px, at most POSITIONS_MAX
-//   compareHeat(...)    an earlier range against a Heat: each control's share and clicks per 100 pageviews, and the reach,
-//                       now minus before. A figure with nothing to work it out from is null, never 0.
+//   compareHeat(...)    another range against a Heat: each control's share and clicks per 100 pageviews, and the reach,
+//                       now (the Heat) minus before (the other range). A figure with nothing to work it out from is null,
+//                       never 0. names says where its own labels come from.
 // Retention: the heat-retention job (daily) deletes rows older than ANALYTICS_HEAT_DAYS (1 to 365, default 90) from
 // both tables, RETENTION_BATCH rows a statement, until a batch is short or the run's time is up.
 import { addDays, localDate, timezone, windowOf } from './data.ts';
 import { siteOrigin } from './gaps.ts';
-import { groupRows, keyedRows, type HeatElement, type RawRow } from './heat-elements.ts';
+import { grouped, type HeatElement, type RawRow } from './heat-elements.ts';
 import { pageTree } from './heat-page.ts';
 import type { PageNode } from './html-tree.ts';
 import { registerJob, type Job, type JobContext } from './jobs.ts';
@@ -128,7 +130,7 @@ export interface Heat {
   pages: Array<{ path: string; clicks: number; devices: Devices }>; path: string | null; devices: Devices; total: number; small: boolean;
   names: 'page' | 'path'; runningTest: { id: string; name: string } | null; fallback: 0; fields: number;
   clicks: HeatClick[]; elements: HeatElement[];
-  scroll: { views: number; bands: Reached; reach: Reached };
+  scroll: { views: number; bands: Reached; reach: Array<{ pct: number; reached: number | null; share: number | null }> };
   retentionDays: number;
 }
 
@@ -139,7 +141,7 @@ const isSmall = (views: number, clicks: number) => views < SMALL.views || clicks
 function scrollOf(r: Record<string, unknown> | undefined): Heat['scroll'] {
   const views = num(r?.views);
   const at = (list: readonly number[]): Reached => list.map(pct => { const reached = num(r?.[`b${pct}`]); return { pct, reached, share: views ? r3(reached / views) : 0 }; });
-  return { views, bands: at(BANDS), reach: at(REACH) };
+  return { views, bands: at(BANDS), reach: views ? at(REACH) : REACH.map(pct => ({ pct, reached: null, share: null })) };
 }
 
 /** Every path clicked on a page and device, with its clicks: form field clicks apart, nothing cut. base is env, first day,
@@ -179,8 +181,9 @@ export async function readHeat(q: Query, env: Env, envName: string, from: string
   out.total = num(totals[0]?.total);
   out.fields = num(totals[0]?.fields);
   out.clicks = clicks.map(r => ({ s: String(r.s), rx: nul(r.rx), ry: nul(r.ry), x: num(r.x), y: num(r.y), h: num(r.h), n: num(r.n) }));
-  out.elements = groupRows(rows, out.total, tree).slice(0, ELEMENTS_MAX);
-  out.names = tree ? 'page' : 'path';
+  const named = grouped(rows, out.total, tree);
+  out.elements = [...named.rows.values()].slice(0, ELEMENTS_MAX);
+  out.names = named.used ? 'page' : 'path';
   out.runningTest = test;
   out.scroll = scrollOf(scroll[0]);
   out.small = isSmall(out.scroll.views, out.total);
@@ -198,12 +201,12 @@ export async function readPositions(q: Query, envName: string, tz: string, h: He
  * scroll depth, null when it has none. */
 export interface Part { count: number; share: number | null; per100: number | null }
 export interface HeatCompare {
-  from: string; to: string; clicks: number; views: number; small: boolean;
+  from: string; to: string; clicks: number; views: number; small: boolean; names: 'page' | 'path';
   elements: Array<{ s: string; label: string; labelExact: boolean; now: Part; before: Part; sharePoints: number | null; per100: number | null }>;
   reach: Array<{ pct: number; now: number | null; before: number | null; points: number | null }>;
 }
 
-/** now's page and device in an earlier range, and the changes: every control in the top ELEMENTS_MAX of either range. body
+/** now's page and device in another range, and the changes: every control in the top ELEMENTS_MAX of either range. body
  * is asked once, so both ranges are grouped and named from one read of the page. Null when now has no page. */
 export async function compareHeat(q: Query, envName: string, tz: string, now: Heat, before: { from: string; to: string },
   body?: (path: string) => Promise<PageNode | null>): Promise<HeatCompare | null> {
@@ -212,12 +215,15 @@ export async function compareHeat(q: Query, envName: string, tz: string, now: He
   const base = [envName, before.from, before.to, tz];
   const [rowsNow, rowsBefore, scrolled] = await Promise.all([readElements(q, [envName, now.from, now.to, tz], path, device), readElements(q, base, path, device), q(SCROLL_SQL, [...base, path, device])]);
   const tree = body && (rowsNow.length || rowsBefore.length) ? await body(path) : null;
-  const side = (rows: RawRow[], scroll: Heat['scroll']) => {
+  const side = (rows: RawRow[], scroll: Heat['scroll'], page: PageNode | null) => {
     const clicks = rows.reduce((a, r) => a + r.n, 0);
-    return { clicks, scroll, rows: keyedRows(rows, clicks, tree) };
+    return { clicks, scroll, ...grouped(rows, clicks, page) };
   };
   type Side = ReturnType<typeof side>;
-  const a = side(rowsNow, now.scroll), b = side(rowsBefore, scrollOf(scrolled[0]));
+  const both = (page: PageNode | null) => [side(rowsNow, now.scroll, page), side(rowsBefore, scrollOf(scrolled[0]), page)] as const;
+  let [a, b] = both(tree);
+  // Rows line up only when both ranges are grouped the same way.
+  if (tree && !(a.used && b.used)) [a, b] = both(null);
   const rate = (n: number, of: number, per: number) => (of ? n / of * per : null);
   const change = (x: number | null, y: number | null) => (x === null || y === null ? null : r1(x - y));
   const part = (x: Side, count: number): Part => {
@@ -234,10 +240,10 @@ export async function compareHeat(q: Query, envName: string, tz: string, now: He
     };
   }).sort((x, y) => y.now.count - x.now.count || y.before.count - x.before.count || (x.s < y.s ? -1 : 1));
   const reach = a.scroll.reach.map((x, i) => {
-    const y = b.scroll.reach[i]?.reached ?? 0, n = rate(x.reached, a.scroll.views, 1), o = rate(y, b.scroll.views, 1);
-    return { pct: x.pct, now: n === null ? null : r3(n), before: o === null ? null : r3(o), points: change(rate(x.reached, a.scroll.views, 100), rate(y, b.scroll.views, 100)) };
+    const w = x.reached ?? 0, y = b.scroll.reach[i]?.reached ?? 0, n = rate(w, a.scroll.views, 1), o = rate(y, b.scroll.views, 1);
+    return { pct: x.pct, now: n === null ? null : r3(n), before: o === null ? null : r3(o), points: change(rate(w, a.scroll.views, 100), rate(y, b.scroll.views, 100)) };
   });
-  return { from: before.from, to: before.to, clicks: b.clicks, views: b.scroll.views, small: isSmall(b.scroll.views, b.clicks), elements, reach };
+  return { from: before.from, to: before.to, clicks: b.clicks, views: b.scroll.views, small: isSmall(b.scroll.views, b.clicks), names: a.used ? 'page' : 'path', elements, reach };
 }
 
 export async function heatmaps(request: Request, env: Env): Promise<Response> {

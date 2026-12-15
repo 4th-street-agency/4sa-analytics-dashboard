@@ -96,7 +96,7 @@ test('no clicks at all: path is null, everything is empty, scroll has zero share
   assert.deepEqual(r.body, {
     ok: true, from: '2026-09-23', to: '2026-10-20', device: 'desktop', pages: [], path: null, devices: devices(), total: 0, small: true, names: 'path', runningTest: null,
     fallback: 0, fields: 0, clicks: [], elements: [],
-    scroll: { views: 0, bands: [25, 50, 75, 100].map(pct => ({ pct, reached: 0, share: 0 })), reach: TENS.map(pct => ({ pct, reached: 0, share: 0 })) }, retentionDays: 90
+    scroll: { views: 0, bands: [25, 50, 75, 100].map(pct => ({ pct, reached: 0, share: 0 })), reach: TENS.map(pct => ({ pct, reached: null, share: null })) }, retentionDays: 90
   });
 });
 

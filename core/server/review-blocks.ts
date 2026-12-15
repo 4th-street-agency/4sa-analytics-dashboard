@@ -50,7 +50,7 @@ export function decode(s: string): string {
 
 const collapse = (s: string) => s.replace(/\s+/g, ' ').trim();
 
-export function attrsOf(raw: string): Record<string, string> {
+function attrsOf(raw: string): Record<string, string> {
   const out: Record<string, string> = {};
   const re = /([^\s=\/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
   let m: RegExpExecArray | null;
@@ -74,8 +74,8 @@ interface Slot { what: BlockKind; level?: number; text: string; isText: boolean;
 
 // Tag with attributes that may hold a ">" inside quotes; a plain fallback keeps
 // a stray quote from swallowing the page.
-export const TAG_QUOTED = /<(\/?)([a-zA-Z][\w:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/y;
-export const TAG_PLAIN = /<(\/?)([a-zA-Z][\w:-]*)([^>]*)>/y;
+const TAG_QUOTED = /<(\/?)([a-zA-Z][\w:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/y;
+const TAG_PLAIN = /<(\/?)([a-zA-Z][\w:-]*)([^>]*)>/y;
 
 export function blocksOf(html: string): Block[] | null {
   const slots: Slot[] = [];

@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { treeOf } from '../server/html-tree.ts';
-import { cleanSelector, groupRows, plainPath } from '../server/heat-elements.ts';
+import { cleanSelector, grouped, groupRows, INTERACTIVE_ROLES, plainPath } from '../server/heat-elements.ts';
 
 type Row = [string, number, boolean?];
 const g = (rows: Row[], html: string | null) => groupRows(rows.map(([s, n, field = false]) => ({ s, n, field })), rows.reduce((a, r) => a + r[1], 0), html ? treeOf(html) : null);
@@ -176,4 +176,55 @@ test('plainPath says a path in words', () => {
   assert.equal(plainPath('#hero-cta'), '#hero-cta');
   assert.equal(plainPath('div[data-plan="pro"] > button:nth-of-type(1)'), 'Button 1, in [data-plan="pro"]');
   assert.equal(plainPath(''), 'Element');
+});
+
+test('a page a browser would repair names nothing, rather than name the wrong link', () => {
+  const html = '<body><main><p><strong>Save now</p><a>Get a quote</a><strong><a>Call us</a></strong></main></body>';
+  assert.deepEqual(g([['main:nth-of-type(1) > strong:nth-of-type(1) > a:nth-of-type(1)', 5]], html).map(r => [r.label, r.labelExact, r.count]), [['Link 1, in strong 1', false, 5]]);
+});
+
+test('a name with a character that could not be read is approximate', () => {
+  const at = (inner: string) => { const r = g([['main:nth-of-type(1) > a:nth-of-type(1)', 1]], `<body><main>${inner}</main></body>`)[0]!; return [r.label, r.labelExact]; };
+  const path = ['Link 1, in main area 1', false];
+  assert.deepEqual(at('<a>&check; Done</a>'), path, 'an entity this server does not know');
+  assert.deepEqual(at('<a>Caf�</a>'), path);
+  assert.deepEqual(at('<a aria-label="&rightarrow;Go">Go</a>'), path, 'in an attribute too');
+  assert.deepEqual(at('<a>Terms &amp; more &#8217;</a>'), ['Terms & more ’', true]);
+  assert.deepEqual(at('<a>R&D</a>'), ['R&D', true], 'a bare & is only a character');
+});
+
+test('interactive covers everything a click can do something on, and changes no row or name', () => {
+  const at = (inner: string, s = 'div:nth-of-type(1) > i:nth-of-type(1)') => g([[s, 1]], `<body>${inner}</body>`)[0]!;
+  for (const role of INTERACTIVE_ROLES) assert.equal(at(`<div role="${role}"><i>x</i></div>`).interactive, 'yes', role);
+  for (const attr of ['onclick="go()"', 'tabindex="0"', 'tabindex=2', 'role="TAB other"', 'contenteditable']) assert.equal(at(`<div ${attr}><i>x</i></div>`).interactive, 'yes', attr);
+  for (const attr of ['tabindex="-1"', 'tabindex="x"', 'role="img"', 'role="none button"', 'contenteditable="false"', '']) assert.equal(at(`<div ${attr}><i>x</i></div>`).interactive, 'no', attr);
+  const own = (html: string, tag: string) => at(html, `${tag}:nth-of-type(1)`).interactive;
+  assert.deepEqual([own('<area href="/x">', 'area'), own('<area>', 'area'), own('<audio controls></audio>', 'audio'), own('<video controls></video>', 'video'), own('<video></video>', 'video')], ['yes', 'no', 'yes', 'yes', 'no']);
+  assert.equal(g([['p:nth-of-type(1)', 1]], '<body onclick="x()" tabindex="0"><p>x</p></body>')[0]!.interactive, 'no', 'body itself does not count');
+  const rows = g([['div:nth-of-type(1)', 2], ['div:nth-of-type(1) > i:nth-of-type(1)', 1]], '<body><div role="tab"><i>x</i></div></body>');
+  assert.deepEqual(rows.map(r => [r.count, r.interactive]), [[2, 'yes'], [1, 'yes']], 'a tab is not a control, so its clicks stay apart');
+});
+
+// Measured in processor time, so other test files running at the same moment do not count.
+test('a large page and many rows are named, or given up on, in under a second', () => {
+  const timed = (name: string, rows: Row[], html: string) => {
+    const start = process.cpuUsage(), r = g(rows, html), spent = process.cpuUsage(start), took = (spent.user + spent.system) / 1000;
+    assert.ok(took < 1000, `${name}: ${Math.round(took)} ms`);
+    assert.equal(r.reduce((a, x) => a + x.count, 0), rows.reduce((a, x) => a + x[1], 0), `${name}: no click is lost`);
+    return r;
+  };
+  const pathAt = (i: number) => `#s${i}`;
+  const many = (path: (i: number) => string): Row[] => Array.from({ length: 2000 }, (_, i) => [path(i), 1]);
+  timed('nested text', [['span:nth-of-type(1)', 1]], '<body>' + '<span>'.repeat(500) + 'word '.repeat(400_000) + '</span>'.repeat(500) + '</body>');
+  timed('nested names over small texts', Array.from({ length: 400 }, (_, i) => [pathAt(i), 1] as Row), `<body>${Array.from({ length: 400 }, (_, i) => `<span id="s${i}">`).join('')}${'x'.repeat(990)}${'<i></i> '.repeat(19_000)}${'</span>'.repeat(400)}</body>`);
+  // Short enough that reading never stops early, so every name walks every element inside it.
+  const walk = treeOf(`<body>${Array.from({ length: 490 }, (_, i) => `<span id="s${i}">`).join('')}${'<i></i>x '.repeat(400)}${'<i></i> '.repeat(9_000)}${'</span>'.repeat(490)}</body>`);
+  assert.equal(grouped(Array.from({ length: 490 }, (_, i) => ({ s: pathAt(i), n: 1, field: false })), 490, walk).used, false, 'naming counts as work too');
+  timed('a path that matches everything', many(i => `i > i > i > i:nth-of-type(${i % 2 + 1})`), '<body>' + '<i><i><i><i></i></i></i></i>'.repeat(4900) + '</body>');
+  const r = timed('one path on 19,000 elements', many(() => 'b'), '<body>' + '<b></b>'.repeat(19_000) + '</body>');
+  assert.ok(r.every(x => !x.labelExact));
+  const page = treeOf('<body>' + '<b></b>'.repeat(19_000) + '<a id="go">Go</a></body>'), rows = (n: number) => [{ s: '#go', n: 1, field: false }, ...Array.from({ length: n }, () => ({ s: 'b', n: 1, field: false }))];
+  const some = grouped(rows(10), 11, page), tooMany = grouped(rows(2000), 2001, page);
+  assert.deepEqual([some.used, [...some.rows.values()].some(x => x.label === 'Go' && x.labelExact)], [true, true]);
+  assert.deepEqual([tooMany.used, [...tooMany.rows.values()].some(x => x.labelExact)], [false, false], 'past its share of work the page is not used at all');
 });

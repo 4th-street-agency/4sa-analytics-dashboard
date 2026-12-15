@@ -1,7 +1,7 @@
 // html-tree.ts: a page's HTML as a small tree, shaped as a browser shapes it, and the tracker's paths matched against it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { findAll, MAX_NODES, parsePath, pathOfNode, settled, treeOf } from '../server/html-tree.ts';
+import { findAll, MAX_NODES, parsePath, pathOfNode, treeOf } from '../server/html-tree.ts';
 
 const find = (html: string, s: string, anchored = true) => findAll(treeOf(html)!, parsePath(s)!, anchored);
 
@@ -63,11 +63,18 @@ test('a table with no tbody in its HTML: a path through tbody finds nothing, eve
   assert.equal(find(html, 'tbody:nth-of-type(1) > tr:nth-of-type(1) > td:nth-of-type(1) > a:nth-of-type(1)', false).length, 0);
 });
 
-test('markup a browser would rearrange is not settled, and the rest of the page is', () => {
-  const body = treeOf('<body><main><a href="/x"><div><a href="/y">Y</a></div></a></main><footer><a>F</a></footer></body>')!;
-  const at = (s: string) => findAll(body, parsePath(s)!, false)[0]!;
-  assert.equal(settled(at('main > a')), false);
-  assert.equal(settled(at('footer > a')), true);
+// A browser repairs each of these by moving, copying or reopening elements. This does not imitate it, so nothing is named.
+test('a page with markup a browser would repair is null', () => {
+  for (const bad of [
+    '<main><p><strong>Save now</p><a>Get a quote</a><strong><a>Call us</a></strong></main>', '<b><i>x</b></i>', '<b><div>x</b></div>', '<div><em>x</div>', '<ul><li><b>x<li>y</ul>',
+    '<a href="/x"><div><a href="/y">Y</a></div></a>', '<table><tr><td>x</td></tr><a>Moved</a></table>', '<table>Moved<tr><td>x</td></tr></table>', '<div><td>x</td></div>',
+    '<form><div></form></div>', '<form><form></form></form>', '<svg><div>x</div></svg>', '<svg><mi><div>x</div></mi></svg>', '<template><a><applet></template><p>x</p>', '<template><b></template><p>x</p>', '<template><plaintext></template><p>x</p>', '<template><svg><template><em></template><p>x</p>', '<svg><path></html></svg>', '<math><title><div>x</div></title></math>', '<math><annotation-xml><b>x</b></annotation-xml></math>', '<select><div>x</div></select>', '<a>x\0</a>'
+  ]) assert.equal(treeOf(`<!doctype html><body>${bad}</body>`), null, bad);
+});
+
+test('the same elements closed in order are read', () => {
+  for (const ok of ['<p><strong>Save <em>now</em></strong></p><a>Go</a>', '<a><div><b>x</b></div></a><a>y</a>', '<ul><li><b>x</b><li>y</ul>', '<form><p>x</form>', '<svg><title>x</title><path d="M0"/></svg>', '<svg><foreignObject><div>x</div></foreignObject></svg>', '<math><mtext><b>x</b></mtext></math>', '<template><b>x</b><template><i>y</i></template><svg><a></a></svg></template><p>x</p>',
+    '<select><optgroup label="a"><option>x</select>', '<table><thead><tr><th>x<tbody><tr><td>y</table>']) assert.ok(treeOf(`<!doctype html><body>${ok}</body>`), ok);
 });
 
 test('the head, with or without its tags, stays out of the tree', () => {
@@ -88,3 +95,28 @@ test('pathOfNode follows the tracker: id stops it, then data attribute, then nth
 
 test('a page over the node limit is null', () => assert.equal(treeOf('<body>' + '<i></i>'.repeat(20_001)), null));
 test('a page nested deeper than a browser allows is null', () => { assert.equal(MAX_NODES, 20_000); assert.equal(treeOf('<body>' + '<div>'.repeat(600)), null); });
+
+test('attribute values and comments are read as a browser reads them', () => {
+  const attrs = (tag: string) => (treeOf(`<body>${tag}x</a></body>`)!.kids[0] as { attrs: Record<string, string> }).attrs;
+  assert.deepEqual({ ...attrs("<a title=Joe's href=/x>") }, { title: "Joe's", href: '/x' });
+  assert.deepEqual({ ...attrs('<a title="a > b" TITLE=two data-x>') }, { title: 'a > b', 'data-x': '' }, 'the first of two wins');
+  assert.deepEqual({ ...attrs('<a href=/x/>') }, { href: '/x/' });
+  for (const c of ['<!-- a --!>', '<!-->', '<!--->', '<!-- a -- b -->', '<!x>', '<?x>', '</ x>']) {
+    assert.deepEqual(find(`<body>${c}<a>One</a><!-- --><a>Two</a></body>`, 'a:nth-of-type(1)').map(n => n.kids), [['One']], c);
+  }
+});
+
+// The time limit on a heatmap cannot stop a page being read, so no page may take long. Each is 2 MB, the most a fetch keeps,
+// measured in processor time, so other test files running at the same moment do not count.
+test('2 MB built to be slow is read or given up on in under a second', () => {
+  const fill = (s: string) => s.repeat(Math.ceil(2_000_000 / s.length));
+  for (const [name, html] of Object.entries({
+    'open tags': fill('<a '), 'open quotes': fill('<a "'), 'script ends': '<script>' + fill('</script '), comments: fill('<!-'), 'late comments': fill('<!-- -->'), attributes: '<a ' + fill('a="1" '),
+    spaces: '<a' + fill(' '), slashes: '<a ' + fill('/ '), entities: fill('&a'), titles: fill('<title>'), templates: fill('<template>'), 'end tags': '<i>'.repeat(500) + fill('</b>')
+  })) {
+    const start = process.cpuUsage();
+    treeOf('<!doctype html><body>' + html);
+    const spent = process.cpuUsage(start), took = (spent.user + spent.system) / 1000;
+    assert.ok(took < 1000, `${name}: ${Math.round(took)} ms`);
+  }
+});
