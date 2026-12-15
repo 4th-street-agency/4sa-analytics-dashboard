@@ -65,6 +65,29 @@ test('an id alone is unknown without the page, and known with it', () => {
   assert.equal(g([['main:nth-of-type(1) > p:nth-of-type(1)', 1]], null)[0]!.interactive, 'no');
 });
 
+test('with no single match, only a plain content tag on a whole path is not interactive; the rest is unknown', () => {
+  const said = (tag: string, html: string | null = null) => g([[`main:nth-of-type(1) > ${tag}:nth-of-type(1)`, 1]], html)[0]!.interactive;
+  for (const tag of ['p', 'h1', 'h6', 'li', 'img', 'picture', 'blockquote', 'figcaption', 'td', 'th', 'dt', 'dd']) assert.equal(said(tag), 'no', tag);
+  for (const tag of ['div', 'span', 'svg', 'section', 'my-card', 'strong']) assert.equal(said(tag), 'unknown', `${tag}: it may be a button the path cannot show`);
+  assert.equal(said('div', '<body><p>The page was read, and has no such box</p></body>'), 'unknown');
+  assert.equal(said('div', '<body><main><div>Plain</div></main></body>'), 'no', 'one match on the page still decides');
+  assert.equal(g([[D.repeat(5) + 'p:nth-of-type(1)', 1]], null)[0]!.interactive, 'unknown', 'a cut path may have lost its link');
+  assert.equal(g([['a:nth-of-type(1) > p:nth-of-type(1)', 1]], null)[0]!.interactive, 'yes');
+});
+
+test('neighbouring elements are spaced as words, and split letters and half words are not', () => {
+  const name = (inner: string) => g([['a:nth-of-type(1)', 1]], `<body><a>${inner}</a></body>`)[0]!.label;
+  assert.equal(name('<span>Schedule</span><span>Schedule online</span>'), 'Schedule Schedule online');
+  assert.equal(name('<span>Schedule</span><!-- x --><span>now</span>'), 'Schedule now', 'a comment is not text');
+  assert.equal(name('<span>H</span><span>i</span>'), 'Hi');
+  assert.equal(name('<span>H</span><span>ello</span>'), 'Hello', 'both must be longer than one character');
+  assert.equal(name('<span> H </span><span>ello</span>'), 'H ello', 'spaces written on the page stay');
+  assert.equal(name('Sche<b>dule</b>'), 'Schedule');
+  assert.equal(name('<b>Sche</b>dule'), 'Schedule');
+  assert.equal(name('<span>\u{1F600}</span><span>\u{1F680}</span>'), '\u{1F600}\u{1F680}', 'an emoji is one character');
+  assert.equal(name('<span><i>Get</i><i>a quote</i></span><span>now</span>'), 'Get a quote now', 'at every level');
+});
+
 test('role button and link are controls when the page shows them', () => {
   const html = '<body><div role="button"><span>Open</span></div><div><span>Plain</span></div></body>';
   const r = g([['div:nth-of-type(1)', 2], ['div:nth-of-type(1) > span:nth-of-type(1)', 1], ['div:nth-of-type(2) > span:nth-of-type(1)', 1]], html);

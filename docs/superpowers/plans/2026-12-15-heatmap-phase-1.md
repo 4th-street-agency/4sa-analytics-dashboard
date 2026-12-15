@@ -114,7 +114,7 @@ test('a page over the node limit is null', () => assert.equal(treeOf('<body>' + 
 - With one match on the page, the control is the nearest of itself or an ancestor that is `a`, `button`, `summary`, `label`, or has `role` `button` or `link`. The row's key and `s` are `cleanSelector(pathOfNode(control))`, or of the element itself when there is no control.
 - With no page, no match or several matches, cut the path after its last segment whose tag is `a`, `button`, `summary` or `label`. No such segment: the path as it is.
 - Field rows are keyed apart from all others and never move to an ancestor.
-- `interactive`: yes for a control or a field. No when one match has no control, or when an unmatched complete path has no control tag. Else unknown.
+- `interactive`: yes for a control or a field. No when one match has no control. With no single match, no only when the path is complete, has no control tag, and its last tag is plain content: `p`, `h1` to `h6`, `li`, `img`, `picture`, `blockquote`, `figcaption`, `td`, `th`, `dt` or `dd`. Else unknown.
 - Name, first that is not empty: `aria-label`; text; `alt` of an image inside; `title`; for a field, its `<label>`, then `placeholder`. For an element that is not a control and is not `p`, `li`, `span` or a heading, use its first heading instead of all its text. Spaces are collapsed. Cut at 80 characters with a closing "...".
 - Place, in brackets after the name: in a `footer`, "footer"; in a `nav` inside `header`, or the page's first `nav`, "top menu"; another `nav`, "menu"; in `header`, "header"; else the first heading of the nearest `section` when it differs from the name; else nothing.
 - `labelExact` is true only with one match and a name that is not empty. Otherwise `label` is `plainPath(s)`.

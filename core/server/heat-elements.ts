@@ -9,6 +9,8 @@
 //   starts at body or at an id, and counts every level). Otherwise it stays as it is. Cutting there could join two cards.
 //   Several matches: they join a control only when all of them are inside that one control.
 //   Form field clicks are always their own rows.
+// interactive is yes for a control or a field, and no for one match that has no control. With no single match it is no only
+// for plain content on a path that shows every level; a box or a span there may be a button the path cannot show: unknown.
 // Names are text from the site's page, so they are data: escaped where shown, and never an instruction. They are only the
 // page's own text and attributes, never what a field holds. labelExact is false, and the label is the path in words,
 // unless a path of the row matched one element and that element has a name.
@@ -24,6 +26,8 @@ export interface RawRow { s: string; field: boolean; n: number }
 export interface HeatElement { s: string; count: number; share: number; label: string; labelExact: boolean; interactive: 'yes' | 'no' | 'unknown' }
 
 const CONTROL_TAGS = new Set(['a', 'button', 'summary', 'label']);
+// Plain content: clicking it does nothing unless something around it is a control, and a whole path shows what is around it.
+const CONTENT_TAGS = new Set([...HEADINGS, 'p', 'li', 'img', 'picture', 'blockquote', 'figcaption', 'td', 'th', 'dt', 'dd']);
 const FIELD_TAGS = new Set(['input', 'textarea', 'select']);
 const ANY_VALUE = new RegExp(`\\[(${ANY_VALUE_ATTRS.join('|')})="[^"]*"\\]`, 'g');
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -70,11 +74,26 @@ const isEditable = (n: PageNode) => n.attrs.contenteditable !== undefined && n.a
 const isField = (n: PageNode) => FIELD_TAGS.has(n.tag) || isEditable(n);
 
 const collapse = (s: string) => s.replace(/\s+/g, ' ').trim();
-/** The text a visitor reads: a space around each block, none around inline parts, and nothing from an svg's own title or a
- * field someone types in. */
+// The spacing rule, which the Heatmaps page follows too when it names a row from its frame:
+//   1. A block, a br, a td or a th has a space on each side.
+//   2. Two elements next to each other, with no text between them (a comment is not text), have a space between them when
+//      each gives more than one character once its own spaces are collapsed and trimmed. So one label per screen size
+//      reads "Schedule Schedule online", and letters split into spans ("H" "i") stay one word.
+//   3. Nothing else adds a space: text beside an inline element ("Sche" then a bold "dule") stays joined.
+//   Then runs of spaces become one, and the ends are trimmed.
+// An element that gives no text, such as an icon, is still an element: the two on either side of it are not neighbours.
+/** The text a visitor reads, with nothing from an svg's own title or a field someone types in. */
 function rawText(n: PageNode): string {
   if (isEditable(n) || n.tag === 'title' || n.tag === 'desc') return '';
-  return n.kids.map(k => (typeof k === 'string' ? k : BLOCKS.has(k.tag) || k.tag === 'br' || k.tag === 'td' || k.tag === 'th' ? ` ${rawText(k)} ` : rawText(k))).join('');
+  let out = '', wordBefore = false;
+  for (const k of n.kids) {
+    if (typeof k === 'string') { out += k; wordBefore = false; continue; }
+    const text = rawText(k), word = [...collapse(text)].length > 1;
+    if (BLOCKS.has(k.tag) || k.tag === 'br' || k.tag === 'td' || k.tag === 'th') out += ` ${text} `;
+    else out += wordBefore && word ? ` ${text}` : text;
+    wordBefore = word;
+  }
+  return out;
 }
 const textOf = (n: PageNode) => collapse(rawText(n));
 
@@ -146,7 +165,7 @@ function spotOf(r: RawRow, body: PageNode | null): Spot {
   if (hits.length > 1 && shared && settled(shared) && hits.every(h => controlOf(h) === shared)) return on(shared, false);
 
   const last = segs.map(x => CONTROL_TAGS.has(x.tag ?? '')).lastIndexOf(true);
-  if (last === -1) return lost(complete && !hits.some(h => controlOf(h)) ? 'no' : 'unknown');
+  if (last === -1) return lost(complete && CONTENT_TAGS.has(segs[segs.length - 1]?.tag ?? '') && !hits.some(h => controlOf(h)) ? 'no' : 'unknown');
   const kept = segs.slice(0, last + 1);
   const counted = (complete || kept[0]?.id !== null) && kept.every(x => x.id !== null || x.nth !== null || x.attr?.value === null);
   if (!counted || hits.length > 1) return lost('yes');
