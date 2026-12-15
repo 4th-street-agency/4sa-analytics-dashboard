@@ -27,9 +27,17 @@ nav { display: flex; gap: 24px; padding: 20px 32px; } .hero { height: 520px; dis
 .plans { height: 900px; padding: 40px 32px; } [data-plan] { width: 260px; padding: 20px; border: 1px solid #ccc; border-radius: 12px; }
 form { padding: 40px 32px; } footer { height: 600px; background: #f4f4f4; }
 </style></head><body><nav><a href="/">Home</a><a href="/pricing">Pricing</a><a href="/contact">Contact</a><button type="button" aria-label="Open menu"><svg width="10" height="10"></svg></button></nav>
+<p>&lt;b&gt;Bold&lt;/b&gt;</p>
 <section class="hero"><a id="hero-cta" href="/contact">Get a quote</a></section>
 <section class="plans"><div data-plan="pro"><h2>Pro</h2><button type="button">Choose</button></div></section>
-<form><label>Email address <input name="n" placeholder="you@sample.test" value="typed@sample.test"></label></form><footer><a href="/contact">Contact us</a><a href="/book"><span>Book</span><span>Book a call</span></a></footer></body></html>`;
+<form><label>Email address <input name="n" placeholder="you@sample.test" value="typed@sample.test"></label></form><footer><a href="/contact">Contact us</a><a href="/book"><span>Book</span><span>Book a call</span></a></footer>
+<div id="parity"><label>Phone <input id="p1" aria-label="Mobile phone"></label>
+<label for="b">Billing <input id="a"></label><label for="a">Address</label><input id="b">
+<details><summary>Menu <input id="p4" aria-label="Search"></summary></details>
+<section><h2></h2><h3>Plans</h3><a id="p5" href="#">Compare</a></section>
+<a id="p6" href="#" title="Home"><img alt=" " src="data:,"><img alt="Logo" src="data:,"></a>
+<a id="p7" href="#">${'word '.repeat(40)}</a>
+<a id="p8" href="#">Visible<script>var hidden = 1;</script><template>tpl</template></a></div></body></html>`;
 
 export function mock(ep, req, url, s, answer) {
   if (!s.heat || ep !== 'heatmaps') return undefined;
@@ -37,6 +45,7 @@ export function mock(ep, req, url, s, answer) {
   (s.heatGets = s.heatGets || []).push({ device, path: url.searchParams.get('path'), p: url.searchParams.get('p'), labels: url.searchParams.get('labels') });
   if (s.heatStatus) return answer(s.heatStatus, { ok: false, message: MIGRATE });
   if (s.heatEmpty) return answer(200, heatEmpty(device));
+  if (s.heatAns) return answer(200, s.heatAns(device, p));
   return answer(200, s.heatSmall ? heatSmall(p) : s.heatOld ? heatOld(device, p) : heatFull(device, p, s.heatExtra || []));
 }
 
@@ -132,10 +141,10 @@ export async function run({ open, ok, BASE, OUT, AXE, errors }) {
     ok('heatmaps: the page picker says the clicks are for all devices', L.pick[0] === `/pricing, ${DEV.desktop.clicks + DEV.tablet.clicks + DEV.mobile.clicks} clicks, all devices` && L.pick.every(t => /clicks, all devices$/.test(t)), L.pick.join(' | '));
     ok('heatmaps: no small sample note with enough data; the running test is named', !L.small && L.running === 'The A/B test Pricing headline is running on this page, so clicks on its versions are mixed here.', JSON.stringify({ small: L.small, running: L.running }));
     // A name built in the frame is the name the server builds from the same HTML.
-    const PARITY = [['nav:nth-of-type(1) > a:nth-of-type(2)', false], ['footer:nth-of-type(1) > a:nth-of-type(1)', false], ['section:nth-of-type(2) > div:nth-of-type(1) > button:nth-of-type(1)', false], ['form:nth-of-type(1) > label:nth-of-type(1) > input:nth-of-type(1)', true], ['#hero-cta', false], ['footer:nth-of-type(1) > a:nth-of-type(2)', false], ['nav:nth-of-type(1) > button:nth-of-type(1)', false]];
+    const PARITY = [['nav:nth-of-type(1) > a:nth-of-type(2)', false], ['footer:nth-of-type(1) > a:nth-of-type(1)', false], ['section:nth-of-type(2) > div:nth-of-type(1) > button:nth-of-type(1)', false], ['form:nth-of-type(1) > label:nth-of-type(1) > input:nth-of-type(1)', true], ['#hero-cta', false], ['footer:nth-of-type(1) > a:nth-of-type(2)', false], ['nav:nth-of-type(1) > button:nth-of-type(1)', false], ['#p1', true], ['#a', true], ['#p4', true], ['#p5', false], ['#p6', false], ['#p7', false], ['#p8', false]];
     const server = PARITY.map(([sel, field]) => { const r = groupRows([{ s: sel, field, n: 1 }], 1, treeOf(TEST_PAGE)); return r[0].labelExact ? r[0].label : null; });
     const browser = await page.evaluate(sels => { const f = document.querySelector('[data-hm-frame]').contentDocument; return sels.map(sel => Proto.opt.nameOf(f, f.querySelector(sel))); }, PARITY.map(p => p[0]));
-    ok('heatmaps: a name built in the frame equals the server\'s for the same HTML: top menu link, footer link, section button, field, id, two labels in one link, a button with only an aria-label', server.every(Boolean) && JSON.stringify(server) === JSON.stringify(browser), JSON.stringify({ server, browser }));
+    ok('heatmaps: a name built in the frame equals the server\'s for the same HTML: top menu link, footer link, section button, field, id, two labels in one link, a button with only an aria-label, a field named as itself in a label or a summary, label[for] before the wrapping label, the first heading with text, the first alt that is not blank, a name cut at 80, and no text from script or template', server.every(Boolean) && JSON.stringify(server) === JSON.stringify(browser), JSON.stringify({ server, browser }));
     // The figures agree with each other on screen: three devices make the page, the chosen device makes the list, and the
     // list makes the total.
     const N = t => +String(t).replace(/,/g, '');
@@ -199,6 +208,108 @@ export async function run({ open, ok, BASE, OUT, AXE, errors }) {
     const note = await page.locator('[data-hm-notes]').innerText();
     ok('heatmaps: selecting a complete path with no match from body says it is not on the page any more, and outlines nothing', /Button 1, in box 1 is not on the page any more/.test(note) && await page.evaluate(() => document.querySelector('[data-hm-mark]').hidden), note);
     await ctx.close();
+  }
+
+  // ---- Names and outlines only from the right page, and only when the page agrees ----
+  {
+    const origin = new URL(BASE).origin;
+    const doc = b => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>t</title><style>body{margin:0}a,button,div,p{display:block;min-height:24px}</style></head><body>${b}</body></html>`;
+    const D = 'div:nth-of-type(1) > ';
+    const el = (s, label, o = {}) => ({ s, count: o.count || 5, share: 0.1, label, labelExact: !!o.exact, interactive: o.interactive || 'unknown' });
+    const answer = (p, elements, o = {}) => (device, asked) => ({ ...heatFull(device, p), path: p, elements, names: o.names || 'page', small: false, runningTest: null,
+      clicks: (o.clicks || elements.map(e => ({ s: e.s, rx: 0.5, ry: 0.5, x: 0.5, y: 100, h: 1000, n: e.count }))), total: elements.reduce((a, e) => a + e.count, 0), ...(o.over || {}) });
+    // One scenario: open the page for the answer, let the frame settle (and any late script), read every row.
+    const scene = async (p, elements, routes, o = {}) => {
+      const s = { signedIn: true, heat: true, heatAns: answer(p, elements, o) };
+      const { ctx, page } = await open(1440, 1000, s, { url: BASE + '#/optimize/heatmaps?path=' + p, routes: async pg => { await routes(pg); await abRoute(abList())(pg); } });
+      await page.waitForFunction(() => { const st = document.querySelector('[data-hm-stage]'); return st && st.classList.contains('ready'); }, null, { timeout: 9000 });
+      await page.waitForTimeout(o.wait || 1000);
+      const rows = await page.evaluate(() => [...document.querySelectorAll('.hm-el')].map(b => ({ name: b.querySelector('.hm-el-n').textContent, note: (b.querySelector('.hm-el-note') || { textContent: '' }).textContent, path: b.querySelector('.hm-el-s').textContent, count: b.querySelector('.hm-el-v b').textContent })));
+      return { ctx, page, rows, notes: await page.locator('[data-hm-notes]').innerText() };
+    };
+    const at = (u, body, status = 200) => pg => pg.route(`${origin}${u}**`, r => r.fulfill({ status, contentType: 'text/html', body: doc(body) }));
+    const MAIN = 'main:nth-of-type(1) > a:nth-of-type(1)';
+
+    // 1. The frame ended on another page: nothing is taken from it.
+    {
+      const r = await scene('/old', [el(MAIN, 'Link 1, in main area')], async pg => {
+        await pg.route(`${origin}/old**`, x => x.fulfill({ status: 301, headers: { location: '/new' } }));
+        await at('/new', '<main><a href="/">Back to home</a></main>')(pg);
+      });
+      ok('heatmaps: a page that redirected to another page gives no names: the row stays as sent, approximate, and the page says where it ended',
+        r.rows[0].name === 'Link 1, in main area' && /Approximate name/.test(r.rows[0].note) && /ended on \/new, not \/old/.test(r.notes), JSON.stringify({ rows: r.rows, notes: r.notes }));
+      const canvas = await r.page.evaluate(() => { const c = document.querySelector('[data-hm-heat]'); return !!c; });
+      await r.ctx.close();
+    }
+    // 1b. The server could not read the page (a 404, say): the frame's page is not trusted either.
+    {
+      const r = await scene('/gone', [el(MAIN, 'Link 1, in main area')], at('/gone', '<main><h1>Page not found</h1><a href="/">Back to home</a></main>', 404), { names: 'path' });
+      ok('heatmaps: when the server could not read the page (names is path), the frame gives no names, even on a page that answered', r.rows[0].name === 'Link 1, in main area' && /Approximate name/.test(r.rows[0].note), JSON.stringify(r.rows));
+      await r.ctx.close();
+    }
+    // 2. A click row whose path now leads to an input, with no field row to match it.
+    {
+      const r = await scene('/f', [el('#email', '#email')], at('/f', '<form><div><input id="email" aria-label="Email address"></div></form>'));
+      ok('heatmaps: a lone click row whose path now leads to an input is not named after the input', r.rows[0].name === '#email' && /Approximate name/.test(r.rows[0].note), JSON.stringify(r.rows));
+      await r.ctx.close();
+    }
+    // 3. An exact name the open page contradicts keeps the server's label and says approximate.
+    {
+      const r = await scene('/ban', [el('nav:nth-of-type(1) > a:nth-of-type(1)', 'Pricing (top menu)', { exact: true }), el('nav:nth-of-type(1) > a:nth-of-type(2)', 'Pricing (top menu)', { exact: true, count: 4 })],
+        at('/ban', '<nav><a href="/">Home</a><a href="/pricing">Pricing</a></nav>'));
+      ok('heatmaps: an exact name the page contradicts keeps the server\'s label, with the note; one the page agrees with has none',
+        r.rows[0].name === 'Pricing (top menu)' && /Approximate name/.test(r.rows[0].note) && r.rows[1].name === 'Pricing (top menu)' && !/Approximate name/.test(r.rows[1].note), JSON.stringify(r.rows));
+      await r.ctx.close();
+    }
+    // 4. Two cards with deep buttons share one path: select one, and the other is never outlined.
+    {
+      const card = t => `<section>${'<div>'.repeat(5)}<button>${t}</button>${'</div>'.repeat(5)}</section>`;
+      const S = D.repeat(5) + 'button:nth-of-type(1)';
+      const outline = async (page, i) => { await page.locator('.hm-el').nth(i).click(); await page.waitForTimeout(250);
+        return page.evaluate(() => { const m = document.querySelector('[data-hm-mark]'), d = document.querySelector('[data-hm-frame]').contentDocument; const t = parseFloat(m.style.top) + 4;
+          return { hidden: m.hidden, hit: [...d.querySelectorAll('button')].filter(b => Math.abs(b.getBoundingClientRect().top - t) < 2).map(b => b.textContent), notes: document.querySelector('[data-hm-notes]').innerText }; }); };
+      const r = await scene('/cards', [el(S, 'Buy Basic', { exact: true }), el(S, 'Buy Pro', { exact: true, count: 3 })], at('/cards', card('Buy Basic') + card('Buy Pro')));
+      const second = await outline(r.page, 1), first = await outline(r.page, 0);
+      ok('heatmaps: with two matches, the outline is the one the row names (Buy Pro, then Buy Basic), never the other', !second.hidden && second.hit.join() === 'Buy Pro' && !first.hidden && first.hit.join() === 'Buy Basic', JSON.stringify({ second, first }));
+      await r.ctx.close();
+      const t = await scene('/twins', [el(S, 'Buy', { exact: true }), el(S, 'Buy', { exact: true, count: 3 })], at('/twins', card('Buy') + card('Buy')));
+      const none = await outline(t.page, 0);
+      ok('heatmaps: with two matches that share the name, nothing is outlined and the page says why', none.hidden && /This path matches more than one place on the page, so it cannot be pointed out\./.test(none.notes), JSON.stringify(none));
+      await t.ctx.close();
+    }
+    // 6. A path unique at load and ambiguous a moment later goes back to the server's row.
+    {
+      const body = `<section>${'<div>'.repeat(5)}<a>First</a>${'</div>'.repeat(5)}</section><script>setTimeout(()=>{const s=document.querySelector("section");const c=s.cloneNode(true);c.querySelector("a").textContent="Second";document.body.appendChild(c)},250)</script>`;
+      const r = await scene('/late', [el(D.repeat(5) + 'a:nth-of-type(1)', 'Link 1, in box 1')], at('/late', body), { wait: 1800 });
+      ok('heatmaps: a path that was unique at load and matches twice later shows the server\'s name again, with the note', r.rows[0].name === 'Link 1, in box 1' && /Approximate name/.test(r.rows[0].note), JSON.stringify(r.rows));
+      await r.ctx.close();
+    }
+    // 7. A path with an attribute value dropped has a length we do not know: left as sent.
+    {
+      const S = 'div[data-loader-instance-id] > a:nth-of-type(1)';
+      const r = await scene('/w', [el(S, 'Link 1, in [data-loader-instance-id]', { interactive: 'no' })], at('/w', '<div data-loader-instance-id="q1"><a href="/">Widget link</a></div>'));
+      ok('heatmaps: a path with a dropped attribute value is not refined or corrected', r.rows[0].name === 'Link 1, in [data-loader-instance-id]' && /Approximate name/.test(r.rows[0].note) && /non-interactive/.test(r.rows[0].note), JSON.stringify(r.rows));
+      await r.ctx.close();
+    }
+    // 8. More things that act as controls: the note is corrected, never the name or the grouping.
+    {
+      const body = '<div id="t1" tabindex="0">Tab target</div><div id="t2" onclick="void 0">Click target</div><div role="tab"><span id="t3">Tab label</span></div><div id="t4">Plain</div><area id="t5" href="/x">';
+      const r = await scene('/act', ['#t1', '#t2', '#t3', '#t4'].map((s, i) => el(s, s, { interactive: 'no', count: 9 - i })), at('/act', body));
+      const note = id => r.rows.find(x => x.path === id).note;
+      ok('heatmaps: tabindex, onclick and a tab role (on the element or an ancestor) are interactive, a plain div is not',
+        !/non-interactive/.test(note('#t1')) && !/non-interactive/.test(note('#t2')) && !/non-interactive/.test(note('#t3')) && /non-interactive/.test(note('#t4')), JSON.stringify(r.rows));
+      await r.ctx.close();
+    }
+    // 9. Clicks with no pageviews recorded: never "0 pageviews".
+    {
+      const r = await scene('/y', [el(MAIN, 'Go', { exact: true, count: 60 })], at('/y', '<main><a>Go</a></main>'), { over: {
+        devices: { desktop: { clicks: 60, views: 0 }, tablet: { clicks: 0, views: 0 }, mobile: { clicks: 0, views: 0 } }, small: true,
+        scroll: { views: 0, bands: [25, 50, 75, 100].map(pct => ({ pct, reached: 0, share: 0 })), reach: [{ pct: 10, reached: null, share: null }, { pct: 20, reached: null, share: null }] } } });
+      const t = await r.page.evaluate(() => ({ sizes: document.querySelector('[data-hm-sizes]').innerText.replace(/\s+/g, ' '), small: document.querySelector('[data-hm-small]').innerText.replace(/\s+/g, ' '), text: document.querySelector('#content').innerText }));
+      ok('heatmaps: a device with clicks and no pageviews says "pageviews not recorded", in the sizes line and the small sample note, with null reach accepted',
+        /^Desktop 60 clicks, pageviews not recorded\. Tablet 0 clicks, 0 pageviews\./.test(t.sizes) && t.small === 'Small sample: pageviews not recorded and 60 clicks. Treat this as a hint, not a result.' && !/undefined|NaN|\bnull\b/.test(t.text) && !/\b60 clicks, 0 pageview/.test(t.sizes), JSON.stringify(t));
+      await r.ctx.close();
+    }
   }
 
   // Dark mode: axe and a screenshot.
