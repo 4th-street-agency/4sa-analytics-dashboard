@@ -4,8 +4,9 @@
 // heat-retention job. Nothing reaches the network.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { heatDays, heatmaps, heatRetentionJob, RETENTION_BATCH } from '../server/heat.ts';
+import { compareHeat, heatDays, heatmaps, heatRetentionJob, RETENTION_BATCH, type Heat } from '../server/heat.ts';
 import { clearPageCache } from '../server/heat-page.ts';
+import { treeOf } from '../server/html-tree.ts';
 import { jobIds } from '../server/jobs.ts';
 import type { Env, Query } from '../server/shared.ts';
 import { makeEnv, newDb, signIn, SITE } from './helpers.ts';
@@ -335,4 +336,15 @@ test('heat-retention before the migration does nothing and says why', async () =
   const r = await heatRetentionJob.run({ q, env, request: new Request(`${SITE}/admin/api/cron`), deadline: Date.now() + 60_000 });
   assert.equal(r.more, false);
   assert.match(String(r.note), /migration/);
+});
+
+test('when one range is too much work to name from the page, both are grouped by path, so their rows still line up', async () => {
+  const page = treeOf('<body>' + '<b></b>'.repeat(19_000) + '<a id="go">Go</a></body>');
+  const go = { s: '#go', field: false, n: 3 }, heavy = Array.from({ length: 2000 }, () => ({ s: 'b', field: false, n: 1 }));
+  const q = (async (sql: string, params: unknown[]) => (sql.includes('selector AS s') ? (params[1] === '2026-10-08' ? [go] : [go, ...heavy]) : [{ views: 0 }])) as unknown as Query;
+  const now = { path: '/', device: 'desktop', from: '2026-10-08', to: '2026-10-14', scroll: { views: 0, bands: [], reach: [] } } as unknown as Heat;
+  const c = await compareHeat(q, 'production', 'America/Chicago', now, { from: '2026-10-01', to: '2026-10-07' }, async () => page);
+  assert.equal(c!.names, 'path');
+  const rows = c!.elements.filter(e => e.s === '#go');
+  assert.deepEqual(rows.map(e => [e.now.count, e.before.count, e.labelExact]), [[3, 3, false]]);
 });

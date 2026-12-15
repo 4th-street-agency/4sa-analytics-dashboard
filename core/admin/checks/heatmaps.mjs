@@ -66,6 +66,12 @@ const heatPixels = page => page.evaluate(() => {
   for (let i = 3; i < d.length; i += 4) if (d[i]) n++;
   return n;
 });
+// The middle of the heat from the top of the page, in page px.
+const heatCenter = page => page.evaluate(() => {
+  const cv = document.querySelector('[data-hm-heat]'), d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data; let sum = 0, n = 0;
+  for (let i = 3; i < d.length; i += 4) if (d[i]) { sum += Math.floor(i / 4 / cv.width); n++; }
+  return n ? Math.round(sum / n * parseFloat(cv.style.height) / cv.height) : -1;
+});
 const drawn = page => page.waitForFunction(() => { const s = document.querySelector('[data-hm-stage]'); return s && s.classList.contains('ready') && !!document.querySelector('.hm-fold'); }, null, { timeout: 8000 });
 
 export async function run({ open, ok, BASE, OUT, AXE, errors }) {
@@ -234,11 +240,13 @@ export async function run({ open, ok, BASE, OUT, AXE, errors }) {
     {
       const r = await scene('/old', [el(MAIN, 'Link 1, in main area')], async pg => {
         await pg.route(`${origin}/old**`, x => x.fulfill({ status: 301, headers: { location: '/new' } }));
-        await at('/new', '<main><a href="/">Back to home</a></main>')(pg);
-      });
+        await at('/new', '<main><a href="/">Back to home</a><p style="height:900px">New page</p></main>')(pg);
+      }, { clicks: [{ s: MAIN, rx: 0.5, ry: 0.5, x: 0.5, y: 500, h: 1000, n: 5 }] });
       ok('heatmaps: a page that redirected to another page gives no names: the row stays as sent, approximate, and the page says where it ended',
         r.rows[0].name === 'Link 1, in main area' && /Approximate name/.test(r.rows[0].note) && /ended on \/new, not \/old/.test(r.notes), JSON.stringify({ rows: r.rows, notes: r.notes }));
-      const canvas = await r.page.evaluate(() => { const c = document.querySelector('[data-hm-heat]'); return !!c; });
+      // The link sits in the top 24 px of /new; the click was recorded at 500 px.
+      const y = await heatCenter(r.page);
+      ok('heatmaps: after a redirect a click is drawn at its recorded page position, not at the other page\'s element', Math.abs(y - 500) < 12, String(y));
       await r.ctx.close();
     }
     // 1b. The server could not read the page (a 404, say): the frame's page is not trusted either.
