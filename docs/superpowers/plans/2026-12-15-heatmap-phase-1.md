@@ -10,6 +10,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-15-heatmap-update-design.md` (Phase 1 only)
 
+**Status:** approved by Isaac on 2026-12-15.
+
 ## Global Constraints
 
 - No change to `core/tracker/`, `core/server/collect.ts` or `core/db/schema.sql`. `git diff --stat origin/main` must not list them.
