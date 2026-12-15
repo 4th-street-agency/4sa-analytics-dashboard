@@ -1,6 +1,6 @@
 # Heatmap update: design
 
-Status: DRAFT, 2026-12-15. Not approved. Nothing here is built. It merges two requests from a client site's session: a heatmap spec Isaac asked for, and an addendum of proposals. Written against 0.20.0.
+Status: Phase 1 approved by Isaac on 2026-12-15, with names read from the live page. Phase 2 is NOT approved. Core release 0.21.0. It merges two requests from a client site's session: a heatmap spec Isaac asked for, and an addendum of proposals. Written against 0.20.0.
 
 ## Why
 
