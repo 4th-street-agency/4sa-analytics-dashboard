@@ -36,7 +36,7 @@ These change the requests as written:
 - **An id hides the kind of element.** The tracker stops at the first id, so a button with an id is stored as `#hero-cta`, with no tag. The path alone cannot say it is a button. A "no link or button in the path" rule would flag it as non-interactive, which is false. The path is also cut at 6 levels and 200 characters, so a link further up can be missing.
 - **A path can match more than one element,** because a cut path has no fixed start. The admin page takes the first match.
 - **Heat beacons already carry the UTM values and the referrer host** (the tracker's `send` adds them to every beacon). The collector drops them. So the source split needs a collector and database change, but no change to `tracker.js`, except for the ad click id below.
-- **Nothing in the core reads `gclid`.** A Google Ads click with auto-tagging and no UTM values arrives with a google referrer and is classed Organic Search, in Traffic and Leads as well as in any heatmap split. With `utm_medium=cpc` it is classed Paid Search.
+- **Nothing in the core reads Google's ad click ids (`gclid`, `gbraid`, `wbraid`).** A Google Ads click with auto-tagging and no UTM values arrives with a google referrer and is classed Organic Search, in Traffic and Leads as well as in any heatmap split. With `utm_medium=cpc` it is classed Paid Search.
 - **`data-ux` is captured today only when it is the first short `data-` attribute on the element** and no id sits at or below it. That is too fragile to rely on.
 - **Variants of a running A/B test share the original page's path,** so their clicks are mixed in one heatmap. The rows hold no variant.
 - **The tracker is 4,611 bytes gzipped and its test fails at 4,700.** Anything added to it means raising that limit on purpose.
@@ -77,7 +77,7 @@ Needs Isaac's yes before it is built, and again before it goes to each site. Eac
 - Traffic source: store the channel name on each heat row, worked out as Traffic does. Never the click id or the UTM values.
 
 **2b, tracker.**
-- Ad click id: the tracker sends a yes or no for `gclid`, never its value, and the channel becomes Paid Search. This also changes Traffic and Leads from that day on, so it needs its own decision. A `/lp/` path alone is not treated as an ad click.
+- Ad click id: UTM values decide first. Without them, the tracker sends a yes or no for `gclid`, `gbraid` or `wbraid`, never the value, and the channel becomes Paid Search. This also changes Traffic and Leads from that day on, so it needs its own decision. A `/lp/` path is never the test: ads also land on ordinary pages.
 - `data-ux` as the element's key, from the element or its nearest ancestor. It takes priority over grouping and generated attributes. Each site adds the attributes.
 - Impressions for `data-ux` elements, once per pageview: at least 50% of the element visible for 1 second in a row. For an element taller than the screen: it fills at least 50% of the screen for 1 second.
 - Reach per `data-ux` section, from the same impressions.
@@ -117,4 +117,4 @@ Rules for all of Phase 2: new columns may be empty, old trackers keep working, a
 
 1. Approve Phase 1 as above, with names read from the live page?
 2. Phase 2: not needed for Phase 1. Decide when Phase 1 is in use.
-3. The `gclid` gap affects today's Traffic and Leads for any site whose ads rely on auto-tagging alone. It can be fixed on its own, ahead of Phase 2b.
+3. The ad click id gap affects today's Traffic and Leads for any site or campaign whose ads rely on auto-tagging alone. One site was checked on 2026-12-15 and is not affected: its one campaign with clicks in the last 30 days adds `utm_medium=cpc`. It can be fixed on its own, ahead of Phase 2b.
