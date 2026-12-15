@@ -1,10 +1,16 @@
-/* Optimize, Heatmaps: where people click on a page and how far down they scroll. Reads GET /admin/api/heatmaps
+/* Optimize, Heatmaps: where people click on a page and how far down they scroll. Reads GET /admin/api/heatmaps?labels=1
    (core/server/heat.ts) for the period on screen, ?path= and ?device=, through Proto.heatmaps; ctx.x is its answer.
+   Each row of the list shows the server's label (the name of the control on the page as it is now), then the path; notes in
+   words say when a name is approximate or the element is not interactive. Under the controls: clicks and pageviews per
+   device, a small sample note, and a note when an A/B test is running on the page. Labels are text from the site: always
+   escaped or set as textContent. An answer without the newer fields still shows (the path is the name, no notes).
    The page in a frame: a same-origin iframe of <path>?_4sa_nt=1 named _4sa_nt (the tracker records nothing in it), at the
    device's width (1280, 834 or 390 px), scaled to fit the card. After it loads, each click group is drawn on a canvas over
    it at its element's box plus rx, ry; a selector that no longer matches is drawn at its page position (x times the
-   document width, y) and counted in a note. Form field clicks are always drawn at their page position. Fold lines at 25,
-   50, 75 and 100% of the page say how many visits reached them.
+   document width, y) and counted in a note. Form field clicks are always drawn at their page position. A row whose name is
+   approximate and whose path matches one element in the frame takes its name and place from that element (the same rules
+   as core/server/heat-elements.ts, never a field's value); counts and order never change. Fold lines at 25, 50, 75 and
+   100% of the page say how many pageviews reached them.
    A site whose pages refuse to be framed (no load, or a document that is unreadable or empty after 4 seconds) gets a
    plain message with the fix; the side list and the scroll bands still show. */
 (function () {
@@ -16,31 +22,65 @@
   // A same-origin page path only: one leading slash, never two (that would be another host).
   const safePath = p => typeof p === 'string' && /^\/(?!\/)[^\s\\?#]*$/.test(p) ? p : null;
 
-  // ---------- A selector in plain words ----------
-  // 'main > section:nth-of-type(2) > a:nth-of-type(3)' reads "Link 3, in section 2"; an id or a data attribute names
-  // the place: '#hero-cta' reads "#hero-cta"; '[data-plan="pro"] > button' reads 'Button, in [data-plan="pro"]'.
-  const WORDS = { a: 'Link', button: 'Button', img: 'Image', input: 'Field', textarea: 'Text box', select: 'Menu', label: 'Label', h1: 'Heading', h2: 'Heading', h3: 'Heading',
-    h4: 'Heading', h5: 'Heading', h6: 'Heading', p: 'Text', li: 'List item', svg: 'Icon', span: 'Text', nav: 'Menu bar', header: 'Header', footer: 'Footer', form: 'Form',
-    section: 'Section', div: 'Box', main: 'Main area', picture: 'Image', video: 'Video', summary: 'Summary', details: 'Details' };
-  function part(seg) {
-    const id = /#([A-Za-z0-9_-]+)/.exec(seg), data = /(\[data-[^\]]+\])/.exec(seg);
-    if (id) return { named: true, text: '#' + id[1] };
-    const tag = (/^([a-z][a-z0-9]*)/i.exec(seg) || [])[1] || '';
-    if (data) return { named: true, text: tag && !/^(div|span)$/i.test(tag) ? `${WORDS[tag.toLowerCase()] || tag} ${data[1]}` : data[1] };
-    const nth = /:nth-of-type\((\d+)\)/.exec(seg), cls = /\.([A-Za-z][A-Za-z0-9_-]*)/.exec(seg);
-    const word = WORDS[tag.toLowerCase()] || tag || 'Element';
-    return { named: false, text: `${word}${nth ? ' ' + nth[1] : ''}${cls && !nth ? ` .${cls[1]}` : ''}` };
+  // ---------- Naming one element on the open page ----------
+  // The rules of core/server/heat-elements.ts: the control is the nearest of the element and its ancestors that is a, button,
+  // summary, label or has role button or link. Name: aria-label, text, the alt of an image inside, title; for a field its
+  // label, then its placeholder; never its value. Place, in brackets: footer, top menu, menu, header, or the heading of
+  // the section. Spaces collapsed, at most 80 characters.
+  const NAME_MAX = 80, HEADING = 'h1,h2,h3,h4,h5,h6';
+  const BLOCKS = new Set('address article aside blockquote center dd details dialog dir div dl dt fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr li main menu nav ol p pre search section summary table ul br td th'.split(' '));
+  const collapse = t => String(t || '').replace(/\s+/g, ' ').trim();
+  const cut = (v, max) => (v.length <= max ? v : `${v.slice(0, max - 3).replace(/[\ud800-\udbff]$/, '').trimEnd()}...`);
+  const isEditable = el => el.hasAttribute('contenteditable') && el.getAttribute('contenteditable').toLowerCase() !== 'false';
+  const isControl = el => /^(a|button|summary|label)$/.test(el.localName) || /^\s*(button|link)(\s|$)/i.test(el.getAttribute('role') || '');
+  const isField = el => /^(input|textarea|select)$/.test(el.localName) || isEditable(el);
+  // The text a visitor reads, by the spacing rule above rawText in core/server/heat-elements.ts: a space around each block, br,
+  // td and th; a space between two neighbouring elements (no text between them) that each give more than one character;
+  // nothing else. An element that gives no text still counts as an element. Nothing from a field or what a page hides.
+  const NO_TEXT = /^(title|desc|script|style|noscript|template|iframe|textarea|select)$/;
+  function rawText(el) {
+    if (isEditable(el) || NO_TEXT.test(el.localName)) return '';
+    let out = '', wordBefore = false;
+    for (const n of el.childNodes) {
+      if (n.nodeType === 3) { out += n.nodeValue; wordBefore = false; continue; }
+      if (n.nodeType !== 1) continue;
+      const text = rawText(n), word = [...collapse(text)].length > 1;
+      out += BLOCKS.has(n.localName) ? ` ${text} ` : wordBefore && word ? ` ${text}` : text;
+      wordBefore = word;
+    }
+    return out;
   }
-  function shortSel(s) {
-    const segs = String(s || '').split(/\s*>\s*|\s+/).filter(Boolean);
-    if (!segs.length) return 'Element';
-    const last = part(segs[segs.length - 1]);
-    if (last.named) return last.text;
-    // The nearest named place above it, else its parent in words.
-    for (let i = segs.length - 2; i >= 0; i--) { const p = part(segs[i]); if (p.named) return `${last.text}, in ${p.text}`; }
-    return segs.length > 1 ? `${last.text}, in ${part(segs[segs.length - 2]).text.toLowerCase()}` : last.text;
+  const textOf = el => collapse(rawText(el));
+  const closest = (el, sel) => el.closest(sel);
+  const headingIn = el => { const h = el.querySelector(HEADING); return h ? textOf(h) : ''; };
+  function controlOf(el) {
+    for (let n = el; n && n.nodeType === 1 && n.localName !== 'body'; n = n.parentElement) if (isControl(n)) return n;
+    return null;
   }
-  Proto.opt.shortSel = shortSel;
+  function nameOf(doc, el) {
+    const control = controlOf(el), node = control || el;
+    const own = collapse(node.getAttribute('aria-label')), title = collapse(node.getAttribute('title'));
+    let name;
+    if (isField(node)) {
+      const lab = closest(node, 'label') || (node.id ? doc.querySelector(`label[for="${CSS.escape(node.id)}"]`) : null);
+      name = own || title || (lab && textOf(lab)) || collapse(node.getAttribute('placeholder'));
+    } else {
+      const readable = control || /^(h[1-6]|p|li|span)$/.test(node.localName);
+      const img = node.localName === 'img' ? node : node.querySelector('img[alt]:not([alt=""])');
+      name = own || (readable ? textOf(node) : headingIn(node)) || (img ? collapse(img.getAttribute('alt')) : '') || title;
+    }
+    if (!name) return '';
+    let place = '';
+    const nav = closest(node, 'nav');
+    if (closest(node, 'footer')) place = 'footer';
+    else if (nav) place = closest(nav, 'header') || doc.querySelector('nav') === nav ? 'top menu' : 'menu';
+    else if (closest(node, 'header')) place = 'header';
+    else { const sec = closest(node, 'section'), h = sec ? headingIn(sec) : ''; place = h === name ? '' : h; }
+    if (!place) return cut(name, NAME_MAX);
+    place = cut(place, Math.max(30, NAME_MAX - name.length - 3));
+    return `${cut(name, NAME_MAX - place.length - 3)} (${place})`;
+  }
+  Proto.opt.nameOf = nameOf;
 
   function failed(c) {
     return `<div class="pg-hm">${Proto.loadError('optimize', 'heatmaps') === 503 ? O().migrateCard(c, 'Heatmaps need a database update') : O().errCard('the heatmap')}</div>`;
@@ -48,27 +88,53 @@
 
   function controls(c, x, device) {
     const pages = Array.isArray(x.pages) ? x.pages : [], cur = x.path || '';
-    const opts = pages.map(p => `<option value="${c.esc(p.path)}"${p.path === cur ? ' selected' : ''}>${c.esc(p.path)}, ${c.esc(O().plural(p.clicks, 'click'))}</option>`).join('');
+    const opts = pages.map(p => `<option value="${c.esc(p.path)}"${p.path === cur ? ' selected' : ''}>${c.esc(p.path)}, ${c.esc(O().plural(p.clicks, 'click'))}, all devices</option>`).join('');
     // A path asked for that has no clicks in the window still shows as the one picked.
     const extra = cur && !pages.some(p => p.path === cur) ? `<option value="${c.esc(cur)}" selected>${c.esc(cur)}, no clicks</option>` : '';
     const pick = pages.length || cur
       ? `<div class="hm-pick"><label class="fl" for="hm-page">Page</label><span class="hm-sel"><select id="hm-page" data-hm-page>${extra}${opts}</select></span></div>` : '';
     const seg = c.seg('hm-device', DEVICES.map(d => [d[0], d[1]]), device).replace('role="group"', 'role="group" aria-labelledby="hm-dev-l"');
-    return `<div class="card hm-ctl">${pick}<div class="hm-dev"><span class="fl" id="hm-dev-l">Device</span>${seg}</div></div>`;
+    return `<div class="card hm-ctl">${pick}<div class="hm-dev"><span class="fl" id="hm-dev-l">Device</span>${seg}</div>${facts(c, x, device)}</div>`;
   }
+
+  // Under the device buttons: sizes per device, a small sample note, and a running test on the page.
+  const count = v => Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : null;
+  function facts(c, x, device) {
+    const out = [], D = x.devices && typeof x.devices === 'object' ? x.devices : {};
+    const sizes = DEVICES.map(d => {
+      const v = D[d[0]], cl = v && count(v.clicks), vw = v && count(v.views);
+      return cl === null || vw === null || !v ? '' : `${d[1]} ${O().plural(cl, 'click')}, ${O().plural(vw, 'pageview')}.`;
+    }).filter(Boolean);
+    if (sizes.length) out.push(`<p class="hm-sizes" data-hm-sizes>${c.esc(sizes.join(' '))}</p>`);
+    if (x.small === true) {
+      const cur = D[device] || {}, views = count(cur.views) !== null ? count(cur.views) : count(x.scroll && x.scroll.views) || 0, clicks = count(cur.clicks) !== null ? count(cur.clicks) : count(x.total) || 0;
+      out.push(`<p class="hm-note" data-hm-small>${c.esc(`Small sample: ${O().plural(views, 'pageview')} and ${O().plural(clicks, 'click')}. Treat this as a hint, not a result.`)}</p>`);
+    }
+    const t = x.runningTest;
+    if (t && typeof t === 'object' && t.name) out.push(`<p class="hm-note" data-hm-running>${c.esc(`The A/B test ${t.name} is running on this page, so clicks on its versions are mixed here.`)}</p>`);
+    return out.length ? `<div class="hm-facts">${out.join('')}</div>` : '';
+  }
+
+  // The muted words under a row's name: said in words, never colour alone.
+  const rowNotes = (approx, noninteractive) => approx || noninteractive
+    ? `<span class="hm-el-note">${approx ? '<span>Approximate name</span>' : ''}${noninteractive ? '<span>Clicks on a non-interactive element</span>' : ''}</span>` : '';
 
   function sideList(c, x) {
     const els = Array.isArray(x.elements) ? x.elements : [];
     if (!els.length) return c.card({ title: 'Most clicked', icon: 'cursor', body: c.empty('No clicks on this page and device in this period.') });
-    const rows = els.map((e, i) => `<li><button type="button" class="hm-el" data-hm-el="${i}" title="${c.esc(e.s)}"><span class="hm-el-n">${c.esc(shortSel(e.s))}</span><span class="hm-el-v"><b>${c.esc(O().fmt(e.count))}</b> ${c.esc(O().pct(e.share))}</span><span class="hm-bar" aria-hidden="true"><i style="transform:scaleX(${Math.min(1, Math.max(0, Number(e.share) || 0)).toFixed(3)})"></i></span><code class="hm-el-s">${c.esc(e.s)}</code></button></li>`).join('');
-    return c.card({ title: 'Most clicked', icon: 'cursor', right: c.esc(`${O().plural(x.total || 0, 'click')}`), body: `<ol class="hm-els">${rows}</ol><p class="hm-hint">Select one to find it on the page.</p>` });
+    const rows = els.map((e, i) => {
+      const named = typeof e.label === 'string' && e.label !== '';
+      const notes = rowNotes(named && e.labelExact === false, e.interactive === 'no');
+      return `<li><button type="button" class="hm-el" data-hm-el="${i}" title="${c.esc(e.s)}"><span class="hm-el-n">${c.esc(named ? e.label : e.s)}</span><span class="hm-el-v"><b>${c.esc(O().fmt(e.count))}</b> ${c.esc(O().pct(e.share))}</span><span class="hm-bar" aria-hidden="true"><i style="transform:scaleX(${Math.min(1, Math.max(0, Number(e.share) || 0)).toFixed(3)})"></i></span>${notes}<code class="hm-el-s">${c.esc(e.s)}</code></button></li>`;
+    }).join('');
+    return c.card({ title: 'Most clicked', icon: 'cursor', right: c.esc(`${O().plural(x.total || 0, 'click')}`), body: `<ol class="hm-els">${rows}</ol><p class="hm-hint">Names come from the page as it is now. Select one to find it on the page.</p>` });
   }
 
   function scrollCard(c, x) {
     const S = x.scroll || {}, bands = Array.isArray(S.bands) ? S.bands : [];
     if (!S.views) return c.card({ title: 'How far people scroll', icon: 'traffic', body: c.empty('No scroll depth recorded on this page and device in this period.') });
-    const rows = bands.map(b => `<div class="r"><span>${c.esc(`${b.pct}% down the page`)}</span><b>${c.esc(O().pct(b.share))}</b><div class="bar"><i style="transform:scaleX(${Math.min(1, Math.max(0, Number(b.share) || 0)).toFixed(3)})"></i></div><div class="sub">${c.esc(`${O().fmt(b.reached)} of ${O().plural(S.views, 'visit')}`)}</div></div>`).join('');
-    return c.card({ title: 'How far people scroll', icon: 'traffic', right: c.esc(O().plural(S.views, 'visit')), body: `<div class="rows">${rows}</div>` });
+    const rows = bands.map(b => `<div class="r"><span>${c.esc(`${b.pct}% down the page`)}</span><b>${c.esc(O().pct(b.share))}</b><div class="bar"><i style="transform:scaleX(${Math.min(1, Math.max(0, Number(b.share) || 0)).toFixed(3)})"></i></div><div class="sub">${c.esc(`${O().fmt(b.reached)} of ${O().plural(S.views, 'pageview')}`)}</div></div>`).join('');
+    return c.card({ title: 'How far people scroll', icon: 'traffic', right: c.esc(O().plural(S.views, 'pageview')), body: `<div class="rows">${rows}</div>` });
   }
 
   function frameCard(c, x, device) {
@@ -205,14 +271,32 @@
       paint(canvas, W, H, points.filter(p => p.y >= 0 && p.y <= H), device === 'mobile' ? 26 : device === 'tablet' ? 32 : 38);
       canvas.style.width = `${W}px`; canvas.style.height = `${H}px`;
       const bands = (x.scroll && Array.isArray(x.scroll.bands) && x.scroll.views) ? x.scroll.bands : [];
-      folds.innerHTML = bands.map(b => `<div class="hm-fold${b.pct === 100 ? ' end' : ''}" data-pct="${+b.pct}"><span>${Proto.c.esc(`${O().pct(b.share)} of visits reached here`)}</span></div>`).join('');
+      folds.innerHTML = bands.map(b => `<div class="hm-fold${b.pct === 100 ? ' end' : ''}" data-pct="${+b.pct}"><span>${Proto.c.esc(`${O().pct(b.share)} of pageviews reached here`)}</span></div>`).join('');
       const say = [];
       if (moved) say.push(`${O().plural(moved, 'click')} drawn at ${moved === 1 ? 'its' : 'their'} page position because the element changed.`);
       if (fields) say.push(`${O().plural(fields, 'click')} on form fields drawn at ${fields === 1 ? 'its' : 'their'} page position. What people type is never recorded.`);
       if (H === MAX_H) say.push(`The page is drawn to its first ${O().fmt(MAX_H)} px.`);
       notes.innerHTML = say.map(t => `<p>${Proto.c.esc(t)}</p>`).join('');
       notes.dataset.moved = String(moved);
+      refine();
       fit();
+    }
+    // A row whose path matches one element here is read from it: an approximate name takes the page's own name, and an
+    // interactive unknown or no is corrected. Text only; the count, the order and the path under it do not change.
+    function refine() {
+      root.querySelectorAll('[data-hm-el]').forEach(b => {
+        const e = (x.elements || [])[+b.dataset.hmEl];
+        if (!e || e.labelExact !== false || typeof e.s !== 'string') return;
+        let hit = null;
+        try { const all = doc.querySelectorAll(e.s); hit = all.length === 1 ? all[0] : null; } catch (err) { hit = null; }
+        if (!hit) return;
+        const name = nameOf(doc, hit), node = controlOf(hit) || hit;
+        const interactive = e.interactive === 'yes' ? 'yes' : isField(node) || isControl(node) ? 'yes' : 'no';
+        if (name) b.querySelector('.hm-el-n').textContent = name;
+        b.querySelectorAll('.hm-el-note').forEach(n => n.remove());
+        const html = rowNotes(!name, interactive === 'no');
+        if (html) b.querySelector('.hm-el-s').insertAdjacentHTML('beforebegin', html);
+      });
     }
     function settle() {
       const r = readable(frame);
@@ -244,7 +328,7 @@
       let el = null;
       try { el = doc && doc.querySelector(e.s); } catch (err) { el = null; }
       const r = el && el.getBoundingClientRect();
-      if (!r || (!r.width && !r.height)) { mark.hidden = true; notes.innerHTML = `<p>${Proto.c.esc(`${shortSel(e.s)} is not on the page any more, so its clicks are drawn at their page position.`)}</p>`; return; }
+      if (!r || (!r.width && !r.height)) { mark.hidden = true; notes.innerHTML = `<p>${Proto.c.esc(`${(b.querySelector('.hm-el-n') || {}).textContent || e.s} is not on the page any more, so its clicks are drawn at their page position.`)}</p>`; return; }
       b.setAttribute('aria-pressed', 'true');
       const sx = doc.defaultView.scrollX, sy = doc.defaultView.scrollY;
       Object.assign(mark.style, { left: `${r.left + sx - 4}px`, top: `${r.top + sy - 4}px`, width: `${r.width + 8}px`, height: `${r.height + 8}px` });
@@ -257,7 +341,7 @@
   function load(page) {
     if (page !== 'heatmaps') return null;
     const q = Proto.query || {};
-    return Proto.heatmaps({ path: safePath(q.path) || '', device: WIDTH[q.device] ? q.device : 'desktop' });
+    return Proto.heatmaps({ path: safePath(q.path) || '', device: WIDTH[q.device] ? q.device : 'desktop', labels: true });
   }
 
   Proto.addPages('optimize', { pages: { heatmaps: heatPage }, hydrate, load });
