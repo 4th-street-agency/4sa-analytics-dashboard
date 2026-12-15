@@ -239,11 +239,13 @@ export async function run({ open, ok, BASE, OUT, AXE, errors }) {
     // 1. The frame ended on another page: nothing is taken from it.
     {
       const r = await scene('/old', [el(MAIN, 'Link 1, in main area')], async pg => {
-        await pg.route(`${origin}/old**`, x => x.fulfill({ status: 301, headers: { location: '/new' } }));
+        // The page moves on by itself: a mocked 301 would send the browser to the real server, which has no /new.
+        await pg.route(`${origin}/old**`, x => x.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><script>location.replace("/new")</script>' }));
         await at('/new', '<main><a href="/">Back to home</a><p style="height:900px">New page</p></main>')(pg);
       }, { clicks: [{ s: MAIN, rx: 0.5, ry: 0.5, x: 0.5, y: 500, h: 1000, n: 5 }] });
       ok('heatmaps: a page that redirected to another page gives no names: the row stays as sent, approximate, and the page says where it ended',
         r.rows[0].name === 'Link 1, in main area' && /Approximate name/.test(r.rows[0].note) && /ended on \/new, not \/old/.test(r.notes), JSON.stringify({ rows: r.rows, notes: r.notes }));
+      ok('heatmaps: the redirect check really shows the other page', await r.page.evaluate(() => document.querySelector('[data-hm-frame]').contentDocument.querySelector('main > a').textContent) === 'Back to home');
       // The link sits in the top 24 px of /new; the click was recorded at 500 px.
       const y = await heatCenter(r.page);
       ok('heatmaps: after a redirect a click is drawn at its recorded page position, not at the other page\'s element', Math.abs(y - 500) < 12, String(y));
