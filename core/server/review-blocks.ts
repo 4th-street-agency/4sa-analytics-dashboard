@@ -12,7 +12,7 @@ export const MAX_BLOCKS = 3000;
 export const MAX_CELLS = 4_000_000;
 export const TEXT_MAX = 1000;
 
-const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
+export const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
 const SKIPPED = new Set(['head', 'noscript', 'template', 'svg']);
 const RAW_TEXT = new Set(['script', 'style']);
 const SCOPE = new Set(['ul', 'ol', 'dl', 'table']);
@@ -38,7 +38,7 @@ const ENTITIES: Record<string, string> = {
   prime: '\u2032', Prime: '\u2033', minus: '\u2212', thinsp: '\u2009', ensp: '\u2002', emsp: '\u2003', zwj: '\u200d', zwnj: '\u200c'
 };
 
-function decode(s: string): string {
+export function decode(s: string): string {
   if (!s.includes('&')) return s;
   return s.replace(/&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|([a-zA-Z][a-zA-Z0-9]*));/g, (whole, dec?: string, hex?: string, name?: string) => {
     if (name) return Object.hasOwn(ENTITIES, name) ? ENTITIES[name] as string : whole;
@@ -50,7 +50,7 @@ function decode(s: string): string {
 
 const collapse = (s: string) => s.replace(/\s+/g, ' ').trim();
 
-function attrsOf(raw: string): Record<string, string> {
+export function attrsOf(raw: string): Record<string, string> {
   const out: Record<string, string> = {};
   const re = /([^\s=\/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
   let m: RegExpExecArray | null;
@@ -74,8 +74,8 @@ interface Slot { what: BlockKind; level?: number; text: string; isText: boolean;
 
 // Tag with attributes that may hold a ">" inside quotes; a plain fallback keeps
 // a stray quote from swallowing the page.
-const TAG_QUOTED = /<(\/?)([a-zA-Z][\w:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/y;
-const TAG_PLAIN = /<(\/?)([a-zA-Z][\w:-]*)([^>]*)>/y;
+export const TAG_QUOTED = /<(\/?)([a-zA-Z][\w:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/y;
+export const TAG_PLAIN = /<(\/?)([a-zA-Z][\w:-]*)([^>]*)>/y;
 
 export function blocksOf(html: string): Block[] | null {
   const slots: Slot[] = [];
