@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 // @ts-ignore: plain JS module without types
 import { migrate } from '../db/migrate.mjs';
 import { collect } from '../server/collect.ts';
+import { ENTRY_BATCH, entryRetentionJob } from '../server/entry-retention.ts';
+import { runJobNow } from '../server/jobs.ts';
 import { cleanText, entryCleanup, saveLeadEntry, type LeadEntryInput } from '../server/lead-entries.ts';
 import { handle } from '../server/router.ts';
 import * as index from '../server/index.ts';
@@ -398,4 +400,81 @@ test('the cleanup warning: quiet while nothing is old, and on when the last clea
   assert.deepEqual(await is(), { lastOk: ago(1) }, 'rows were left behind');
   await q(`UPDATE a_jobs SET last_ok_at = NULL, more = false`);
   assert.deepEqual(await is(), { lastOk: null });
+});
+
+// ---------- Deleting on time ----------
+
+test('entry-retention deletes entries older than 88 days and clears the ID from old leads, in batches', async () => {
+  const s = await site();
+  const run = (ms: number) => entryRetentionJob.run({ q: s.q, env: s.env, request: new Request(`${SITE}/admin/api/cron`), deadline: Date.now() + ms });
+  for (const [i, age] of [87, 87.9, 88.1, 91].entries()) { s.at(-age * DAY); await s.lead(i + 1, uuid(i + 1)); await saveLeadEntry(s.env, { ...dana, ref: uuid(i + 1) }); }
+  s.at(-89 * DAY); await s.lead(5, uuid(5));
+  // The same ID on a new lead: it goes with the entry, or the next entry with that ID would name the wrong person.
+  s.at(-DAY); await s.lead(6, uuid(4));
+  s.at(0);
+  const first = await run(60_000);
+  assert.deepEqual([first.more, first.clean], [false, true]);
+  assert.match(String(first.note), /2 form entries older than 88 days/);
+  const refs = async () => (await s.q(`SELECT lead_ref FROM a_events WHERE type = 'lead' ORDER BY id`)).map(r => r.lead_ref);
+  assert.deepEqual((await s.rows()).map(r => r.ref), [uuid(1), uuid(2)]);
+  assert.deepEqual(await refs(), [uuid(1), uuid(2), null, null, null, null]);
+  assert.deepEqual((await s.q(`SELECT count(*)::int AS n FROM a_events`))[0], { n: 12 }, 'the events stay');
+
+  const old = new Date(NOW.getTime() - 95 * DAY).toISOString();
+  await s.q(`INSERT INTO a_lead_entries (env, status, created_at) SELECT CASE WHEN n % 2 = 0 THEN 'production' ELSE 'preview' END, 'test', $1::timestamptz FROM generate_series(1, ${ENTRY_BATCH + 7}) n`, [old]);
+  await s.q(`UPDATE a_events SET ts = $1::timestamptz, lead_ref = 'x' || id WHERE type = 'lead' AND lead_ref IS NULL`, [old]);
+  const cut = await run(-1);
+  assert.deepEqual([cut.more, cut.clean], [true, false]);
+  assert.equal((await s.rows()).length, 9, 'one batch ran');
+  const rest = await run(60_000);
+  assert.deepEqual([rest.more, (await s.rows()).length, await refs()], [false, 2, [uuid(1), uuid(2), null, null, null, null]]);
+});
+
+test('an old lead keeps its ID until its entry is gone, so a newer lead with that ID never takes the name', async () => {
+  const s = await site();
+  s.at(-88 * DAY - 1000); await s.lead(1, uuid(1));
+  s.at(-88 * DAY + 1000); await saveLeadEntry(s.env, { ...dana, ref: uuid(1) });
+  s.at(-DAY); await s.lead(2, uuid(1));
+  s.at(0);
+  const run = () => entryRetentionJob.run({ q: s.q, env: s.env, request: new Request(SITE), deadline: Date.now() + 60_000 });
+  await run();
+  assert.deepEqual(await s.names('from=2026-07-01&to=2026-10-21'), ['Dana Reed', '']);
+  s.at(DAY / 2);
+  await run();
+  assert.deepEqual([(await s.rows()).length, (await s.q(`SELECT count(lead_ref)::int AS n FROM a_events`))[0]!.n], [0, 0]);
+});
+
+test('the cleanup runs before every other job, and a run that left rows behind turns the warning on', async () => {
+  const s = await site();
+  const status = async () => (await (await index.status(new Request(`${SITE}/admin/api/status`, { headers: { cookie: s.cookie } }), s.env)).json() as any).cron;
+  assert.equal((await status()).entries, null);
+  const tick = async () => (await s.call('cron', { headers: { authorization: `Bearer ${CRON}` } })).body.ran;
+  s.at(-95 * DAY); await saveLeadEntry(s.env, dana);
+  s.at(0);
+  assert.deepEqual([(await status()).entries, (await s.leads()).entryCleanup], [{ lastOk: null }, { lastOk: null }]);
+  const ran = await tick();
+  assert.deepEqual([ran[0].id, ran[0].error, ran[0].more], ['entry-retention', null, false]);
+  assert.equal((await s.rows()).length, 0);
+  await saveLeadEntry(s.env, dana);
+  // Three days with no cron at all, then a run that ran out of time, then a clean one.
+  s.at(3 * DAY);
+  s.env.ANALYTICS_ALLOWLIST = 'person@sample.test';
+  const cookie = await signIn(s.env);
+  const cleanup = async () => { const st = await (await index.status(new Request(`${SITE}/admin/api/status`, { headers: { cookie } }), s.env)).json() as any; return st.cron.entries; };
+  assert.deepEqual(await cleanup(), { lastOk: NOW.toISOString() });
+  await s.q(`INSERT INTO a_lead_entries (env, status, created_at) SELECT 'production', 'test', '2026-01-01' FROM generate_series(1, ${ENTRY_BATCH})`);
+  const slow = await runJobNow(s.q, s.env, new Request(`${SITE}/admin/api/cron`), 'entry-retention', -1);
+  assert.deepEqual([slow.ran, slow.more, await cleanup()], [true, true, { lastOk: NOW.toISOString() }], 'a run that left rows is not a clean run');
+  await runJobNow(s.q, s.env, new Request(`${SITE}/admin/api/cron`), 'entry-retention');
+  assert.equal(await cleanup(), null);
+});
+
+test('before the migration the cleanup does nothing, says why, and status still answers', async () => {
+  const s = await site();
+  await s.q(`DROP TABLE a_lead_entries`);
+  const r = await entryRetentionJob.run({ q: s.q, env: s.env, request: new Request(SITE), deadline: Date.now() + 60_000 });
+  assert.equal(r.more, false);
+  assert.match(String(r.note), /migration/);
+  const st = await index.status(new Request(`${SITE}/admin/api/status`, { headers: { cookie: s.cookie } }), s.env);
+  assert.deepEqual([st.status, (await st.json() as any).cron.entries], [200, null]);
 });

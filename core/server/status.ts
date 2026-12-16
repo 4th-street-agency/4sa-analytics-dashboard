@@ -2,18 +2,20 @@
 //   { env, tracking: { ok, lastEventAt, lastTestEventAt }, database: { ok, detail }, email: { ok, detail? }, timezone: { ok, zone, detail },
 //     internal: { ok, rules, invalid, visitors28, detail }, monid: { ok, configured, balance, spentMonth, cap, detail },
 //     modules: [{ key, name, ok, configured, set, settings, uses, detail }],
-//     site: { ok, domain, domainFrom, brands, country } | null, cron: { ok, set, lastRunAt } }
+//     site: { ok, domain, domainFrom, brands, country } | null, cron: { ok, set, lastRunAt, entries } }
 // This is the shape core/admin/files/admin-data.js reads. modules is one row per optional module (keys.ts); monid stays
 // on its own for the Target prompts page. monid.spentMonth is the shared Monid ledger (spend.ts), the spend the cap is
 // counted against, so every Monid feature is in it; before the rollup migration it is the prompt checks alone.
 // site is Your site, the domain, brand names and country every other connection looks for (prompts.ts readSettings):
 // ok is false while it is still the address the dashboard was opened on, or a preview (siteNotSet). null before the
 // 0.8.0 migration. cron says whether CRON_SECRET is set and when the scheduled jobs last ran (a_jobs, null before the
-// migration). Both were added in 0.9.0; older pages ignore them. The one outside call is Monid's wallet balance, made
+// migration). Both were added in 0.9.0; older pages ignore them. cron.entries is not null when old form entries are not being
+// deleted: { lastOk }, the same value as leads.entryCleanup in /admin/api/data (lead-entries.ts). The one outside call is Monid's wallet balance, made
 // only when MONID_API_KEY is set and given 3 seconds. No setting value is ever returned.
 import { timezoneStatus } from './data.ts';
 import { internalStatus } from './internal.ts';
 import { moduleStatus } from './keys.ts';
+import { entryCleanup, notMigrated } from './lead-entries.ts';
 import { balance } from './monid.ts';
 import { capMicro, configured, monidSpent, readSettings, siteNotSet } from './prompts.ts';
 import { db, guard, isProduction, json, nowOf, sessionEmail, signedOut, text, type Env } from './shared.ts';
@@ -33,7 +35,7 @@ export async function status(request: Request, env: Env): Promise<Response> {
       monidStatus(env, q),
       moduleStatus(env, q),
       siteStatus(q, env, request),
-      cronStatus(q, env)
+      cronStatus(q, env, envParam)
     ]);
     const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
     const lastEventAt = iso(rows[0]?.last), lastTestEventAt = iso(rows[0]?.last_test);
@@ -87,10 +89,11 @@ async function siteStatus(q: ReturnType<typeof db>, env: Env, request: Request) 
 }
 
 /** The scheduled jobs (GET /admin/api/cron): whether CRON_SECRET is set, and the last time any job ran. */
-async function cronStatus(q: ReturnType<typeof db>, env: Env) {
+async function cronStatus(q: ReturnType<typeof db>, env: Env, of: string) {
   const set = !!String(env.CRON_SECRET || '').trim();
   const last = await q(`SELECT max(last_run_at) AS last FROM a_jobs`, []).then(r => r[0]?.last ?? null, err => { if (missingTable(err)) return null; throw err; });
-  return { ok: set, set, lastRunAt: last ? new Date(last as string).toISOString() : null };
+  const entries = await entryCleanup(q, of, nowOf(env)).catch(err => { if (notMigrated(err)) return null; throw err; });
+  return { ok: set, set, entries, lastRunAt: last ? new Date(last as string).toISOString() : null };
 }
 
 export default status;

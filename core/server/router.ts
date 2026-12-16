@@ -55,6 +55,7 @@ import { githubHook } from './github-hook.ts';
 
 // Form entries imports.
 import { leadEntries } from './lead-entries.ts';
+import './entry-retention.ts';
 
 // Optimize imports (heatmaps; the heat-retention job registers on import).
 import { heatmaps } from './heat.ts';

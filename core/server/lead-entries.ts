@@ -132,7 +132,7 @@ async function store(q: Query, params: unknown[]): Promise<Saved> {
 }
 
 /** A table, column or index of the 0.22.0 migration is not there yet. */
-const notMigrated = (err: unknown) => ['42P01', '42703', '42P10'].includes(String((err as { code?: unknown } | null)?.code));
+export const notMigrated = (err: unknown) => ['42P01', '42703', '42P10'].includes(String((err as { code?: unknown } | null)?.code));
 
 /** Stores one form submission for the live site. See the top of this file. */
 export async function saveLeadEntry(env: Env, entry: LeadEntryInput): Promise<Saved> {
@@ -171,6 +171,9 @@ const shownFrom = (now: Date) => new Date(now.getTime() - SHOWN_DAYS * DAY_MS).t
 const LEAD = `LEFT JOIN LATERAL (SELECT e.* FROM a_events e WHERE n.status = 'accepted' AND NOT n.ref_shared
     AND e.env = n.env AND e.lead_ref = n.ref AND e.type = 'lead' AND e.lead_kind = 'form' ORDER BY e.ts, e.id LIMIT 1) l ON true`;
 const localTime = (col: string) => `to_char(${col} AT TIME ZONE $4::text, 'YYYY-MM-DD HH24:MI')`;
+
+/** Takes the ID of every entry in `gone` off the leads that carry it, in the statement that deletes those entries. */
+export const freed = `freed AS (UPDATE a_events e SET lead_ref = NULL FROM gone WHERE e.env = gone.env AND e.lead_ref = gone.ref)`;
 
 const nameOf = (r: Row) => [r.first_name, r.last_name].filter(Boolean).join(' ');
 const str = (v: unknown) => (v == null ? '' : String(v));
@@ -270,8 +273,7 @@ export async function leadEntries(request: Request, env: Env): Promise<Response>
     if (del) {
       // One statement, so the row and the ID on its lead go together. The lead itself stays.
       const gone = await q(`WITH gone AS (DELETE FROM a_lead_entries WHERE id = $1::bigint RETURNING env, ref),
-          freed AS (UPDATE a_events e SET lead_ref = NULL FROM gone WHERE e.env = gone.env AND e.lead_ref = gone.ref)
-        SELECT 1 FROM gone`, [id]).catch(orNone);
+          ${freed} SELECT 1 FROM gone`, [id]).catch(orNone);
       return gone.length ? json({ ok: true }) : no(GONE, 404);
     }
     if (id !== null) {
