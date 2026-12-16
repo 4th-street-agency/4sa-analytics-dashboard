@@ -23,6 +23,7 @@
                                      GET /admin/api/lead-entries: the form entries of a period (status 'accepted', 'blocked' or
                                      'test', or none for all) through Proto.get, and one entry with its message, read fresh. Both
                                      reject with an HttpError. DELETE ?id= resolves like Proto.write.
+   Proto.entryCleanupText(v)         the warning for leads.entryCleanup or status.cron.entries, or '' for null.
    Proto.prompts({ force })  Proto.promptsNow()  Proto.promptsFresh()  Proto.promptsError()
                                      /admin/api/prompts, the target prompts (kept for 30 seconds). prompts() rejects
                                      like load(); promptsNow() is the last answer, or null after a failure, whose
@@ -161,6 +162,7 @@
   //   { tracking: { ok|connected|status, lastEventAt }, database: {...}, email: {...}, people?: [...] }
   //   { lastEventAt, database: true, email: true }   or   { connections: [{ name, status, detail }] }
   let statusCache = null;
+  const cleanupOf = v => v && typeof v === 'object' ? { lastOk: typeof v.lastOk === 'string' ? v.lastOk : null } : null;
   const okOf = v => v === true || /^(ok|connected|up|ready|configured|on|live)$/i.test(String((v && typeof v === 'object') ? (v.status || (v.ok === false ? '' : v.ok === true || v.connected === true ? 'ok' : '')) : v));
   const detailOf = v => v && typeof v === 'object' ? (v.detail || v.note || v.message || '') : '';
   function normStatus(b) {
@@ -198,7 +200,7 @@
       });
       // The scheduled jobs (CRON_SECRET), from a server that reports them.
       if (b.cron && typeof b.cron === 'object') rows.push({ key: 'cron', name: 'Scheduled jobs', ok: b.cron.ok === true, set: b.cron.set === true,
-        lastRunAt: typeof b.cron.lastRunAt === 'string' ? b.cron.lastRunAt : null, detail: '' });
+        lastRunAt: typeof b.cron.lastRunAt === 'string' ? b.cron.lastRunAt : null, detail: '', entries: cleanupOf(b.cron.entries) });
     }
     // Your site: the domain, brand names and country every connection looks for. null from an older server.
     const st = b.site && typeof b.site === 'object' && typeof b.site.domain === 'string' ? b.site : null;
@@ -326,6 +328,15 @@
   P.leadEntries = ({ p, range, status } = {}) => P.get(`lead-entries?${range ? `from=${range.from}&to=${range.to}` : `p=${p || 28}`}${status ? `&status=${encodeURIComponent(status)}` : ''}${envQ('&')}`);
   P.leadEntry = id => P.get(`lead-entries?id=${encodeURIComponent(id)}${envQ('&')}`, { force: true });
   P.deleteLeadEntry = id => P.write('DELETE', `lead-entries?id=${encodeURIComponent(id)}`);
+  // leads.entryCleanup and status.cron.entries in words: null is nothing to say. The day is in the site's time zone.
+  P.entryCleanupText = v => {
+    const w = cleanupOf(v);
+    if (!w) return '';
+    const at = w.lastOk ? new Date(w.lastOk) : null, known = at && !isNaN(at);
+    let on = 'never';
+    if (known) { try { on = at.toLocaleDateString('en-US', { ...MONTH, timeZone: (G.AdminConfig || {}).timezone }); } catch (err) { on = at.toLocaleDateString('en-US', MONTH); } }
+    return `Old form entries are not being deleted. Last clean run: ${on}.`;
+  };
 
   // ---------- Review board (core/server/review-queue.ts) ----------
   // The board: { ok, cards, site, reviewUrl }, read fresh each time. approvePage resolves like Proto.write; path is '' for a

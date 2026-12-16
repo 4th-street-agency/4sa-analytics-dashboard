@@ -332,4 +332,48 @@ export async function run({ open, ok, BASE, OUT, AXE, errors }) {
     const a = await wide(page); ok(`lead entries: at ${w}px the card does not scroll the page sideways`, fits(a), JSON.stringify(a));
     await ctx.close();
   }
+
+  // ---------- The warning when old entries are not being deleted ----------
+  const OLD = 'Old form entries are not being deleted.', CONN = BASE + '#/settings/connections';
+  // 03:00 UTC on Dec 13 is still Dec 12 in the site's zone.
+  const RAN = { lastOk: '2026-12-13T03:00:00Z' }, NEVER = { lastOk: null };
+  const cron = entries => ({ ok: true, set: true, lastRunAt: new Date(Date.now() - 5 * 3600e3).toISOString(), ...(entries === undefined ? {} : { entries }) });
+  for (const [what, cleanup, want] of [['a last run', RAN, `${OLD} Last clean run: Dec 12.`], ['no run yet', NEVER, `${OLD} Last clean run: never.`], ['null', null, '']]) {
+    const s = { ...site({ cleanup }), cron: cron(cleanup) }; const { ctx, page } = await open(1440, 900, s, { url: url('') });
+    const seen = [];
+    for (const [id, title] of [['', 'Leads'], ['all', 'All leads'], ['forms', 'Forms'], ['calls', 'Calls'], ['emails', 'Emails']]) {
+      await page.evaluate(h => { location.hash = h; }, `#/leads${id ? '/' + id : ''}?p=28`);
+      await page.waitForFunction(t => document.querySelector('#title').textContent === t && document.querySelector('#content .pg-leads .card.hl'), title);
+      seen.push(await page.evaluate(() => { const w = document.querySelectorAll('#content [data-entry-cleanup]'); return w.length > 1 ? 'twice' : w.length ? w[0].querySelector('span:last-child').textContent : ''; }));
+    }
+    ok(`lead entries: with ${what}, every Leads page ${want ? 'says: ' + want : 'adds no warning'}`, seen.length === 5 && seen.every(x => x === want), JSON.stringify(seen));
+    await page.evaluate(h => { location.hash = h; }, '#/settings/connections');
+    await page.locator('.pgs-item[data-conn="cron"]').waitFor();
+    const row = await page.evaluate(() => { const r = document.querySelector('.pgs-item[data-conn="cron"]'); return { pill: r.querySelector('.pill').textContent.trim(), text: r.innerText.replace(/\s+/g, ' ') }; });
+    ok(`lead entries: with ${what}, the Scheduled jobs row ${want ? 'needs attention and says so' : 'is On, as before'}`, want ? row.pill === 'Needs attention' && row.text.includes(want) && /Last ran 5 hours ago/.test(row.text) : row.pill === 'On' && !row.text.includes(OLD), JSON.stringify(row));
+    await ctx.close();
+  }
+  {
+    // No CRON_SECRET, and no form leads in the period: both still say it. An older server sends no entries field.
+    const a = await open(1440, 900, { ...site({ cleanup: NEVER, noForms: true }), cron: { ok: false, set: false, lastRunAt: null, entries: NEVER } }, { url: url('forms') });
+    await a.page.waitForSelector('.pg-leads [data-entry-cleanup]');
+    ok('lead entries: Forms with no form leads still shows the warning', (await a.page.locator('.pg-leads [data-entry-cleanup]').innerText()).includes(OLD));
+    await a.page.goto(CONN); await a.page.locator('.pgs-item[data-conn="cron"]').waitFor();
+    const t = await a.page.locator('.pgs-item[data-conn="cron"]').innerText();
+    ok('lead entries: without CRON_SECRET the row says it as well as the step', t.includes(`${OLD} Last clean run: never.`) && /Add\s+CRON_SECRET/.test(t), t);
+    await a.ctx.close();
+    const b = await open(1440, 900, { signedIn: true, cron: cron() }, { url: CONN }); await b.page.locator('.pgs-item[data-conn="cron"]').waitFor();
+    ok('lead entries: an older server with no entries field leaves the row On', /On/.test(await b.page.locator('.pgs-item[data-conn="cron"] .pill').innerText()) && !(await b.page.locator('#content').innerText()).includes(OLD)); await b.ctx.close();
+  }
+  for (const [name, w, h, scheme] of SHOTS) {
+    const s = { ...site({ plain: true, cleanup: RAN }), cron: cron(RAN) }; const { ctx, page } = await open(w, h, s, { url: url('all'), scheme });
+    await page.waitForSelector('.pg-leads [data-entry-cleanup]');
+    const v = await axe(page), a = await wide(page); ok(`lead entries: the warning on Leads, ${name}: axe 0 violations, no sideways scroll`, !v.length && fits(a), v.join('; ') + JSON.stringify(a));
+    await shot(page, `entries-warning-leads-${name}`);
+    await page.goto(CONN); await page.locator('.pgs-item[data-conn="cron"]').waitFor();
+    const v2 = await axe(page), b = await wide(page); ok(`lead entries: the warning on Connections, ${name}: axe 0 violations, no sideways scroll`, !v2.length && fits(b), v2.join('; ') + JSON.stringify(b));
+    await page.locator('.pgs-item[data-conn="cron"]').evaluate(e => e.scrollIntoView({ block: 'center' })); await page.waitForTimeout(100);
+    await shot(page, `entries-warning-settings-${name}`);
+    await ctx.close();
+  }
 }

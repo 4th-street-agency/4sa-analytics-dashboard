@@ -120,6 +120,29 @@ for (const kinds of [['form'], ['form', 'call']]) for (const [vname, make] of va
   if (why.length) { console.log(`FAIL leads with kinds ${kinds} ${vname}: ${why.join('; ')}`); fail++; }
 }
 console.log(`${fail > failKinds ? 'FAIL' : 'ok  '} leads: only the counted kinds are leads, in 4 shapes x 2 settings`);
+// Form entries: every Leads page with entries stored, in each data shape, with and without the cleanup warning. Markup a
+// stranger typed stays text, and a site that stores none gets no name, no card and no warning.
+const failEntries = fail;
+{
+  const E = await import(pathToFileURL(path.join(dir, 'fixtures', 'lead-entries.mjs')).href);
+  const OLD = 'Old form entries are not being deleted.';
+  for (const [cname, cleanup] of [['clean', null], ['stopped', { lastOk: '2026-12-12T13:00:00Z' }], ['never ran', { lastOk: null }]]) for (const on of [true, false]) for (const [vname, make] of variants({ data: sample })) {
+    const d = ctx.Proto.normalize(make(28), 28), L = pages.leads, why = [];
+    if (on) E.withEntries(d, E.entries(), cleanup); else Object.assign(d.leads, { entries: false, entryCleanup: null });
+    const args = id => ({ p: 28, d, c: ctx.Proto.c, role: 'team', group: 'leads', page: id, query: {}, status, me: MES[0] });
+    const out = { summary: L.summary(args(null)), ...Object.fromEntries(Object.keys(L.pages).map(id => [id, L.pages[id](args(id))])) };
+    for (const [k, html] of Object.entries(out)) {
+      runs++;
+      for (const x of ['undefined', 'NaN', '[object Object]', '\u2014', '\u2013', '<img', '<script']) if (html.includes(x)) why.push(`${k} contains ${x}`);
+      if (html.includes(OLD) !== (on && !!cleanup)) why.push(`${k}: the warning is ${html.includes(OLD) ? 'there' : 'missing'}`);
+    }
+    if (out.forms.includes('pg-leads-entries"') !== on) why.push(`the Form entries card is ${on ? 'missing' : 'there'}`);
+    if (d.leads.log.length && out.all.includes('>Name</button>') !== on) why.push(`the Name column is ${on ? 'missing' : 'there'}`);
+    if (d.leads.log.length && on && !out.all.includes('>Dana Reed</button>')) why.push('the name is missing');
+    if (why.length) { console.log(`FAIL leads with entries ${on ? 'on' : 'off'}, ${cname} ${vname}: ${[...new Set(why)].join('; ')}`); fail++; }
+  }
+}
+console.log(`${fail > failEntries ? 'FAIL' : 'ok  '} leads: form entries on and off, 3 cleanup states x 4 shapes`);
 // Target prompts: the AI search summary and the Target prompts page with every /admin/api/prompts shape, and with
 // none (a failed read). Configured pages show the four tiles; the page without a key shows the locked card.
 const failPrompts = fail;
@@ -155,7 +178,7 @@ const failConn = fail;
     off: g({ ok: false, configured: false, set: false, connected: false, detail: 'Off.' }) };
   const MS = { on: monid({}), capped: monid({ ok: false, spent: 5.02 }), low: monid({ balance: 0.4 }), unread: monid({ ok: false, balance: null }), off: monid({ ok: false, configured: false, spent: 0 }), old: monid({ spent: null, cap: null, balance: null }) };
   const SS = { set: { ok: true, domain: 'sample.test', domainFrom: 'site', brands: ['Sample Co'], country: 'US' }, preview: { ok: false, domain: 'my-branch.vercel.app', domainFrom: 'host', brands: [], country: 'US' }, old: null };
-  const CS = { on: { key: 'cron', name: 'Scheduled jobs', ok: true, set: true, lastRunAt: '2026-10-21T13:00:00Z', detail: '' }, never: { key: 'cron', name: 'Scheduled jobs', ok: true, set: true, lastRunAt: null, detail: '' }, off: { key: 'cron', name: 'Scheduled jobs', ok: false, set: false, lastRunAt: null, detail: '' }, old: null };
+  const CS = { on: { key: 'cron', name: 'Scheduled jobs', ok: true, set: true, lastRunAt: '2026-10-21T13:00:00Z', detail: '' }, never: { key: 'cron', name: 'Scheduled jobs', ok: true, set: true, lastRunAt: null, detail: '' }, off: { key: 'cron', name: 'Scheduled jobs', ok: false, set: false, lastRunAt: null, detail: '' }, stopped: { key: 'cron', name: 'Scheduled jobs', ok: true, set: true, lastRunAt: '2026-10-21T13:00:00Z', detail: '', entries: { lastOk: null } }, old: null };
   const S = ctx.Proto.pages.settings;
   for (const [gn, gr] of Object.entries(GS)) for (const [mn, mr] of Object.entries(MS)) for (const [sn, site] of Object.entries(SS)) for (const [cn, cron] of Object.entries(CS)) {
     const st = { connections: [...base, mr, gr, ...(cron ? [cron] : [])], people: null, site };
@@ -178,7 +201,7 @@ const failConn = fail;
     if (why.length) { console.log(`FAIL settings/connections google=${gn} monid=${mn} site=${sn} cron=${cn}: ${[...new Set(why)].join('; ')}`); fail++; }
   }
 }
-console.log(`${fail > failConn ? 'FAIL' : 'ok  '} settings/connections: 6 Search Console x 6 Monid x 3 Your site x 4 scheduled jobs`);
+console.log(`${fail > failConn ? 'FAIL' : 'ok  '} settings/connections: 6 Search Console x 6 Monid x 3 Your site x 5 scheduled jobs`);
 // Settings, Connections, Agent access: the row with each agent keys answer (fixtures/agent-keys.mjs), off, on with the
 // master key and on with agent keys. One Revoke per live key, never a revoked one, never a hash, the name escaped, the
 // create button whenever the list loaded, and never a step that sends people to the hosting settings.

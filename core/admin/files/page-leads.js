@@ -98,7 +98,9 @@
     .fx [data-entry-body] { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
     @container (max-width: 240px) { .pg-leads .tiles .v:not(.num) small { display: block; margin: 5px 0 0; } }
   </style>`;
-  const wrap = parts => `${STYLE}<div class="pg-leads" style="display:flex;flex-direction:column;gap:12px;min-width:0">${parts.join('')}</div>`;
+  // Every Leads page opens with the warning when form entries are past their 90 days and not being deleted.
+  const cleanupNote = (c, L) => { const t = Proto.entryCleanupText(L.entryCleanup); return t ? `<div class="note" data-entry-cleanup>${c.pill('warn', 'Needs attention')} <span>${c.esc(t)}</span></div>` : ''; };
+  const wrap = (c, L, parts) => `${STYLE}<div class="pg-leads" style="display:flex;flex-direction:column;gap:12px;min-width:0">${cleanupNote(c, L)}${parts.join('')}</div>`;
 
   // Calls and Emails share one shape.
   function clicksPage({ d, c }, kind) {
@@ -140,7 +142,7 @@
     const notLead = isCounted(L, kind) ? '' : ` ${isCall ? 'Phone' : 'Email'} clicks are not counted as leads on this site.`;
     const showShare = total >= SMALL;
     const cols = [{ label: 'Page', strong: true }, { label: isCall ? 'Phone clicks' : 'Email clicks', num: true, bar: true }].concat(showShare ? [{ label: 'Share', num: true }] : []);
-    return wrap([
+    return wrap(c, L, [
       c.hl(hl + notLead),
       c.tiles(tiles),
       c.row('21',
@@ -362,7 +364,7 @@
       const leadsChart = c.card({ title: 'Leads ' + c.byUnit(d.unit), right: d.label, body: L.total ? c.bars(Object.assign({ series: L.byDay, unit: d.unit, noun: 'lead' }, stack ? { stack } : {})) : c.empty('No leads recorded yet.') });
       const first = ks[0], rest = ks.slice(1);
       const split = ks.length > 1 ? ` <strong>${plural(L[first.key], `was a ${NOUN[first.type][0]}`, `were ${NOUN[first.type][1]}`)}</strong>${rest.length ? (rest.length > 1 ? ', ' : ' and ') + and(rest.map(k => plural(L[k.key], NOUN[k.type][0], NOUN[k.type][1]))) : ''}.` : '';
-      return wrap([
+      return wrap(c, L, [
         c.hl(noLeads ? `No leads recorded yet in the last ${d.label}. A lead is ${ks.length > 1 ? and(ks.map(k => k.what)).replace(/ and (?=[^,]*$)/, ' or ') : first.what}.` : `You got <strong>${plural(L.total, 'lead')}</strong> in the last ${d.label}${vs}${split}`),
         c.tiles([c.tile({ label: 'Leads', icon: 'leads', value: L.total, delta: L.dTotal, spark: L.byDay })]
           .concat(ks.length > 1 ? ks.map(k => c.tile({ label: k.name, icon: k.icon, value: L[k.key], delta: DELTA[k.key], spark: SERIES[k.key], go: k.page }))
@@ -390,7 +392,7 @@
         const count = (shown, of, nouns) => `Showing ${shown.toLocaleString('en-US')} of ${plural(of, nouns[0], nouns[1])}, newest first.`;
         const pane = (key, rows, nouns) => `<div data-pane="type:${key}" data-total="${rows.length}" data-one="${nouns[0]}" data-many="${nouns[1]}">${tbl(rows)}${rows.length ? `<p class="muted pg-leads-count" aria-live="polite">${count(Math.min(PAGE, rows.length), rows.length, nouns)}</p>` : ''}</div>`;
         const byType = t => log.filter(r => r.type === t), ks = countedOf(L), split = breakdown(L, ks);
-        return wrap([
+        return wrap(c, L, [
           c.hl(`<strong>${plural(L.total, 'lead')}</strong> in the last ${d.label}${split ? ': ' + split : ''}.${log[0] ? ` The newest came in on <strong>${c.esc(log[0].when)}</strong>.` : ''}`),
           c.card({ title: 'Lead log', icon: 'leads', right: d.label, cls: 'pg-leads-log', body: ks.length > 1
             ? c.seg('type', [['all', 'All']].concat(ks.map(k => [k.type, k.type])), 'all') + pane('all', log, ['lead', 'leads']) + ks.map(k => pane(k.type, byType(k.type), NOUN[k.type])).join('')
@@ -406,8 +408,8 @@
         const L = d.leads, F = L.formList || [];
         const started = F.reduce((a, f) => a + f.started, 0), submitted = F.reduce((a, f) => a + f.submitted, 0), failed = F.reduce((a, f) => a + f.failed, 0);
         const rate = pct(submitted, started), left = started - submitted;
-        if (!L.forms && !started) return wrap([c.hl(`No form submits recorded yet in the last ${d.label}.`), c.card({ title: 'Forms', icon: 'form', right: d.label, body: c.empty('No form submits recorded yet. A submit counts after your server confirms it got the form.') }), entriesCard(c, d)]);
-        return wrap([
+        if (!L.forms && !started) return wrap(c, L, [c.hl(`No form submits recorded yet in the last ${d.label}.`), c.card({ title: 'Forms', icon: 'form', right: d.label, body: c.empty('No form submits recorded yet. A submit counts after your server confirms it got the form.') }), entriesCard(c, d)]);
+        return wrap(c, L, [
           c.hl(`<strong>${plural(L.forms, 'form submit')}</strong> in the last ${d.label}. ` + (started >= SMALL ? `<strong>${rate}%</strong> of people who started a form sent it` : `<strong>${submitted} of ${started}</strong> people who started a form sent it`) + `, and <strong>${plural(failed, 'submit')}</strong> failed on the server.`),
           c.tiles([
             c.tile({ label: 'Submits', icon: 'form', value: L.forms, delta: L.dForms, spark: L.formsByDay }),
