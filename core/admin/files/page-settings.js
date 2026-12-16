@@ -544,9 +544,11 @@
 
   // The scheduled jobs: Vercel Cron calls /admin/api/cron with CRON_SECRET. Without it nothing runs on its own.
   function cronRow(c, r) {
+    // Form entries past their 90 days, when the job that deletes them has stopped: it comes first.
+    const old = Proto.entryCleanupText(r.entries), warn = old ? `<span>${c.esc(old)}</span>` : '';
     if (!r.set) return row(c, r, { name: 'Scheduled jobs', kind: 'attention', word: 'Needs attention',
-      sub: '<span>Nothing runs on its own until it is set: the daily Search Console sync, target prompt checks, site health crawls and the visibility score.</span>', extra: addStep(c, 'CRON_SECRET') });
-    return row(c, r, { name: 'Scheduled jobs', kind: 'on', word: 'On', sub: `<span>${c.esc(r.lastRunAt ? `Last ran ${ago(r.lastRunAt)}.` : 'Set. No scheduled run yet.')}</span><span>Uses <code>CRON_SECRET</code></span>` });
+      sub: warn + '<span>Nothing runs on its own until it is set: the daily Search Console sync, target prompt checks, site health crawls and the visibility score.</span>', extra: addStep(c, 'CRON_SECRET') });
+    return row(c, r, { name: 'Scheduled jobs', kind: old ? 'attention' : 'on', word: old ? 'Needs attention' : 'On', sub: `${warn}<span>${c.esc(r.lastRunAt ? `Last ran ${ago(r.lastRunAt)}.` : 'Set. No scheduled run yet.')}</span><span>Uses <code>CRON_SECRET</code></span>` });
   }
 
   // The dashboard's own rows: tracking, database, email, time zone, internal traffic.

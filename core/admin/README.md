@@ -123,6 +123,12 @@ The Optimize group (`#/optimize`) sits after Content and before Page map. Its su
 
 Before the database migration both pages say they need a database update. The data layer calls are `Proto.heatmaps`, `Proto.abTests`, `Proto.abTest`, `Proto.saveAbTest`, `Proto.abAction` and `Proto.deleteAbTest` (`files/admin-data.js`).
 
+## Form entries
+
+On a site that stores form entries (`leads.entries` in `GET /admin/api/data`), Leads shows who sent each form. All leads gets a Name column, and the name opens the entry with its message, answers and Delete entry. Forms gets a Form entries card that lists every entry of the period, blocked ones included, from `GET /admin/api/lead-entries`. When old entries are not being deleted, every Leads page and the Scheduled jobs row on Settings, Connections say so. A site that stores none shows nothing new and asks for nothing more.
+
+Everything in an entry was typed by a stranger, the form and rule names included, so it reaches the page only through `c.esc` or a component that escapes. The data layer calls are `Proto.leadEntries`, `Proto.leadEntry`, `Proto.deleteLeadEntry` and `Proto.entryCleanupText` (`files/admin-data.js`).
+
 ## Checks
 
 - `node core/admin/smoke.mjs` builds every page at 7, 28 and 90 days against the fixture (trimmed to the MVP shape, the full fixture, an all-zero one and an all-empty one), as a client and as a funnel editor.
