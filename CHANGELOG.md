@@ -26,6 +26,17 @@ All notable changes to this package are documented here. The format follows [Kee
 
 **Action needed:** none. Update the package; no migration or setting changes.
 
+## [0.20.2] 2026-12-16: Bing AI Mode in place of Copilot
+
+### Changed
+
+- **The Copilot engine in Target prompts is now Bing AI Mode**, the AI answer page at bing.com/copilotsearch. cloro closed its Copilot app endpoint because Copilot blocks logged-out sessions, so every Copilot check failed with a 400. Bing AI Mode is the replacement cloro names, and it gives the pages the answer cites. It is a different product from the Copilot app. A check costs about $0.0048 (Copilot was listed at $0.008). The engine keeps its id, `copilot`, in the API, the database and the agent tools, so prompts that had Copilot on are checked on Bing AI Mode from the next sweep, and past failed Copilot checks show under the new name.
+- **A business that Bing AI Mode lists from Bing's own place data counts as a brand the answer names, not as a cited page**, the same as a Google AI Mode local card. It does not change the site's position among the sources.
+
+Visits that come from copilot.microsoft.com are still reported as Copilot in Traffic.
+
+**Action needed:** none. Update the package; no migration or setting changes.
+
 ## [0.20.1] 2026-12-14: Settings with room to read
 
 ### Changed
