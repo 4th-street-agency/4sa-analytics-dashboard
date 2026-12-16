@@ -77,7 +77,8 @@ export async function controlCookie(q: Query, path: string): Promise<string> {
 }
 
 export type FetchError = 'timeout' | 'too_big' | 'off_site' | 'sign_in' | 'failed';
-export type PageFetch = { status: number; html: string } | { error: FetchError };
+/** url: the address the page was read from, after any redirects. Only with a 200. */
+export type PageFetch = { status: number; html: string; url?: string } | { error: FetchError };
 
 const siteOfHost = (host: string): string => host.toLowerCase().replace(/^www\./, '');
 const isTimeout = (err: unknown): boolean => !!err && typeof err === 'object' && ['TimeoutError', 'AbortError'].includes(String((err as { name?: string }).name));
@@ -108,9 +109,10 @@ async function readCapped(res: Response): Promise<string | null> {
 /**
  * One page for the compare. A redirect is followed only within the same host or between its bare and www forms, never
  * from https to http, and never into /admin (the review gate's sign-in), at most PAGE_HOPS of them. 200 answers the HTML;
- * any other status answers its status with no body read.
+ * any other status answers its status with no body read. timeoutMs covers the whole read, PAGE_TIMEOUT_MS when left out.
+ * allow, when given, is asked about the first address and each redirect before it is requested; false refuses it.
  */
-export async function fetchPage(env: Env, url: string, cookie: string): Promise<PageFetch> {
+export async function fetchPage(env: Env, url: string, cookie: string, opts: { timeoutMs?: number; allow?: (url: URL) => boolean } = {}): Promise<PageFetch> {
   const headers: Record<string, string> = { 'user-agent': 'AnalyticsReviewCompare/1', accept: 'text/html' };
   if (cookie) headers.cookie = cookie;
   const refused: { why: FetchError | null } = { why: null };
@@ -120,14 +122,15 @@ export async function fetchPage(env: Env, url: string, cookie: string): Promise<
       return false;
     }
     if (to.pathname === '/admin' || to.pathname.startsWith('/admin/')) { refused.why = 'sign_in'; return false; }
-    return true;
+    return opts.allow?.(to) ?? true;
   };
   try {
-    const hit = await guardedFollow(env, url, { headers, signal: AbortSignal.timeout(PAGE_TIMEOUT_MS), maxHops: PAGE_HOPS, follow });
+    if (opts.allow && !opts.allow(new URL(url))) return { error: 'failed' };
+    const hit = await guardedFollow(env, url, { headers, signal: AbortSignal.timeout(opts.timeoutMs ?? PAGE_TIMEOUT_MS), maxHops: PAGE_HOPS, follow });
     if (!hit) return { error: refused.why ?? 'failed' };
     if (hit.res.status !== 200) { hit.res.body?.cancel().catch(() => {}); return { status: hit.res.status, html: '' }; }
     const html = await readCapped(hit.res);
-    return html === null ? { error: 'too_big' } : { status: 200, html };
+    return html === null ? { error: 'too_big' } : { status: 200, html, url: hit.url };
   } catch (err) {
     return { error: isTimeout(err) ? 'timeout' : 'failed' };
   }

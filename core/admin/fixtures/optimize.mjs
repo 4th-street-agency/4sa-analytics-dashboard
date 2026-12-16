@@ -5,37 +5,89 @@
 const BANDS = [25, 50, 75, 100];
 
 // ---------- Heatmaps ----------
+// The answer of core/server/heat.ts with page names (?labels=1): every element row has label, labelExact and interactive;
+// the answer has devices (clicks and pageviews per device), small, names, runningTest and scroll.reach.
+const REACH = [0.97, 0.94, 0.8, 0.68, 0.58, 0.49, 0.4, 0.32, 0.24, 0.18];
+const noDevices = () => ({ desktop: { clicks: 0, views: 0 }, tablet: { clicks: 0, views: 0 }, mobile: { clicks: 0, views: 0 } });
+
 export function heatEmpty(device = 'desktop') {
   return { ok: true, from: '2026-10-15', to: '2026-11-11', device, pages: [], path: null, total: 0, fallback: 0, fields: 0, clicks: [], elements: [],
-    scroll: { views: 0, bands: BANDS.map(pct => ({ pct, reached: 0, share: 0 })) }, retentionDays: 90 };
+    devices: noDevices(), small: true, names: 'path', runningTest: null,
+    scroll: { views: 0, bands: BANDS.map(pct => ({ pct, reached: 0, share: 0 })), reach: REACH.map((_, i) => ({ pct: (i + 1) * 10, reached: 0, share: 0 })) }, retentionDays: 90 };
 }
 
-// The test page (checks/heatmaps.mjs serves it at /pricing) has #hero-cta, nav links and a form; one selector
-// (.gone) no longer matches, so its clicks are drawn at their page position.
-export function heatFull(device = 'desktop', path = '/pricing') {
-  const k = device === 'mobile' ? 0.5 : device === 'tablet' ? 0.75 : 1;
-  const n = v => Math.max(1, Math.round(v * k));
-  const clicks = [
-    { s: '#hero-cta', rx: 0.5, ry: 0.5, x: 0.5, y: 330, h: 2400, n: n(140) },
-    { s: '#hero-cta', rx: 0.3, ry: 0.4, x: 0.45, y: 328, h: 2400, n: n(36) },
-    { s: 'nav > a:nth-of-type(2)', rx: 0.5, ry: 0.5, x: 0.6, y: 30, h: 2400, n: n(62) },
-    { s: 'nav > a:nth-of-type(3)', rx: 0.4, ry: 0.6, x: 0.7, y: 30, h: 2400, n: n(24) },
-    { s: '[data-plan="pro"] > button', rx: 0.5, ry: 0.5, x: 0.52, y: 900, h: 2400, n: n(48) },
-    { s: 'main > section.gone > a', rx: 0.5, ry: 0.5, x: 0.3, y: 1500, h: 2400, n: n(9) },
-    { s: 'form > input:nth-of-type(1)', rx: null, ry: null, x: 0.4, y: 1860, h: 2400, n: n(18) }
-  ];
-  const total = clicks.reduce((a, c) => a + c.n, 0);
-  const by = {};
-  clicks.forEach(c => { by[c.s] = (by[c.s] || 0) + c.n; });
-  const elements = Object.entries(by).sort((a, b) => b[1] - a[1]).map(([s, count]) => ({ s, count, share: Math.round(count / total * 1000) / 1000 }));
-  const views = n(820), reach = [0.92, 0.61, 0.34, 0.18];
+// The paths are the forms the tracker writes (core/tracker): an id stops the path, then a data attribute, then nth-of-type.
+// What the server says about each selector of the test page (checks/heatmaps.mjs serves it at /pricing). Words in label
+// are what plainPath gives; a row the page can name has labelExact false, and the page names it once the frame loads.
+const META = {
+  '#hero-cta': { label: 'Get a quote', labelExact: true, interactive: 'yes' },
+  'nav:nth-of-type(1) > a:nth-of-type(2)': { label: 'Link 2, in menu bar', labelExact: false, interactive: 'unknown' },
+  'nav:nth-of-type(1) > a:nth-of-type(3)': { label: 'Link 3, in menu bar', labelExact: false, interactive: 'unknown' },
+  'section:nth-of-type(2) > div[data-plan="pro"] > button:nth-of-type(1)': { label: 'Button 1, in [data-plan="pro"]', labelExact: false, interactive: 'unknown' },
+  'main:nth-of-type(1) > section:nth-of-type(1) > a:nth-of-type(1)': { label: 'Link 1, in section 1', labelExact: false, interactive: 'unknown' },
+  'form:nth-of-type(1) > label:nth-of-type(1) > input:nth-of-type(1)': { label: 'Field 1, in label', labelExact: false, interactive: 'yes' },
+  'p:nth-of-type(1)': { label: '<b>Bold</b>', labelExact: true, interactive: 'no' },
+  'footer:nth-of-type(1) > a:nth-of-type(1)': { label: 'Link 1, in footer', labelExact: false, interactive: 'unknown' }
+};
+const FIELD = 'form:nth-of-type(1) > label:nth-of-type(1) > input:nth-of-type(1)';
+// Clicks on /pricing on desktop; other pages and devices scale them, so every sum in an answer is true by construction.
+const BASE = [
+  { s: '#hero-cta', rx: 0.5, ry: 0.5, x: 0.5, y: 330, h: 2400, n: 140 },
+  { s: '#hero-cta', rx: 0.3, ry: 0.4, x: 0.45, y: 328, h: 2400, n: 36 },
+  { s: 'nav:nth-of-type(1) > a:nth-of-type(2)', rx: 0.5, ry: 0.5, x: 0.6, y: 30, h: 2400, n: 62 },
+  { s: 'nav:nth-of-type(1) > a:nth-of-type(3)', rx: 0.4, ry: 0.6, x: 0.7, y: 30, h: 2400, n: 24 },
+  { s: 'section:nth-of-type(2) > div[data-plan="pro"] > button:nth-of-type(1)', rx: 0.5, ry: 0.5, x: 0.52, y: 900, h: 2400, n: 48 },
+  { s: 'main:nth-of-type(1) > section:nth-of-type(1) > a:nth-of-type(1)', rx: 0.5, ry: 0.5, x: 0.3, y: 1500, h: 2400, n: 9 },
+  { s: FIELD, rx: null, ry: null, x: 0.4, y: 1860, h: 2400, n: 18 },
+  { s: 'p:nth-of-type(1)', rx: 0.8, ry: 0.2, x: 0.8, y: 60, h: 2400, n: 12 },
+  { s: 'footer:nth-of-type(1) > a:nth-of-type(1)', rx: 0.5, ry: 0.5, x: 0.2, y: 2200, h: 2400, n: 7 }
+];
+const K = { desktop: 1, tablet: 0.75, mobile: 0.5 };
+const PAGES = {
+  '/pricing': { f: 1, views: { desktop: 820, tablet: 615, mobile: 410 } },
+  '/': { f: 0.85, views: { desktop: 700, tablet: 300, mobile: 500 } },
+  '/contact': { f: 0.25, views: { desktop: 240, tablet: 60, mobile: 150 } },
+  '/blog/a-long-post-about-something': { f: 0.03, views: { desktop: 90, tablet: 20, mobile: 60 } }
+};
+const clicksOf = (path, device, extra = []) => BASE.map(c => ({ ...c, n: Math.max(1, Math.round(c.n * K[device] * (PAGES[path] || PAGES['/pricing']).f)) })).concat(extra.map(({ meta, ...c }) => c));
+const sum = list => list.reduce((a, c) => a + c.n, 0);
+const devicesOf = (path, extra = []) => Object.fromEntries(Object.keys(K).map(d => [d, { clicks: sum(clicksOf(path, d, extra)), views: (PAGES[path] || PAGES['/pricing']).views[d] }]));
+const small = (d, device) => d[device].views < 100 || d[device].clicks < 50;
+
+// The test page has #hero-cta, nav links, a footer link and a form; one selector (no main) no longer matches, so its
+// clicks are drawn at their page position. extra: more click rows, each with its own meta (the checks add rows that a
+// redesigned page would send to the wrong element).
+export function heatFull(device = 'desktop', path = '/pricing', extra = []) {
+  const clicks = clicksOf(path, device, extra), total = sum(clicks), by = {};
+  const meta = { ...META, ...Object.fromEntries(extra.map(e => [e.s, e.meta])) };
+  // Form field clicks are their own rows, never joined to a click row with the same path.
+  clicks.forEach(c => { const k = `${c.rx === null ? 'field' : 'click'} ${c.s}`; by[k] = (by[k] || 0) + c.n; });
+  const elements = Object.entries(by).sort((a, b) => b[1] - a[1]).map(([k, count]) => { const s = k.slice(k.indexOf(' ') + 1); return { s, count, share: Math.round(count / total * 1000) / 1000, ...meta[s] }; });
+  const devices = devicesOf(path, extra);
+  const views = devices[device].views, reach = [0.92, 0.61, 0.34, 0.18];
   return {
     ok: true, from: '2026-10-15', to: '2026-11-11', device,
-    pages: [{ path: '/pricing', clicks: 341 }, { path: '/', clicks: 290 }, { path: '/contact', clicks: 88 }, { path: '/blog/a-long-post-about-something', clicks: 12 }],
+    pages: Object.keys(PAGES).map(p => { const d = devicesOf(p, p === path ? extra : []); return { path: p, clicks: d.desktop.clicks + d.tablet.clicks + d.mobile.clicks, devices: d }; }),
     path, total, fallback: 0, fields: clicks.filter(c => c.rx === null).reduce((a, c) => a + c.n, 0), clicks, elements,
-    scroll: { views, bands: BANDS.map((pct, i) => ({ pct, reached: Math.round(views * reach[i]), share: reach[i] })) },
+    devices, small: small(devices, device), names: 'page',
+    runningTest: path === '/pricing' ? { id: 'k3x9q2m1za', name: 'Pricing headline' } : null,
+    scroll: { views, bands: BANDS.map((pct, i) => ({ pct, reached: Math.round(views * reach[i]), share: reach[i] })), reach: REACH.map((share, i) => ({ pct: (i + 1) * 10, reached: Math.round(views * share), share })) },
     retentionDays: 90
   };
+}
+
+// The same page with a small sample: 75 pageviews on mobile.
+export function heatSmall(path = '/pricing') {
+  const a = heatFull('mobile', path), views = 75;
+  const devices = { ...a.devices, mobile: { ...a.devices.mobile, views } };
+  return { ...a, devices, small: true, scroll: { ...a.scroll, views, bands: a.scroll.bands.map(b => ({ ...b, reached: Math.round(views * b.share) })), reach: a.scroll.reach.map(r => ({ ...r, reached: Math.round(views * r.share) })) } };
+}
+
+// An answer from before the page names: none of the new fields.
+export function heatOld(device = 'desktop', path = '/pricing') {
+  const a = heatFull(device, path);
+  const { devices, small, names, runningTest, ...rest } = a;
+  return { ...rest, pages: a.pages.map(p => ({ path: p.path, clicks: p.clicks })), elements: a.elements.map(e => ({ s: e.s, count: e.count, share: e.share })), scroll: { views: a.scroll.views, bands: a.scroll.bands } };
 }
 
 // ---------- A/B tests ----------

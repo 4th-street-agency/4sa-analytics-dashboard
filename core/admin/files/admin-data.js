@@ -44,8 +44,9 @@
                                      call adds (null for none). The app awaits it, passes the answer as ctx.x, and
                                      after a failure ctx.x is null and Proto.loadError(group, page) is the HTTP status
                                      (503 means the migration has not run, or the route is not built yet).
-   Proto.heatmaps({ path, device })  GET /admin/api/heatmaps for the period on screen (Proto.state), a page path and a
-                                     device (desktop, tablet or mobile), through Proto.get. Rejects with an HttpError.
+   Proto.heatmaps({ path, device, labels })  GET /admin/api/heatmaps for the period on screen (Proto.state), a page path and a
+                                     device (desktop, tablet or mobile), through Proto.get. labels adds &labels=1, so the server
+                                     names each control from the live page; only the Heatmaps page asks. Rejects with an HttpError.
    Proto.abTests()  Proto.abTest(id) GET /admin/api/ab (the list) and ab?id= (one test with its results), through Proto.get.
    Proto.saveAbTest(t, id)  Proto.abAction(id, action, body)  Proto.deleteAbTest(id)
                                      POST ab (a new draft) or PUT ab?id= (a draft edited), POST ab?id=&action=start|stop|winner,
@@ -310,7 +311,7 @@
   // ---------- Optimize: heatmaps and A/B tests (core/server/heat.ts, core/server/ab.ts) ----------
   // The heatmap reads the period on screen, as the data read does; A/B tests count from each test's own start.
   const periodQ = () => { const s = P.state; return s && s.range ? `from=${s.range.from}&to=${s.range.to}` : `p=${(s && s.p) || 28}`; };
-  P.heatmaps = ({ path, device } = {}) => P.get(`heatmaps?${periodQ()}${path ? `&path=${encodeURIComponent(path)}` : ''}${device ? `&device=${encodeURIComponent(device)}` : ''}${envQ('&')}`);
+  P.heatmaps = ({ path, device, labels } = {}) => P.get(`heatmaps?${periodQ()}${path ? `&path=${encodeURIComponent(path)}` : ''}${device ? `&device=${encodeURIComponent(device)}` : ''}${labels ? '&labels=1' : ''}${envQ('&')}`);
   P.abTests = () => P.get('ab');
   P.abTest = id => P.get(`ab?id=${encodeURIComponent(id)}`);
   P.saveAbTest = (t, id) => (id ? P.write('PUT', `ab?id=${encodeURIComponent(id)}`, t) : P.write('POST', 'ab', t));
