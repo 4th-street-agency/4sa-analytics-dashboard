@@ -16,7 +16,8 @@
 //   GET    /admin/api/lead-entries?p=28 or ?from=&to=   the period's entries, newest first, at most 500. Optional &status=accepted,
 //          blocked or test, and &env= as on /admin/api/data. { ok, count, cut, entries }: count is every entry that fits,
 //          cut says the list holds fewer
-//   GET    /admin/api/lead-entries?id=ID                one entry with its message, answers and lead. { ok, entry }, or 404
+//   GET    /admin/api/lead-entries?id=ID                one entry with its message, answers and lead. { ok, entry }, or 404.
+//          Optional &env=, the same
 //   DELETE /admin/api/lead-entries?id=ID                deletes it for good and takes its ID off the lead, which still counts.
 //          { ok: true }, or 404 when it is gone. Same origin and canRemoveLeads
 //   A refusal is { ok: false, message }. Before the migration the list is empty.
@@ -279,15 +280,15 @@ export async function leadEntries(request: Request, env: Env): Promise<Response>
           ${freed} SELECT 1 FROM gone`, [id]).catch(orNone);
       return gone.length ? json({ ok: true }) : no(GONE, 404);
     }
+    const of = url.searchParams.get('env') || 'production';
+    if (!['production', 'preview', 'development'].includes(of)) return no('env must be production or preview.', 400);
     if (id !== null) {
-      const r = (await q(`SELECT ${FIELDS.replaceAll('$4', '$2')} FROM a_lead_entries n ${LEAD} WHERE n.id = $1::bigint AND n.created_at > $3::timestamptz`, [id, tz, shownFrom(now)]).catch(orNone))[0];
+      const r = (await q(`SELECT ${FIELDS.replaceAll('$4', '$2')} FROM a_lead_entries n ${LEAD} WHERE n.id = $1::bigint AND n.env = $4::text AND n.created_at > $3::timestamptz`, [id, tz, shownFrom(now), of]).catch(orNone))[0];
       if (!r) return no(GONE, 404);
       const { row, message, answers, deployment, layout, lead } = entryOf(r, localYear(now, tz));
       return json({ ok: true, entry: { ...row, message, answers, deployment, layout, lead } });
     }
 
-    const of = url.searchParams.get('env') || 'production';
-    if (!['production', 'preview', 'development'].includes(of)) return no('env must be production or preview.', 400);
     const status = url.searchParams.get('status') || 'all';
     if (!Object.hasOwn(ENTRY_FILTERS, status)) return no('status must be accepted, blocked or test.', 400);
     const w = windowOf(url, now, tz);

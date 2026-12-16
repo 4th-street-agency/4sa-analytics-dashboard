@@ -316,6 +316,41 @@ test('an entry of another environment, or a call with its ID, names no lead', as
   assert.deepEqual([(await s.names()), (await s.list()).entries[0].matched], [[''], false]);
 });
 
+test('a reused ID: both rows answer shared: true, in the list and by id, and neither has a lead', async () => {
+  const s = await site();
+  await s.lead(1, uuid(1)); await saveLeadEntry(s.env, { ...dana, ref: uuid(1) });
+  await s.lead(2, uuid(1)); await saveLeadEntry(s.env, { ...sam, ref: uuid(1) });
+  assert.deepEqual((await s.rows()).map(r => [r.ref, r.ref_shared]), [[uuid(1), true], [null, true]]);
+  const rows = (await s.list()).entries;
+  assert.deepEqual(rows.map((r: any) => [r.shared, r.matched]), [[true, false], [true, false]]);
+  for (const r of rows) { const one = (await s.call(`lead-entries?id=${r.id}`)).body.entry; assert.deepEqual([one.shared, one.lead], [true, null]); }
+  assert.deepEqual(await s.names(), ['', '']);
+});
+
+test('count is every entry of the period and status, before the cut at 500', async () => {
+  const s = await site();
+  const add = (status: string, n: number, at: Date) => s.q(`INSERT INTO a_lead_entries (env, status, created_at) SELECT 'production', $1::text, $2::timestamptz FROM generate_series(1, ${n})`, [status, at.toISOString()]);
+  await add('accepted', 503, NOW); await add('blocked_filter', 500, NOW); await add('accepted', 40, new Date(NOW.getTime() - 60 * DAY));
+  const of = async (status: string) => { const r = await s.list(`from=2026-10-01&to=2026-10-21&status=${status}`); return [r.entries.length, r.count, r.cut]; };
+  assert.deepEqual([await of('accepted'), await of('blocked'), await of('all'), await of('test')], [[500, 503, true], [500, 500, false], [500, 1003, true], [0, 0, false]]);
+});
+
+test('env works on both reads as it does on data, and a delete takes none', async () => {
+  const s = await site();
+  await saveLeadEntry(s.env, dana);
+  const one = (await s.list()).entries[0].id;
+  for (const env of ['', 'production']) {
+    assert.equal((await s.list(`from=2026-10-01&to=2026-10-21&env=${env}`)).count, 1);
+    assert.equal((await s.call(`lead-entries?id=${one}&env=${env}`)).status, 200);
+  }
+  for (const env of ['preview', 'development']) {
+    assert.deepEqual(await s.list(`from=2026-10-01&to=2026-10-21&env=${env}`), { ok: true, count: 0, cut: false, entries: [] });
+    assert.equal((await s.call(`lead-entries?id=${one}&env=${env}`)).status, 404);
+  }
+  for (const path of ['p=28', `id=${one}`]) assert.equal((await s.call(`lead-entries?${path}&env=other`)).status, 400, path);
+  assert.equal((await s.call(`lead-entries?id=${one}&env=other`, { method: 'DELETE', headers: { origin: SITE } })).status, 200);
+});
+
 test('a lead removed from the figures keeps its name in the removed list', async () => {
   const s = await site();
   await s.lead(1, uuid(1)); await saveLeadEntry(s.env, { ...dana, ref: uuid(1) });
