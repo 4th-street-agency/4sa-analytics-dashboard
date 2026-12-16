@@ -14,7 +14,7 @@ All notable changes to this package are documented here. The format follows [Kee
 ### Good to know
 
 - Email addresses and phone numbers are taken out of every text before it is stored. This is pattern matching, so some ways of writing one get through.
-- A site must make a new ID for each submission. If it reuses one, the first person's lead can show the second person's name, but only when the first entry failed to save and the second visit sent no lead. The stored data cannot reveal that case.
+- A site must make a new ID for each submission. If it reuses one, a lead can in rare cases show the other person's name, such as when the first entry was not saved or the bot check blocked it. The stored data cannot always reveal that.
 - Only the live site stores entries, and only with `CRON_SECRET` set.
 - A site that changes nothing in its forms works as before. Its leads have no names, and no page changes.
 - Once a site turns this on, every full agent key already issued can read its entries.

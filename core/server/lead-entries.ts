@@ -58,8 +58,6 @@ const EMAIL = new RegExp(String.raw`(?<![${LOCAL}])[${LOCAL}]+(?:\s{0,2}${AT}\s{
 // Phone numbers, tried in this order where a number starts. Between digits: spaces, brackets, dots and every kind of dash.
 const DASH = String.raw`\-\u2010-\u2015\u2212`, GAP = String.raw`[\s().${DASH}\u00b7\u2022_/]`, GAP0 = String.raw`[\s().${DASH}\u00b7\u2022_]`;
 const NATIONAL = String.raw`\(?\d{3}${GAP}{0,4}\d{3}${GAP}{0,4}\d{4}(?!\d)(?:[\s,]{0,2}(?:x|ext\.?|extension)\s{0,2}\d{1,6})?`;
-const ALONE = String.raw`(?<![\d.,$\u00a3\u20ac\-]|\d[ \u00a0])`, NOT_YEAR = String.raw`(?!(?:19|20)\d{2}(?!\d))`;
-const LAST4 = String.raw`${NOT_YEAR}(?![1-9]\d{2}0)\d{4}(?![\d\-]|[ .]\d)`;
 const PHONE = new RegExp([
   String.raw`[+\uff0b]\s{0,2}1${GAP}{0,3}${NATIONAL}`,                       // +1 614 555 0123
   String.raw`[+\uff0b]\s{0,2}\(?\d(?:${GAP}{0,3}\d){6,14}\d*`,               // +44 20 7946 0958
@@ -72,17 +70,21 @@ const PHONE = new RegExp([
   String.raw`(?<![\d.,])\d{9,}`,                                       // any other run of 9 digits or more
   // 555-0123, with no area code. A round second half is a range, such as 500-1000, and stays.
   String.raw`(?<![\d$\u00a3\u20ac.,\-])[2-9]\d{2}[${DASH}](?![1-9]\d{2}0)\d{4}(?![\d\-])`,
-  // 555 0123, 555.0123 and 9876 5432, under the same rule, unless a half is a year. 98765 43210. 5550123, unless it is round.
-  String.raw`${ALONE}[2-9]\d{2}[ .\u00a0]${LAST4}`, String.raw`${ALONE}${NOT_YEAR}[2-9]\d{3}[ \u00a0]${LAST4}`,
-  String.raw`${ALONE}[6-9]\d{4}[ \u00a0]\d{5}(?![\d\-]|[ .]\d)`, String.raw`${ALONE}[2-9]\d{6}(?<!00)(?![\d\-]|[.,]\d)`
+  // 555 0123 and 555.0123, under the same rule, unless the end is a year or a room number comes before a street number
+  // ("Suite 400 1215 Elm St"). Longer shapes with no sign of a phone number, such as 5550123, could be an order or a budget.
+  String.raw`(?<![\d.,$\u00a3\u20ac\-#]|\d[ \u00a0]|\b(?:suite|ste|unit|apt|apartment|room|rm|floor|box|building|bldg|no|number)\.?[ \u00a0]#?)[2-9]\d{2}[ .\u00a0](?!(?:19|20)\d{2}(?!\d))(?![1-9]\d{2}0)\d{4}(?![\d\-]|[ .]\d)`
 ].join('|'), 'giu');
 
 /** Text safe to store: no email address or phone number, then at most max characters. Not text: ''. Line breaks stay.
  *  This is pattern matching, so an unusual way of writing one ("dana at sample dot test") gets through. */
-export function cleanText(v: unknown, max: number): string {
+export const cleanText = (v: unknown, max: number): string => clean(v, max, false);
+function clean(v: unknown, max: number, oneLine: boolean): string {
   if (typeof v !== 'string') return '';
   const long = v.length > READ_MAX;
-  let s = (long ? v.slice(0, READ_MAX) : v)
+  let s = long ? v.slice(0, READ_MAX) : v;
+  // Spaces are joined first in a one line field, so a number typed with wide gaps is still seen as one.
+  if (oneLine) s = s.replace(/\s+/g, ' ');
+  s = s
     .replace(/\r\n?|[\u2028\u2029]/g, '\n')
     // Marks nobody sees, which would hide an address from the patterns (phones add them around a pasted number).
     .replace(/[\u00ad\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '')
@@ -98,8 +100,8 @@ export function cleanText(v: unknown, max: number): string {
 
 // ---------- Storing ----------
 
-/** One line of clean text. Spaces are joined first, so a number typed with wide gaps is still seen as one. */
-const line = (v: unknown, max: number): string | null => (typeof v === 'string' && cleanText(v.replace(/\s+/g, ' '), max).replace(/\s+/g, ' ')) || null;
+/** One line of clean text. */
+const line = (v: unknown, max: number): string | null => clean(v, max, true).replace(/\s+/g, ' ') || null;
 const plain = (v: unknown): string | null => (typeof v === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(v) ? v : null);
 const pathOf = (v: unknown): string | null => (typeof v === 'string' && v.startsWith('/') ? line(v.split(/[?#]/)[0], MAX.path) : null);
 

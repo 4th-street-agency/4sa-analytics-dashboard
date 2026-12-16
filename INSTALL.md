@@ -468,7 +468,7 @@ Then by hand, signed in as someone on the allowlist:
 
 The dashboard can show who sent each form: the name and company on the lead, and the message and answers when someone opens it. Submissions the spam filter blocked are listed on Leads, Forms, so a wrongly blocked person can be found. A site that skips this step works exactly as before.
 
-What is kept: the name, company, message, up to 10 choice answers, the page and the time, for up to 90 days. Email addresses and phone numbers are taken out of every text before it is stored. That is pattern matching, so some ways of writing one, such as "dana at example dot com" or a number with a few digits in each of two fields, get through. Never pass the form's email or phone field. Only the live site stores entries; a Preview stores nothing.
+What is kept: the name, company, message, up to 10 choice answers, the page and the time, for up to 90 days. Email addresses and phone numbers are taken out of every text before it is stored. That is pattern matching, so some ways of writing one, such as "dana at example dot com" or 7 digits in a row with no area code, get through. Never pass the form's email or phone field. Only the live site stores entries; a Preview stores nothing.
 
 ### Check these four things first
 
@@ -500,6 +500,7 @@ if (saved.reason) console.warn(`form entry: ${saved.reason}`);
 - It never throws. Do not let its answer change what the visitor sees. Wait for it (`await`), because a Vercel function can stop once it has answered.
 - `reason` is one fixed word and never holds what the person typed, so it is the only part to log: `not_production`, `no_cron` (set `CRON_SECRET`), `not_migrated` (run step 3), `bad_ref` (the ID is not a UUID), `bad_entry` (the status is not one of the four), `timeout`, `failed`, and `ref_reused` (the entry is stored, but the site used one ID for two people; see below).
 - Call it for blocked submissions too: `blocked_filter` with the filter's `rule`, and `blocked_turnstile` when the bot check failed. A bot check row keeps no name, text or page.
+- Never fire the lead event for a blocked submission. It is not a lead.
 - Mark the team's own test submissions `test`. They never put a name on a lead, and agents do not see them.
 - `deployment` and `layout` are optional: which version of the site and of the form was used, up to 64 letters, digits, dots, dashes and underscores.
 

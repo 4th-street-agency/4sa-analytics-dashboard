@@ -71,12 +71,12 @@ test('cleanText removes email addresses and phone numbers, and keeps dates, pric
   }
   for (const n of ['614-555-0123', '(614) 555-0123', '+1 614 555 0123', '614.555.0123', '6145550123', '+44 20 7946 0958', '1-614-555-0123', '1 (614) 555 0123', '+1 (614) 555-0123', '614/555-0123',
     '614\u2011555\u20110123', '614\u00a0555\u00a00123', '\u202d+1 (614) 555-0123\u202c', '614 - 555 - 0123', '020 7946 0958', '01 42 68 53 00', '+33 1 42 68 53 00', '0044 20 7946 0958', '+49 (0)30 12345678', '614-555-0123 ext. 45', '555-0123', '(614) - 555 - 0123', '614 555 01 23', '44 20 7946 0958', '6 1 4 5 5 5 0 1 2 3',
-    '555 0123', '555.0123', '5550123', '9876 5432', '98765 43210', '614,555,0123', '\uff16\uff11\uff14\uff0d555\uff0d0123', '\uff16\uff11\uff14 555 0123']) {
+    '555 0123', '555.0123', '614,555,0123', '\uff16\uff11\uff14\uff0d555\uff0d0123', '\uff16\uff11\uff14 555 0123']) {
     assert.equal(cleanText(n, 200), PHONE, n);
     assert.equal(cleanText(`Call ${n}, after lunch`, 200), `Call ${PHONE}, after lunch`, n);
   }
   for (const keep of ['$12,500', '2026-12-16', '10:30', '43215', '3 cameras', '$500-1000', '500-1000 people', '12/16/2026 at 10:30', '2026-12-16 10:30', '01-02-2026 100 guests', '01.02.2026 100 guests', '01/02/2026 100 guests',
-    '$1,250,000', '43215-1234', '1920x1080', '3 rooms, 2 days, 40 people', '@sampleco', '3@50.00', '2025 to 2026', '8am-5pm', '0.5 to 1.5 hours', 'Suite 200, 43215', '10000-25000', '2026-12-16 2026-12-18', '2025 2026 2027', '16 12 2026 1030', '1 000 000', '500 1000 people', '2500000', '$5550123', 'Oct 300 2026', '3840 2160', '1920 1080', '2025 2026', '12,500,000', '\u{1F469}\u200d\u{1F3A8}', 'meet (at) noon. Thanks']) assert.equal(cleanText(keep, 200), keep);
+    '$1,250,000', '43215-1234', '1920x1080', '3 rooms, 2 days, 40 people', '@sampleco', '3@50.00', '2025 to 2026', '8am-5pm', '0.5 to 1.5 hours', 'Suite 200, 43215', '10000-25000', '2026-12-16 2026-12-18', '2025 2026 2027', '16 12 2026 1030', '1 000 000', '500 1000 people', '2500000', 'Oct 300 2026', 'Suite 400 1215 Elm St', 'Unit 300 4512 Main Street', 'Apt. 212 1415 Oak', 'budget 60000 80000', 'zips 90210 10001', 'Order 2345678', 'photos 5472 3648', '3840 2160', '1920 1080', '2025 2026', '12,500,000', '\u{1F469}\u200d\u{1F3A8}', 'meet (at) noon. Thanks']) assert.equal(cleanText(keep, 200), keep);
   assert.equal(cleanText('dana@sample.test or sam@sample.test, 614-555-0123 / +44 20 7946 0958.', 200), `${EMAIL} or ${EMAIL}, ${PHONE} / ${PHONE}.`);
   assert.equal(cleanText('mailto:dana@sample.test?subject=Hi', 200), `mailto:${EMAIL}?subject=Hi`);
   assert.equal(cleanText('  a\u0000b\r\nc\td  ', 200), 'a b\nc d', 'control characters go, line breaks stay');
