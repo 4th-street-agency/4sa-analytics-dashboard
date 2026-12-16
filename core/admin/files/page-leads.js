@@ -88,6 +88,14 @@
     .pg-leads .chart ~ .muted { margin-top: 10px; }
     .pg-leads .big2 + .muted { margin-top: 2px; }
     .pg-leads .big2 + .muted + .rows { margin-top: 12px; }
+    .pg-leads .le-n { display: block; min-width: 130px; max-width: 260px; overflow-wrap: anywhere; } .pg-leads .le-n .itemlink { font-weight: 600; }
+    .pg-leads-log:has(.le-n) td.strong .itemlink { min-width: 64px; }
+    .le-who { font-size: 15px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+    .le-msg { font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .le-kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; font-size: 13px; margin: 0; }
+    .le-kv.qa { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+    .le-kv dt { color: var(--ink-3); overflow-wrap: anywhere; } .le-kv dd { margin: 0; overflow-wrap: anywhere; }
+    .fx [data-entry-body] { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
     @container (max-width: 240px) { .pg-leads .tiles .v:not(.num) small { display: block; margin: 5px 0 0; } }
   </style>`;
   const wrap = parts => `${STYLE}<div class="pg-leads" style="display:flex;flex-direction:column;gap:12px;min-width:0">${parts.join('')}</div>`;
@@ -147,14 +155,82 @@
     ]);
   }
 
+  // ---------- Form entries (GET /admin/api/lead-entries) ----------
+  // Who sent a form and what they wrote, on a site that stores entries (d.leads.entries). Every word of an entry was typed
+  // by a stranger, the form and rule names included, so it only ever reaches the page through c.esc or a component that
+  // escapes. Without entries nothing here is drawn and nothing is asked for.
+  const NO_NAME = 'No name given';
+  // A name in a table: the button that opens the entry, with the company beneath it. An empty cell when there is no entry.
+  const nameCell = (c, e, when) => !e ? { html: '', sort: '' } : { sort: e.name || '', html:
+    `<span class="le-n"><button type="button" class="itemlink" data-entry="${c.esc(e.id)}" aria-haspopup="dialog" aria-label="${c.esc(`${e.name || NO_NAME}, open the form entry from ${when}`)}">${c.esc(e.name || NO_NAME)}</button>${e.company ? `<span class="muted" style="display:block;font-size:12px">${c.esc(e.company)}</span>` : ''}</span>` };
+
+  function entryBody(c, e) {
+    const kv = (rows, cls = '') => { const r = rows.filter(x => x[1]); return r.length ? `<dl class="le-kv${cls}">${r.map(([k, v]) => `<dt>${c.esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>` : ''; };
+    const l = e.lead, t = v => v ? c.esc(v) : '', answers = Array.isArray(e.answers) ? e.answers : [];
+    return `<div data-entry-body>
+      <div><p class="le-who">${c.esc(e.name || NO_NAME)}</p>${e.company ? c.muted(c.esc(e.company)) : ''}</div>
+      <section class="fx-sec"><h3>Message</h3>${e.message ? `<div class="le-msg" data-entry-message>${c.esc(e.message)}</div>` : c.muted('No message.')}</section>
+      ${answers.length ? `<section class="fx-sec"><h3>Answers</h3>${kv(answers.map(a => [a.label, t(a.answer)]), ' qa')}</section>` : ''}
+      <section class="fx-sec"><h3>Details</h3>${kv([['Sent', t(e.when)], ['Form', t(e.form)], ['Page', e.page ? c.pageLink(e.page) : ''],
+        ['Rule', t(e.rule)], ['Source', l ? t(l.source) : 'No matching lead'], ['Campaign', l ? t(l.campaign) : ''], ['Device', l ? t(l.device) : ''],
+        ['First page', l && l.landing ? c.pageLink(l.landing) : ''], ['Form layout', t(e.layout)], ['Site version', t(e.deployment)]])}</section></div>`;
+  }
+
+  function openEntry(opener, id) {
+    const c = Proto.c;
+    const s = Proto.sheet({ opener, title: 'Form entry', saveLabel: 'Done', done: true, rerender: false });
+    s.host.querySelector('.fx').classList.add('fx-detail');
+    const done = s.host.querySelector('[data-save]');
+    let entry = null;
+    const load = async () => {
+      s.body.innerHTML = '<p class="muted" role="status">Loading</p>';
+      try {
+        const r = await Proto.leadEntry(id);
+        s.body.innerHTML = entryBody(c, r.entry); entry = r.entry;
+        if (!s.host.querySelector('[data-entry-delete]')) done.insertAdjacentHTML('beforebegin', c.btn('Delete entry', { kind: 'danger', attrs: 'type="button" data-entry-delete' }));
+      } catch (err) {
+        const gone = err && err.status === 404;
+        s.body.innerHTML = `<div class="card err"><div class="errmsg" role="alert"><span>${gone ? 'This entry was deleted or has expired.' : 'Could not load this entry.'}</span>${gone ? '' : '<button type="button" class="btn" data-entry-retry>Retry</button>'}</div></div>`;
+      }
+    };
+    s.host.addEventListener('click', e => {
+      if (e.target.closest('[data-entry-retry]')) { done.focus({ preventScroll: true }); load(); }
+      const del = e.target.closest('[data-entry-delete]');
+      if (del && entry) confirmDelete(del, entry, s, opener);
+    });
+    load();
+  }
+
+  // Deletes the stored entry for good, after asking. A 404 means it is gone already, which is what was asked for.
+  function confirmDelete(btn, entry, sheet, opener) {
+    const c = Proto.c, act = opener.closest('tr') && opener.closest('tr').querySelector('[data-lead-remove], [data-lead-restore]');
+    const back = act ? [act.dataset.leadRemove ? `[data-lead-remove="${CSS.escape(act.dataset.leadRemove)}"]` : `[data-lead-restore="${CSS.escape(act.dataset.leadRestore)}"]`] : [];
+    let busy = false;
+    const s = Proto.sheet({ opener: btn, title: 'Delete this entry?', saveLabel: 'Delete entry', rerender: false, onSave: ({ err }) => {
+      if (busy) return false;
+      busy = true; save.textContent = 'Deleting'; save.setAttribute('aria-disabled', 'true');
+      Proto.deleteLeadEntry(entry.id).then(r => {
+        busy = false; save.textContent = 'Delete entry'; save.removeAttribute('aria-disabled');
+        if (!r.ok && r.status !== 404) { err((r.body && r.body.message) || (r.status && r.status !== 401 ? 'Could not delete it. Try again.' : r.message)); return; }
+        s.close(); sheet.close();
+        refresh(back.concat('.pg-leads-entries .lseg button.on', '[data-lead-remove]', '#title'));
+      });
+      return false;
+    } });
+    const save = s.host.querySelector('[data-save]');
+    s.host.querySelector('.fx').classList.add('fx-small');
+    save.classList.remove('primary'); save.classList.add('danger');
+    s.body.innerHTML = `<p style="font-size:14px;line-height:1.5">The name, company, message and answers stored here are deleted for good.${entry.matched ? ' The lead stays in your figures.' : ''} Your inbox and your CRM keep their own copies.</p>`;
+  }
+
   // Leads someone removed (a test, spam, a share click): out of every figure, listed here so they can be restored.
-  function removedCard(c, list) {
+  function removedCard(c, list, named) {
     if (!Array.isArray(list) || !list.length) return '';
     return c.card({ title: 'Removed from leads', icon: 'leads', right: plural(list.length, 'lead'), cls: 'pg-leads-removed', body: c.table({
-      cols: [{ label: 'When' }, { label: 'Type' }, { label: 'Page', strong: true }, { label: 'Removed by' }, { label: 'Note' }, { label: 'Restore', srOnly: true }],
-      rows: list.map(r => [r.when, { html: c.pill(TYPE[r.type][0], TYPE[r.type][1]), sort: r.type }, r.page, { html: `${c.esc(r.removedBy)}<span class="muted" style="display:block;font-size:12px">${c.esc(r.removedWhen)}</span>`, sort: r.removedBy },
+      cols: [{ label: 'When' }, { label: 'Type' }].concat(named ? [{ label: 'Name' }] : [], { label: 'Page', strong: true }, { label: 'Removed by' }, { label: 'Note' }, { label: 'Restore', srOnly: true }),
+      rows: list.map(r => [r.when, { html: c.pill(TYPE[r.type][0], TYPE[r.type][1]), sort: r.type }].concat(named ? [nameCell(c, r.entry, r.when)] : [], r.page, { html: `${c.esc(r.removedBy)}<span class="muted" style="display:block;font-size:12px">${c.esc(r.removedWhen)}</span>`, sort: r.removedBy },
         r.note ? r.note : { html: '', sort: '' },
-        { html: `<button type="button" class="btn quiet lead-x" data-lead-restore="${c.esc(r.id)}" aria-label="Restore the ${c.esc(r.type.toLowerCase())} lead from ${c.esc(r.when)}">Restore</button>`, sort: '' }])
+        { html: `<button type="button" class="btn quiet lead-x" data-lead-restore="${c.esc(r.id)}" aria-label="Restore the ${c.esc(r.type.toLowerCase())} lead from ${c.esc(r.when)}">Restore</button>`, sort: '' }))
     }) + c.muted('These are left out of every lead figure. Restore one to count it again.') });
   }
 
@@ -170,7 +246,7 @@
     }
   }
 
-  function confirmRemove(opener, row) {
+  function confirmRemove(opener, row, named) {
     const c = Proto.c;
     let busy = false;
     const s = Proto.sheet({ opener, title: 'Remove this lead?', saveLabel: 'Remove lead', rerender: false, onSave: ({ err }) => {
@@ -190,7 +266,7 @@
     s.host.querySelector('.fx').classList.add('fx-small');
     save.classList.remove('primary'); save.classList.add('danger');
     s.body.innerHTML = `<p style="font-size:14px;line-height:1.5">The ${c.esc(row.type.toLowerCase())} lead from <strong>${c.esc(row.when)}</strong> on ${c.esc(row.page || 'this site')} is left out of every lead figure, for everyone who signs in. The visit stays in Traffic, and you can restore it under Removed from leads.</p>
-      <label class="fl" for="lead-note" style="margin-top:12px">Why (optional)</label><input id="lead-note" type="text" maxlength="200" placeholder="For example: a test, spam, or a share button">`;
+      <label class="fl" for="lead-note" style="margin-top:12px">Why (optional)</label><input id="lead-note" type="text" maxlength="200" placeholder="For example: a test, spam, or a share button"${named ? ' aria-describedby="lead-note-help"' : ''}>${named ? '<p class="fe-help" id="lead-note-help">Do not type names here. Notes are not deleted after 90 days.</p>' : ''}`;
   }
 
   Proto.register('leads', {
@@ -234,12 +310,12 @@
 
     pages: {
       all({ d, c }) {
-        const L = d.leads, log = L.log; // every lead in the period, newest first
+        const L = d.leads, log = L.log, named = L.entries === true; // every lead in the period, newest first
         const rm = r => ({ html: `<button type="button" class="btn quiet lead-x" data-lead-remove="${c.esc(r.id || '')}" aria-label="Remove the ${c.esc(r.type.toLowerCase())} lead from ${c.esc(r.when)}"${r.id ? '' : ' disabled'}>Remove</button>`, sort: '' });
         const kw = r => r.keyword ? { html: `${c.esc(r.keyword)}<span class="muted" style="display:block;font-size:12px">${c.esc(r.campaign)}</span>`, sort: r.keyword } : { html: '', sort: '' };
         const tbl = rows => rows.length ? c.table({
-          cols: [{ label: 'When' }, { label: 'Type' }, { label: 'Page', strong: true }, { label: 'Source' }, { label: 'Campaign or keyword' }, { label: 'Remove', srOnly: true }],
-          rows: rows.map(r => [{ html: c.esc(r.when), sort: r.t }, { html: c.pill(TYPE[r.type][0], TYPE[r.type][1]), sort: r.type }, { html: c.pageLink(r.page), sort: r.page }, r.source, kw(r), rm(r)]),
+          cols: [{ label: 'When' }, { label: 'Type' }].concat(named ? [{ label: 'Name' }] : [], { label: 'Page', strong: true }, { label: 'Source' }, { label: 'Campaign or keyword' }, { label: 'Remove', srOnly: true }),
+          rows: rows.map(r => [{ html: c.esc(r.when), sort: r.t }, { html: c.pill(TYPE[r.type][0], TYPE[r.type][1]), sort: r.type }].concat(named ? [nameCell(c, r.entry, r.when)] : [], { html: c.pageLink(r.page), sort: r.page }, r.source, kw(r), rm(r))),
           max: PAGE
         }).replace(/<button class="more" data-showmore>[^<]*<\/button>/, `<button class="more" data-leads-more>Show ${Math.min(PAGE, rows.length - PAGE)} more</button>`) : c.empty('No leads of this type in this period.');
         const count = (shown, of, nouns) => `Showing ${shown.toLocaleString('en-US')} of ${plural(of, nouns[0], nouns[1])}, newest first.`;
@@ -250,8 +326,10 @@
           c.card({ title: 'Lead log', icon: 'leads', right: d.label, cls: 'pg-leads-log', body: ks.length > 1
             ? c.seg('type', [['all', 'All']].concat(ks.map(k => [k.type, k.type])), 'all') + pane('all', log, ['lead', 'leads']) + ks.map(k => pane(k.type, byType(k.type), NOUN[k.type])).join('')
             : pane('all', log, ['lead', 'leads']) }),
-          removedCard(c, L.removed),
-          c.note('Only Google Ads passes the search keyword into the link (utm_term), so only paid leads show one. Google does not pass the keyword for organic searches. The dashboard stores the lead event (when, which page, where the visitor came from), not what the visitor typed. Names, emails and messages stay in your inbox.')
+          removedCard(c, L.removed, L.entries === true),
+          c.note('Only Google Ads passes the search keyword into the link (utm_term), so only paid leads show one. Google does not pass the keyword for organic searches. The dashboard stores the lead event (when, which page, where the visitor came from)' + (named
+            ? '. Names and messages are kept for up to 90 days, then deleted. Email addresses and phone numbers stay in your inbox.'
+            : ', not what the visitor typed. Names, emails and messages stay in your inbox.'))
         ]);
       },
 
@@ -291,11 +369,14 @@
       if (pg && !pg.dataset.leadActions) {
         pg.dataset.leadActions = '1';
         pg.addEventListener('click', e => {
-          const rmBtn = e.target.closest('[data-lead-remove]'), back = e.target.closest('[data-lead-restore]');
-          if (rmBtn) {
+          const rmBtn = e.target.closest('[data-lead-remove]'), back = e.target.closest('[data-lead-restore]'), who = e.target.closest('[data-entry]');
+          if (who) {
+            e.stopPropagation();
+            openEntry(who, who.dataset.entry);
+          } else if (rmBtn) {
             e.stopPropagation();
             const row = ((ctx && ctx.d && ctx.d.leads && ctx.d.leads.log) || []).find(r => r.id === rmBtn.dataset.leadRemove);
-            if (row) confirmRemove(rmBtn, row);
+            if (row) confirmRemove(rmBtn, row, ctx.d.leads.entries === true);
           } else if (back && back.getAttribute('aria-disabled') !== 'true') {
             e.stopPropagation();
             back.setAttribute('aria-disabled', 'true'); back.textContent = 'Restoring';

@@ -19,6 +19,10 @@
    Proto.saveFunnel(f, id)  Proto.deleteFunnel(id)  Proto.setLeadRemoved(id, removed, note)
                                      POST or PUT /admin/api/funnels (?id= to edit), DELETE ?id=. Resolve to
                                      { ok, status, message, field, funnel, body }; they never reject.
+   Proto.leadEntries({ p, range, status })  Proto.leadEntry(id)  Proto.deleteLeadEntry(id)
+                                     GET /admin/api/lead-entries: the form entries of a period (status 'accepted', 'blocked' or
+                                     'test', or none for all) through Proto.get, and one entry with its message, read fresh. Both
+                                     reject with an HttpError. DELETE ?id= resolves like Proto.write.
    Proto.prompts({ force })  Proto.promptsNow()  Proto.promptsFresh()  Proto.promptsError()
                                      /admin/api/prompts, the target prompts (kept for 30 seconds). prompts() rejects
                                      like load(); promptsNow() is the last answer, or null after a failure, whose
@@ -317,6 +321,11 @@
   P.saveAbTest = (t, id) => (id ? P.write('PUT', `ab?id=${encodeURIComponent(id)}`, t) : P.write('POST', 'ab', t));
   P.abAction = (id, action, body) => P.write('POST', `ab?id=${encodeURIComponent(id)}&action=${encodeURIComponent(action)}`, body);
   P.deleteAbTest = id => P.write('DELETE', `ab?id=${encodeURIComponent(id)}`);
+
+  // ---------- Form entries (core/server/lead-entries.ts) ----------
+  P.leadEntries = ({ p, range, status } = {}) => P.get(`lead-entries?${range ? `from=${range.from}&to=${range.to}` : `p=${p || 28}`}${status ? `&status=${encodeURIComponent(status)}` : ''}${envQ('&')}`);
+  P.leadEntry = id => P.get(`lead-entries?id=${encodeURIComponent(id)}${envQ('&')}`, { force: true });
+  P.deleteLeadEntry = id => P.write('DELETE', `lead-entries?id=${encodeURIComponent(id)}`);
 
   // ---------- Review board (core/server/review-queue.ts) ----------
   // The board: { ok, cards, site, reviewUrl }, read fresh each time. approvePage resolves like Proto.write; path is '' for a
