@@ -110,6 +110,33 @@ test('reading Google AI Mode: text from text_blocks, local cards are brands not 
   assert.deepEqual(a.brands, ['Gamma Visual Solutions']);
 });
 
+test('reading Bing AI Mode: cited pages in order, and a Bing place listing is a brand, not a source (cloro\'s documented shape)', () => {
+  const listing = 'https://www.bing.com/search?q=Gamma%20Studio&filters=local_ypid%3a%22YN865E05EC49B1026A%22';
+  const a = readAnswer({ success: true, result: {
+    text: 'Gamma Studio and Sample Co are both good picks.',
+    sources: [{ position: 1, label: 'Gamma Studio - Bing', url: listing }, { position: 2, label: 'Best studios', url: 'https://www.rival.example/best' },
+      { position: 3, label: 'Sample Co', url: 'https://sample.test/services' }, { position: 4, label: 'A Bing page', url: 'https://www.bing.com/search?q=studios' }],
+    citationPills: [{ position: 2, label: 'Best studios', url: 'https://www.rival.example/best', domain: 'rival.example', citationPillId: 1 }],
+    places: [{ index: 0, title: 'Gamma Studio', placeId: 'YN865E05EC49B1026A', link: listing, details: [] }] } })!;
+  assert.deepEqual(a.sources.map(s => s.domain), ['rival.example', 'sample.test', 'bing.com'], 'only the place listing is left out');
+  assert.equal(a.sources[0]!.title, 'Best studios');
+  assert.deepEqual(a.brands, ['Gamma Studio'], 'named as places names it');
+  assert.equal(citedAt(a.sources, 'sample.test'), 2, 'the listing does not push the site down');
+});
+
+test('a prompt saved with the copilot id is checked on Bing AI Mode, and cited', async () => {
+  const { call, calls } = await setup({ '/bing/ai-mode': [done({ success: true, result: { text: 'Sample Co.', sources: [{ position: 1, label: 'Sample Co', url: 'https://sample.test/' }] } }, 4800)] });
+  await call('PUT', '?action=settings', { brands: 'Sample Co', country: 'us' });
+  const id = (await call('POST', '', { text: 'who does sample service', engines: ['copilot'] })).body.prompt.id;
+  const run = await call('POST', `?id=${id}&action=run`);
+  assert.deepEqual(run.body.results.map((r: any) => [r.engine, r.state]), [['copilot', 'cited']]);
+  const sent = calls.filter(c => c.endpoint === '/bing/ai-mode');
+  assert.deepEqual(sent.map(c => [c.provider, c.input]), [['cloro', { prompt: 'who does sample service', country: 'US' }]]);
+  assert.equal(calls.some(c => c.endpoint === '/copilot/ask'), false);
+  const engine = (await call('GET')).body.engines.find((e: any) => e.id === 'copilot');
+  assert.deepEqual([engine.label, engine.price], ['Bing AI Mode', 0.0048]);
+});
+
 test('Run now: cited, named and not found per engine; a 503 inside COMPLETED is no answer and is left out of the shares', async () => {
   const script = {
     '/chatgpt/ask': [done(cloro('Sample Co is a fine pick.', ['https://rival.example/', 'https://sample.test/services']))],

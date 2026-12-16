@@ -85,7 +85,7 @@
   const PRIORITY = { p1: ['warn', 'High'], p2: ['neutral', 'Medium'], p3: ['neutral', 'Low'] };
   const STATUS = { suggested: 'Suggested', in_progress: 'In progress', published: 'Published', dismissed: 'Dismissed' };
   const VERDICT = { improved: ['good', 'Improved'], no_change: ['neutral', 'No change'], declined: ['bad', 'Declined'], inconclusive: ['neutral', 'Inconclusive'] };
-  const ENGINE = { chatgpt: 'ChatGPT', perplexity: 'Perplexity', 'ai-mode': 'Google AI Mode', 'ai-overview': 'Google AI Overviews', copilot: 'Copilot' };
+  const ENGINE = { chatgpt: 'ChatGPT', perplexity: 'Perplexity', 'ai-mode': 'Google AI Mode', 'ai-overview': 'Google AI Overviews', copilot: 'Bing AI Mode' };
   const human = k => { const s = String(k).replace(/[_-]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase(); return s.charAt(0).toUpperCase() + s.slice(1); };
   const kindOf = k => KIND[k] || human(k);
   const tz = () => (globalThis.AdminConfig || {}).timezone;
