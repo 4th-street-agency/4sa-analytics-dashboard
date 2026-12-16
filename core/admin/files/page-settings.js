@@ -1,13 +1,16 @@
 /* Settings (round 2): Company (the Your site fields as one inline form), Search Console (status, property, sync, disconnect),
    AI platforms (one switch per answer engine, with its health and price), Connections and People.
-   Connections is the one place to connect everything, in the order it depends on.
-     Your site     first: the domain, brand names and country that Search Console, crawls, audits and AI answer checks
-                   look for (status.site; saved with Proto.saveSite, the same write as Target prompts' settings). It
-                   needs attention while it is still the address the dashboard was opened on, or a preview.
-     Platforms     Search Console, Monid (with the month's spend against the cap and the wallet, in one place), the
-                   modules Monid can run or their own keys run (embeddings, PageSpeed),
-                   Agent access and the scheduled jobs (CRON_SECRET).
+   Connections is the one place to connect everything, in the order it depends on, as four sections in two columns
+   (the section's title and what it is for on the left, its rows on the right; one column when narrow):
+     Your site and search   Your site (the domain, brand names and country that Search Console, crawls, audits and AI
+                   answer checks look for; it needs attention while it is still the address the dashboard was opened
+                   on, or a preview) and Search Console, one line each with a link to their own pages.
+     Platforms     Monid (with the month's spend against the cap and the wallet, in one place), the modules Monid can
+                   run or their own keys run (embeddings, PageSpeed) and the scheduled jobs (CRON_SECRET).
+     Agent access  its own section: the MCP address, the agent keys and Create agent key.
      Dashboard     tracking, database, email, time zone and internal traffic.
+   A row is its name and a small status pill, what it does on its own line, the setting names on a quieter line, then
+   its buttons.
    Each row has one status (Connected or On, Needs attention, Off), what it unlocks while it is off, and one next step:
    a button when the dashboard can do it, else the setting to add in the hosting settings. An error shows its fix first.
    #/settings/connections?setup=<key> (the links on locked cards) scrolls to that row and focuses it; setup=site opens
@@ -24,21 +27,30 @@
 .pg-settings { display: flex; flex-direction: column; gap: 12px; }
 .pg-settings code { font: 500 12px/1.3 ui-monospace, "SF Mono", Menlo, monospace; background: var(--raised); color: var(--ink); padding: 2px 6px; border-radius: 5px; overflow-wrap: anywhere; }
 .pg-settings .pgs-list { margin-top: 6px; }
-.pg-settings .pgs-group { font-size: 12px; font-weight: 650; color: var(--ink-3); margin: 18px 0 2px; }
-.pg-settings .pgs-group:first-child { margin-top: 0; }
-.pg-settings .pgs-item { display: grid; grid-template-columns: 1fr auto; gap: 3px 12px; padding: 11px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; align-items: center; border-radius: 2px; }
-.pg-settings .pgs-item:last-child, .pg-settings .pgs-item:has(+ .pgs-group) { border-bottom: 0; }
+.pg-settings .pgs-sec { display: grid; grid-template-columns: minmax(160px, 220px) minmax(0, 1fr); gap: 12px 40px; padding: 24px 0; border-top: 1px solid var(--line); }
+.pg-settings .pgs-sec:first-child { border-top: 0; padding-top: 8px; }
+.pg-settings .pgs-sec:last-child { padding-bottom: 8px; }
+.pg-settings .pgs-group { font-size: 14px; font-weight: 650; line-height: 1.4; color: var(--ink); margin: 0; }
+.pg-settings .pgs-sec-h p { margin: 6px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--ink-3); max-width: 34ch; }
+.pg-settings .pgs-sec-rows { min-width: 0; }
+.pg-settings .pgs-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; padding: 16px 0; border-bottom: 1px solid var(--line); font-size: 14px; line-height: 1.4; align-items: start; border-radius: 2px; }
+.pg-settings .pgs-item:last-child { border-bottom: 0; }
+.pg-settings .pgs-sec-rows > .pgs-item:first-child { padding-top: 0; }
+.pg-settings .pgs-sec-rows > .pgs-item:last-child { padding-bottom: 0; }
 .pg-settings .pgs-item:focus { outline: none; }
 .pg-settings .pgs-item.pgs-target { animation: pgs-flash 2.4s var(--ease); }
 @keyframes pgs-flash { 0%, 40% { background: var(--acc-soft); box-shadow: 0 0 0 8px var(--acc-soft); } 100% { background: transparent; box-shadow: 0 0 0 8px transparent; } }
 @media (prefers-reduced-motion: reduce) { .pg-settings .pgs-item.pgs-target { animation: none; background: var(--acc-soft); box-shadow: 0 0 0 8px var(--acc-soft); } }
 .pg-settings .pgs-item .name { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
-.pg-settings .pgs-item .pgs-side { display: flex; align-items: center; gap: 10px; justify-self: end; }
-.pg-settings .pgs-item .sub { grid-column: 1 / -1; color: var(--ink-3); font-size: 12.5px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
-.pg-settings .pgs-step { grid-column: 1 / -1; margin: 2px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--ink-2); overflow-wrap: anywhere; }
+.pg-settings .pgs-item .pgs-side { display: flex; align-items: center; gap: 10px; justify-self: end; align-self: start; }
+.pg-settings .pgs-item .pgs-side .pill { line-height: 1.35; }
+.pg-settings .pgs-item .sub { grid-column: 1 / -1; color: var(--ink-2); font-size: 13px; line-height: 1.5; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.pg-settings .pgs-item .sub > span:empty { display: none; }
+.pg-settings .pgs-item .sub > span:has(> code) { font-size: 12px; color: var(--ink-3); }
+.pg-settings .pgs-step { grid-column: 1 / -1; margin: 4px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--ink-2); overflow-wrap: anywhere; }
 .pg-settings .pgs-you { font-size: 11px; font-weight: 650; color: var(--acc-ink); background: var(--acc-soft); padding: 2px 6px; border-radius: 5px; margin-left: 6px; }
-.pg-settings .pgs-foot { margin-top: 12px; }
-.pg-settings .pgs-int { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-top: 6px; font-size: 12.5px; color: var(--ink-2); }
+.pg-settings .pgs-foot { margin-top: 16px; }
+.pg-settings .pgs-int { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-top: 10px; font-size: 12.5px; color: var(--ink-2); }
 .pg-settings .pgs-int .btn { min-height: 28px; padding: 4px 10px; font-size: 12.5px; }
 .pg-settings .pgs-acts { gap: 8px; }
 .pg-settings a.btn { text-decoration: none; }
@@ -46,10 +58,10 @@
 .pg-settings .pgs-msg:empty { display: none; }
 .pg-settings .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .pg-settings .pgs-int .btn[aria-checked="true"] { background: var(--acc-soft); color: var(--acc-ink); border-color: transparent; }
-.pg-settings .pgs-url { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
+.pg-settings .pgs-url { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
 .pg-settings .pgs-url input { flex: 1 1 240px; min-width: 0; font: 500 12px/1.3 ui-monospace, "SF Mono", Menlo, monospace; }
 .pg-settings .pgs-url .btn { min-height: 28px; padding: 4px 10px; font-size: 12.5px; }
-.pg-settings .pgs-spend { grid-column: 1 / -1; display: flex; margin: 6px 0 2px; }
+.pg-settings .pgs-spend { grid-column: 1 / -1; display: flex; margin: 8px 0 2px; }
 .pg-settings .pgs-bar { flex: 0 1 320px; height: 6px; border-radius: 3px; background: var(--raised); overflow: hidden; }
 .pg-settings .pgs-bar i { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
 .pg-settings .pgs-bar.full i { background: var(--warn-ink); }
@@ -60,10 +72,12 @@
 .pg-settings .pgs-site-fix { margin: 12px 0 0; font-size: 13px; line-height: 1.5; color: var(--ink-2); max-width: 64ch; }
 .pg-settings .pgs-site-acts { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .pg-settings .pgs-form { display: grid; max-width: 640px; }
-.pg-settings .pgs-field { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 6px 16px; align-items: start; padding: 14px 0; border-top: 1px solid var(--line); }
+.pg-settings .pgs-field { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 6px 24px; align-items: start; padding: 18px 0; border-top: 1px solid var(--line); }
 .pg-settings .pgs-field:first-child { border-top: 0; padding-top: 4px; }
 .pg-settings .pgs-field > label, .pg-settings .pgs-field > .fl2 { font-size: 13px; font-weight: 600; color: var(--ink); padding-top: 8px; }
 .pg-settings .pgs-field input[type="text"], .pg-settings .pgs-field select { width: 100%; max-width: 100%; }
+.pg-settings .pgs-field.pgs-plain > .fl2 { padding-top: 0; }
+.pg-settings .pgs-field.pgs-plain > div { font-size: 14px; color: var(--ink); }
 .pg-settings .pgs-help { font-size: 12.5px; color: var(--ink-3); margin: 6px 0 0; line-height: 1.4; }
 .pg-settings .pgs-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 38px; padding: 4px 6px; border: 1px solid var(--line-2, var(--line)); border-radius: 10px; background: var(--card); }
 .pg-settings .pgs-chips .chip { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; padding: 4px 6px 4px 9px; border-radius: 7px; background: var(--raised); }
@@ -71,8 +85,8 @@
 .pg-settings .pgs-chips .chip button:hover { background: var(--line); color: var(--ink); }
 .pg-settings .pgs-chips input::placeholder { color: var(--ink-2); opacity: 1; }
 .pg-settings .pgs-chips input { border: 0 !important; height: 28px !important; padding: 0 4px !important; flex: 1; min-width: 90px; width: auto !important; outline: none; background: transparent; color: var(--ink); font: inherit; }
-.pg-settings .pgs-plats { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
-.pg-settings .pgs-plat { border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; background: var(--card); }
+.pg-settings .pgs-plats { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+.pg-settings .pgs-plat { border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; min-width: 0; background: var(--card); }
 .pg-settings .pgs-plat.off { background: var(--raised); }
 .pg-settings .pgs-ph { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; }
 .pg-settings .tog { position: relative; width: 40px; height: 24px; min-width: 40px; border-radius: 12px; border: 0; background: var(--line-2, var(--line)); cursor: pointer; padding: 0; transition: background-color .2s; }
@@ -98,12 +112,16 @@
 .pg-settings .pgs-key .btn:hover { color: var(--bad); }
 .pg-settings .pgs-item .name, .pg-settings .pgs-key-name { font-variant-numeric: tabular-nums; }
 @container (max-width: 640px) { .pg-settings .pgs-field { grid-template-columns: 1fr; } .pg-settings .pgs-field > label, .pg-settings .pgs-field > .fl2 { padding-top: 0; } }
+@container (max-width: 720px) {
+  .pg-settings .pgs-sec { grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 20px 0; }
+  .pg-settings .pgs-sec-h p { max-width: none; }
+}
 @container (max-width: 340px) {
   .pg-settings .pgs-item { grid-template-columns: 1fr; }
   .pg-settings .pgs-item .pgs-side { justify-self: start; }
 }
 .fx .pgs-help { font-size: 12.5px; color: var(--ink-3); margin-top: 6px; line-height: 1.4; }
-.pg-settings .pgs-keys { grid-column: 1 / -1; list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.pg-settings .pgs-keys { grid-column: 1 / -1; list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .pg-settings .pgs-key { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; font-size: 12.5px; min-width: 0; }
 .pg-settings .pgs-key-name { font-weight: 600; font-size: 13px; overflow-wrap: anywhere; min-width: 0; }
 .pg-settings .pgs-key-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; color: var(--ink-3); flex: 1 1 180px; min-width: 0; }
@@ -117,7 +135,9 @@
 .fx .pgs-scope legend { font-size: 13px; font-weight: 500; margin-bottom: 6px; padding: 0; }
 .fx .pgs-scope label { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; align-items: start; min-height: 24px; padding: 7px 2px; font-size: 14px; line-height: 1.4; cursor: pointer; }
 .fx .pgs-scope input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--accent); }
-.pg-settings .pgs-people-add { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.pg-settings .pgs-people-add { margin-top: 4px; padding-top: 18px; border-top: 1px solid var(--line); }
+.pg-settings .pgs-item .pgs-side .btn { min-height: 28px; padding: 4px 10px; font-size: 12.5px; }
+.pg-settings .pgs-form + .pgs-list { margin-top: 4px; padding-top: 18px; border-top: 1px solid var(--line); }
 .pg-settings .pgs-people-add label { display: block; font-size: 12.5px; font-weight: 650; color: var(--ink-2); margin-bottom: 6px; }
 .pg-settings .pgs-people-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .pg-settings .pgs-people-row input { flex: 1 1 240px; min-width: 0; }
@@ -570,8 +590,15 @@
     const siteLine = S ? row(c, { key: 'site' }, { name: 'Your site', kind: S.ok ? 'on' : 'attention', word: S.ok ? 'Set' : 'Needs attention', sub: `<span>${c.esc(S.domain || 'Not set')}</span>`, extra: pageLink(c, 'settings/company', 'Open Company') }) : '';
     const gKind = !g ? 'off' : !g.configured ? 'off' : g.ok ? 'on' : 'attention';
     const gLine = g ? row(c, { key: 'google-line' }, { name: 'Search Console', kind: gKind, word: gKind === 'off' ? 'Off' : gKind === 'attention' ? 'Needs attention' : 'Connected', sub: `<span>${c.esc(g.property ? propLabel(c, g.property) : (g.uses || 'Reads your search clicks and positions.'))}</span>`, extra: pageLink(c, 'settings/search-console', 'Open Search Console') }) : '';
-    const group = (title, list) => list.length ? `<h2 class="pgs-group">${title}</h2>${list.map(draw).join('')}` : '';
-    return c.card({ title: 'Connections', icon: 'pulse', body: `<div class="pgs-list"><h2 class="pgs-group">Your accounts</h2>${siteLine}${gLine}${group('Platforms', platforms)}${group('Dashboard', basics)}</div>${c.muted('Keys are kept in your hosting settings. This page shows only the name of each setting, never its value.')}` });
+    // Two columns: each group's title and what it is for on the left, its rows on the right. One column when narrow.
+    const section = (key, title, about, rows) => rows ? `<section class="pgs-sec" aria-labelledby="pgs-sec-${key}"><div class="pgs-sec-h"><h2 class="pgs-group" id="pgs-sec-${key}">${title}</h2><p>${about}</p></div><div class="pgs-sec-rows">${rows}</div></section>` : '';
+    const mcp = platforms.filter(r => r.key === 'mcp'), outside = platforms.filter(r => r.key !== 'mcp');
+    return c.card({ title: 'Connections', icon: 'pulse', body: `<div class="pgs-list pgs-secs">${
+      section('site', 'Your site and search', 'The domain every check looks for, and the Google account that reads your search data.', siteLine + gLine)}${
+      section('platforms', 'Platforms', 'Outside services the dashboard runs on, and the jobs that keep its data current.', outside.map(draw).join(''))}${
+      section('agents', 'Agent access', 'Connect an AI agent to this dashboard with a key you can revoke at any time.', mcp.map(draw).join(''))}${
+      section('dashboard', 'Dashboard', 'Where events are stored, how sign-in links are sent, and which visits count.', basics.map(draw).join(''))
+    }</div>${c.muted('Keys are kept in your hosting settings. This page shows only the name of each setting, never its value.')}` });
   }
 
   // ---------- Search Console ----------
@@ -581,14 +608,13 @@
     if (!status) return c.card({ title: 'Search Console', icon: 'search', cls: 'err', body: `<div class="errmsg"><span>Could not load this.</span><button type="button" class="btn" data-retry>Retry</button></div>` });
     const g = (status.connections || []).find(r => r.key === 'google');
     if (!g) return c.card({ title: 'Search Console', icon: 'search', body: c.empty('Search Console is not part of this dashboard.') });
-    const kind = !g.configured ? 'off' : g.ok ? 'on' : 'attention';
-    const word = kind === 'off' ? 'Off' : kind === 'attention' ? 'Needs attention' : g.connected ? 'Connected' : 'Not connected';
     const list = [g.property].concat(Array.isArray(g.properties) ? g.properties : []).filter((x, i, a) => x && a.indexOf(x) === i);
     const prop = !list.length ? '<span class="muted">None picked yet</span>'
       : list.length > 1 ? `<select id="gsc-prop" aria-label="Search Console property">${list.map(x => `<option value="${c.esc(x)}"${x === g.property ? ' selected' : ''}>${c.esc(propLabel(c, x))}${/^sc-domain:/.test(x) ? '' : ' (URL prefix)'}</option>`).join('')}</select>`
         : c.esc(propLabel(c, list[0]));
-    const head = `<div class="pgs-form"><div class="pgs-field"><span class="fl2">Status</span><div>${pillOf(c, kind, word)}</div></div>
-      <div class="pgs-field"><span class="fl2">Property</span><div>${prop}</div></div></div>`;
+    // The status is the row's own pill below, so the head holds only the property. A label next to plain text sits on
+    // its line; next to a menu it is nudged down to the menu's text.
+    const head = `<div class="pgs-form"><div class="pgs-field${list.length > 1 ? '' : ' pgs-plain'}"><span class="fl2">Property</span><div>${prop}</div></div></div>`;
     return c.card({ title: 'Search Console', icon: 'search', body: `${back ? `<div role="status">${c.note(c.esc(back))}</div>` : ''}${head}<div class="pgs-list">${moduleRow(c, g)}</div>` });
   }
   if (globalThis.document) document.addEventListener('change', async e => {
