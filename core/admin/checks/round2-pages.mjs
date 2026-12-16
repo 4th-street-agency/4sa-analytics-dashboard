@@ -112,7 +112,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     const sw = page.locator('.pgs-plat [data-eng="chatgpt"]');
     const was = await sw.getAttribute('aria-checked');
     await sw.focus(); await page.keyboard.press('Enter');
-    await page.waitForFunction(w => document.querySelector('[data-eng="chatgpt"]').getAttribute('aria-checked') !== w && !document.querySelector('[data-eng="chatgpt"]').hasAttribute('aria-disabled'), was);
+    await page.waitForFunction(w => { const b = document.querySelector('[data-eng="chatgpt"]'); return !!b && b.getAttribute('aria-checked') !== w && !b.hasAttribute('aria-disabled'); }, was);
     ok('r2 pages: a switch sends PUT prompts?action=engines { engine, on } and flips', (s.engineWrites || []).length === 1 && s.engineWrites[0].engine === 'chatgpt' && s.engineWrites[0].on === (was !== 'true'), JSON.stringify(s.engineWrites));
     ok('r2 pages: focus stays on the switch after it redraws', await page.evaluate(() => document.activeElement && document.activeElement.dataset.eng === 'chatgpt'));
     await ctx.close();
@@ -230,6 +230,8 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     ok('r2 pages: the Run all popover lists prompts, platforms, this month and the cost', /Prompts/.test(await rp.innerText()) && /This month/.test(await rp.innerText()) && /\$0\.12/.test(await rp.innerText()));
     await rp.getByRole('button', { name: /^Run \d+ prompts now/ }).click();
     await page.waitForFunction(() => /Checked \d+ of \d+/.test(document.querySelector('[data-pr-msg]').textContent));
+    // The status line is written just before the prompts are asked for again, so give that request time to arrive.
+    for (let i = 0; i < 50 && s.promptGets <= getsBefore; i++) await page.waitForTimeout(100);
     ok('r2 pages: run all loops until nothing is left: two POSTs with one since, then the prompts are read again', s.runAllCalls === 2 && s.runAllBodies[0].since === s.runAllBodies[1].since && !!s.runAllBodies[0].since && s.promptGets > getsBefore, JSON.stringify({ calls: s.runAllCalls, gets: [getsBefore, s.promptGets] }));
     ok('r2 pages: a status line says how many were checked', /Checked 2 of 2/.test(await page.locator('[data-pr-msg]').innerText()), await page.locator('[data-pr-msg]').innerText());
     // The schedule saves the cadence.

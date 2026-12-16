@@ -2,6 +2,30 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [0.21.0] 2026-12-15: Heatmaps that name what was clicked
+
+### Added
+
+- **Names.** The Heatmaps page and `get_heatmap` name each control as the page does, such as "Portfolio (top menu)", with the CSS path kept beneath it. The dashboard reads the live page for this, for 4 seconds at most, and keeps it for 10 minutes. A name it cannot be sure of says it is approximate. Names come from the page as it is now, and never from what anyone typed.
+- **Sample sizes.** Clicks and pageviews for desktop, tablet and mobile, and a small sample note under 100 pageviews or 50 clicks.
+- **Two date ranges in one read, for agents.** `get_heatmap` takes `from` and `to`, and `compareFrom` and `compareTo`, and gives the change in share and in clicks per 100 pageviews, with both sample sizes. Dates older than the retention setting are refused. The page has no compare control yet.
+- **Finer scroll reach, and click positions.** `get_heatmap` gives reach at every 10% next to the 25, 50, 75 and 100% bands, and the most clicked places when `positions` is true.
+- **Notes** when a row is a click on a non-interactive element, and when a running A/B test mixes its versions in one heatmap.
+
+### Changed
+
+- **One control is one row.** Clicks on a button's or link's inner parts count for it, and a widget that makes up a new `data-loader-instance-id` on each load is one row. `elements` holds these grouped rows, so a row's count can be higher than before for the same clicks. Totals do not change.
+- **Pageviews, not visits,** in the scroll figures. The count was always one per pageview.
+
+### Good to know
+
+- A button nested 6 or more levels deep joins its inner parts only when the live page can be read. Otherwise they stay separate rows, because joining them could mix two different buttons.
+- A page whose HTML has mistakes a browser would repair, such as a tag that is never closed, gets approximate names only. So does a page that now redirects or is gone.
+- For agents, `labelExact` means the name matches the page's HTML. A script that adds elements to the page can shift it. The Heatmaps page checks for this and marks the name approximate.
+- The first look at a page's heatmap fetches that page from the live site, never `/admin` or `/api`. Nothing that records clicks has changed.
+
+**Action needed:** none. Update the package; no migration or setting changes.
+
 ## [0.20.1] 2026-12-14: Settings with room to read
 
 ### Changed
