@@ -92,7 +92,11 @@ test('text is cut after the addresses are out, and a huge or hostile text is qui
   }
   // An address across the point where reading stops, with enough removed before it to bring that point inside the cut.
   const many = 'a.long.address.for.this.test.only.with.a.very.long.name.so.that.it.shrinks.a.lot.once.it.is.taken.out.of.the.text.and.replaced.by.a.short.mark.instead.of.it.all@sample.test ';
-  for (let pad = 0; pad < 30; pad++) assert.ok(!/dana|reed/.test(cleanText(' '.repeat(0) + 'y'.repeat(pad) + ' ' + many.repeat(Math.floor((19_985 - pad) / many.length)) + 'z '.repeat(5) + 'dana.reed@sample.test', 2000)));
+  for (const secret of ['dana.reed@sample.test', '614-555-0123']) for (let kept = 1; kept < secret.length; kept++) {
+    const before = many.repeat(115);
+    const out = cleanText(before + 'y'.repeat(20_000 - before.length - kept - 1) + ' ' + secret, 2000);
+    assert.ok(out.length < 2000 && !/dana|reed|614/.test(out), `${secret} with ${kept} characters read`);
+  }
   assert.ok(!/\p{Cs}/u.test(cleanText('x'.repeat(1999) + '\u{1F3A5}', 2000)), 'a character is never cut in half');
   const t0 = performance.now();
   for (const s of ['a', '1', '1 ', 'a@', 'a.', '(', '+1', '0 ', '%40', '1-', 'a@1.']) cleanText(s.repeat(500_000), 2000);
