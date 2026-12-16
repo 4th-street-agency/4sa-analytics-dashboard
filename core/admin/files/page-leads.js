@@ -276,13 +276,19 @@
   function confirmDelete(btn, entry, sheet, opener) {
     const c = Proto.c, act = opener.closest('tr') && opener.closest('tr').querySelector('[data-lead-remove], [data-lead-restore]');
     const back = act ? [act.dataset.leadRemove ? `[data-lead-remove="${CSS.escape(act.dataset.leadRemove)}"]` : `[data-lead-restore="${CSS.escape(act.dataset.leadRestore)}"]`] : [];
-    let busy = false;
-    const s = Proto.sheet({ opener: btn, title: 'Delete this entry?', saveLabel: 'Delete entry', rerender: false, onSave: ({ err }) => {
+    let busy = false, closed = false;
+    sheet.host.querySelector('.fx-foot .err').textContent = '';
+    const s = Proto.sheet({ opener: btn, title: 'Delete this entry?', saveLabel: 'Delete entry', rerender: false, onClose: () => { closed = true; }, onSave: ({ err }) => {
       if (busy) return false;
       busy = true; save.textContent = 'Deleting'; save.setAttribute('aria-disabled', 'true');
       Proto.deleteLeadEntry(entry.id).then(r => {
         busy = false; save.textContent = 'Delete entry'; save.removeAttribute('aria-disabled');
-        if (!r.ok && r.status !== 404) { err((r.body && r.body.message) || (r.status && r.status !== 401 ? 'Could not delete it. Try again.' : r.message)); return; }
+        if (!r.ok && r.status !== 404) {
+          const why = (r.body && r.body.message) || (r.status && r.status !== 401 ? 'Could not delete it. Try again.' : r.message);
+          // The question may have been closed while this was on its way: then the entry says it.
+          if (closed) sheet.host.querySelector('.fx-foot .err').textContent = why; else err(why);
+          return;
+        }
         s.close(); sheet.close();
         refresh(back.concat('.pg-leads-entries .lseg button.on', '[data-lead-remove]', '#title'));
       });

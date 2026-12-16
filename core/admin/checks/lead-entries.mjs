@@ -16,6 +16,7 @@ export async function mock(ep, req, url, s, answer) {
   if (!s.le || ep !== 'lead-entries') return undefined;
   const L = s.le, id = url.searchParams.get('id'), status = url.searchParams.get('status'), e = L.all.find(x => x.id === id);
   if (req.method() === 'DELETE') {
+    if (L.slowDelete) await new Promise(r => setTimeout(r, 700));
     if (L.failDelete) return answer(500, { ok: false });
     if (!e) return answer(404, { ok: false, message: 'That entry is gone.' });
     L.all = L.all.filter(x => x !== e);
@@ -147,6 +148,13 @@ export async function run({ open, ok, BASE, OUT, AXE, errors }) {
     await ask.getByRole('button', { name: 'Delete entry' }).click();
     await page.waitForFunction(() => [...document.querySelectorAll('.fx-foot .err')].some(x => x.textContent));
     ok('lead entries: a failed delete says so and stays open', /Could not delete it\. Try again\./.test(await ask.innerText()) && dels().length === 1, await ask.innerText());
+    // The question closed while the delete was on its way: the failure is said on the entry.
+    s.le.slowDelete = true;
+    await ask.getByRole('button', { name: 'Delete entry' }).click(); await page.keyboard.press('Escape');
+    await ask.waitFor({ state: 'detached' }); await page.waitForTimeout(900);
+    ok('lead entries: a delete that fails after the question was closed says so on the entry', /Could not delete it\. Try again\./.test(await dlg.innerText()), await dlg.innerText().then(x => x.slice(-80)));
+    s.le.slowDelete = false; s.hits.splice(s.hits.findIndex(x => /^DELETE/.test(x)), 1);
+    await dlg.getByRole('button', { name: 'Delete entry' }).click(); await ask.waitFor();
     s.le.failDelete = false;
     await ask.getByRole('button', { name: 'Delete entry' }).click();
     await page.waitForFunction(() => document.querySelector('.pg-leads-log') && !document.querySelector('[data-entry="e1"]')); await sheetGone(page);
