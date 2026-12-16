@@ -293,9 +293,9 @@ test('one entry by id has the message, the answers and the lead it belongs to', 
 
 test('a shared ID, a blocked or test entry, and a second lead with the ID get no name', async () => {
   const s = await site();
-  // The same ID on two leads: the earliest only, also when a period leaves the earliest out.
+  // The same visitor's event twice: the earliest lead only, also when a period leaves the earliest out.
   s.at(-5 * DAY); await s.lead(1, uuid(1)); await saveLeadEntry(s.env, { ...dana, ref: uuid(1) });
-  s.at(-DAY); await s.lead(2, uuid(1));
+  s.at(-DAY); await s.lead(1, uuid(1));
   s.at(0);
   assert.deepEqual(await s.names(), ['Dana Reed', '']);
   assert.deepEqual(await s.names('from=2026-10-20&to=2026-10-20'), [''], 'the second lead does not take the name over');
@@ -307,6 +307,20 @@ test('a shared ID, a blocked or test entry, and a second lead with the ID get no
   const rows = (await s.list('from=2026-10-01&to=2026-10-21&status=accepted')).entries;
   assert.deepEqual(rows.map((r: any) => [r.name, r.matched, r.shared]), [['Sam Cole', false, true], ['Dana Reed', false, true]]);
   assert.equal((await s.call(`lead-entries?id=${rows[1].id}`)).body.entry.lead, null);
+});
+
+test('one ID on the leads of two visitors names neither, even when only one entry was saved', async () => {
+  const s = await site();
+  // The first person's entry failed to save, so the second person's is the only one with this ID.
+  s.at(-5 * DAY); await s.lead(1, uuid(1));
+  s.at(-DAY); await s.lead(2, uuid(1)); await saveLeadEntry(s.env, { ...sam, ref: uuid(1) });
+  s.at(0);
+  assert.deepEqual(await s.names(), ['', '']);
+  for (const day of ['2026-10-16', '2026-10-20']) assert.deepEqual(await s.names(`from=${day}&to=${day}`), [''], 'a period that holds one of the two leads');
+  const [row] = (await s.list()).entries;
+  assert.deepEqual([row.name, row.matched, row.shared], ['Sam Cole', false, true]);
+  const one = (await s.call(`lead-entries?id=${row.id}`)).body.entry;
+  assert.deepEqual([one.matched, one.shared, one.lead], [false, true, null]);
 });
 
 test('an entry of another environment, or a call with its ID, names no lead', async () => {
@@ -475,7 +489,7 @@ test('an old lead keeps its ID until its entry is gone, so a newer lead with tha
   const s = await site();
   s.at(-88 * DAY - 1000); await s.lead(1, uuid(1));
   s.at(-88 * DAY + 1000); await saveLeadEntry(s.env, { ...dana, ref: uuid(1) });
-  s.at(-DAY); await s.lead(2, uuid(1));
+  s.at(-DAY); await s.lead(1, uuid(1));
   s.at(0);
   const run = () => entryRetentionJob.run({ q: s.q, env: s.env, request: new Request(SITE), deadline: Date.now() + 60_000 });
   await run();

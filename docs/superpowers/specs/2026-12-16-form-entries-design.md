@@ -55,7 +55,7 @@ Today the dashboard never sees a form's contents. The site's own server handles 
 When a name shows on a lead:
 
 - Only an `accepted` entry gives a lead a name. A blocked or test entry never does.
-- Only the earliest lead with that ID gets it. If the event fires twice, the second lead has no name.
+- Only the earliest lead with that ID gets it. If the event fires twice, the second lead has no name. If two visitors' leads carry the same ID, neither has a name, because one of the two entries may have failed to save (added while building).
 - If an ID comes back with different details, the site has reused it. The new entry is stored without an ID, the first is marked as shared, and neither name shows on any lead. Both still show on the Forms page. `saveLeadEntry` returns `ref_reused` so the fault can be found. The same details sent again are a retry and change nothing.
 
 A site that sends no `ref` and never calls `saveLeadEntry` works exactly as it does now. The feature has no setting: calling the function is what turns it on.
@@ -168,7 +168,7 @@ The client approves the final wording, and it goes live before the site starts s
 
 - Two submissions from the same page in the same second each get the right name.
 - Two different people with one shared ID: no name on either lead, and both entries on the Forms page.
-- The same ID on two leads: the name is on the earliest only.
+- The same ID on two leads of one visitor: the name is on the earliest only. On the leads of two visitors: no name on either.
 - A blocked or test entry never puts a name on a lead.
 - The entry arriving before the event, and after it, gives the same page.
 - A test set of email and phone formats, including several in one message, in a name, in an answer and across the 2,000 character cut.

@@ -21,8 +21,9 @@
 //   DELETE /admin/api/lead-entries?id=ID                deletes it for good and takes its ID off the lead, which still counts.
 //          { ok: true }, or 404 when it is gone. Same origin and canRemoveLeads
 //   A refusal is { ok: false, message }. Before the migration the list is empty.
-// An entry names a lead when it is accepted, its ID was used once (not ref_shared), and it is under 90 days old. The lead is
-// the earliest form lead with that ID in the same environment (LEAD below, the only place this rule is written). Nothing 90
+// An entry names a lead when it is accepted, its ID was used for one person (not ref_shared, and no two visitors' leads carry
+// it), and it is under 90 days old. The lead is the earliest form lead with that ID in the same environment (LEAD below, the
+// only place this rule is written). Nothing 90
 // days old is in any answer, whether or not the cleanup ran.
 import { attr, DAYS, localDate, timezone, whenText, windowOf, type Window } from './data.ts';
 import { canRemoveLeads } from './permissions.ts';
@@ -171,9 +172,11 @@ export const SHOWN_DAYS = 90;
 const LIST_MAX = 500;
 const shownFrom = (now: Date) => new Date(now.getTime() - SHOWN_DAYS * DAY_MS).toISOString();
 
-/** The lead an entry (n) belongs to, as l. Every column of l is null when there is none. */
-const LEAD = `LEFT JOIN LATERAL (SELECT e.* FROM a_events e WHERE n.status = 'accepted' AND NOT n.ref_shared
-    AND e.env = n.env AND e.lead_ref = n.ref AND e.type = 'lead' AND e.lead_kind = 'form' ORDER BY e.ts, e.id LIMIT 1) l ON true`;
+const WITH_REF = `e.env = n.env AND e.lead_ref = n.ref AND e.type = 'lead' AND e.lead_kind = 'form'`;
+/** The lead an entry (n) belongs to, as l. Every column of l is null when there is none. u.shared says the ID was used for
+ *  two people: two entries with other details, or the leads of two visitors, which also catches an entry that was never saved. */
+const LEAD = `LEFT JOIN LATERAL (SELECT n.ref_shared OR count(DISTINCT e.visitor) > 1 AS shared FROM a_events e WHERE ${WITH_REF}) u ON true
+  LEFT JOIN LATERAL (SELECT e.* FROM a_events e WHERE n.status = 'accepted' AND NOT u.shared AND ${WITH_REF} ORDER BY e.ts, e.id LIMIT 1) l ON true`;
 const localTime = (col: string) => `to_char(${col} AT TIME ZONE $4::text, 'YYYY-MM-DD HH24:MI')`;
 
 /** Takes the ID of every entry in `gone` off the leads that carry it, in the statement that deletes those entries. */
@@ -210,7 +213,7 @@ export interface EntryLead { id: string; when: string; source: string; medium: s
 export interface FullEntry { row: EntryRow; at: string; message: string; answers: Array<{ label: string; answer: string }>; deployment: string; layout: string; lead: EntryLead | null }
 
 // The lead's source is the one its own visit came from. landing is the first page of that visit.
-const FIELDS = `n.id, n.status, n.rule, n.form, n.first_name, n.last_name, n.company, n.path, n.ref_shared, n.message, n.answers, n.deployment, n.layout,
+const FIELDS = `n.id, n.status, n.rule, n.form, n.first_name, n.last_name, n.company, n.path, u.shared, n.message, n.answers, n.deployment, n.layout,
   n.created_at, ${localTime('n.created_at')} AS local, l.id AS lead_id, ${localTime('l.ts')} AS lead_local, l.path AS lead_path, l.channel, l.referrer_host,
   l.utm_source, l.utm_medium, l.utm_campaign, l.device,
   (SELECT p.path FROM a_events p WHERE p.env = l.env AND p.session = l.session AND p.type = 'pageview' ORDER BY p.ts, p.id LIMIT 1) AS landing`;
@@ -220,7 +223,7 @@ function entryOf(r: Row, year: string): FullEntry {
   return {
     row: {
       id: String(r.id), when: whenText(String(r.local), year), t: new Date(r.created_at as string).getTime(), status: r.status as EntryStatus,
-      rule: str(r.rule), form: str(r.form), name: nameOf(r), company: str(r.company), page: str(r.path), matched: !!a, shared: !!r.ref_shared
+      rule: str(r.rule), form: str(r.form), name: nameOf(r), company: str(r.company), page: str(r.path), matched: !!a, shared: !!r.shared
     },
     at: String(r.local), message: str(r.message), answers: (r.answers || []) as FullEntry['answers'], deployment: str(r.deployment), layout: str(r.layout),
     lead: a && {
