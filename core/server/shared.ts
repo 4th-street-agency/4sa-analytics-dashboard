@@ -329,6 +329,10 @@ export function allowedByEnv(env: Env, email: string): boolean {
   return false;
 }
 
+/** A submission ID: a UUID, any version, any case. Stored in lower case. Anything else is refused, so the field cannot carry
+ * an address or a name. Used by the collector and by lead-entries.ts. */
+export const REF = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** True for the Postgres error a query gets when its table does not exist yet (the migration has not run). */
 export function isMissingTable(err: unknown): boolean {
   return typeof err === 'object' && err !== null && (err as { code?: unknown }).code === '42P01';
