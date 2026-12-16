@@ -132,7 +132,7 @@ Serve the static parts:
   ```
   Repeat the same block with `"source": "/admin/(.*)"`. A site that already has a stricter site-wide CSP keeps it for its own pages and uses this one for `/admin`.
 - Keep `/admin` out of search: add `Disallow: /admin` to `robots.txt` and do not list it in the sitemap. The dashboard also sends `noindex`.
-- Scheduled work (the Search Console sync, target prompts, suggestions, Notion read back, impact measurement, site health, the AI audit, the visibility score and the content index, each as its key is turned on) runs from one daily Vercel Cron on the catch-all route. Add it to `vercel.json`, and give the catch-all up to 300 seconds, since one run waits on outside services:
+- Scheduled work (deleting old form entries, the Search Console sync, target prompts, suggestions, Notion read back, impact measurement, site health, the AI audit, the visibility score and the content index, each but the first as its key is turned on) runs from one daily Vercel Cron on the catch-all route. Add it to `vercel.json`, and give the catch-all up to 300 seconds, since one run waits on outside services:
 
   ```json
   { "crons": [{ "path": "/admin/api/cron", "schedule": "0 13 * * *" }] }
@@ -187,7 +187,7 @@ Set `ANALYTICS_TIMEZONE` to the same zone in step 7. The two must match: the das
    window.dispatchEvent(new CustomEvent('analytics:lead', { detail: { kind: 'form', target: 'contact' } }));
    ```
 
-   If success is a redirect to a thank-you page, dispatch it on that page instead, once.
+   If success is a redirect to a thank-you page, dispatch it on that page instead, once. A site that also keeps form entries (step 14) adds the submission's ID to this line as `ref`.
 
 3. Do not change how the form submits or where it posts. This is one added line.
 
@@ -219,7 +219,7 @@ Set `ANALYTICS_TIMEZONE` to the same zone in step 7. The two must match: the das
 | `NOTION_TOKEN` | Optional. The secret of an internal integration the Owner creates in the client's Notion workspace (notion.so/my-integrations). It turns on Push to Notion for briefs, and reading their status back. In Notion, open the database the team plans content in, choose Connections, and add the integration; then pick that database on Content, Suggestions |
 | `OPENAI_API_KEY` or `GEMINI_API_KEY` | Optional override, either one. Without them the content index and the tone of answers run through `MONID_API_KEY`. With one, the client's own key is used instead, for the site content index (so briefs can see the pages the site already has and which to link) and the tone of AI answers on Target prompts, billed to that account. Switching between them and Monid re-embeds the site, since each model's vectors are kept apart |
 | `ANALYTICS_MCP_KEY` | Optional, and not needed once a key is created on Settings, Connections, Agent access. A random value of 32 characters or more: run `openssl rand -base64 32`. It is a master key with full access to `/admin/api/mcp` (see "Agent access" below). With it unset and no agent key created, the endpoint answers 503 and lets no one in |
-| `CRON_SECRET` | Needed with `MONID_API_KEY`, the Google pair or any optional key: a random value (`openssl rand -base64 32`). Vercel sends it with each cron call, and the cron route (`/admin/api/cron`) refuses a call without it, so no scheduled job runs until it is set |
+| `CRON_SECRET` | Needed with `MONID_API_KEY`, the Google pair or any optional key, and for form entries (step 14): a random value (`openssl rand -base64 32`). Vercel sends it with each cron call, and the cron route (`/admin/api/cron`) refuses a call without it, so no scheduled job runs until it is set |
 | `ANALYTICS_INTERNAL_IPS` | Optional. The office or home addresses of the team and the client, as single addresses or ranges such as `192.0.2.0/24`, comma separated. Their visits are tagged internal and left out of the figures |
 | `RESEND_API_KEY` | From the client's Resend account (see below) |
 | `ADMIN_EMAIL_FROM` | For example `<Site name> Analytics <analytics@mail.<domain>>` |
@@ -243,7 +243,7 @@ What it costs on Monid, at the default settings, for one site in a typical month
 4. After deploy, set **Your site** on AI search, Target prompts to the domain you track (without `www.`), so the property, the crawls and the citation checks look for the real site and not this address. Then a Google user with access to the site's Search Console property signs in to `/admin` and selects **Connect Search Console**, either on Settings, Connections or on Content, Search Console. A user owned by the client is best: a grant from an agency user ends when that user loses access. Connect also works from a Preview whose address is an authorized redirect URI; Preview and Production read the same stored grant when they share a database. The first sync backfills 16 months, in batches, over the next runs, or now with **Sync now**. If the page says to turn on the Google Search Console API, step 1 was missed: turn it on in that project, wait a few minutes, then select **Sync now**. If none of the Google user's properties match Your site, the page lists them to pick from.
 5. To connect from a Preview, for example to test before a release reaches Production, first set **Your site** to the real domain on AI search, Target prompts, What the checks look for, and add the Preview's stable address as a second redirect URI: `https://<preview alias>/admin/api/google/callback`. Remove that URI after the test. A Preview that shares Production's database also shares the grant.
 
-**Agent access:** Any coding agent that speaks MCP can read and work this site's suggestions, Search Console, traffic and leads, keywords, competitors, site health, prompts and audits, with the same checks and spending caps as the pages. Anyone signed in creates a key on Settings, Connections, Agent access, with **Create agent key**: a name, and **Full** or **Read only** (read only keys see only the tools that read, so they cannot change anything or spend money). The key is shown once, with copy buttons for the URL, the Claude Code command with the key filled in, the Codex command and its `config.toml` lines, a JSON snippet for other MCP clients, and the key alone. Each person connects from their own environment, never from a shared config file:
+**Agent access:** Any coding agent that speaks MCP can read and work this site's suggestions, Search Console, traffic and leads, keywords, competitors, site health, prompts and audits, with the same checks and spending caps as the pages. Anyone signed in creates a key on Settings, Connections, Agent access, with **Create agent key**: a name, and **Full** or **Read only** (read only keys see only the tools that read, so they cannot change anything or spend money, and they never see `get_lead_entries`, which gives people's names and messages). The key is shown once, with copy buttons for the URL, the Claude Code command with the key filled in, the Codex command and its `config.toml` lines, a JSON snippet for other MCP clients, and the key alone. Each person connects from their own environment, never from a shared config file:
 
 ```bash
 claude mcp add --scope user --transport http analytics https://<domain>/admin/api/mcp --header "Authorization: Bearer <agent key>"
@@ -257,7 +257,7 @@ codex mcp add analytics --url https://<domain>/admin/api/mcp --bearer-token-env-
 
 Give each agent its own key, so one can be revoked on its own. Only a hash of each key is stored; a lost key cannot be shown again, so revoke it and create another. `ANALYTICS_MCP_KEY`, when set, works as well, with full access.
 
-There are 61 tools. `list_review_queue` lists the review board's pull requests (step 13; free, read only). `queue_page_for_review` and `remove_from_review_queue` remain only to say that pages now come from pull requests. `add_competitors` and `remove_competitor` keep the Competitors list (up to 20 rivals, free, a full agent key); removing a rival also deletes its keyword data and authority numbers. `list_review_comments` and `resolve_review_comment` read and resolve review comments (step 12); attached files are listed by name only. The Optimize tools let an agent run an A/B test end to end: read `get_heatmap` and the results, build the variant page and `middleware.ts` in the site's code, then `create_ab_test`, `start_ab_test` (which first reads the live pages and refuses a variant that is missing, redirects, or is not noindex with a canonical to the original), `get_ab_test` (its `split.ok` says whether visitors are really being split), `stop_ab_test` and `declare_ab_winner`. Free ones say so; paid ones name their cost and stop at the same caps, in the same words, as the pages. The call log keeps the tool, the time, whether it worked and which agent key made the call, never the arguments or the key.
+There are 62 tools. `get_lead_entries` reads what people wrote in the site's forms, on a site that keeps form entries (step 14; free, a full agent key). `list_review_queue` lists the review board's pull requests (step 13; free, read only). `queue_page_for_review` and `remove_from_review_queue` remain only to say that pages now come from pull requests. `add_competitors` and `remove_competitor` keep the Competitors list (up to 20 rivals, free, a full agent key); removing a rival also deletes its keyword data and authority numbers. `list_review_comments` and `resolve_review_comment` read and resolve review comments (step 12); attached files are listed by name only. The Optimize tools let an agent run an A/B test end to end: read `get_heatmap` and the results, build the variant page and `middleware.ts` in the site's code, then `create_ab_test`, `start_ab_test` (which first reads the live pages and refuses a variant that is missing, redirects, or is not noindex with a canonical to the original), `get_ab_test` (its `split.ok` says whether visitors are really being split), `stop_ab_test` and `declare_ab_winner`. Free ones say so; paid ones name their cost and stop at the same caps, in the same words, as the pages. The call log keeps the tool, the time, whether it worked and which agent key made the call, never the arguments or the key.
 
 **Email (Owner):** in the client's Resend account, add the domain `mail.<domain>`, add the DNS records Resend shows at the client's DNS host, and wait for Resend to say Verified. Until then, sign-in links work only on Preview, where they are written to the function log. Production refuses to send sign-in links without email and says so.
 
@@ -338,6 +338,8 @@ The middleware is installed only while a test runs, and it matches only the page
 A line the client can paste into their privacy policy, if they want one:
 
 > This site measures its own use with first-party analytics: pages viewed, where on a page people click, how far down a page they scroll, and, during a page test, which version of a page was shown, kept by a cookie for up to 90 days. It records no text you type, no form values, and no IP addresses, and shares nothing with third parties.
+
+This line is for a site that does not keep form entries. A site that does needs the one in step 14 as well, with the sentence about typed text taken out of this one.
 
 ## 12. Review comments (Agent)
 
@@ -461,6 +463,89 @@ Then by hand, signed in as someone on the allowlist:
 - Leave a comment there. It shows on the page map labelled as a review comment, and the card's count goes up by one.
 - Send a form on the review site only if its destination is a test one (step 7). Confirm nothing arrived at the real destination.
 - Open the dashboard's Traffic for the review visit: it is stored as a preview visit and is not counted in the live figures.
+
+## 14. Form entries (optional, with the client's yes)
+
+The dashboard can show who sent each form: the name and company on the lead, and the message and answers when someone opens it. Submissions the spam filter blocked are listed on Leads, Forms, so a wrongly blocked person can be found. A site that skips this step works exactly as before.
+
+What is kept: the name, company, message, up to 10 choice answers, the page and the time, for up to 90 days. Email addresses and phone numbers are taken out of every text before it is stored. That is pattern matching, so an unusual way of writing one, such as "dana at example dot com", gets through. Never pass the form's email or phone field. Only the live site stores entries; a Preview stores nothing.
+
+### Check these four things first
+
+1. **The daily run works.** Old entries are deleted by the daily cron (step 4), so nothing is stored while `CRON_SECRET` is not set. Settings, Connections, Scheduled jobs shows a run from the last day on the live site.
+2. **The form has 2 seconds to spare.** Saving gives up after 2 seconds. Add that to the longest the inbox and CRM calls can take, and keep the total under the time limit of the form's own function.
+3. **How long the database keeps backups.** A deleted row stays in the host's backups for a time. In Neon, the project's settings show it as the restore window (history retention). Tell the client the number, since it adds to the 90 days.
+4. **Who holds a full agent key.** Every full key, and `ANALYTICS_MCP_KEY`, can read entries through `get_lead_entries`. Settings, Connections, Agent access lists the keys; revoke the ones nobody needs. A read only key cannot read entries.
+
+Then, in this order: run the migration (step 3), have the client approve the privacy line below and publish it, and only then deploy the two changes.
+
+### The server
+
+In the site's own form route, **after** the inbox and CRM delivery, so neither ever waits for this:
+
+```ts
+import { saveLeadEntry } from '../../../analytics/server/index.ts';
+
+const saved = await saveLeadEntry(process.env, {
+  ref: body.submissionId,            // the ID the browser made, a UUID
+  status: 'accepted',                // or 'blocked_filter', 'blocked_turnstile', 'test'
+  form: 'contact',                   // the same name the lead event sends as its target
+  path: '/contact',                  // the page the form was sent from
+  firstName, lastName, company, message,
+  answers: [{ label: 'Budget', answer: budget }]
+});
+if (saved.reason) console.warn(`form entry: ${saved.reason}`);
+```
+
+- It never throws. Do not let its answer change what the visitor sees. Wait for it (`await`), because a Vercel function can stop once it has answered.
+- `reason` is one fixed word and never holds what the person typed, so it is the only part to log: `not_production`, `no_cron` (set `CRON_SECRET`), `not_migrated` (run step 3), `bad_ref` (the ID is not a UUID), `bad_entry` (the status is not one of the four), `timeout`, `failed`, and `ref_reused` (the entry is stored, but the site used one ID for two people; see below).
+- Call it for blocked submissions too: `blocked_filter` with the filter's `rule`, and `blocked_turnstile` when the bot check failed. A bot check row keeps no name, text or page.
+- Mark the team's own test submissions `test`. They never put a name on a lead, and agents do not see them.
+- `deployment` and `layout` are optional: which version of the site and of the form was used, up to 64 letters, digits, dots, dashes and underscores.
+
+### The browser
+
+Make the ID when the form is sent, one for each submission. Never make it when the page is built or rendered: everyone who opens a prebuilt page would share it. Two people with one ID both lose their name on the lead (`ref_reused`).
+
+```js
+let submissionId = null;
+async function send(fields) {
+  submissionId ??= crypto.randomUUID();      // a retry after a failed send keeps the same ID
+  const res = await fetch('/api/contact', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...fields, submissionId }) });
+  if (!res.ok) return false;
+  window.dispatchEvent(new CustomEvent('analytics:lead', { detail: { kind: 'form', target: 'contact', ref: submissionId } }));
+  submissionId = null;                       // the next submission gets a new one
+  return true;
+}
+```
+
+When success is a redirect to a thank-you page, hand the ID over in `sessionStorage`, never in the address. Before the redirect:
+
+```js
+sessionStorage.setItem('form-ref', submissionId);
+```
+
+On the thank-you page, in place of the line that is there now:
+
+```js
+const ref = sessionStorage.getItem('form-ref') || undefined;
+sessionStorage.removeItem('form-ref');       // used once, so a refresh does not send it again
+window.dispatchEvent(new CustomEvent('analytics:lead', { detail: { kind: 'form', target: 'contact', ref } }));
+```
+
+### Confirm it on the live site
+
+Do not send a test lead. Wait for the next real submission, then check that Leads, All leads shows the name on that lead and Leads, Forms lists the entry as Accepted. If it lists the entry with no matching lead, the visitor's browser blocked the tracker, or they had not agreed to analytics. If there is no entry, the form route's log has the reason after "form entry:".
+
+If a warning says old form entries are not being deleted, the daily run has not finished cleanly for 48 hours: check `CRON_SECRET` and the cron in `vercel.json`. Entries over 90 days old are not shown in the meantime.
+
+When someone asks for their details to be deleted, open their entry and choose **Delete entry**. The inbox and the CRM are separate.
+
+### Privacy line for a site that keeps form entries
+
+Use this with the line in step 11, and take "It records no text you type, no form values" out of that one, since it is no longer true. The client approves the wording, and it is live before the site stores its first entry:
+
+> When you send us a form, we keep your name, your company and what you wrote for up to 90 days, together with the pages you viewed on our site and how you found it, so we can review and improve our website. Before we store it, an automatic filter removes email addresses and phone numbers. Your full submission is also sent to our team.
 
 ## Updating an installed site
 

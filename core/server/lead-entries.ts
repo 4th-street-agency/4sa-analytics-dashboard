@@ -54,14 +54,16 @@ const LOCAL = String.raw`\p{L}\p{M}\p{N}!#$&'*+^_\x60{|}~.%\-`, HOST = String.ra
 const EMAIL = new RegExp(String.raw`(?<![${LOCAL}])[${LOCAL}]+(?:\s{0,2}(?:[@\uff20\ufe6b]|%40)\s{0,2}(?:[${HOST}]+\.)+\p{L}[${HOST}]*|(?:[@\uff20\ufe6b]|%40)\p{L}[${HOST}]{2,})`, 'giu');
 // Phone numbers, tried in this order where a number starts. Between digits: spaces, brackets, dots and every kind of dash.
 const DASH = String.raw`\-\u2010-\u2015\u2212`, GAP = String.raw`[\s().${DASH}\u00b7\u2022_/]`, GAP0 = String.raw`[\s().${DASH}\u00b7\u2022_]`;
-const NATIONAL = String.raw`\(?\d{3}${GAP}{0,3}\d{3}${GAP}{0,3}\d{4}(?!\d)(?:[\s,]{0,2}(?:x|ext\.?|extension)\s{0,2}\d{1,6})?`;
+const NATIONAL = String.raw`\(?\d{3}${GAP}{0,4}\d{3}${GAP}{0,4}\d{4}(?!\d)(?:[\s,]{0,2}(?:x|ext\.?|extension)\s{0,2}\d{1,6})?`;
 const PHONE = new RegExp([
   String.raw`[+\uff0b]\s{0,2}1${GAP}{0,3}${NATIONAL}`,                       // +1 614 555 0123
   String.raw`[+\uff0b]\s{0,2}\(?\d(?:${GAP}{0,3}\d){6,14}\d*`,               // +44 20 7946 0958
   String.raw`(?<!\d)(?:1${GAP}{0,3})?${NATIONAL}`,                           // (614) 555-0123, 6145550123
   // 020 7946 0958 and 01 42 68 53 00: 9 digits or more from a leading 0, but not a date such as 01-02-2026.
-  String.raw`(?<![\d.,$\-])(?!\d{1,2}[\s.\-]\d{1,2}[\s.\-]\d{4}(?!\d))0\d(?:${GAP0}{0,2}\d){7,12}\d*`,
-  String.raw`(?<![\d.,])\d{9,}`,                                             // any other run of 9 digits or more
+  String.raw`(?<![\d.,$\-])(?!\d{1,2}[\s.\-]\d{1,2}[\s.\-](?:19|20)\d{2}(?!\d))0\d(?:${GAP0}{0,2}\d){7,12}\d*`,
+  // 44 20 7946 0958 and 614 555 01 23: 3 groups or more that make 10 to 15 digits, unless they start with a date or a year.
+  String.raw`(?<![\d.,$${DASH}])(?!(?:(?:0?[1-9]|[12]\d|3[01])[ .${DASH}]){0,2}(?:19|20)\d{2}(?!\d))(?=\d+[ .${DASH}]{1,2}\d+[ .${DASH}]{1,2}\d)\d(?:[ .${DASH}]{0,2}\d){9,14}(?!\d)`,
+  String.raw`(?<![\d.,])\d{9,}`,                                       // any other run of 9 digits or more
   // 555-0123, with no area code. A round second half is a range, such as 500-1000, and stays.
   String.raw`(?<![\d$\u00a3\u20ac.,\-])[2-9]\d{2}[${DASH}](?![1-9]\d{2}0)\d{4}(?![\d\-])`
 ].join('|'), 'giu');
@@ -85,7 +87,8 @@ export function cleanText(v: unknown, max: number): string {
 
 // ---------- Storing ----------
 
-const line = (v: unknown, max: number): string | null => cleanText(v, max).replace(/\s+/g, ' ') || null;
+/** One line of clean text. Spaces are joined first, so a number typed with wide gaps is still seen as one. */
+const line = (v: unknown, max: number): string | null => (typeof v === 'string' && cleanText(v.replace(/\s+/g, ' '), max).replace(/\s+/g, ' ')) || null;
 const plain = (v: unknown): string | null => (typeof v === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(v) ? v : null);
 const pathOf = (v: unknown): string | null => (typeof v === 'string' && v.startsWith('/') ? line(v.split(/[?#]/)[0], MAX.path) : null);
 

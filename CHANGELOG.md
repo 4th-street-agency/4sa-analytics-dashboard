@@ -2,6 +2,25 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [0.22.0] 2026-12-16: Who sent the form
+
+### Added
+
+- **Form entries, for sites that turn them on.** A site's own form route can call `saveLeadEntry`, and the dashboard then shows the name and company on the lead, with the message and answers behind it. Blocked submissions are kept too, with the rule that blocked them, so a wrongly blocked person can be found. INSTALL.md step 14 has the four checks to make first, the code, and the privacy line.
+- **An exact match, or no name.** The browser makes an ID for each submission, and the same ID goes with the lead event (`ref` on `analytics:lead`). Nothing is matched by time or page. If a site uses one ID for two people, neither name shows on a lead.
+- **Deleted within 90 days.** The new `entry-retention` job runs before every other job and deletes entries older than 88 days. Leads and Settings, Connections say so when it has not finished cleanly in 48 hours, and nothing 90 days old is shown either way. One entry can be deleted at any time; its lead still counts.
+- **`get_lead_entries` for agents**, with a full agent key only. A read only key does not see it. There are 62 tools.
+
+### Good to know
+
+- Email addresses and phone numbers are taken out of every text before it is stored. This is pattern matching, so an unusual way of writing one gets through.
+- Only the live site stores entries, and only with `CRON_SECRET` set.
+- A site that changes nothing in its forms works as before. Its leads have no names, and no page changes.
+- Once a site turns this on, every full agent key already issued can read its entries.
+- A site that keeps entries needs a new privacy line, because the one in INSTALL.md step 11 says no typed text is recorded.
+
+**Action needed:** run the migration (INSTALL.md step 3). It adds the `a_lead_entries` table and one column on `a_events`. Until it runs, leads are stored as before.
+
 ## [0.21.0] 2026-12-15: Heatmaps that name what was clicked
 
 ### Added

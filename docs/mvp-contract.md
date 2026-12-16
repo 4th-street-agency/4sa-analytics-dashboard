@@ -31,7 +31,7 @@ Not in the MVP: AI crawlers and Pages AI reads, Improve (ideas, tests, heatmaps,
 - `VERCEL_ENV` is read to tag each event as production or preview. The dashboard counts production only unless `?env=preview`.
 
 ## Tables (Postgres)
-- `a_events`: id bigserial, ts timestamptz, env text, visitor text (random id from the tracker, first-party localStorage), session text, type text (`pageview`, `engage`, `lead`), path text, title text, referrer_host text, utm_source, utm_medium, utm_campaign, utm_term, utm_content text, channel text, device text, browser text, country text, lead_kind text (`form`, `call`, `email`), lead_target text (the tel:, mailto: or form id), engaged_ms int, is_test bool default false, is_internal bool default false, internal_reason text (`device` or `ip`).
+- `a_events`: id bigserial, ts timestamptz, env text, visitor text (random id from the tracker, first-party localStorage), session text, type text (`pageview`, `engage`, `lead`), path text, title text, referrer_host text, utm_source, utm_medium, utm_campaign, utm_term, utm_content text, channel text, device text, browser text, country text, lead_kind text (`form`, `call`, `email`), lead_target text (the tel:, mailto: or form id), engaged_ms int, is_test bool default false, is_internal bool default false, internal_reason text (`device` or `ip`), lead_ref text (a form lead's submission ID, a UUID; see "Form entries").
 - `a_people`: email text primary key (lower case), added_at, added_by, last_sign_in.
 - `a_access`: email text primary key (lower case, `CHECK (email = lower(email))`), added_by text not null, added_at timestamptz default now(), removed_by text, removed_at timestamptz. One row per address granted on Settings, People. An address is granted while `removed_at` is null. Adding a removed address again clears `removed_by` and `removed_at`. Rows are never deleted. `a_people` stays the sign-in record only.
 - `a_tokens`: hash text primary key (sha256 of the token), email, expires_at, used_at. Single use, 15 minutes.
@@ -97,14 +97,14 @@ Pages:
 - Settings > Connections: one row per optional module, with its last failure.
 
 Routes, all through the catch-all `handle()` in `core/server/router.ts` (one site file, `/admin/api/[...path]`), except `prompts`, which keeps its own file:
-- `GET /admin/api/cron` (Bearer `CRON_SECRET`): runs every due job under its lease (`jobs.ts`). Jobs in order: `gsc-sync`, `prompts`, `detect`, `notion-watch`, `measure`, `health`, `audit`, `score`, `content-index`.
+- `GET /admin/api/cron` (Bearer `CRON_SECRET`): runs every due job under its lease (`jobs.ts`). Jobs in order: `entry-retention`, `gsc-sync`, `prompts`, `detect`, `notion-watch`, `measure`, `health`, `audit`, `score`, `content-index`.
 - `GET /admin/api/google/connect`, `GET /admin/api/google/callback` (`google.ts`).
 - `GET, POST, DELETE /admin/api/content/search` (`gsc.ts`): `?days=28|90|365`; `POST ?action=sync` is Sync now (one batch under the job's lease, 409 while one runs; with no property picked it lists them again first); `POST ?action=property` `{ property, site? }` keeps a property the grant can see, with no new Connect (`site: true` also sets Your site to its domain); `DELETE ?grant=1` disconnects. The GET also returns `fix` (the console link when the Search Console API is turned off), `reconnect`, `properties` and `siteFromHost`.
 - `GET /admin/api/content/summary` (`score.ts`): `{ ok, score: { day, today, prev28, byDay }, parts, modules, suggestions: { counts, open, top }, published28, search: { clicks, prev, impressions, from, to }, health: { open, high, checkedAt }, keywords: { write, improve }, audit }`. `published28` is the suggestions published or measured in the last 28 days, with their verdicts.
 - `GET, POST, PUT, DELETE /admin/api/content/suggestions` and `GET /admin/api/content/calendar?month=` (`gaps.ts`).
 - `GET, POST, PUT /admin/api/content/keywords` (`keywords.ts`; `GET ?keyword=` is one target's card, `PUT` with `{ status, keywords }` removes keywords or puts them back, and `GET content/search?view=map` answers `removed` and `operators`), `GET, POST, DELETE /admin/api/content/competitors` (`competitors.ts`).
 - `GET, POST /admin/api/content/health` (`health.ts`), `GET, POST /admin/api/ai/audit` (`audit.ts`), `GET /admin/api/ai/answers?view=divergence|ideas` (`answers.ts`).
-- `POST /admin/api/mcp` (Bearer an agent key from `a_mcp_keys` or `ANALYTICS_MCP_KEY`; 503 only when neither exists): MCP over Streamable HTTP, 61 tools (`mcp.ts`), among them `get_traffic` and `list_leads` (read only), `list_review_comments` and `list_review_queue` (read only, the review board's cards), `resolve_review_comment`, `queue_page_for_review` and `remove_from_review_queue` (both answer that pages now come from pull requests), `add_competitors` and `remove_competitor`. A read only agent key sees and calls only the read only tools.
+- `POST /admin/api/mcp` (Bearer an agent key from `a_mcp_keys` or `ANALYTICS_MCP_KEY`; 503 only when neither exists): MCP over Streamable HTTP, 62 tools (`mcp.ts`), among them `get_traffic` and `list_leads` (read only), `list_review_comments` and `list_review_queue` (read only, the review board's cards), `resolve_review_comment`, `queue_page_for_review` and `remove_from_review_queue` (both answer that pages now come from pull requests), `add_competitors` and `remove_competitor`. A read only agent key sees and calls only the read only tools, without `get_lead_entries` (below).
 - `GET, POST, DELETE /admin/api/agent-keys` (`agent-keys.ts`): list, create (the key is answered once) and revoke agent keys.
 
 Write permissions, all in `core/server/permissions.ts`, each true for anyone signed in: `canEditPrompts`, `canEditSuggestions`, `canEditKeywords` (and `canEditCompetitors`, the same rule), `canManageAgentKeys`.
@@ -151,3 +151,12 @@ Plan: `docs/superpowers/plans/2026-12-02-review-cards.md`. On the same route as 
 - `POST ?action=move` `{ pr, head, to, note?, commentIds? }` (`review-move.ts` `moveCard`, `403` unless `canApproveReview`): `200 { ok, card }`, else `{ ok: false, code, message }` with `409 head`, `409 comments`, `409 lane`, `400 note` or `404 missing`. See `core/server/README.md` for what each lane does.
 
 Tables added: `a_review_changes` (pr, path, head, build, result jsonb, `compared_at`; one row per pull request page), `a_review_pr_log` (pr, head, log jsonb, `fetched_at`), and `a_review_site.current_main`, main's commit of the build last confirmed current.
+
+## Form entries (as built, 2026-12-16)
+
+Design: `docs/superpowers/specs/2026-12-16-form-entries-design.md`. Plan, with the contract between the server and the dashboard: `docs/superpowers/plans/2026-12-16-form-entries.md`. What each part does: `core/server/README.md`, "Form entries".
+
+- `saveLeadEntry(env, entry)`, exported from `core/server/index.ts` for the site's own form route. The tracker's form hook takes the same submission ID as `ref` and sends it as `lead_ref`.
+- `GET, DELETE /admin/api/lead-entries` (`lead-entries.ts`), through the catch-all. `GET /admin/api/data` gains `leads.entries`, `leads.entryCleanup` and `entry` on the leads an entry belongs to. `GET /admin/api/status` gains `cron.entries`.
+- Job `entry-retention` (`entry-retention.ts`), before every other job. MCP tool `get_lead_entries`, for a full agent key only.
+- Table added: `a_lead_entries` (id, ref, ref_shared, created_at, env, status `accepted`, `blocked_filter`, `blocked_turnstile` or `test`, rule, form, first_name, last_name, company, message, answers jsonb, path, deployment, layout), unique on `(env, ref)`. Rows are deleted after 88 days. It holds no email address, phone number or IP address.

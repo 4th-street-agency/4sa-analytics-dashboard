@@ -70,12 +70,12 @@ test('cleanText removes email addresses and phone numbers, and keeps dates, pric
     assert.equal(cleanText(`Write to ${a}, thanks`, 200), `Write to ${EMAIL}, thanks`, a);
   }
   for (const n of ['614-555-0123', '(614) 555-0123', '+1 614 555 0123', '614.555.0123', '6145550123', '+44 20 7946 0958', '1-614-555-0123', '1 (614) 555 0123', '+1 (614) 555-0123', '614/555-0123',
-    '614\u2011555\u20110123', '614\u00a0555\u00a00123', '\u202d+1 (614) 555-0123\u202c', '614 - 555 - 0123', '020 7946 0958', '01 42 68 53 00', '+33 1 42 68 53 00', '0044 20 7946 0958', '+49 (0)30 12345678', '614-555-0123 ext. 45', '555-0123']) {
+    '614\u2011555\u20110123', '614\u00a0555\u00a00123', '\u202d+1 (614) 555-0123\u202c', '614 - 555 - 0123', '020 7946 0958', '01 42 68 53 00', '+33 1 42 68 53 00', '0044 20 7946 0958', '+49 (0)30 12345678', '614-555-0123 ext. 45', '555-0123', '(614) - 555 - 0123', '614 555 01 23', '44 20 7946 0958', '6 1 4 5 5 5 0 1 2 3']) {
     assert.equal(cleanText(n, 200), PHONE, n);
     assert.equal(cleanText(`Call ${n}, after lunch`, 200), `Call ${PHONE}, after lunch`, n);
   }
   for (const keep of ['$12,500', '2026-12-16', '10:30', '43215', '3 cameras', '$500-1000', '500-1000 people', '12/16/2026 at 10:30', '2026-12-16 10:30', '01-02-2026 100 guests', '01.02.2026 100 guests', '01/02/2026 100 guests',
-    '$1,250,000', '43215-1234', '1920x1080', '3 rooms, 2 days, 40 people', '@sampleco', '3@50.00', '2025 to 2026', '8am-5pm', '0.5 to 1.5 hours', 'Suite 200, 43215']) assert.equal(cleanText(keep, 200), keep);
+    '$1,250,000', '43215-1234', '1920x1080', '3 rooms, 2 days, 40 people', '@sampleco', '3@50.00', '2025 to 2026', '8am-5pm', '0.5 to 1.5 hours', 'Suite 200, 43215', '10000-25000', '2026-12-16 2026-12-18', '2025 2026 2027', '16 12 2026 1030', '1 000 000']) assert.equal(cleanText(keep, 200), keep);
   assert.equal(cleanText('dana@sample.test or sam@sample.test, 614-555-0123 / +44 20 7946 0958.', 200), `${EMAIL} or ${EMAIL}, ${PHONE} / ${PHONE}.`);
   assert.equal(cleanText('mailto:dana@sample.test?subject=Hi', 200), `mailto:${EMAIL}?subject=Hi`);
   assert.equal(cleanText('  a\u0000b\r\nc\td  ', 200), 'a b\nc d', 'control characters go, line breaks stay');
@@ -113,6 +113,8 @@ test('every field is cleaned and cut to its length, and at most 10 answers are k
   assert.deepEqual([a.deployment, a.layout], [null, null], 'not a plain name, so not kept');
   assert.deepEqual([b.first_name.length, b.last_name.length, b.company.length, b.form.length, b.message.length], [100, 100, 100, 100, 2000]);
   assert.ok(b.first_name.startsWith('Da na '), 'a name is one line');
+  await saveLeadEntry(env, { ...dana, ref: '7d444840-9dc0-41d1-b245-5ffdce74fad3', company: '614        555        0123' });
+  assert.equal((await rows())[2]!.company, '[phone removed]', 'wide gaps do not hide a number');
 });
 
 test('a submission the bot check blocked leaves its ID, status, rule and form only', async () => {
@@ -473,7 +475,7 @@ test('before the migration the cleanup does nothing, says why, and status still 
   const s = await site();
   await s.q(`DROP TABLE a_lead_entries`);
   const r = await entryRetentionJob.run({ q: s.q, env: s.env, request: new Request(SITE), deadline: Date.now() + 60_000 });
-  assert.equal(r.more, false);
+  assert.deepEqual([r.more, r.clean], [false, false], 'a run that found no table is not a clean one');
   assert.match(String(r.note), /migration/);
   const st = await index.status(new Request(`${SITE}/admin/api/status`, { headers: { cookie: s.cookie } }), s.env);
   assert.deepEqual([st.status, (await st.json() as any).cron.entries], [200, null]);

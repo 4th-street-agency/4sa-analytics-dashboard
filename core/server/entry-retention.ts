@@ -41,7 +41,7 @@ export const entryRetentionJob: Job = {
       const more = entries.more || (await batches(q, LEADS, before, deadline)).more;
       return { more, clean: !more, note: `Deleted ${entries.n} form entries older than ${KEEP_DAYS} days.${more ? ' More to delete.' : ''}` };
     } catch (err) {
-      if (notMigrated(err)) return { more: false, note: 'Waiting for the database migration (INSTALL.md step 3).' };
+      if (notMigrated(err)) return { more: false, clean: false, note: 'Waiting for the database migration (INSTALL.md step 3).' };
       throw err;
     }
   }
