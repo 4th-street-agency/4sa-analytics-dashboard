@@ -152,9 +152,9 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     const { ctx, page } = await open(1440, 1400, s, { url: CONN });
     await page.waitForSelector('.pgs-item[data-conn="cron"]');
     const keys = await page.evaluate(() => [...document.querySelectorAll('.pgs-item[data-conn]')].map(x => x.dataset.conn));
-    ok('connections B: your accounts first, then platforms in dependency order, then the dashboard rows, with no Keyword data, Site crawl or Notion row', keys.join() === 'site,google-line,monid,embeddings,mcp,cron,tracking,database,email,timezone,internal', keys.join());
+    ok('connections B: your site and search first, then platforms in dependency order, then agent access, then the dashboard rows, with no Keyword data, Site crawl or Notion row', keys.join() === 'site,google-line,monid,embeddings,cron,mcp,tracking,database,email,timezone,internal', keys.join());
     const groups = await page.evaluate(() => [...document.querySelectorAll('.pgs-group')].map(x => x.textContent));
-    ok('connections B: three groups, Your accounts, Platforms and Dashboard, as headings', groups.join() === 'Your accounts,Platforms,Dashboard', groups.join());
+    ok('connections B: four sections, Your site and search, Platforms, Agent access and Dashboard, as headings', groups.join() === 'Your site and search,Platforms,Agent access,Dashboard', groups.join());
     const words = await page.evaluate(() => [...new Set([...document.querySelectorAll('.pgs-item[data-conn] .pgs-side .pill')].map(x => x.textContent.trim()))]);
     ok('connections B: no row says Check this or Not connected', !words.some(w => /Check this|Not connected/.test(w)), words.join());
     const monid = await rowOf(page, 'monid');

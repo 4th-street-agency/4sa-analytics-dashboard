@@ -2,7 +2,7 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
-## [0.20.2] 2026-12-15: Bing AI Mode in place of Copilot
+## [0.20.2] 2026-12-16: Bing AI Mode in place of Copilot
 
 ### Changed
 
@@ -10,6 +10,19 @@ All notable changes to this package are documented here. The format follows [Kee
 - **A business that Bing AI Mode lists from Bing's own place data counts as a brand the answer names, not as a cited page**, the same as a Google AI Mode local card. It does not change the site's position among the sources.
 
 Visits that come from copilot.microsoft.com are still reported as Copilot in Traffic.
+
+**Action needed:** none. Update the package; no migration or setting changes.
+
+## [0.20.1] 2026-12-14: Settings with room to read
+
+### Changed
+
+- **Connections is four sections in two columns.** Each section's title and what it is for sit on the left, its rows on the right: Your site and search (Your site, Search Console), Platforms (Monid, Embeddings, PageSpeed Insights, Scheduled jobs), Agent access (the address, the keys and Create agent key, now its own section) and Dashboard (Tracking, Database, Email, Time zone, Internal traffic). Below 720px wide the sections stack into one column.
+- **Every Settings row has room.** A row's name and its small status pill share the first line, what it does sits on its own line, the setting names (`Uses MONID_API_KEY`) sit on a quieter line of their own, and its buttons follow with a gap. Rows have 16px of padding instead of 11px.
+- **The same spacing on the other Settings pages.** Company's fields, the AI platforms grid and People's rows and Add person form are roomier. People's Remove button is the small size the other row buttons use.
+- **Search Console shows its status once.** The page's head now holds only the property; the status is the pill on the row below it, as on Connections.
+
+Nothing a row says, does or links to has changed. `#/settings/connections?setup=<key>` still scrolls to and focuses its row.
 
 **Action needed:** none. Update the package; no migration or setting changes.
 

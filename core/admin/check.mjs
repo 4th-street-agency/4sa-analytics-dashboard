@@ -240,8 +240,9 @@ try {
     await page.goto(BASE + '#/settings/connections'); await page.waitForSelector('.pgs-list');
     const st = peopleText + ' ' + await text(page);
     // The prototype's Agent access, Digest and Data sections are not built. The optional module rows (one of them is
-    // the Agent access key) are Connections rows, so they are left out of this test.
-    const sections = await page.evaluate(() => { const el = document.querySelector('.pg-settings').cloneNode(true); el.querySelectorAll('[data-module]').forEach(x => x.remove()); return el.innerText; });
+    // the Agent access key) are Connections rows, and the Connections section titles (one of them is Agent access) are
+    // built, so both are left out of this test.
+    const sections = await page.evaluate(() => { const el = document.querySelector('.pg-settings').cloneNode(true); el.querySelectorAll('[data-module], .pgs-sec-h').forEach(x => x.remove()); return el.innerText; });
     ok('Settings shows People and Connections from status, and not Agent access, Digest or Data', /People/.test(st) && /ANALYTICS_ALLOWLIST/.test(st) && /Tracking/.test(st) && /Last event 4 minutes ago/.test(st) && /Database/.test(st) && /Email/.test(st) && !/Agent access|digest|Retention/i.test(sections));
     await page.getByRole('button', { name: 'Sign out', exact: true }).click();
     await page.waitForSelector('#signin');
