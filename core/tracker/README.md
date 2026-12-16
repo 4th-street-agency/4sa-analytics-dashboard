@@ -26,6 +26,12 @@ The tracker never guesses a submit. After the server confirms the form was accep
 window.dispatchEvent(new CustomEvent('analytics:lead', { detail: { kind: 'form', target: 'contact' } }));
 ```
 
+On a site that also keeps form entries (INSTALL.md, "Form entries"), add the submission's ID as `ref`. It is how a person's name finds this lead. Make it with `crypto.randomUUID()` when the form is sent, a new one for each person, and send the same ID to the site's own server. Without `ref` the lead is recorded as before:
+
+```js
+window.dispatchEvent(new CustomEvent('analytics:lead', { detail: { kind: 'form', target: 'contact', ref: submissionId } }));
+```
+
 Call and email leads need nothing from the site: any click on `a[href^="tel:"]` or `a[href^="mailto:"]` is recorded, with `lead_target` set to the href without the scheme.
 
 ## 3. Prove the pipeline
@@ -47,7 +53,7 @@ A JSON object per request (`text/plain`, under 4 KB) by `navigator.sendBeacon`, 
 | all | `type`, `visitor`, `session`, `path`, `title`, plus `referrer_host`, `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` when the session has them |
 | `pageview` | the common keys |
 | `engage` | the common keys and `engaged_ms` |
-| `lead` | the common keys and `lead_kind` (`call`, `email`, `form`), `lead_target` |
+| `lead` | the common keys and `lead_kind` (`call`, `email`, `form`), `lead_target`, and on a form lead `lead_ref` when the site gave a `ref` (a UUID; the server drops anything else and keeps the lead) |
 | `heat` | `type`, `visitor`, `session`, `path`, `pv` (an id per pageview), `device` (`mobile` under 768 px wide, `tablet` under 1024, else `desktop`), then `clicks` and or `scroll` (below). Never stored with the other events and never counted as a visit |
 | test | any of the above with `test: true` |
 

@@ -40,6 +40,40 @@ test('collect accepts application/json, engage and lead events exactly as the tr
   assert.equal(rows[0]!.channel, 'Paid Search');
 });
 
+test('a form lead keeps its submission ID, and anything that is not a UUID is dropped without losing the lead', async () => {
+  const { q } = await newDb();
+  const env = makeEnv(q), ref = '3F2504E0-4F89-41D3-9A0C-0305E82C3301';
+  const send = async (over: Record<string, unknown>) => assert.equal((await collect(beacon({ type: 'lead', visitor: id(3, 'v'), session: id(3, 's'), path: '/contact', lead_kind: 'form', lead_target: 'contact', ...over }), env)).status, 204);
+  await send({ lead_ref: ref });
+  const bad = ['dana@sample.test', '614-555-0123', `${ref}0`, ` ${ref}`, '', 7, null, { a: 1 }, undefined];
+  for (const lead_ref of bad) await send({ lead_ref });
+  await send({ lead_kind: 'call', lead_ref: ref });
+  await send({ lead_kind: 'email', lead_ref: ref });
+  assert.equal((await collect(beacon(pageview({ lead_ref: ref })), env)).status, 204);
+  const rows = await q('SELECT lead_ref FROM a_events ORDER BY id');
+  assert.deepEqual(rows.map(r => r.lead_ref), [ref.toLowerCase(), ...bad.map(() => null), null, null, null]);
+});
+
+test('a database without the newest columns still stores the lead with everything it has room for', async () => {
+  const ref = '3f2504e0-4f89-41d3-9a0c-0305e82c3301', ab = { abcdef1234: 'b' };
+  const lead = { type: 'lead', visitor: id(4, 'v'), session: id(4, 's'), path: '/contact', lead_kind: 'form', lead_target: 'contact', internal: true, ab, lead_ref: ref };
+  const without = async (...cols: string[]) => {
+    const { q } = await newDb();
+    for (const c of cols) await q(`ALTER TABLE a_events DROP COLUMN ${c}`);
+    assert.equal((await collect(beacon(lead), makeEnv(q))).status, 204);
+    const rows = await q('SELECT * FROM a_events');
+    assert.equal(rows.length, 1, `without ${cols.join()}`);
+    const { ab: a, lead_ref: r, is_internal: i, lead_target: t } = rows[0]!;
+    return { ab: a, lead_ref: r, is_internal: i, lead_target: t };
+  };
+  const all = { ab, lead_ref: ref, is_internal: true, lead_target: 'contact' };
+  assert.deepEqual(await without(), all);
+  assert.deepEqual(await without('lead_ref'), { ...all, lead_ref: undefined }, 'before 0.22.0 the A/B assignment is kept');
+  assert.deepEqual(await without('ab'), { ...all, ab: undefined });
+  assert.deepEqual(await without('ab', 'lead_ref'), { ...all, ab: undefined, lead_ref: undefined });
+  assert.deepEqual(await without('is_internal', 'internal_reason', 'ab', 'lead_ref'), { ab: undefined, lead_ref: undefined, is_internal: undefined, lead_target: 'contact' });
+});
+
 test('collect accepts a Global Privacy Control event where the visitor equals the session', async () => {
   const { q } = await newDb();
   const sid = id(9, 's');

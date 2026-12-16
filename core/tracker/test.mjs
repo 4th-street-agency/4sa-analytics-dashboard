@@ -143,6 +143,17 @@ console.log('leads');
   leads = events.filter((e) => e.type === 'lead');
   ok(leads.length === 3 && leads[2].lead_kind === 'form' && leads[2].lead_target === 'contact', 'custom event gives a form lead (and only kind form)', leads);
   ok(leads.every((l) => l.path === '/'), 'leads carry path');
+  ok(leads.every((l) => !('lead_ref' in l)), 'a lead has no lead_ref when the site sends no ref', leads);
+  const ref = '3f2504e0-4f89-41d3-9a0c-0305e82c3301', seen = leads.length;
+  await page.evaluate((r) => {
+    for (const x of [r, 'x'.repeat(5000), '', null]) window.dispatchEvent(new CustomEvent('analytics:lead', { detail: { kind: 'form', target: 'contact', ref: x } }));
+  }, ref);
+  await page.click('#tel');
+  await sleep(200);
+  const withRef = events.filter((e) => e.type === 'lead').slice(seen);
+  ok(withRef.length === 5 && withRef[0].lead_ref === ref, 'a form lead carries the site\'s ref', withRef);
+  ok(withRef[1] && withRef[1].lead_ref.length === 40, 'a ref that is too long is cut, so the event still fits', withRef[1]);
+  ok(withRef.slice(2).every((l) => !('lead_ref' in l)), 'an empty ref and a call send none', withRef);
   await ctx.close();
 }
 
