@@ -77,7 +77,7 @@
     return c.note(`On this site only ${and(only)} count as leads. ${and(links)} are still recorded, and not counted as leads.`);
   };
   const STYLE = `<style>
-    .pg-leads-log .lseg { margin-top: 10px; max-width: 100%; overflow-x: auto; }
+    .pg-leads-log .lseg, .pg-leads-entries .lseg { margin-top: 10px; max-width: 100%; overflow-x: auto; }
     .pg-leads-count { margin-top: 10px; }
     .pg-leads .tiles .v { overflow-wrap: break-word; }
     @container (max-width: 480px) { .pg-leads .tiles.n3 .v { font-size: 18px; } }
@@ -88,11 +88,11 @@
     .pg-leads .chart ~ .muted { margin-top: 10px; }
     .pg-leads .big2 + .muted { margin-top: 2px; }
     .pg-leads .big2 + .muted + .rows { margin-top: 12px; }
-    .pg-leads .le-n { display: block; min-width: 130px; max-width: 260px; overflow-wrap: anywhere; } .pg-leads .le-n .itemlink { font-weight: 600; }
-    .pg-leads-log:has(.le-n) td.strong .itemlink { min-width: 64px; }
+    .pg-leads .le-n { display: inline-block; vertical-align: top; max-width: 260px; overflow-wrap: anywhere; } .pg-leads .le-n .itemlink { font-weight: 600; }
+    @container (min-width: 640px) { .pg-leads .le-n { min-width: 130px; } .pg-leads-log:has(.le-n) td.strong .itemlink { min-width: 64px; } }
     .le-who { font-size: 15px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
     .le-msg { font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-    .le-kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; font-size: 13px; margin: 0; }
+    .le-kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; align-items: baseline; font-size: 13px; margin: 0; }
     .le-kv.qa { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
     .le-kv dt { color: var(--ink-3); overflow-wrap: anywhere; } .le-kv dd { margin: 0; overflow-wrap: anywhere; }
     .fx [data-entry-body] { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
@@ -155,25 +155,94 @@
     ]);
   }
 
+  // The table's Show all button, as Show 25 more (bound by pageRows).
+  const moreBtn = (html, total) => html.replace(/<button class="more" data-showmore>[^<]*<\/button>/, `<button class="more" data-leads-more>Show ${Math.min(PAGE, total - PAGE)} more</button>`);
+
+  // Paging for the lead log and the form entries: 25 rows, then Show more adds 25 at a time. Sorting keeps the same number
+  // of rows showing.
+  function pageRows(pane) {
+    const table = pane.querySelector('table'), btn = pane.querySelector('[data-leads-more]'), note = pane.querySelector('.pg-leads-count');
+    if (!table) return;
+    const total = +pane.dataset.total, one = pane.dataset.one, many = pane.dataset.many;
+    let shown = Math.min(PAGE, total), sorted = false;
+    const apply = () => {
+      [...table.tBodies[0].rows].forEach((tr, i) => { tr.hidden = i >= shown; });
+      if (note) note.textContent = `Showing ${shown.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} ${total === 1 ? one : many}${sorted ? '' : ', newest first'}.`;
+      if (btn) { const left = total - shown; if (left <= 0) btn.remove(); else btn.textContent = `Show ${Math.min(PAGE, left)} more`; }
+    };
+    if (btn) btn.addEventListener('click', e => { e.stopPropagation(); const first = table.tBodies[0].rows[shown]; shown = Math.min(total, shown + PAGE); apply(); if (first) { first.tabIndex = -1; first.focus({ preventScroll: true }); } });
+    table.addEventListener('click', e => { if (e.target.closest('th')) { sorted = true; setTimeout(apply, 0); } }, true);
+    if (note && !note.textContent) apply();
+  }
+
   // ---------- Form entries (GET /admin/api/lead-entries) ----------
   // Who sent a form and what they wrote, on a site that stores entries (d.leads.entries). Every word of an entry was typed
   // by a stranger, the form and rule names included, so it only ever reaches the page through c.esc or a component that
   // escapes. Without entries nothing here is drawn and nothing is asked for.
   const NO_NAME = 'No name given';
+  const STATUS = { accepted: ['good', 'Accepted'], blocked_filter: ['warn', 'Blocked'], blocked_turnstile: ['warn', 'Blocked'], test: ['neutral', 'Test'] };
+  const BY = { blocked_filter: 'Spam filter', blocked_turnstile: 'Bot check' };
+  const TWICE = 'Not matched: this ID was used twice', UNMATCHED = 'No matching lead';
+  // Nothing but the rule is stored for a submission the bot check blocked, so its name is not missing, it was never kept.
+  const nameOf = e => e.name || (e.status === 'blocked_turnstile' ? 'Name not kept' : NO_NAME);
+  const matchNote = e => e.shared ? TWICE : e.status === 'accepted' && !e.matched ? UNMATCHED : '';
+  const blockNote = e => BY[e.status] ? BY[e.status] + (e.rule ? ': ' + e.rule : '') : '';
   // A name in a table: the button that opens the entry, with the company beneath it. An empty cell when there is no entry.
   const nameCell = (c, e, when) => !e ? { html: '', sort: '' } : { sort: e.name || '', html:
-    `<span class="le-n"><button type="button" class="itemlink" data-entry="${c.esc(e.id)}" aria-haspopup="dialog" aria-label="${c.esc(`${e.name || NO_NAME}, open the form entry from ${when}`)}">${c.esc(e.name || NO_NAME)}</button>${e.company ? `<span class="muted" style="display:block;font-size:12px">${c.esc(e.company)}</span>` : ''}</span>` };
+    `<span class="le-n"><button type="button" class="itemlink" data-entry="${c.esc(e.id)}" aria-haspopup="dialog" aria-label="${c.esc(`${nameOf(e)}, open the form entry from ${when}`)}">${c.esc(nameOf(e))}</button>${e.company ? `<span class="muted" style="display:block;font-size:12px">${c.esc(e.company)}</span>` : ''}</span>` };
 
   function entryBody(c, e) {
     const kv = (rows, cls = '') => { const r = rows.filter(x => x[1]); return r.length ? `<dl class="le-kv${cls}">${r.map(([k, v]) => `<dt>${c.esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>` : ''; };
-    const l = e.lead, t = v => v ? c.esc(v) : '', answers = Array.isArray(e.answers) ? e.answers : [];
+    const l = e.lead, bot = e.status === 'blocked_turnstile', t = v => v ? c.esc(v) : '', answers = Array.isArray(e.answers) ? e.answers : [];
     return `<div data-entry-body>
-      <div><p class="le-who">${c.esc(e.name || NO_NAME)}</p>${e.company ? c.muted(c.esc(e.company)) : ''}</div>
-      <section class="fx-sec"><h3>Message</h3>${e.message ? `<div class="le-msg" data-entry-message>${c.esc(e.message)}</div>` : c.muted('No message.')}</section>
+      <div><p class="le-who">${c.esc(nameOf(e))}</p>${e.company ? c.muted(c.esc(e.company)) : ''}</div>
+      ${bot ? c.muted('The bot check blocked this. Only the rule is kept, with no name, message or page.')
+        : `<section class="fx-sec"><h3>Message</h3>${e.message ? `<div class="le-msg" data-entry-message>${c.esc(e.message)}</div>` : c.muted('No message.')}</section>`}
       ${answers.length ? `<section class="fx-sec"><h3>Answers</h3>${kv(answers.map(a => [a.label, t(a.answer)]), ' qa')}</section>` : ''}
-      <section class="fx-sec"><h3>Details</h3>${kv([['Sent', t(e.when)], ['Form', t(e.form)], ['Page', e.page ? c.pageLink(e.page) : ''],
-        ['Rule', t(e.rule)], ['Source', l ? t(l.source) : 'No matching lead'], ['Campaign', l ? t(l.campaign) : ''], ['Device', l ? t(l.device) : ''],
+      <section class="fx-sec"><h3>Details</h3>${kv([['Status', c.pill(STATUS[e.status][0], STATUS[e.status][1])], ['Sent', t(e.when)], ['Form', t(e.form)], ['Page', e.page ? c.pageLink(e.page) : ''],
+        ['Rule', t(e.rule)], ['Source', l ? t(l.source) : t(matchNote(e))], ['Campaign', l ? t(l.campaign) : ''], ['Device', l ? t(l.device) : ''],
         ['First page', l && l.landing ? c.pageLink(l.landing) : ''], ['Form layout', t(e.layout)], ['Site version', t(e.deployment)]])}</section></div>`;
+  }
+
+  // The Form entries card on Forms: every entry of the period, matched or not, so a wrongly blocked person is found. Its list
+  // is read when the card is on screen, one filter at a time, because an answer holds the newest 500 only.
+  const FILTERS = [['all', 'All'], ['accepted', 'Accepted'], ['blocked', 'Blocked'], ['test', 'Test']];
+  let entryFilter = 'all'; // kept while the page redraws, such as after a delete
+  const entriesCard = (c, d) => d.leads.entries !== true ? '' : c.row('1', c.card({ title: 'Form entries', icon: 'form', right: d.label, cls: 'pg-leads-entries', body: c.seg('entry', FILTERS, entryFilter) + '<div data-entries></div>' }));
+
+  function entriesTable(c, r) {
+    const rows = r.entries, none = entryFilter === 'all' ? 'No form entries in this period.' : `No ${entryFilter} entries in this period.`;
+    if (!rows.length) return c.empty(none);
+    const under = x => x ? `<span class="muted" style="display:block;font-size:12px;margin-top:2px">${c.esc(x)}</span>` : '';
+    return `<div data-entries-pane data-total="${rows.length}" data-one="entry" data-many="entries">${moreBtn(c.table({
+      cols: [{ label: 'When' }, { label: 'Name' }, { label: 'Status' }, { label: 'Page', strong: true }],
+      rows: rows.map(e => [{ html: c.esc(e.when), sort: e.t }, nameCell(c, e, e.when), { html: c.pill(STATUS[e.status][0], STATUS[e.status][1]) + under(blockNote(e)) + under(matchNote(e)), sort: STATUS[e.status][1] }, e.page ? { html: c.pageLink(e.page), sort: e.page } : { html: '', sort: '' }]),
+      max: PAGE
+    }), rows.length)}<p class="muted pg-leads-count" aria-live="polite"></p>${r.cut ? c.muted(`Only the newest ${rows.length.toLocaleString('en-US')} are listed. Pick another period to see older ones.`) : ''}</div>`;
+  }
+
+  function hydrateEntries(card, ctx) {
+    const c = Proto.c, box = card.querySelector('[data-entries]');
+    let seq = 0;
+    const load = async () => {
+      const my = ++seq;
+      box.innerHTML = '<p class="muted" role="status" data-entries-load>Loading</p>';
+      let html = '', failed = false;
+      try { html = entriesTable(c, await Proto.leadEntries({ p: ctx.p, range: (Proto.state || {}).range, status: entryFilter === 'all' ? '' : entryFilter })); }
+      catch (err) { failed = true; html = '<div class="errmsg" role="alert"><span>Could not load the form entries.</span><button type="button" class="btn" data-entries-retry>Retry</button></div>'; }
+      if (my !== seq || !box.isConnected) return; // a newer filter, or another page
+      card.classList.toggle('err', failed);
+      box.innerHTML = html;
+      Proto.hydrate(box);
+      box.querySelectorAll('[data-entries-pane]').forEach(pageRows);
+    };
+    card.addEventListener('segchange', e => { entryFilter = e.detail.value; load(); });
+    card.addEventListener('click', e => {
+      if (!e.target.closest('[data-entries-retry]')) return;
+      card.querySelector('.lseg button.on').focus({ preventScroll: true });
+      load();
+    });
+    load();
   }
 
   function openEntry(opener, id) {
@@ -313,11 +382,11 @@
         const L = d.leads, log = L.log, named = L.entries === true; // every lead in the period, newest first
         const rm = r => ({ html: `<button type="button" class="btn quiet lead-x" data-lead-remove="${c.esc(r.id || '')}" aria-label="Remove the ${c.esc(r.type.toLowerCase())} lead from ${c.esc(r.when)}"${r.id ? '' : ' disabled'}>Remove</button>`, sort: '' });
         const kw = r => r.keyword ? { html: `${c.esc(r.keyword)}<span class="muted" style="display:block;font-size:12px">${c.esc(r.campaign)}</span>`, sort: r.keyword } : { html: '', sort: '' };
-        const tbl = rows => rows.length ? c.table({
+        const tbl = rows => rows.length ? moreBtn(c.table({
           cols: [{ label: 'When' }, { label: 'Type' }].concat(named ? [{ label: 'Name' }] : [], { label: 'Page', strong: true }, { label: 'Source' }, { label: 'Campaign or keyword' }, { label: 'Remove', srOnly: true }),
           rows: rows.map(r => [{ html: c.esc(r.when), sort: r.t }, { html: c.pill(TYPE[r.type][0], TYPE[r.type][1]), sort: r.type }].concat(named ? [nameCell(c, r.entry, r.when)] : [], { html: c.pageLink(r.page), sort: r.page }, r.source, kw(r), rm(r))),
           max: PAGE
-        }).replace(/<button class="more" data-showmore>[^<]*<\/button>/, `<button class="more" data-leads-more>Show ${Math.min(PAGE, rows.length - PAGE)} more</button>`) : c.empty('No leads of this type in this period.');
+        }), rows.length) : c.empty('No leads of this type in this period.');
         const count = (shown, of, nouns) => `Showing ${shown.toLocaleString('en-US')} of ${plural(of, nouns[0], nouns[1])}, newest first.`;
         const pane = (key, rows, nouns) => `<div data-pane="type:${key}" data-total="${rows.length}" data-one="${nouns[0]}" data-many="${nouns[1]}">${tbl(rows)}${rows.length ? `<p class="muted pg-leads-count" aria-live="polite">${count(Math.min(PAGE, rows.length), rows.length, nouns)}</p>` : ''}</div>`;
         const byType = t => log.filter(r => r.type === t), ks = countedOf(L), split = breakdown(L, ks);
@@ -337,7 +406,7 @@
         const L = d.leads, F = L.formList || [];
         const started = F.reduce((a, f) => a + f.started, 0), submitted = F.reduce((a, f) => a + f.submitted, 0), failed = F.reduce((a, f) => a + f.failed, 0);
         const rate = pct(submitted, started), left = started - submitted;
-        if (!L.forms && !started) return wrap([c.hl(`No form submits recorded yet in the last ${d.label}.`), c.card({ title: 'Forms', icon: 'form', right: d.label, body: c.empty('No form submits recorded yet. A submit counts after your server confirms it got the form.') })]);
+        if (!L.forms && !started) return wrap([c.hl(`No form submits recorded yet in the last ${d.label}.`), c.card({ title: 'Forms', icon: 'form', right: d.label, body: c.empty('No form submits recorded yet. A submit counts after your server confirms it got the form.') }), entriesCard(c, d)]);
         return wrap([
           c.hl(`<strong>${plural(L.forms, 'form submit')}</strong> in the last ${d.label}. ` + (started >= SMALL ? `<strong>${rate}%</strong> of people who started a form sent it` : `<strong>${submitted} of ${started}</strong> people who started a form sent it`) + `, and <strong>${plural(failed, 'submit')}</strong> failed on the server.`),
           c.tiles([
@@ -355,6 +424,7 @@
           c.row('1', c.card({ title: 'By form', icon: 'form', body: c.table({
             cols: [{ label: 'Form', strong: true }, { label: 'Page' }, { label: 'Started', num: true }, { label: 'Submitted', num: true, bar: true }, { label: 'Rate', num: true }],
             rows: F.map(f => [f.name, f.page, f.started, f.submitted, { html: f.started ? pct(f.submitted, f.started) + '%' : 'None', sort: pct(f.submitted, f.started) }]), sort: 3 }) })),
+          entriesCard(c, d),
           c.note('A submit counts only after your server confirms it got the form. Clicking the button is not enough, so a submit that errors out shows up under Failed submits instead.')
         ]);
       },
@@ -363,7 +433,6 @@
       emails(ctx) { return clicksPage(ctx, 'email'); }
     },
 
-    // Lead log paging: 25 rows, then Show more adds 25 at a time. Sorting keeps the same number of rows showing.
     hydrate(root, ctx) {
       const pg = root.querySelector('.pg-leads');
       if (pg && !pg.dataset.leadActions) {
@@ -387,19 +456,9 @@
           }
         });
       }
-      root.querySelectorAll('.pg-leads-log [data-pane]').forEach(pane => {
-        const table = pane.querySelector('table'), btn = pane.querySelector('[data-leads-more]'), note = pane.querySelector('.pg-leads-count');
-        if (!table) return;
-        const total = +pane.dataset.total, one = pane.dataset.one, many = pane.dataset.many;
-        let shown = Math.min(PAGE, total), sorted = false;
-        const apply = () => {
-          [...table.tBodies[0].rows].forEach((tr, i) => { tr.hidden = i >= shown; });
-          if (note) note.textContent = `Showing ${shown.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} ${total === 1 ? one : many}${sorted ? '' : ', newest first'}.`;
-          if (btn) { const left = total - shown; if (left <= 0) btn.remove(); else btn.textContent = `Show ${Math.min(PAGE, left)} more`; }
-        };
-        if (btn) btn.addEventListener('click', e => { e.stopPropagation(); const first = table.tBodies[0].rows[shown]; shown = Math.min(total, shown + PAGE); apply(); if (first) { first.tabIndex = -1; first.focus({ preventScroll: true }); } });
-        table.addEventListener('click', e => { if (e.target.closest('th')) { sorted = true; setTimeout(apply, 0); } }, true);
-      });
+      root.querySelectorAll('.pg-leads-log [data-pane]').forEach(pageRows);
+      const entries = root.querySelector('.pg-leads-entries');
+      if (entries) { if (!entries.dataset.entriesReady) { entries.dataset.entriesReady = '1'; hydrateEntries(entries, ctx); } } else entryFilter = 'all';
     }
   });
 })();

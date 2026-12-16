@@ -221,4 +221,115 @@ export async function run({ open, ok, BASE, OUT, AXE, errors }) {
     }
     await ctx.close();
   }
+
+  // ---------- Forms: the Form entries card ----------
+  const CARD = '.pg-leads-entries';
+  const cardRows = page => page.evaluate(q => [...document.querySelectorAll(q + ' tbody tr')].map(r => ({ hidden: r.hidden, id: (r.querySelector('[data-entry]') || { dataset: {} }).dataset.entry, when: r.cells[0].textContent, name: r.cells[1].textContent, status: r.cells[2].querySelector('.pill').textContent, sub: [...r.cells[2].querySelectorAll('.muted')].map(x => x.textContent).join(' / '), page: r.cells[3].textContent })), CARD);
+  const listed = page => page.locator(`${CARD} tbody tr, ${CARD} .empty, ${CARD} .errmsg`).first().waitFor();
+  const filter = async (page, name, want) => {
+    await page.locator(`${CARD} .lseg`).getByRole('button', { name, exact: true }).click();
+    await page.waitForFunction(([q, n]) => { const c = document.querySelector(q); return c && !c.querySelector('[data-entries-load]') && c.querySelectorAll('tbody tr').length === n; }, [CARD, want]);
+  };
+  {
+    const s = site();
+    const { ctx, page } = await open(1440, 1000, s, { url: url('forms') });
+    await page.waitForSelector(CARD); await listed(page);
+    const r = await cardRows(page), by = id => r.find(x => x.id === id);
+    ok('lead entries: Forms has a Form entries card with When, Name, Status and Page', await page.locator(CARD + ' .lab').innerText().then(t => /Form entries/.test(t)) && await cols(page, CARD) === 'When|Name|Status|Page', await cols(page, CARD));
+    ok('lead entries: the card lists every entry, newest first', r.map(x => x.id).join() === entries().map(e => e.id).join(), JSON.stringify(r.map(x => x.id)));
+    ok('lead entries: a matched entry is Accepted with nothing more to say, and one with no lead says No matching lead', by('e1').status === 'Accepted' && by('e1').sub === '' && by('e4').status === 'Accepted' && by('e4').sub === 'No matching lead', JSON.stringify([by('e1'), by('e4')]));
+    ok('lead entries: a shared entry says Not matched: this ID was used twice', by('e5').sub === 'Not matched: this ID was used twice', by('e5').sub);
+    ok('lead entries: a blocked entry says what blocked it, with the rule', by('e6').status === 'Blocked' && by('e6').sub === 'Spam filter: Too many links' && by('e8').status === 'Blocked' && by('e8').sub === 'Bot check: token expired', JSON.stringify([by('e6'), by('e8')]));
+    ok('lead entries: one the bot check blocked says its name was not kept, and a test says Test', by('e8').name === 'Name not kept' && by('e8').page === '' && by('e9').status === 'Test' && by('e9').sub === '', JSON.stringify([by('e8'), by('e9')]));
+    ok('lead entries: markup in a name, company, page and rule shows as text in the card', by('e2').name === HOSTILE + HOSTILE && by('e2').page === '/' + HOSTILE && by('e7').sub === 'Spam filter: ' + HOSTILE && await safe(page), JSON.stringify([by('e2'), by('e7')]));
+    ok('lead entries: the card asks for the period on screen, once', s.hits.filter(h => /lead-entries/.test(h)).join() === 'GET lead-entries?p=28', s.hits.filter(h => /lead-entries/.test(h)).join());
+    await filter(page, 'Accepted', 5);
+    ok('lead entries: Accepted lists the accepted ones', (await cardRows(page)).every(x => x.status === 'Accepted') && s.hits.some(h => h === 'GET lead-entries?p=28&status=accepted'));
+    await filter(page, 'Blocked', 3);
+    ok('lead entries: Blocked lists both kinds of blocked entry', (await cardRows(page)).map(x => x.id).join() === 'e6,e7,e8' && s.hits.some(h => h === 'GET lead-entries?p=28&status=blocked'));
+    await page.locator(`${CARD} [data-entry="e6"]`).click();
+    let body = page.locator('.fx [data-entry-body]'); await body.waitFor();
+    ok('lead entries: a blocked entry opens with its message, its status and its rule', /Buy links here/.test(await body.innerText()) && /Blocked/.test(await body.innerText()) && /Too many links/.test(await body.innerText()) && !/No matching lead/.test(await body.innerText()), await body.innerText());
+    await page.waitForTimeout(400); await page.keyboard.press('Escape'); await sheetGone(page);
+    await page.locator(`${CARD} [data-entry="e8"]`).click(); await body.waitFor();
+    ok('lead entries: one the bot check blocked says nothing else was kept', /Only the rule is kept/.test(await body.innerText()) && !/No message|No name given/.test(await body.innerText()), await body.innerText());
+    await page.waitForTimeout(400); await page.keyboard.press('Escape'); await sheetGone(page);
+
+    // Delete from the card: the list is read again, on the same filter, and focus stays on the card.
+    await page.locator(`${CARD} [data-entry="e6"]`).click(); await body.waitFor();
+    await page.getByRole('dialog', { name: 'Form entry' }).getByRole('button', { name: 'Delete entry' }).click();
+    const ask = page.getByRole('dialog', { name: 'Delete this entry?' }); await ask.waitFor();
+    ok('lead entries: deleting an entry with no lead does not mention one', !/lead/i.test(await ask.innerText()), await ask.innerText());
+    await page.waitForTimeout(400); await ask.getByRole('button', { name: 'Delete entry' }).click();
+    await page.waitForFunction(q => document.querySelectorAll(q + ' tbody tr').length === 2, CARD); await sheetGone(page);
+    ok('lead entries: after a delete the card keeps its filter, the entry is gone and focus is on the filter', await page.evaluate(q => document.querySelector(q + ' .lseg button.on').textContent + '|' + document.activeElement.textContent, CARD) === 'Blocked|Blocked' && !(await cardRows(page)).some(x => x.id === 'e6'));
+    await filter(page, 'Test', 1);
+    s.le.all = s.le.all.filter(e => e.status !== 'test');
+    await page.evaluate(() => Proto.dropGets('lead-entries'));
+    await page.locator(`${CARD} .lseg`).getByRole('button', { name: 'All', exact: true }).click();
+    await page.waitForFunction(q => document.querySelectorAll(q + ' tbody tr').length === 7, CARD);
+    await page.locator(`${CARD} .lseg`).getByRole('button', { name: 'Test', exact: true }).click();
+    await page.locator(CARD + ' .empty').waitFor();
+    ok('lead entries: a filter with nothing says so', await page.locator(CARD + ' .empty').innerText() === 'No test entries in this period.');
+    const v = await axe(page); ok('lead entries: axe on Forms with the card, light: 0 violations', !v.length, v.join('; '));
+    await ctx.close();
+  }
+  // The period has no form leads: the card still shows.
+  {
+    const { ctx, page } = await open(1440, 900, site({ noForms: true }), { url: url('forms') });
+    await page.waitForSelector(CARD); await listed(page);
+    ok('lead entries: the card shows when the period has no form leads', /No form submits recorded yet/.test(await page.locator('#content').innerText()) && (await cardRows(page)).length === 9);
+    await ctx.close();
+  }
+  // Loading, a failed read, Retry, and a slow answer that a newer filter has overtaken. A custom range asks for its dates.
+  {
+    const s = site({ le: { failList: true, delay: { all: 400 } } });
+    const { ctx, page } = await open(1440, 900, s, { url: url('forms', 'from=2026-12-01&to=2026-12-10') });
+    await page.waitForSelector(CARD + ' [data-entries-load]');
+    ok('lead entries: the card says Loading while it reads', /Loading/.test(await page.locator(CARD + ' [data-entries-load]').innerText()));
+    await page.locator(CARD + ' [data-entries-retry]').waitFor();
+    ok('lead entries: a failed list says so, and the rest of Forms still shows', /Could not load the form entries/.test(await page.locator(CARD).innerText()) && await page.locator('.pg-leads .tiles').count() === 1);
+    ok('lead entries: a custom range asks for its own dates', s.hits.some(h => h === 'GET lead-entries?from=2026-12-01&to=2026-12-10'), s.hits.join(' | '));
+    s.le.failList = false;
+    await page.locator(CARD + ' [data-entries-retry]').click();
+    await page.locator(CARD + ' tbody tr').first().waitFor();
+    ok('lead entries: Retry loads the list, and focus stays on the card', (await cardRows(page)).length === 9 && await page.evaluate(q => !!document.activeElement.closest(q), CARD));
+    await page.evaluate(() => Proto.dropGets('lead-entries'));
+    await filter(page, 'Test', 1);
+    await page.locator(`${CARD} .lseg`).getByRole('button', { name: 'All', exact: true }).click();
+    await page.locator(`${CARD} .lseg`).getByRole('button', { name: 'Blocked', exact: true }).click();
+    await page.waitForFunction(q => document.querySelectorAll(q + ' tbody tr').length === 3, CARD); await page.waitForTimeout(600);
+    ok('lead entries: a slow answer never replaces the filter chosen after it', (await cardRows(page)).length === 3);
+    await ctx.close();
+  }
+  // Paging as on the log, and more than the answer carries.
+  {
+    const s = site({ filler: 31, le: { cut: true } });
+    const { ctx, page } = await open(1440, 900, s, { url: url('forms') });
+    await page.waitForSelector(CARD + ' tbody tr');
+    const shown = async () => (await cardRows(page)).filter(x => !x.hidden).length, count = () => page.locator(CARD + ' .pg-leads-count').innerText();
+    ok('lead entries: 25 entries show first, with the count', await shown() === 25 && await count() === 'Showing 25 of 40 entries, newest first.', await count());
+    ok('lead entries: when the answer is cut, the card says only the newest are listed', /Only the newest 40 are listed/.test(await page.locator(CARD).innerText()), await page.locator(CARD).innerText().then(t => t.slice(-200)));
+    await page.locator(CARD).getByRole('button', { name: 'Show 15 more' }).click();
+    ok('lead entries: Show more adds the rest and goes away', await shown() === 40 && await count() === 'Showing 40 of 40 entries, newest first.' && await page.locator(CARD + ' [data-leads-more]').count() === 0, await count());
+    await page.locator(CARD).getByRole('button', { name: 'Name', exact: true }).click(); await page.waitForTimeout(50);
+    ok('lead entries: sorting keeps every row showing and drops newest first', await shown() === 40 && await count() === 'Showing 40 of 40 entries.', await count());
+    await ctx.close();
+    const u = await open(1440, 900, site(), { url: url('forms') }); await u.page.waitForSelector(CARD + ' tbody tr');
+    ok('lead entries: a whole answer says nothing about being cut', !/Only the newest/.test(await u.page.locator(CARD).innerText())); await u.ctx.close();
+  }
+  for (const [name, w, h, scheme] of SHOTS) {
+    const { ctx, page } = await open(w, h, site({ plain: true }), { url: url('forms'), scheme });
+    await page.waitForSelector(CARD + ' tbody tr'); await page.waitForTimeout(450);
+    if (scheme === 'dark') { const v = await axe(page); ok('lead entries: axe on Forms with the card, dark: 0 violations', !v.length, v.join('; ')); }
+    await page.evaluate(q => document.querySelector(q).scrollIntoView({ block: 'start' }), CARD); await page.waitForTimeout(100);
+    await shot(page, `entries-card-${name}`);
+    await ctx.close();
+  }
+  for (const w of [900, 390, 320]) {
+    const { ctx, page } = await open(w, 844, site(), { url: url('forms') });
+    await page.waitForSelector(CARD + ' tbody tr'); await page.waitForTimeout(300);
+    const a = await wide(page); ok(`lead entries: at ${w}px the card does not scroll the page sideways`, fits(a), JSON.stringify(a));
+    await ctx.close();
+  }
 }
