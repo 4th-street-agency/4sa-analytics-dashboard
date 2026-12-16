@@ -4,10 +4,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-ignore: plain JS module without types
 import { migrate } from '../db/migrate.mjs';
-import { cleanText, saveLeadEntry, type LeadEntryInput } from '../server/lead-entries.ts';
+import { collect } from '../server/collect.ts';
+import { cleanText, entryCleanup, saveLeadEntry, type LeadEntryInput } from '../server/lead-entries.ts';
+import { handle } from '../server/router.ts';
 import * as index from '../server/index.ts';
 import type { Env, Query } from '../server/shared.ts';
-import { makeEnv, newDb, NOW, type Clock } from './helpers.ts';
+import { beacon, id, makeEnv, newDb, NOW, signIn, SITE, type Clock } from './helpers.ts';
 
 const CRON = 'cron-secret-value';
 const REF_A = '3F2504E0-4F89-41D3-9A0C-0305E82C3301', REF_B = '7d444840-9dc0-41d1-b245-5ffdce74fad2';
@@ -187,4 +189,213 @@ test('a database that refuses, hangs or is not migrated never fails the form, an
   const { q, env } = await setup();
   await q(`DROP TABLE a_lead_entries`);
   assert.deepEqual(await saveLeadEntry(env, dana), { saved: false, reason: 'not_migrated' });
+});
+
+// ---------- Reading ----------
+
+const DAY = 86_400_000;
+/** A site with a signed-in person, and shortcuts for the events and answers these tests use. */
+async function site(over: Partial<Env> = {}) {
+  const s = await setup(over), cookie = await signIn(s.env);
+  const call = async (path: string, init: RequestInit = {}, jar = cookie) => {
+    // data and leads have route files of their own on a site, so the catch-all does not know them.
+    const route = path.startsWith('data?') ? index.data : path.startsWith('leads?') ? index.leads : handle;
+    const res = await route(new Request(`${SITE}/admin/api/${path}`, { ...init, headers: { cookie: jar, ...(init.headers || {}) } }), s.env);
+    return { status: res.status, body: JSON.parse(await res.text().then(t => (t.startsWith('{') ? t : '{}'))) as any };
+  };
+  /** One form lead from visitor n, at the clock's time. */
+  const lead = async (n: number, lead_ref?: string, extra: Record<string, unknown> = {}) => {
+    const who = { visitor: id(n, 'v'), session: id(n, 's'), path: '/contact', ...extra };
+    assert.equal((await collect(beacon({ type: 'pageview', ...who, path: '/' }, { ip: `203.0.113.${n}` }), s.env)).status, 204);
+    assert.equal((await collect(beacon({ type: 'lead', ...who, lead_kind: 'form', lead_target: 'contact', lead_ref }, { ip: `203.0.113.${n}` }), s.env)).status, 204);
+  };
+  const at = (ms: number) => { s.clock.now = new Date(NOW.getTime() + ms); };
+  const leads = async (query = `from=2026-10-01&to=2026-10-21`) => { const r = await call(`data?${query}`); assert.equal(r.status, 200); return r.body.leads; };
+  const list = async (query = `from=2026-10-01&to=2026-10-21`) => { const r = await call(`lead-entries?${query}`); assert.equal(r.status, 200, JSON.stringify(r.body)); return r.body; };
+  /** Names on the lead log, oldest lead first; '' for a lead with no entry. */
+  const names = async (query?: string) => (await leads(query)).log.map((l: any) => l.entry?.name ?? '').reverse();
+  return { ...s, cookie, call, lead, at, leads, list, names };
+}
+const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+test('two people in the same second on one page each get their own name, whichever arrives first', async () => {
+  const s = await site();
+  await s.lead(1, uuid(1));
+  await saveLeadEntry(s.env, { ...dana, ref: uuid(1) });
+  await saveLeadEntry(s.env, { ...sam, ref: uuid(2), company: '' });
+  await s.lead(2, uuid(2).toUpperCase());
+  await s.lead(3);
+  const L = await s.leads(), rows = (await s.list()).entries;
+  const of = (name: string) => rows.find((r: any) => r.name === name);
+  assert.deepEqual(L.log.map((l: any) => l.entry), [undefined, { id: of('Sam Cole').id, name: 'Sam Cole', company: '' }, { id: of('Dana Reed').id, name: 'Dana Reed', company: 'Sample Co' }]);
+  assert.ok(!('entry' in L.log[0]), 'a lead with no entry has no such key');
+  assert.deepEqual([L.entries, L.entryCleanup, L.total], [true, null, 3]);
+});
+
+test('the list: newest first, with the fields of the contract, filtered by status and period', async () => {
+  const s = await site();
+  s.at(-2 * DAY);
+  await saveLeadEntry(s.env, { ...dana, ref: uuid(1), status: 'blocked_filter', rule: 'links' });
+  await saveLeadEntry(s.env, { ...dana, ref: uuid(2), status: 'blocked_turnstile', rule: 'timeout' });
+  s.at(-DAY);
+  await saveLeadEntry(s.env, { ...dana, ref: uuid(3), status: 'test', lastName: '' });
+  s.at(0);
+  await s.lead(4, uuid(4));
+  await saveLeadEntry(s.env, { ...dana, ref: uuid(4) });
+  await saveLeadEntry(s.env, { ...sam, ref: uuid(5) });
+  const all = await s.list();
+  assert.deepEqual([all.ok, all.count, all.cut], [true, 5, false]);
+  assert.deepEqual(all.entries.map((r: any) => [r.status, r.name, r.matched, r.shared]), [['accepted', 'Sam Cole', false, false], ['accepted', 'Dana Reed', true, false], ['test', 'Dana', false, false], ['blocked_turnstile', '', false, false], ['blocked_filter', 'Dana Reed', false, false]]);
+  const last = all.entries[4];
+  assert.deepEqual(last, { id: last.id, when: 'Oct 19, 12:00 PM', t: NOW.getTime() - 2 * DAY, status: 'blocked_filter', rule: 'links', form: 'contact', name: 'Dana Reed', company: 'Sample Co', page: '/contact', matched: false, shared: false });
+  assert.equal(typeof last.id, 'string');
+  const n = async (query: string) => (await s.list(query)).entries.length;
+  const span = 'from=2026-10-01&to=2026-10-21';
+  assert.deepEqual([await n(`${span}&status=accepted`), await n(`${span}&status=blocked`), await n(`${span}&status=test`), await n(`${span}&status=all`)], [2, 2, 1, 5]);
+  assert.equal(await n('from=2026-10-20&to=2026-10-20'), 1);
+  assert.equal(await n('p=28'), 3, 'p ends yesterday, as on every page');
+  assert.equal(await n(`${span}&env=preview`), 0);
+  for (const bad of ['status=spam', 'from=2026-10-20', 'p=0', 'env=x']) { const r = await s.call(`lead-entries?${bad}`); assert.deepEqual([r.status, r.body.ok, typeof r.body.message], [400, false, 'string'], bad); }
+});
+
+test('the list stops at 500 and says there are more', async () => {
+  const s = await site();
+  await s.q(`INSERT INTO a_lead_entries (env, ref, status, created_at, first_name) SELECT 'production', 'r' || n, 'accepted', $1::timestamptz - n * interval '1 second', 'N' || n FROM generate_series(1, 501) n`, [NOW.toISOString()]);
+  const r = await s.list();
+  assert.deepEqual([r.entries.length, r.count, r.cut, r.entries[0].name, r.entries[499].name], [500, 501, true, 'N1', 'N500']);
+});
+
+test('one entry by id has the message, the answers and the lead it belongs to', async () => {
+  const s = await site();
+  await s.lead(1, uuid(1), { referrer_host: 'google.com', utm_source: 'google', utm_medium: 'cpc', utm_campaign: 'fall' });
+  await saveLeadEntry(s.env, { ...dana, ref: uuid(1), firstName: '<img src=x onerror=alert(1)>' });
+  await saveLeadEntry(s.env, { ...sam, ref: uuid(2), status: 'blocked_turnstile' });
+  const list = (await s.list()).entries, log = (await s.leads()).log[0];
+  const one = await s.call(`lead-entries?id=${list[1].id}`);
+  assert.deepEqual([one.status, one.body], [200, { ok: true, entry: {
+    ...list[1], message: 'We need a studio.\nTwo days in March.', answers: [{ label: 'Budget', answer: '$12,500' }], deployment: 'abc123', layout: 'two-step',
+    lead: { id: log.id, when: 'Oct 21, 12:00 PM', source: log.source, medium: log.medium, campaign: 'fall', device: 'Phone', landing: '/' }
+  } }]);
+  assert.equal(one.body.entry.name, '<img src=x onerror=alert(1)> Reed', 'text is answered as it was typed; the page shows it as text');
+  const bot = (await s.call(`lead-entries?id=${list[0].id}`)).body.entry;
+  assert.deepEqual([bot.name, bot.page, bot.message, bot.answers, bot.deployment, bot.layout, bot.lead], ['', '', '', [], '', '', null]);
+  assert.equal((await s.call('lead-entries?id=999')).status, 404);
+  for (const bad of ['0', 'abc', '1;2', '-1', '9'.repeat(30)]) assert.equal((await s.call(`lead-entries?id=${encodeURIComponent(bad)}`)).status, 400, bad);
+});
+
+test('a shared ID, a blocked or test entry, and a second lead with the ID get no name', async () => {
+  const s = await site();
+  // The same ID on two leads: the earliest only, also when a period leaves the earliest out.
+  s.at(-5 * DAY); await s.lead(1, uuid(1)); await saveLeadEntry(s.env, { ...dana, ref: uuid(1) });
+  s.at(-DAY); await s.lead(2, uuid(1));
+  s.at(0);
+  assert.deepEqual(await s.names(), ['Dana Reed', '']);
+  assert.deepEqual(await s.names('from=2026-10-20&to=2026-10-20'), [''], 'the second lead does not take the name over');
+  for (const [n, status] of [[3, 'blocked_filter'], [4, 'blocked_turnstile'], [5, 'test']] as const) { await s.lead(n, uuid(n)); await saveLeadEntry(s.env, { ...sam, ref: uuid(n), status }); }
+  assert.deepEqual(await s.names(), ['Dana Reed', '', '', '', '']);
+  // A second person on the first ID: the name that was there goes too, and both are in the list.
+  await saveLeadEntry(s.env, { ...sam, ref: uuid(1) });
+  assert.deepEqual(await s.names(), ['', '', '', '', '']);
+  const rows = (await s.list('from=2026-10-01&to=2026-10-21&status=accepted')).entries;
+  assert.deepEqual(rows.map((r: any) => [r.name, r.matched, r.shared]), [['Sam Cole', false, true], ['Dana Reed', false, true]]);
+  assert.equal((await s.call(`lead-entries?id=${rows[1].id}`)).body.entry.lead, null);
+});
+
+test('an entry of another environment, or a call with its ID, names no lead', async () => {
+  const s = await site();
+  await collect(beacon({ type: 'lead', visitor: id(1, 'v'), session: id(1, 's'), path: '/contact', lead_kind: 'form', lead_ref: uuid(1) }), { ...s.env, VERCEL_ENV: 'preview' });
+  await saveLeadEntry(s.env, { ...dana, ref: uuid(1) });
+  const p = await s.leads('from=2026-10-01&to=2026-10-21&env=preview');
+  assert.deepEqual([p.log.length, 'entry' in p.log[0], p.entries], [1, false, false]);
+  assert.equal((await s.list()).entries[0].matched, false);
+  await s.q(`UPDATE a_events SET env = 'production', lead_kind = 'call'`);
+  assert.deepEqual([(await s.names()), (await s.list()).entries[0].matched], [[''], false]);
+});
+
+test('a lead removed from the figures keeps its name in the removed list', async () => {
+  const s = await site();
+  await s.lead(1, uuid(1)); await saveLeadEntry(s.env, { ...dana, ref: uuid(1) });
+  const before = (await s.leads()).log[0];
+  const put = await s.call(`leads?id=${before.id}`, { method: 'PUT', headers: { origin: SITE, 'content-type': 'application/json' }, body: '{"removed":true}' });
+  assert.equal(put.status, 200);
+  const L = await s.leads();
+  assert.deepEqual([L.total, L.removed[0].entry], [0, before.entry]);
+  await s.lead(2);
+  await s.q(`INSERT INTO a_lead_removals (event_id, removed_by) SELECT max(id), 'person@sample.test' FROM a_events`);
+  assert.ok(!('entry' in (await s.leads()).removed[0]));
+});
+
+test('an entry 90 days old is in no answer, even when the cleanup never ran', async () => {
+  const s = await site();
+  const ages = [89, 89.99, 90.01, 91];
+  for (const [i, age] of ages.entries()) { s.at(-age * DAY); await s.lead(i + 1, uuid(i + 1)); await saveLeadEntry(s.env, { ...dana, ref: uuid(i + 1), firstName: `Day${Math.floor(age)}` }); }
+  s.at(0);
+  const span = 'from=2026-07-01&to=2026-10-21';
+  const ids = (await s.q(`SELECT id FROM a_lead_entries ORDER BY id`)).map(r => String(r.id));
+  assert.deepEqual((await s.list(span)).entries.map((r: any) => r.name), ['Day89 Reed', 'Day89 Reed']);
+  assert.equal((await s.list(span)).count, 2);
+  assert.deepEqual(await s.names(span), ['', '', 'Day89 Reed', 'Day89 Reed']);
+  assert.deepEqual(await Promise.all(ids.map(async i => (await s.call(`lead-entries?id=${i}`)).status)), [200, 200, 404, 404]);
+  await s.q(`DELETE FROM a_lead_entries WHERE created_at > $1::timestamptz`, [new Date(NOW.getTime() - 90 * DAY).toISOString()]);
+  const L = await s.leads(span);
+  assert.deepEqual([L.entries, L.entryCleanup], [false, { lastOk: null }], 'nothing to show, and the warning still says rows are left');
+});
+
+test('deleting an entry takes the name off and keeps the lead', async () => {
+  const s = await site();
+  await s.lead(1, uuid(1)); await s.lead(2, uuid(1)); await s.lead(3, uuid(3));
+  await saveLeadEntry(s.env, { ...dana, ref: uuid(1) }); await saveLeadEntry(s.env, { ...sam, ref: uuid(3) });
+  const one = (await s.list()).entries.find((r: any) => r.name === 'Dana Reed').id;
+  const del = (q: string, headers: Record<string, string> = { origin: SITE }, jar?: string) => s.call(`lead-entries?${q}`, { method: 'DELETE', headers }, jar);
+  assert.equal((await del(`id=${one}`, { origin: 'https://elsewhere.test' })).status, 403);
+  assert.equal((await del(`id=${one}`, { origin: SITE }, 'x=1')).status, 401);
+  assert.equal((await del('id=')).status, 400);
+  assert.equal((await s.list()).count, 2, 'a refused delete deletes nothing');
+  assert.deepEqual(await del(`id=${one}`), { status: 200, body: { ok: true } });
+  const gone = await del(`id=${one}`);
+  assert.deepEqual([gone.status, gone.body.ok, typeof gone.body.message], [404, false, 'string']);
+  assert.equal((await s.call(`lead-entries?id=${one}`)).status, 404);
+  assert.deepEqual([(await s.leads()).total, await s.names()], [3, ['', '', 'Sam Cole']]);
+  assert.deepEqual((await s.q(`SELECT lead_ref FROM a_events WHERE type = 'lead' ORDER BY id`)).map(r => r.lead_ref), [null, null, uuid(3)], 'the ID goes from every lead that carried it');
+});
+
+test('signed out is 401, and another method is 405', async () => {
+  const s = await site();
+  for (const p of ['lead-entries', 'lead-entries?id=1']) assert.equal((await s.call(p, {}, 'x=1')).status, 401);
+  for (const method of ['POST', 'PUT']) assert.equal((await s.call('lead-entries', { method, headers: { origin: SITE } })).status, 405);
+});
+
+test('before the migration the pages work, the list is empty and one entry is 404', async () => {
+  for (const drop of [[`DROP TABLE a_lead_entries`], [`ALTER TABLE a_events DROP COLUMN lead_ref`], [`DROP TABLE a_lead_entries`, `ALTER TABLE a_events DROP COLUMN lead_ref`]]) {
+    const s = await site();
+    await s.lead(1);
+    for (const d of drop) await s.q(d);
+    const L = await s.leads();
+    assert.deepEqual([L.total, L.entries, L.entryCleanup, 'entry' in L.log[0]], [1, false, null, false]);
+    assert.deepEqual(await s.list(), { ok: true, count: 0, cut: false, entries: [] });
+    assert.equal((await s.call('lead-entries?id=1')).status, 404);
+    assert.equal((await s.call('lead-entries?id=1', { method: 'DELETE', headers: { origin: SITE } })).status, 404);
+  }
+});
+
+test('the cleanup warning: quiet while nothing is old, and on when the last clean run is missing, old or left rows', async () => {
+  const { q } = await newDb();
+  const is = (env = 'production') => entryCleanup(q, env, NOW);
+  const ago = (h: number) => new Date(NOW.getTime() - h * 3_600_000).toISOString();
+  const job = (lastOk: string | null, more: boolean) => q(`INSERT INTO a_jobs (id, last_ok_at, more) VALUES ('entry-retention', $1::timestamptz, $2::bool) ON CONFLICT (id) DO UPDATE SET last_ok_at = EXCLUDED.last_ok_at, more = EXCLUDED.more`, [lastOk, more]);
+  const entry = (h: number) => q(`INSERT INTO a_lead_entries (env, status, created_at) VALUES ('production', 'accepted', $1::timestamptz)`, [ago(h)]);
+  assert.equal(await is(), null, 'no entries');
+  await entry(47);
+  assert.equal(await is(), null, 'every entry is newer than 48 hours');
+  await entry(49);
+  assert.deepEqual(await is(), { lastOk: null }, 'it never ran');
+  assert.equal(await is('preview'), null);
+  await job(ago(47), false);
+  assert.equal(await is(), null);
+  await job(ago(49), false);
+  assert.deepEqual(await is(), { lastOk: ago(49) });
+  await job(ago(1), true);
+  assert.deepEqual(await is(), { lastOk: ago(1) }, 'rows were left behind');
+  await q(`UPDATE a_jobs SET last_ok_at = NULL, more = false`);
+  assert.deepEqual(await is(), { lastOk: null });
 });

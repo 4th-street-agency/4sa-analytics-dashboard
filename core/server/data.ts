@@ -6,6 +6,7 @@
 // Attribution: each visitor counts once, under the source of their first event in the window. Their leads in
 // the window are credited to that same source, so sources, channels and mediums each sum to visitors and leads.
 import { AI_NAMES, aiPlatform, mediumOf, sourceOf } from './classify.ts';
+import { entriesForLeads } from './lead-entries.ts';
 import { ConfigError, db, guard, json, nowOf, requestHosts, sessionEmail, signedOut, text, type Env, type Query, type Row } from './shared.ts';
 
 export const SMALL = 20;
@@ -127,7 +128,7 @@ export function windowOf(url: URL, now: Date, tz: string): Window | string {
 // A mailto link with no address before the "?" (mailto:?subject=...) shares the page; it never reached the business,
 // so it is not an email lead and is left out of every read, including rows stored before the tracker skipped them.
 // A lead someone removed in the dashboard (a_lead_removals) is left out the same way, until it is restored.
-const DAYS = `ts >= (($2::date)::timestamp AT TIME ZONE $4::text)
+export const DAYS = `ts >= (($2::date)::timestamp AT TIME ZONE $4::text)
     AND ts < ((($3::date) + 1)::timestamp AT TIME ZONE $4::text)`;
 export const WINDOW = `env = $1::text AND NOT is_test AND (NOT is_internal OR $5::bool)
     AND ${DAYS}
@@ -293,7 +294,8 @@ function tally<T>(rows: T[], key: (r: T) => string, n: (r: T) => number = () => 
 }
 const desc = (m: Map<string, number>) => [...m.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
 
-function whenText(local: string, endYear: string): string {
+/** 'Oct 20, 3:30 PM' for a local 'YYYY-MM-DD HH24:MI', with the year when it is not endYear. */
+export function whenText(local: string, endYear: string): string {
   const [date, time] = local.split(' ') as [string, string];
   const h = +time.slice(0, 2), m = time.slice(3, 5);
   return `${shortDay(date)}${date.slice(0, 4) !== endYear ? ', ' + date.slice(0, 4) : ''}, ${h % 12 || 12}:${m} ${h < 12 ? 'AM' : 'PM'}`;
@@ -453,17 +455,20 @@ export async function data(request: Request, env: Env): Promise<Response> {
     // ?internal=1 counts the team's and the client's own visits too. Off by default.
     const internal = url.searchParams.get('internal') === '1';
     const q = db(env), kinds = leadKinds(env);
-    const [cur, prev, fun, last, hidden, removed] = await Promise.all([
+    const [cur, prev, fun, last, hidden, removed, entries] = await Promise.all([
       windowData(q, envParam, w.from, w.to, tz, internal, kinds),
       windowData(q, envParam, w.prevFrom, w.prevTo, tz, internal, kinds),
       funnels(q, envParam, w, tz, internal, kinds),
       q(`SELECT max(ts) AS t FROM a_events WHERE env = $1::text AND NOT is_test`, [envParam]),
       q(`SELECT count(DISTINCT visitor)::int AS visitors, (count(*) FILTER (WHERE type = 'lead' AND lead_kind = ANY($5::text[])))::int AS leads
          FROM a_events WHERE ${WINDOW.replace('(NOT is_internal OR $5::bool)', 'is_internal')}`, [envParam, w.from, w.to, tz, kinds]),
-      q(REMOVED_SQL, [envParam, w.from, w.to, tz, internal])
+      q(REMOVED_SQL, [envParam, w.from, w.to, tz, internal]),
+      entriesForLeads(q, envParam, w, tz, now)
     ]);
     const d = build(w, tz, cur, prev, kinds);
     const year = w.to.slice(0, 4);
+    // Who sent the form, on the leads a form entry belongs to (lead-entries.ts). The other leads have no entry key.
+    const named = <T extends { id: string }>(l: T) => { const entry = entries.byLead.get(l.id); return entry ? { ...l, entry } : l; };
     // Leads removed in the dashboard, with who removed them, so the lead log can restore them.
     const removedLeads = removed.map(r => ({
       id: String(r.id), when: whenText(String(r.local), year), type: KIND_NAME[String(r.lead_kind)] || 'Form', page: String(r.path || ''),
@@ -474,7 +479,7 @@ export async function data(request: Request, env: Env): Promise<Response> {
     const site = { name: env.site?.name || env.site?.domain || host, domain: env.site?.domain || host, timezone: tz, ...(env.site?.color ? { color: env.site.color } : {}) };
     return json({
       ...d,
-      leads: { ...d.leads, removed: removedLeads },
+      leads: { ...d.leads, log: d.leads.log.map(named), removed: removedLeads.map(named), entries: entries.any, entryCleanup: entries.cleanup },
       traffic: { ...d.traffic, funnels: fun },
       settings: { site },
       meta: {

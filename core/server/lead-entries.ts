@@ -11,7 +11,21 @@
 //   the same details, or a bot check row  a retry: nothing changes
 //   other details                         the site used one ID for two people: the new row has no ID, both are marked
 //                                         ref_shared, neither names a lead, and the answer says ref_reused
-import { db, nowOf, REF, type Env, type Query } from './shared.ts';
+//
+// Reading, signed in only:
+//   GET    /admin/api/lead-entries?p=28 or ?from=&to=   the period's entries, newest first, at most 500. Optional &status=accepted,
+//          blocked or test, and &env= as on /admin/api/data. { ok, count, cut, entries }: count is every entry that fits,
+//          cut says the list holds fewer
+//   GET    /admin/api/lead-entries?id=ID                one entry with its message, answers and lead. { ok, entry }, or 404
+//   DELETE /admin/api/lead-entries?id=ID                deletes it for good and takes its ID off the lead, which still counts.
+//          { ok: true }, or 404 when it is gone. Same origin and canRemoveLeads
+//   A refusal is { ok: false, message }. Before the migration the list is empty.
+// An entry names a lead when it is accepted, its ID was used once (not ref_shared), and it is under 90 days old. The lead is
+// the earliest form lead with that ID in the same environment (LEAD below, the only place this rule is written). Nothing 90
+// days old is in any answer, whether or not the cleanup ran.
+import { attr, DAYS, localDate, timezone, whenText, windowOf, type Window } from './data.ts';
+import { canRemoveLeads } from './permissions.ts';
+import { db, guard, json, nowOf, REF, sameOrigin, sessionEmail, signedOut, type Env, type Query, type Row } from './shared.ts';
 
 export { REF };
 export type EntryStatus = 'accepted' | 'blocked_filter' | 'blocked_turnstile' | 'test';
@@ -145,3 +159,143 @@ export async function saveLeadEntry(env: Env, entry: LeadEntryInput): Promise<Sa
     return { saved: false, reason: 'failed' };
   } finally { clearTimeout(timer); }
 }
+
+// ---------- Reading ----------
+
+const DAY_MS = 86_400_000;
+export const SHOWN_DAYS = 90;
+const LIST_MAX = 500;
+const shownFrom = (now: Date) => new Date(now.getTime() - SHOWN_DAYS * DAY_MS).toISOString();
+
+/** The lead an entry (n) belongs to, as l. Every column of l is null when there is none. */
+const LEAD = `LEFT JOIN LATERAL (SELECT e.* FROM a_events e WHERE n.status = 'accepted' AND NOT n.ref_shared
+    AND e.env = n.env AND e.lead_ref = n.ref AND e.type = 'lead' AND e.lead_kind = 'form' ORDER BY e.ts, e.id LIMIT 1) l ON true`;
+const localTime = (col: string) => `to_char(${col} AT TIME ZONE $4::text, 'YYYY-MM-DD HH24:MI')`;
+
+const nameOf = (r: Row) => [r.first_name, r.last_name].filter(Boolean).join(' ');
+const str = (v: unknown) => (v == null ? '' : String(v));
+
+export interface LeadName { id: string; name: string; company: string }
+export interface EntriesForLeads { any: boolean; byLead: Map<string, LeadName>; cleanup: Cleanup }
+
+/** For /admin/api/data: the entry of each lead in the period, by lead id. A site with no entries table gets none. */
+export async function entriesForLeads(q: Query, env: string, w: Window, tz: string, now: Date): Promise<EntriesForLeads> {
+  try {
+    const [any, rows, cleanup] = await Promise.all([
+      q(`SELECT EXISTS (SELECT 1 FROM a_lead_entries WHERE env = $1::text AND created_at > $2::timestamptz) AS any`, [env, shownFrom(now)]),
+      q(`SELECT l.id AS lead_id, n.id, n.first_name, n.last_name, n.company FROM a_lead_entries n ${LEAD}
+         WHERE n.env = $1::text AND n.created_at > $5::timestamptz AND ${DAYS.replace(/\bts\b/g, 'l.ts')}`, [env, w.from, w.to, tz, shownFrom(now)]),
+      entryCleanup(q, env, now)
+    ]);
+    return { any: !!any[0]?.any, byLead: new Map(rows.map(r => [String(r.lead_id), { id: String(r.id), name: nameOf(r), company: str(r.company) }])), cleanup };
+  } catch (err) {
+    if (!notMigrated(err)) throw err;
+    return { any: false, byLead: new Map(), cleanup: null };
+  }
+}
+
+export interface EntryRow {
+  id: string; when: string; t: number; status: EntryStatus; rule: string; form: string; name: string; company: string; page: string;
+  matched: boolean; shared: boolean;
+}
+export interface EntryLead { id: string; when: string; source: string; medium: string; campaign: string; device: string; landing: string }
+/** An entry with everything it holds. at is the local time as 'YYYY-MM-DD HH:MM'. */
+export interface FullEntry { row: EntryRow; at: string; message: string; answers: Array<{ label: string; answer: string }>; deployment: string; layout: string; lead: EntryLead | null }
+
+// The lead's source is the one its own visit came from. landing is the first page of that visit.
+const FIELDS = `n.id, n.status, n.rule, n.form, n.first_name, n.last_name, n.company, n.path, n.ref_shared, n.message, n.answers, n.deployment, n.layout,
+  n.created_at, ${localTime('n.created_at')} AS local, l.id AS lead_id, ${localTime('l.ts')} AS lead_local, l.path AS lead_path, l.channel, l.referrer_host,
+  l.utm_source, l.utm_medium, l.utm_campaign, l.device,
+  (SELECT p.path FROM a_events p WHERE p.env = l.env AND p.session = l.session AND p.type = 'pageview' ORDER BY p.ts, p.id LIMIT 1) AS landing`;
+
+function entryOf(r: Row, year: string): FullEntry {
+  const a = r.lead_id == null ? null : attr(r as unknown as Parameters<typeof attr>[0]);
+  return {
+    row: {
+      id: String(r.id), when: whenText(String(r.local), year), t: new Date(r.created_at as string).getTime(), status: r.status as EntryStatus,
+      rule: str(r.rule), form: str(r.form), name: nameOf(r), company: str(r.company), page: str(r.path), matched: !!a, shared: !!r.ref_shared
+    },
+    at: String(r.local), message: str(r.message), answers: (r.answers || []) as FullEntry['answers'], deployment: str(r.deployment), layout: str(r.layout),
+    lead: a && {
+      id: String(r.lead_id), when: whenText(String(r.lead_local), year), source: a.source, medium: a.medium, campaign: a.campaign,
+      device: str(r.device), landing: str(r.landing ?? r.lead_path)
+    }
+  };
+}
+
+/** What a status filter keeps. */
+export const ENTRY_FILTERS: Record<string, readonly EntryStatus[]> = {
+  all: ['accepted', 'blocked_filter', 'blocked_turnstile', 'test'], accepted: ['accepted'], blocked: ['blocked_filter', 'blocked_turnstile'], test: ['test']
+};
+
+/** The period's entries, newest first. count is every one that fits, cut says the list holds fewer. Throws before the migration. */
+export async function listEntries(q: Query, env: string, w: Window, tz: string, statuses: readonly EntryStatus[], limit: number, now: Date): Promise<{ count: number; cut: boolean; entries: FullEntry[] }> {
+  const rows = await q(`SELECT ${FIELDS}, n.total FROM (SELECT *, count(*) OVER ()::int AS total FROM a_lead_entries n
+      WHERE env = $1::text AND created_at > $5::timestamptz AND status = ANY($6::text[]) AND ${DAYS.replace(/\bts\b/g, 'created_at')}
+      ORDER BY created_at DESC, id DESC LIMIT $7::int) n ${LEAD} ORDER BY n.created_at DESC, n.id DESC`,
+    [env, w.from, w.to, tz, shownFrom(now), statuses, limit]);
+  const count = Number(rows[0]?.total ?? 0);
+  return { count, cut: count > rows.length, entries: rows.map(r => entryOf(r, w.to.slice(0, 4))) };
+}
+
+export type Cleanup = { lastOk: string | null } | null;
+const CLEANUP_LATE_MS = 48 * 3_600_000;
+/** Not null when old entries are not being deleted: some entry is over 48 hours old, and the entry-retention job has not had
+ *  a clean run in 48 hours or left rows behind. lastOk is that job's last clean run. Throws before the migration. */
+export async function entryCleanup(q: Query, env: string, now: Date): Promise<Cleanup> {
+  const late = new Date(now.getTime() - CLEANUP_LATE_MS);
+  const r = (await q(`SELECT EXISTS (SELECT 1 FROM a_lead_entries WHERE env = $1::text AND created_at < $2::timestamptz) AS old, j.last_ok_at, j.more
+    FROM (SELECT 1) one LEFT JOIN a_jobs j ON j.id = 'entry-retention'`, [env, late.toISOString()]))[0];
+  const last = r?.last_ok_at ? new Date(r.last_ok_at as string) : null;
+  return r?.old && (!last || last < late || r.more) ? { lastOk: last && last.toISOString() } : null;
+}
+
+// ---------- The route ----------
+
+const ID = /^[1-9]\d{0,17}$/;
+const GONE = 'That entry no longer exists. Reload the page.';
+const no = (message: string, status: number) => json({ ok: false, message }, status);
+
+export async function leadEntries(request: Request, env: Env): Promise<Response> {
+  return guard(async () => {
+    const del = request.method === 'DELETE';
+    if (!del && request.method !== 'GET') return json({ ok: false, message: 'Use GET or DELETE.' }, 405, { allow: 'GET, DELETE' });
+    if (del && !sameOrigin(request)) return no('Delete entries from the dashboard page.', 403);
+    const email = await sessionEmail(request, env);
+    if (!email) return signedOut();
+    if (del && !canRemoveLeads(email)) return no('You cannot delete entries.', 403);
+
+    const url = new URL(request.url), id = url.searchParams.get('id'), tz = timezone(env), now = nowOf(env), q = db(env);
+    if ((del || id !== null) && !ID.test(id || '')) return no('Say which entry, as ?id=.', 400);
+    if (del) {
+      // One statement, so the row and the ID on its lead go together. The lead itself stays.
+      const gone = await q(`WITH gone AS (DELETE FROM a_lead_entries WHERE id = $1::bigint RETURNING env, ref),
+          freed AS (UPDATE a_events e SET lead_ref = NULL FROM gone WHERE e.env = gone.env AND e.lead_ref = gone.ref)
+        SELECT 1 FROM gone`, [id]).catch(orNone);
+      return gone.length ? json({ ok: true }) : no(GONE, 404);
+    }
+    if (id !== null) {
+      const r = (await q(`SELECT ${FIELDS.replaceAll('$4', '$2')} FROM a_lead_entries n ${LEAD} WHERE n.id = $1::bigint AND n.created_at > $3::timestamptz`, [id, tz, shownFrom(now)]).catch(orNone))[0];
+      if (!r) return no(GONE, 404);
+      const { row, message, answers, deployment, layout, lead } = entryOf(r, localYear(now, tz));
+      return json({ ok: true, entry: { ...row, message, answers, deployment, layout, lead } });
+    }
+
+    const of = url.searchParams.get('env') || 'production';
+    if (!['production', 'preview', 'development'].includes(of)) return no('env must be production or preview.', 400);
+    const status = url.searchParams.get('status') || 'all';
+    if (!Object.hasOwn(ENTRY_FILTERS, status)) return no('status must be accepted, blocked or test.', 400);
+    const w = windowOf(url, now, tz);
+    if (typeof w === 'string') return no(w, 400);
+    try {
+      const { count, cut, entries } = await listEntries(q, of, w, tz, ENTRY_FILTERS[status]!, LIST_MAX, now);
+      return json({ ok: true, count, cut, entries: entries.map(e => e.row) });
+    } catch (err) {
+      if (!notMigrated(err)) throw err;
+      return json({ ok: true, count: 0, cut: false, entries: [] });
+    }
+  });
+}
+
+const orNone = (err: unknown): Row[] => { if (notMigrated(err)) return []; throw err; };
+const localYear = (now: Date, tz: string) => localDate(now, tz).slice(0, 4);

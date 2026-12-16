@@ -53,6 +53,9 @@ import { handoff } from './auth.ts';
 // The repository webhook; importing it also registers the daily review-build job.
 import { githubHook } from './github-hook.ts';
 
+// Form entries imports.
+import { leadEntries } from './lead-entries.ts';
+
 // Optimize imports (heatmaps; the heat-retention job registers on import).
 import { heatmaps } from './heat.ts';
 import { ab, abActive } from './ab.ts';
@@ -106,6 +109,9 @@ export const ROUTES: Record<string, Handler> = {
   // Public, POST only: GitHub's webhook. No session and no same-origin check; only the X-Hub-Signature-256 of the raw
   // body under GITHUB_WEBHOOK_SECRET lets a delivery in (github-hook.ts).
   github: githubHook,
+
+  // Form entries: the list, one by ?id=, and DELETE ?id= (lead-entries.ts).
+  'lead-entries': leadEntries,
 
   // Optimize
   heatmaps,
