@@ -31,7 +31,10 @@ export const ENGINES: Engine[] = [
   { id: 'gemini', label: 'Gemini', provider: 'cloro', endpoint: '/gemini/ask', tries: 2, priceMicro: 4800, input: ask },
   { id: 'ai-mode', label: 'Google AI Mode', provider: 'litescrape', endpoint: '/google/ai-mode', tries: 3, priceMicro: 150, input: search },
   { id: 'ai-overview', label: 'Google AI Overviews', provider: 'litescrape', endpoint: '/google/ai-overview', tries: 3, priceMicro: 150, input: search },
-  { id: 'copilot', label: 'Copilot', provider: 'cloro', endpoint: '/copilot/ask', tries: 2, priceMicro: 8000, input: ask }
+  // Bing AI Mode, the AI answer page at bing.com/copilotsearch. cloro closed its Copilot app endpoint (400 MODEL_UNAVAILABLE:
+  // Copilot blocks logged-out sessions) and says to use this one, which answers in the same shape. The id stays 'copilot', so
+  // prompts saved with it keep their engine and the sweep checks them here. Billed like Gemini: 4 credits and 2 for a sync call.
+  { id: 'copilot', label: 'Bing AI Mode', provider: 'cloro', endpoint: '/bing/ai-mode', tries: 2, priceMicro: 4800, input: ask }
 ];
 export const DEFAULT_ENGINES = ['chatgpt', 'gemini', 'ai-mode'];
 export const engineOf = (id: string) => ENGINES.find(e => e.id === id) || null;
@@ -99,11 +102,15 @@ export function readAnswer(output: unknown): Answer | null {
   const raw = (list || []).map(obj).filter((x): x is Record<string, unknown> => !!x);
   const cited = raw.some(x => x.footnote !== true) ? raw.filter(x => x.footnote !== true) : raw;
   const seen = new Set<string>(), sources: Source[] = [], places: string[] = [];
+  // Bing AI Mode names the business behind each listing link in places: [{ title, link }].
+  const listed = new Map((Array.isArray(o.places) ? o.places : []).map(obj).filter((x): x is Record<string, unknown> => !!x).map(x => [str(x.link), str(x.title)] as const).filter(([link, title]) => link && title));
   for (const x of cited.slice().sort((a, b) => (Number(a.position) || 0) - (Number(b.position) || 0))) {
     const url = URL_KEYS.map(k => str(x[k])).find(u => /^https?:\/\//i.test(u)) || '';
     const domain = hostOf(url);
     // A Google AI Mode local card links to a Google viewer page, not to the business: the business is a named brand, not a source.
     if (domain === 'google.com' && /\/searchviewer\//.test(url)) { const t = TITLE_KEYS.map(k => str(x[k])).find(Boolean); if (t) places.push(t.trim()); continue; }
+    // Bing AI Mode cites a business from Bing's own place data by its Bing listing (a search with a local_ypid filter): also a named brand, not a source.
+    if (domain === 'bing.com' && /\/search\?.*local_ypid/i.test(url)) { const t = listed.get(url) || TITLE_KEYS.map(k => str(x[k])).find(Boolean); if (t) places.push(t.trim()); continue; }
     if (!domain || seen.has(url)) continue;
     seen.add(url);
     sources.push({ domain, url: url.slice(0, 500), title: (TITLE_KEYS.map(k => str(x[k])).find(Boolean) || '').slice(0, 200) });

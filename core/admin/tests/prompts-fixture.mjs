@@ -15,7 +15,7 @@ const ENGINES = [
   { id: 'gemini', label: 'Gemini', price: 0.0048, default: true, on: true, health: HEALTH_OK },
   { id: 'ai-mode', label: 'Google AI Mode', price: 0.00015, default: true, on: true, health: { state: 'failing', answered: 2, of: 11, lastError: 'Google AI Mode answered with an error (503).', lastAt: '2026-10-21T13:04:00.000Z' } },
   { id: 'ai-overview', label: 'Google AI Overviews', price: 0.00015, default: false, on: false, health: HEALTH_NEW },
-  { id: 'copilot', label: 'Copilot', price: 0.008, default: false, on: false, health: HEALTH_NEW }
+  { id: 'copilot', label: 'Bing AI Mode', price: 0.0048, default: false, on: false, health: HEALTH_NEW }
 ];
 const SCHEDULE = { cadence: 'weekly', nextDue: '2026-10-28', perPrompt: 0.01055, monthly: { weekly: 0.5029, daily: 3.5297 }, runAll: { prompts: 11, engines: 3, cost: 0.1161 } };
 const settings = (over = {}) => ({ domain: 'sample.test', domainFrom: 'site', brands: ['Sample Co'], country: 'US', cadence: 'weekly', ...over });

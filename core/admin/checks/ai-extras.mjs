@@ -49,7 +49,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
         tiles: [...document.querySelectorAll('.pg-pr .tiles .lab > span:first-child')].length };
     });
     ok('ai-extras: Engines disagree says in one sentence which engines cite and which do not',
-      !!m.dis && /Gemini and AI Mode cite \/faq\. ChatGPT and Copilot do not\./.test(m.dis), String(m.dis));
+      !!m.dis && /Gemini and AI Mode cite \/faq\. ChatGPT and Bing AI Mode do not\./.test(m.dis), String(m.dis));
     ok('ai-extras: Prompt ideas lists the questions, each with an Add button, and the tiles are unchanged', m.ideas && m.ideas.length === 3 && m.adds === 3 && m.tiles === 3, JSON.stringify(m));
     ok('ai-extras: the extras read ai/answers only, and not the period data', s.extraGets.slice().sort().join() === 'divergence,ideas' && !s.hits.some(h => / data\?/.test(h)), s.hits.join(' | '));
     await page.screenshot({ path: path.join(OUT, 'ai-extras-prompts-1440.png'), fullPage: true });
