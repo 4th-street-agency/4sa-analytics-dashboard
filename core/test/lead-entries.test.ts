@@ -65,17 +65,18 @@ test('what may not be stored is refused with a fixed word, before the database i
 
 test('cleanText removes email addresses and phone numbers, and keeps dates, prices and counts', () => {
   const EMAIL = '[email removed]', PHONE = '[phone removed]';
-  for (const a of ['dana@sample.test', 'Dana+x@mail.sample.test', 'DANA@SAMPLE.TEST', "dana.o'reed@sample.test", 'dana @ sample.test', 'dana@gmail', 'dana%40sample.test', 'd\u200bana@sample.test']) {
+  for (const a of ['dana@sample.test', 'Dana+x@mail.sample.test', 'DANA@SAMPLE.TEST', "dana.o'reed@sample.test", 'dana @ sample.test', 'dana@gmail', 'dana%40sample.test', 'd\u200bana@sample.test', 'dana\u200d@sample.test', 'dana(at)sample.test', 'dana [at] sample.test', 'dana (AT) sample (dot) test']) {
     assert.equal(cleanText(a, 200), EMAIL, a);
     assert.equal(cleanText(`Write to ${a}, thanks`, 200), `Write to ${EMAIL}, thanks`, a);
   }
   for (const n of ['614-555-0123', '(614) 555-0123', '+1 614 555 0123', '614.555.0123', '6145550123', '+44 20 7946 0958', '1-614-555-0123', '1 (614) 555 0123', '+1 (614) 555-0123', '614/555-0123',
-    '614\u2011555\u20110123', '614\u00a0555\u00a00123', '\u202d+1 (614) 555-0123\u202c', '614 - 555 - 0123', '020 7946 0958', '01 42 68 53 00', '+33 1 42 68 53 00', '0044 20 7946 0958', '+49 (0)30 12345678', '614-555-0123 ext. 45', '555-0123', '(614) - 555 - 0123', '614 555 01 23', '44 20 7946 0958', '6 1 4 5 5 5 0 1 2 3']) {
+    '614\u2011555\u20110123', '614\u00a0555\u00a00123', '\u202d+1 (614) 555-0123\u202c', '614 - 555 - 0123', '020 7946 0958', '01 42 68 53 00', '+33 1 42 68 53 00', '0044 20 7946 0958', '+49 (0)30 12345678', '614-555-0123 ext. 45', '555-0123', '(614) - 555 - 0123', '614 555 01 23', '44 20 7946 0958', '6 1 4 5 5 5 0 1 2 3',
+    '555 0123', '555.0123', '5550123', '9876 5432', '98765 43210', '614,555,0123', '\uff16\uff11\uff14\uff0d555\uff0d0123', '\uff16\uff11\uff14 555 0123']) {
     assert.equal(cleanText(n, 200), PHONE, n);
     assert.equal(cleanText(`Call ${n}, after lunch`, 200), `Call ${PHONE}, after lunch`, n);
   }
   for (const keep of ['$12,500', '2026-12-16', '10:30', '43215', '3 cameras', '$500-1000', '500-1000 people', '12/16/2026 at 10:30', '2026-12-16 10:30', '01-02-2026 100 guests', '01.02.2026 100 guests', '01/02/2026 100 guests',
-    '$1,250,000', '43215-1234', '1920x1080', '3 rooms, 2 days, 40 people', '@sampleco', '3@50.00', '2025 to 2026', '8am-5pm', '0.5 to 1.5 hours', 'Suite 200, 43215', '10000-25000', '2026-12-16 2026-12-18', '2025 2026 2027', '16 12 2026 1030', '1 000 000']) assert.equal(cleanText(keep, 200), keep);
+    '$1,250,000', '43215-1234', '1920x1080', '3 rooms, 2 days, 40 people', '@sampleco', '3@50.00', '2025 to 2026', '8am-5pm', '0.5 to 1.5 hours', 'Suite 200, 43215', '10000-25000', '2026-12-16 2026-12-18', '2025 2026 2027', '16 12 2026 1030', '1 000 000', '500 1000 people', '2500000', '$5550123', 'Oct 300 2026', '3840 2160', '1920 1080', '2025 2026', '12,500,000', '\u{1F469}\u200d\u{1F3A8}', 'meet (at) noon. Thanks']) assert.equal(cleanText(keep, 200), keep);
   assert.equal(cleanText('dana@sample.test or sam@sample.test, 614-555-0123 / +44 20 7946 0958.', 200), `${EMAIL} or ${EMAIL}, ${PHONE} / ${PHONE}.`);
   assert.equal(cleanText('mailto:dana@sample.test?subject=Hi', 200), `mailto:${EMAIL}?subject=Hi`);
   assert.equal(cleanText('  a\u0000b\r\nc\td  ', 200), 'a b\nc d', 'control characters go, line breaks stay');
@@ -99,7 +100,7 @@ test('text is cut after the addresses are out, and a huge or hostile text is qui
   }
   assert.ok(!/\p{Cs}/u.test(cleanText('x'.repeat(1999) + '\u{1F3A5}', 2000)), 'a character is never cut in half');
   const t0 = performance.now();
-  for (const s of ['a', '1', '1 ', 'a@', 'a.', '(', '+1', '0 ', '%40', '1-', 'a@1.']) cleanText(s.repeat(500_000), 2000);
+  for (const s of ['a', '1', '1 ', 'a@', 'a.', '(', '+1', '0 ', '%40', '1-', 'a@1.', 'a(at)', 'a (at) b (dot) ', '(at', '555 ', '5,5', '\uff16', 'a\u200d']) cleanText(s.repeat(500_000), 2000);
   assert.ok(performance.now() - t0 < 1000, `${performance.now() - t0} ms`);
 });
 
@@ -161,6 +162,23 @@ test('an ID that comes back with other details is marked as shared, and the new 
   assert.deepEqual((await rows()).slice(2).map(r => [r.first_name, r.status, r.ref_shared]), [['Dana', 'blocked_filter', true], ['Sam', 'blocked_filter', true], ['Lee', 'accepted', true]]);
 });
 
+test('a blocked person and another who is accepted on the same ID are both kept, and neither names a lead', async () => {
+  const s = await site();
+  await s.lead(1, REF_A); await saveLeadEntry(s.env, { ...dana, status: 'blocked_filter', rule: 'links' });
+  // The second person's tracker is blocked, so only the first person's lead carries the ID.
+  assert.deepEqual(await saveLeadEntry(s.env, { ...dana, firstName: 'Sam' }), { saved: true, reason: 'ref_reused' });
+  assert.deepEqual(await s.names(), ['']);
+  assert.deepEqual((await s.rows()).map(r => [r.first_name, r.status, r.rule, r.ref_shared]), [['Dana', 'blocked_filter', 'links', true], ['Sam', 'accepted', null, true]]);
+  // No name on either: only the same details are one person.
+  const blank = { ...dana, ref: REF_B, firstName: '', lastName: '' };
+  await saveLeadEntry(s.env, { ...blank, status: 'blocked_filter' });
+  assert.equal((await saveLeadEntry(s.env, { ...blank, message: 'Someone else' })).reason, 'ref_reused');
+  // The same person in other capitals is one person.
+  const ref = uuid(9);
+  await saveLeadEntry(s.env, { ...dana, ref, status: 'blocked_filter' });
+  assert.deepEqual(await saveLeadEntry(s.env, { ...dana, ref, firstName: 'DANA', message: 'No links now.' }), { saved: true });
+});
+
 test('two people at once on one ID are both kept and neither keeps the ID to themselves', async () => {
   const { env, rows } = await setup();
   const r = await Promise.all([saveLeadEntry(env, dana), saveLeadEntry(env, sam)]);
@@ -190,6 +208,10 @@ test('a database that refuses, hangs or is not migrated never fails the form, an
     assert.ok(Date.now() - t1 < 2200, `${Date.now() - t1} ms`);
     assert.equal((await saveLeadEntry(on(() => new Promise((_, no) => setTimeout(() => no(quoted), 2050))), dana)).reason, 'timeout');
     await new Promise(r => setTimeout(r, 300));
+    // The time spent cleaning counts too, and only the answers that can be kept are cleaned.
+    const huge = '6 1 a@'.repeat(350_000), t2 = Date.now();
+    await saveLeadEntry(on(() => new Promise(() => {})), { ...dana, firstName: huge, lastName: huge, company: huge, message: huge, answers: Array.from({ length: 50 }, () => ({ label: huge, answer: huge })) });
+    assert.ok(Date.now() - t2 < 2200, `${Date.now() - t2} ms`);
     const trap = { ...dana, get firstName(): string { throw quoted; } };
     assert.deepEqual(await saveLeadEntry(on(async () => []), trap), { saved: false, reason: 'failed' });
   } finally { Object.assign(console, saved); process.off('unhandledRejection', onLoose); }

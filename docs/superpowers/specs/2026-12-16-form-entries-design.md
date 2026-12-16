@@ -1,6 +1,6 @@
 # Form entries on Leads: design
 
-Date: 2026-12-16. Target release: 0.22.0. Status: draft, waiting for approval.
+Date: 2026-12-16. Target release: 0.22.0. Status: approved 2026-12-16.
 
 ## What and why
 
@@ -88,7 +88,7 @@ Rules, all enforced in the core so no site can get them wrong:
 
 - **Email addresses and phone numbers are removed** from the names, company, message and answers, before any text is cut to length, and replaced with `[email removed]` or `[phone removed]`. This is pattern matching. It will miss unusual ways of writing them, such as "dana at example dot com", and the docs say so.
 - **A submission the bot check blocked** stores the status and the rule only: no name, no text and no page.
-- **A retry never makes a second row.** If a blocked submission is sent again with the same ID and accepted, the row becomes the accepted one. An accepted row is never overwritten.
+- **A retry never makes a second row.** If a blocked submission is sent again with the same ID and the same name and accepted, the row becomes the accepted one. With another name it is another person: both rows stay and neither names a lead (changed after review). An accepted row is never overwritten.
 - **Only the live site stores entries.** Previews and local runs store nothing, because the daily cleanup does not run there.
 - **No daily run, no storage.** Without `CRON_SECRET` the cleanup cannot run, so nothing is stored.
 - **An ID that is not a UUID is refused,** by `saveLeadEntry` and by the collector, so the field cannot carry an address or a name. The collector still stores the lead, without the ID.
@@ -173,7 +173,7 @@ The client approves the final wording, and it goes live before the site starts s
 - The entry arriving before the event, and after it, gives the same page.
 - A test set of email and phone formats, including several in one message, in a name, in an answer and across the 2,000 character cut.
 - A bot-blocked submission leaves only its status and rule.
-- The same ID sent twice, and blocked then accepted, gives one row.
+- The same ID sent twice, and blocked then accepted under the same name, gives one row. Under another name it gives two, and no name on a lead.
 - Rows at 87, 88, 89, 90 and 91 days: what the job deletes, and what the pages and the tool show when the job has not run.
 - The job runs before every other job, and the warning shows after a run that left rows behind.
 - Previews, and a live site with no `CRON_SECRET`, store nothing.

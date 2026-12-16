@@ -26,7 +26,7 @@ The tracker never guesses a submit. After the server confirms the form was accep
 window.dispatchEvent(new CustomEvent('analytics:lead', { detail: { kind: 'form', target: 'contact' } }));
 ```
 
-On a site that also keeps form entries (INSTALL.md, "Form entries"), add the submission's ID as `ref`. It is how a person's name finds this lead. Make it with `crypto.randomUUID()` when the form is sent, a new one for each person, and send the same ID to the site's own server. Without `ref` the lead is recorded as before:
+On a site that also keeps form entries (INSTALL.md, "Form entries"), add the submission's ID as `ref`. It is how a person's name finds this lead. Make it with `crypto.randomUUID?.()` when the form is sent (an old browser has none, and the lead then counts without a name), a new one for each person, and send the same ID to the site's own server. Without `ref` the lead is recorded as before:
 
 ```js
 window.dispatchEvent(new CustomEvent('analytics:lead', { detail: { kind: 'form', target: 'contact', ref: submissionId } }));

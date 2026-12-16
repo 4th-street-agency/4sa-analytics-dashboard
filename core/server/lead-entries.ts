@@ -6,7 +6,7 @@
 // else. Email addresses and phone numbers are taken out of every text before it is cut to length (cleanText).
 //
 // The submission ID (ref) is made in the visitor's browser and comes with the lead event too. For an ID that is there already:
-//   blocked, now accepted                 the row becomes the accepted one
+//   blocked, now accepted, the same name  the row becomes the accepted one
 //   blocked by the bot check, now not     the same, since such a row holds no details
 //   the same details, or a bot check row  a retry: nothing changes
 //   other details                         the site used one ID for two people: the new row has no ID, both are marked
@@ -23,8 +23,7 @@
 //   A refusal is { ok: false, message }. Before the migration the list is empty.
 // An entry names a lead when it is accepted, its ID was used for one person (not ref_shared, and no two visitors' leads carry
 // it), and it is under 90 days old. The lead is the earliest form lead with that ID in the same environment (LEAD below, the
-// only place this rule is written). Nothing 90
-// days old is in any answer, whether or not the cleanup ran.
+// only place this rule is written). Nothing 90 days old is in any answer, whether or not the cleanup ran.
 import { attr, DAYS, localDate, timezone, whenText, windowOf, type Window } from './data.ts';
 import { canRemoveLeads } from './permissions.ts';
 import { db, guard, json, nowOf, REF, sameOrigin, sessionEmail, signedOut, type Env, type Query, type Row } from './shared.ts';
@@ -53,10 +52,14 @@ const READ_TAIL = 400;
 // or more right after it ("dana@gmail"). The lookbehind lets a match start only where a run of these characters starts, so a
 // long text takes time in step with its length.
 const LOCAL = String.raw`\p{L}\p{M}\p{N}!#$&'*+^_\x60{|}~.%\-`, HOST = String.raw`\p{L}\p{M}\p{N}\-`;
-const EMAIL = new RegExp(String.raw`(?<![${LOCAL}])[${LOCAL}]+(?:\s{0,2}(?:[@\uff20\ufe6b]|%40)\s{0,2}(?:[${HOST}]+\.)+\p{L}[${HOST}]*|(?:[@\uff20\ufe6b]|%40)\p{L}[${HOST}]{2,})`, 'giu');
+// "(at)" and "(dot)" in brackets count as the signs they stand for.
+const AT = String.raw`(?:[@\uff20\ufe6b]|%40|[(\[]\s?at\s?[)\]])`, DOT = String.raw`(?:\.|\s?[(\[]\s?dot\s?[)\]]\s?)`;
+const EMAIL = new RegExp(String.raw`(?<![${LOCAL}])[${LOCAL}]+(?:\s{0,2}${AT}\s{0,2}(?:[${HOST}]+${DOT})+\p{L}[${HOST}]*|(?:[@\uff20\ufe6b]|%40)\p{L}[${HOST}]{2,})`, 'giu');
 // Phone numbers, tried in this order where a number starts. Between digits: spaces, brackets, dots and every kind of dash.
 const DASH = String.raw`\-\u2010-\u2015\u2212`, GAP = String.raw`[\s().${DASH}\u00b7\u2022_/]`, GAP0 = String.raw`[\s().${DASH}\u00b7\u2022_]`;
 const NATIONAL = String.raw`\(?\d{3}${GAP}{0,4}\d{3}${GAP}{0,4}\d{4}(?!\d)(?:[\s,]{0,2}(?:x|ext\.?|extension)\s{0,2}\d{1,6})?`;
+const ALONE = String.raw`(?<![\d.,$\u00a3\u20ac\-]|\d[ \u00a0])`, NOT_YEAR = String.raw`(?!(?:19|20)\d{2}(?!\d))`;
+const LAST4 = String.raw`${NOT_YEAR}(?![1-9]\d{2}0)\d{4}(?![\d\-]|[ .]\d)`;
 const PHONE = new RegExp([
   String.raw`[+\uff0b]\s{0,2}1${GAP}{0,3}${NATIONAL}`,                       // +1 614 555 0123
   String.raw`[+\uff0b]\s{0,2}\(?\d(?:${GAP}{0,3}\d){6,14}\d*`,               // +44 20 7946 0958
@@ -65,9 +68,13 @@ const PHONE = new RegExp([
   String.raw`(?<![\d.,$\-])(?!\d{1,2}[\s.\-]\d{1,2}[\s.\-](?:19|20)\d{2}(?!\d))0\d(?:${GAP0}{0,2}\d){7,12}\d*`,
   // 44 20 7946 0958 and 614 555 01 23: 3 groups or more that make 10 to 15 digits, unless they start with a date or a year.
   String.raw`(?<![\d.,$${DASH}])(?!(?:(?:0?[1-9]|[12]\d|3[01])[ .${DASH}]){0,2}(?:19|20)\d{2}(?!\d))(?=\d+[ .${DASH}]{1,2}\d+[ .${DASH}]{1,2}\d)\d(?:[ .${DASH}]{0,2}\d){9,14}(?!\d)`,
+  String.raw`(?<![\d.,$])\d{3},\d{3},\d{4}(?!,?\d)`,                       // 614,555,0123
   String.raw`(?<![\d.,])\d{9,}`,                                       // any other run of 9 digits or more
   // 555-0123, with no area code. A round second half is a range, such as 500-1000, and stays.
-  String.raw`(?<![\d$\u00a3\u20ac.,\-])[2-9]\d{2}[${DASH}](?![1-9]\d{2}0)\d{4}(?![\d\-])`
+  String.raw`(?<![\d$\u00a3\u20ac.,\-])[2-9]\d{2}[${DASH}](?![1-9]\d{2}0)\d{4}(?![\d\-])`,
+  // 555 0123, 555.0123 and 9876 5432, under the same rule, unless a half is a year. 98765 43210. 5550123, unless it is round.
+  String.raw`${ALONE}[2-9]\d{2}[ .\u00a0]${LAST4}`, String.raw`${ALONE}${NOT_YEAR}[2-9]\d{3}[ \u00a0]${LAST4}`,
+  String.raw`${ALONE}[6-9]\d{4}[ \u00a0]\d{5}(?![\d\-]|[ .]\d)`, String.raw`${ALONE}[2-9]\d{6}(?<!00)(?![\d\-]|[.,]\d)`
 ].join('|'), 'giu');
 
 /** Text safe to store: no email address or phone number, then at most max characters. Not text: ''. Line breaks stay.
@@ -79,6 +86,8 @@ export function cleanText(v: unknown, max: number): string {
     .replace(/\r\n?|[\u2028\u2029]/g, '\n')
     // Marks nobody sees, which would hide an address from the patterns (phones add them around a pasted number).
     .replace(/[\u00ad\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '')
+    .replace(/(?<=[!-~])[\u200c\u200d]+(?=[!-~])/g, '')
+    .replace(/[\uff10-\uff19]/g, d => String.fromCharCode(d.charCodeAt(0) - 0xfee0)).replace(/(?<=\d)\uff0d(?=\d)/g, '-')
     .replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, ' ')
     .replace(EMAIL, '[email removed]')
     .replace(PHONE, '[phone removed]');
@@ -96,11 +105,11 @@ const pathOf = (v: unknown): string | null => (typeof v === 'string' && v.starts
 
 function answersOf(v: unknown): Array<{ label: string; answer: string }> {
   const out: Array<{ label: string; answer: string }> = [];
-  if (Array.isArray(v)) for (const a of v.slice(0, 50) as unknown[]) {
-    if (!a || typeof a !== 'object') continue;
+  // Only as many as can be kept are cleaned, since cleaning a long text takes time.
+  const given = (a: any) => typeof a?.answer === 'string' && /\S/.test(a.answer);
+  if (Array.isArray(v)) for (const a of v.slice(0, 50).filter(given).slice(0, MAX.answers) as unknown[]) {
     const answer = line((a as Record<string, unknown>).answer, MAX.answer);
     if (answer) out.push({ label: line((a as Record<string, unknown>).label, MAX.label) ?? '', answer });
-    if (out.length === MAX.answers) break;
   }
   return out;
 }
@@ -111,11 +120,14 @@ const VALS = `$2::timestamptz, $3::text, $4::text, $5::text, $6::text, $7::text,
 const SAME = `(first_name IS NOT DISTINCT FROM $7::text AND last_name IS NOT DISTINCT FROM $8::text AND company IS NOT DISTINCT FROM $9::text
   AND message IS NOT DISTINCT FROM $10::text AND answers = $11::jsonb)`;
 
+/** The stored row has this person's name. A row with no name is nobody's. */
+const SAME_NAME = `(coalesce(first_name, last_name) IS NOT NULL AND lower(first_name) IS NOT DISTINCT FROM lower($7::text) AND lower(last_name) IS NOT DISTINCT FROM lower($8::text))`;
+
 const INSERT = `INSERT INTO a_lead_entries (ref, ${COLS}) VALUES ($1::text, ${VALS})
   ON CONFLICT (env, ref) WHERE ref IS NOT NULL DO NOTHING RETURNING id`;
 const REPLACE = `UPDATE a_lead_entries SET (${COLS}) = ROW(${VALS}) WHERE env = $3::text AND ref = $1::text
   AND ((status = 'blocked_turnstile' AND $4::text <> 'blocked_turnstile')
-    OR (status = 'blocked_filter' AND $4::text = 'accepted' AND (NOT ref_shared OR ${SAME}))) RETURNING id`;
+    OR (status = 'blocked_filter' AND $4::text = 'accepted' AND (${SAME} OR (NOT ref_shared AND ${SAME_NAME})))) RETURNING id`;
 // One statement, so an ID is never marked without its second entry being kept. A retry of that second entry, which has no ID
 // to find it by, is known by its details within a day.
 const COMPARE = `WITH had AS (SELECT id, ($4::text = 'blocked_turnstile' OR ${SAME}) AS same FROM a_lead_entries WHERE env = $3::text AND ref = $1::text),
@@ -142,6 +154,7 @@ export const notMigrated = (err: unknown) => ['42P01', '42703', '42P10'].include
 /** Stores one form submission for the live site. See the top of this file. */
 export async function saveLeadEntry(env: Env, entry: LeadEntryInput): Promise<Saved> {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const started = performance.now();
   try {
     const no = (reason: SaveReason): Saved => ({ saved: false, reason });
     if (env.VERCEL_ENV !== 'production') return no('not_production');
@@ -156,7 +169,7 @@ export async function saveLeadEntry(env: Env, entry: LeadEntryInput): Promise<Sa
       line(e.firstName, MAX.name), line(e.lastName, MAX.name), line(e.company, MAX.name), cleanText(e.message, MAX.message) || null,
       JSON.stringify(answersOf(e.answers)), pathOf(e.path), plain(e.deployment), plain(e.layout)
     ];
-    const late = new Promise<Saved>(done => { timer = setTimeout(() => done(no('timeout')), GIVE_UP_MS); });
+    const late = new Promise<Saved>(done => { timer = setTimeout(() => done(no('timeout')), Math.max(0, GIVE_UP_MS - (performance.now() - started))); });
     // The database's own words can quote the row, so they go nowhere: only a fixed word comes out.
     const work = store(db(env), params).catch(err => no(notMigrated(err) ? 'not_migrated' : 'failed'));
     return await Promise.race([work, late]);

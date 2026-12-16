@@ -339,7 +339,7 @@ A line the client can paste into their privacy policy, if they want one:
 
 > This site measures its own use with first-party analytics: pages viewed, where on a page people click, how far down a page they scroll, and, during a page test, which version of a page was shown, kept by a cookie for up to 90 days. It records no text you type, no form values, and no IP addresses, and shares nothing with third parties.
 
-This line is for a site that does not keep form entries. A site that does needs the one in step 14 as well, with the sentence about typed text taken out of this one.
+This line is for a site that does not keep form entries. A site that does uses the one in step 14 in its place.
 
 ## 12. Review comments (Agent)
 
@@ -468,14 +468,14 @@ Then by hand, signed in as someone on the allowlist:
 
 The dashboard can show who sent each form: the name and company on the lead, and the message and answers when someone opens it. Submissions the spam filter blocked are listed on Leads, Forms, so a wrongly blocked person can be found. A site that skips this step works exactly as before.
 
-What is kept: the name, company, message, up to 10 choice answers, the page and the time, for up to 90 days. Email addresses and phone numbers are taken out of every text before it is stored. That is pattern matching, so an unusual way of writing one, such as "dana at example dot com", gets through. Never pass the form's email or phone field. Only the live site stores entries; a Preview stores nothing.
+What is kept: the name, company, message, up to 10 choice answers, the page and the time, for up to 90 days. Email addresses and phone numbers are taken out of every text before it is stored. That is pattern matching, so some ways of writing one, such as "dana at example dot com" or a number with a few digits in each of two fields, get through. Never pass the form's email or phone field. Only the live site stores entries; a Preview stores nothing.
 
 ### Check these four things first
 
 1. **The daily run works.** Old entries are deleted by the daily cron (step 4), so nothing is stored while `CRON_SECRET` is not set. Settings, Connections, Scheduled jobs shows a run from the last day on the live site.
 2. **The form has 2 seconds to spare.** Saving gives up after 2 seconds. Add that to the longest the inbox and CRM calls can take, and keep the total under the time limit of the form's own function.
 3. **How long the database keeps backups.** A deleted row stays in the host's backups for a time. In Neon, the project's settings show it as the restore window (history retention). Tell the client the number, since it adds to the 90 days.
-4. **Who holds a full agent key.** Every full key, and `ANALYTICS_MCP_KEY`, can read entries through `get_lead_entries`. Settings, Connections, Agent access lists the keys; revoke the ones nobody needs. A read only key cannot read entries.
+4. **Who holds a full agent key.** Every full key, and `ANALYTICS_MCP_KEY`, can read entries through `get_lead_entries`, and what an agent reads goes to the company that runs its AI model. Settings, Connections, Agent access lists the keys; revoke the ones nobody needs. A read only key cannot read entries.
 
 Then, in this order: run the migration (step 3), have the client approve the privacy line below and publish it, and only then deploy the two changes.
 
@@ -508,34 +508,39 @@ if (saved.reason) console.warn(`form entry: ${saved.reason}`);
 Make the ID when the form is sent, one for each submission. Never make it when the page is built or rendered: everyone who opens a prebuilt page would share it. Two people with one ID both lose their name on the lead (`ref_reused`).
 
 ```js
-let submissionId = null;
+let submissionId;
 async function send(fields) {
-  submissionId ??= crypto.randomUUID();      // a retry after a failed send keeps the same ID
+  // A retry after a failed send keeps the same ID. An old browser, or a page on plain http, has no randomUUID: the form
+  // still sends and the lead still counts, without a name.
+  submissionId = submissionId || crypto.randomUUID?.();
   const res = await fetch('/api/contact', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...fields, submissionId }) });
   if (!res.ok) return false;
   window.dispatchEvent(new CustomEvent('analytics:lead', { detail: { kind: 'form', target: 'contact', ref: submissionId } }));
-  submissionId = null;                       // the next submission gets a new one
+  submissionId = undefined;                  // the next submission gets a new one
   return true;
 }
 ```
 
-When success is a redirect to a thank-you page, hand the ID over in `sessionStorage`, never in the address. Before the redirect:
+When success is a redirect to a thank-you page, the lead is recorded there and not in `send`, or it would count twice. Hand the ID over in `sessionStorage`, never in the address. In `send`, put this in place of the `dispatchEvent` line, and redirect after the ID is cleared:
 
 ```js
-sessionStorage.setItem('form-ref', submissionId);
+try { sessionStorage.setItem('form-ref', submissionId || ''); } catch { /* storage is blocked: the lead counts, without a name */ }
 ```
 
 On the thank-you page, in place of the line that is there now:
 
 ```js
-const ref = sessionStorage.getItem('form-ref') || undefined;
-sessionStorage.removeItem('form-ref');       // used once, so a refresh does not send it again
+let ref;
+try {
+  ref = sessionStorage.getItem('form-ref') || undefined;
+  sessionStorage.removeItem('form-ref');     // used once, so a refresh does not send it again
+} catch { /* storage is blocked: the lead counts, without a name */ }
 window.dispatchEvent(new CustomEvent('analytics:lead', { detail: { kind: 'form', target: 'contact', ref } }));
 ```
 
 ### Confirm it on the live site
 
-Do not send a test lead. Wait for the next real submission, then check that Leads, All leads shows the name on that lead and Leads, Forms lists the entry as Accepted. If it lists the entry with no matching lead, the visitor's browser blocked the tracker, or they had not agreed to analytics. If there is no entry, the form route's log has the reason after "form entry:".
+Do not send a test lead. Wait for the next real submission, pick **Today** as the period if it came in today (the other periods end yesterday), then check that Leads, All leads shows the name on that lead and Leads, Forms lists the entry as Accepted. If it lists the entry with no matching lead, the visitor's browser blocked the tracker, or they had not agreed to analytics. If there is no entry, the form route's log has the reason after "form entry:".
 
 If a warning says old form entries are not being deleted, the daily run has not finished cleanly for 48 hours: check `CRON_SECRET` and the cron in `vercel.json`. Entries over 90 days old are not shown in the meantime.
 
@@ -543,9 +548,11 @@ When someone asks for their details to be deleted, open their entry and choose *
 
 ### Privacy line for a site that keeps form entries
 
-Use this with the line in step 11, and take "It records no text you type, no form values" out of that one, since it is no longer true. The client approves the wording, and it is live before the site stores its first entry:
+Use this in place of the line in step 11, which says that no typed text is recorded and that nothing is shared with third parties. The first is no longer true, and the second is not true once an agent reads entries. The client approves the wording, and it is live before the site stores its first entry:
 
-> When you send us a form, we keep your name, your company and what you wrote for up to 90 days, together with the pages you viewed on our site and how you found it, so we can review and improve our website. Before we store it, an automatic filter removes email addresses and phone numbers. Your full submission is also sent to our team.
+> This site measures its own use with first-party analytics: pages viewed, where on a page people click, how far down a page they scroll, and, during a page test, which version of a page was shown, kept by a cookie for up to 90 days. It records no IP addresses. When you send us a form, we keep your name, your company and what you wrote for up to 90 days, together with the pages you viewed on our site and how you found it, so we can review and improve our website. Before we store it, an automatic filter removes email addresses and phone numbers. Your full submission is also sent to our team.
+
+If agents will read entries, ask the client whether the line should also say that AI tools help with the review.
 
 ## Updating an installed site
 
