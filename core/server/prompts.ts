@@ -63,6 +63,14 @@ const RUN_MS = 150_000;
 const EXCERPT = 600;
 /** The whole answer is kept up to this many characters (a_prompt_runs.answer, from 0.12.0). */
 export const ANSWER_MAX = 20000;
+/** The formatted answer (a_prompt_runs.answer_md, from 0.23.0) is kept up to this many characters, cut at a line end. */
+export const ANSWER_MD_MAX = 40000;
+/** The formatted answer as it is stored: whole lines under the limit, or null when the engine sent none. */
+function mdToStore(md: string): string | null {
+  if (md.length <= ANSWER_MD_MAX) return md || null;
+  const end = md.lastIndexOf('\n', ANSWER_MD_MAX);
+  return md.slice(0, end > 0 ? end : ANSWER_MD_MAX).trimEnd();
+}
 const HISTORY_DAYS = 120;
 
 /** Suggest prompts: how many to ask for, and how many key pages to read beside the home page. */
@@ -144,12 +152,16 @@ async function store(q: Query, env: Env, job: Job, c: Check, s: Settings): Promi
   const vals = '$1::text, $2::text, $3::timestamptz, $4::bool, $5::text, $6::bool, $7::bool, $8::int, $9::jsonb, $10::jsonb, $11::text, $12::int, $13::text, $14::int';
   const params = [job.promptId, job.engine.id, nowOf(env).toISOString(), c.ok, c.error, a ? pos !== null : null, a ? named : null, pos,
     a ? JSON.stringify(a.sources) : null, a ? JSON.stringify(a.brands) : null, excerpt, c.costMicro, c.runId, Math.max(1, c.attempts)];
-  try {
-    await q(`INSERT INTO a_prompt_runs (${cols}, answer) VALUES (${vals}, $15::text)`, [...params, answer]);
-  } catch (err) {
-    // Before the 0.12.0 migration there is no answer column: keep the check, without its whole answer.
-    if ((err as { code?: string })?.code !== '42703') throw err;
-    await q(`INSERT INTO a_prompt_runs (${cols}) VALUES (${vals})`, params);
+  // The columns a later migration added, newest first. A database without them keeps the check with what it has room for:
+  // 0.12.0 to 0.22.x has answer and not answer_md, and before 0.12.0 there is neither.
+  const text = { answer, answer_md: a ? mdToStore(a.md) : null };
+  for (const extra of [['answer', 'answer_md'], ['answer'], []] as Array<Array<keyof typeof text>>) {
+    try {
+      await q(`INSERT INTO a_prompt_runs (${[cols, ...extra].join(', ')}) VALUES (${[vals, ...extra.map((_, i) => `$${params.length + 1 + i}::text`)].join(', ')})`, [...params, ...extra.map(c => text[c])]);
+      break;
+    } catch (err) {
+      if (!extra.length || (err as { code?: string })?.code !== '42703') throw err;
+    }
   }
   return { promptId: job.promptId, engine: job.engine.id, state: stateOf({ ok: c.ok, cited: pos !== null, named }), error: c.error };
 }
