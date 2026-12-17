@@ -40,16 +40,21 @@ export const cleanSelector = (s: string): string => s.replace(ANY_VALUE, '[$1]')
 
 // ---------- A path in words ----------
 // 'main > section:nth-of-type(2) > a:nth-of-type(3)' reads "Link 3, in section 2"; an id or a data attribute names the
-// place: '#hero-cta' reads "#hero-cta"; 'div[data-plan="pro"] > button' reads 'Button, in [data-plan="pro"]'.
+// place: '#hero-cta' reads "#hero-cta"; 'div[data-plan="pro"] > button' reads 'Button, in [data-plan="pro"]'. A custom
+// element is named by its own tag, 'chat-widget' reads "Chat widget", without an attribute whose value was dropped.
 const WORDS: Record<string, string> = { a: 'Link', button: 'Button', img: 'Image', input: 'Field', textarea: 'Text box', select: 'Menu', label: 'Label', h1: 'Heading', h2: 'Heading',
   h3: 'Heading', h4: 'Heading', h5: 'Heading', h6: 'Heading', p: 'Text', li: 'List item', svg: 'Icon', span: 'Text', nav: 'Menu bar', header: 'Header', footer: 'Footer', form: 'Form',
   section: 'Section', div: 'Box', main: 'Main area', picture: 'Image', video: 'Video', summary: 'Summary', details: 'Details' };
-const wordOf = (tag: string) => (Object.hasOwn(WORDS, tag) ? WORDS[tag] as string : tag);
+const wordOf = (tag: string) => {
+  if (Object.hasOwn(WORDS, tag)) return WORDS[tag] as string;
+  return tag.includes('-') ? tag.charAt(0).toUpperCase() + tag.slice(1).replace(/-+/g, ' ').trimEnd() : tag;
+};
 
 function part(seg: string): { named: boolean; text: string } {
   const id = /#([A-Za-z0-9_-]+)/.exec(seg), data = /(\[data-[^\]]+\])/.exec(seg);
   if (id) return { named: true, text: '#' + id[1] };
-  const tag = (/^([a-z][a-z0-9]*)/i.exec(seg)?.[1] ?? '').toLowerCase();
+  const tag = (/^([a-z][a-z0-9-]*)/i.exec(seg)?.[1] ?? '').toLowerCase();
+  if (data && tag.includes('-') && ANY_VALUE_ATTRS.some(a => data[1] === `[${a}]`)) return { named: true, text: wordOf(tag) };
   if (data) return { named: true, text: tag && tag !== 'div' && tag !== 'span' ? `${wordOf(tag)} ${data[1]}` : data[1] as string };
   const nth = /:nth-of-type\((\d+)\)/.exec(seg);
   return { named: false, text: `${wordOf(tag) || 'Element'}${nth ? ' ' + nth[1] : ''}` };
