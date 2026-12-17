@@ -2,6 +2,14 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [0.22.1] 2026-12-17: Clearer names for widgets
+
+### Fixed
+
+- **Heatmap rows for custom elements.** A chat widget whose tag is `chat-widget` was listed as "chat [data-loader-instance-id]". The row now reads "Chat widget". Any custom element is named by its whole tag this way. The name is still marked approximate, and counts do not change.
+
+From 0.22.0 there is no new step. From an older version, follow the 0.22.0 notes below, which include a migration.
+
 ## [0.22.0] 2026-12-16: Who sent the form
 
 ### Added

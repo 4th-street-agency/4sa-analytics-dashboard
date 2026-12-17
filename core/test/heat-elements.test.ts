@@ -178,6 +178,17 @@ test('plainPath says a path in words', () => {
   assert.equal(plainPath(''), 'Element');
 });
 
+test('a custom element is named by its whole tag, in words', () => {
+  assert.equal(plainPath('chat-widget[data-loader-instance-id]'), 'Chat widget', 'an attribute with its value dropped tells nothing apart');
+  assert.equal(plainPath('chat-widget[data-loader-instance-id] > div:nth-of-type(1) > button:nth-of-type(2)'), 'Button 2, in Chat widget');
+  assert.equal(plainPath('main > my-price-card:nth-of-type(2)'), 'My price card 2, in main area');
+  assert.equal(plainPath('my-card[data-plan="pro"]'), 'My card [data-plan="pro"]', 'a real value still tells two cards apart');
+  assert.equal(plainPath('div[data-loader-instance-id]'), '[data-loader-instance-id]', 'a plain box has no better name');
+  assert.equal(plainPath('button[data-loader-instance-id]'), 'Button [data-loader-instance-id]');
+  const r = g([['chat-widget[data-loader-instance-id="a1"]', 2], ['chat-widget[data-loader-instance-id="b2"]', 1]], '<body><p>The page as served has no widget</p></body>');
+  assert.deepEqual(r.map(x => [x.s, x.count, x.label, x.labelExact, x.interactive]), [['chat-widget[data-loader-instance-id]', 3, 'Chat widget', false, 'unknown']]);
+});
+
 test('a page a browser would repair names nothing, rather than name the wrong link', () => {
   const html = '<body><main><p><strong>Save now</p><a>Get a quote</a><strong><a>Call us</a></strong></main></body>';
   assert.deepEqual(g([['main:nth-of-type(1) > strong:nth-of-type(1) > a:nth-of-type(1)', 5]], html).map(r => [r.label, r.labelExact, r.count]), [['Link 1, in strong 1', false, 5]]);
