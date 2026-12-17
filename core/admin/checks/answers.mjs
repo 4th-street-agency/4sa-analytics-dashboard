@@ -197,7 +197,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     const a = await results(page.locator('#row-pk1a2b3c4d')), b = await results(page.locator('#row-pk5e6f7g8h'));
     ok(`places: a row shows 1st with the link icon and 2nd without, and No answer as before (${at})`, JSON.stringify(a.slice(0, 3)) === JSON.stringify([['Recommended 1st, website cited', true, 'Recommended 1st of 3, website cited'], ['Recommended 2nd', false, 'Recommended 2nd of 4'], ['No answer', false, '']]), JSON.stringify(a));
     const n = await results(page.locator('#row-pm1n2o3p4q'));
-    ok(`places: with no place a row keeps Not found, Cited and Named, and 11th is spelled right (${at})`, JSON.stringify(b.map(x => x[0])) === JSON.stringify(['Not found', 'Cited, #1', 'Recommended 11th, website cited']) && n.map(x => x[0]).join() === 'Not found,Not found,Named', JSON.stringify({ b, n }));
+    ok(`places: with no place a row keeps Not found, Cited and Named, and 10th is spelled right (${at})`, JSON.stringify(b.map(x => x[0])) === JSON.stringify(['Not found', 'Cited, #1', 'Recommended 10th, website cited']) && n.map(x => x[0]).join() === 'Not found,Not found,Named', JSON.stringify({ b, n }));
     const doc = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     ok(`places: Target prompts does not scroll sideways (${at})`, doc <= 0, String(doc));
     let v = await axeOn(page, AXE, '.pg-pr');
@@ -267,7 +267,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     // The same place words on the AI search summary's table.
     await n.page.goto(BASE + '#/ai?p=28'); await n.page.waitForSelector('.pg-ai-mini');
     const mini = (await results(n.page.locator('.pg-ai-mini'))).map(x => x[0]);
-    ok('places: the AI search summary shows the place too, best first', mini[0] === 'Recommended 1st, website cited' && mini.includes('Recommended 11th, website cited'), JSON.stringify(mini));
+    ok('places: the AI search summary shows the place too, best first', mini[0] === 'Recommended 1st, website cited' && mini.includes('Recommended 10th, website cited'), JSON.stringify(mini));
     await n.ctx.close();
   }
   // ---------- The note under the visibility chart ----------

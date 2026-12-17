@@ -138,11 +138,11 @@ export function placedAnswer() {
   const a = liveAnswer(), [video, launch, , columbus] = a.prompts;
   const put = (p, engine, place, placeOf, cited, over = {}) => { p.latest[engine] = { ...p.latest[engine], ...over, place, placeOf, cited }; };
   put(video, 'chatgpt', 1, 3, true); put(video, 'gemini', 2, 4, false); put(video, 'ai-mode', null, null, null);
-  put(launch, 'chatgpt', null, 3, false); put(launch, 'gemini', null, 0, true); put(launch, 'ai-mode', 11, 12, true); put(launch, 'copilot', null, null, false);
+  put(launch, 'chatgpt', null, 3, false); put(launch, 'gemini', null, 0, true); put(launch, 'ai-mode', 10, 10, true); put(launch, 'copilot', null, null, false);
   put(columbus, 'chatgpt', null, 3, false); put(columbus, 'gemini', null, 3, false); put(columbus, 'ai-mode', null, null, false, { state: 'named' });
   Object.assign(video, { score: 88 }); Object.assign(launch, { score: 50 }); Object.assign(columbus, { score: 17, best: 'named' });
   return { ...a, summary: { ...a.summary, recommended: { first: 1, of: 6, firstShare: 16.7 } },
-    topics: [{ topic: 'Video', score: 53, prompts: 2, cited: 1, named: 1, absent: 0, none: 0 }, { topic: '', score: 50, prompts: 1, cited: 1, named: 0, absent: 0, none: 0 }] };
+    topics: [{ topic: 'Video', score: 45, prompts: 2, cited: 1, named: 1, absent: 0, none: 0 }, { topic: '', score: 50, prompts: 1, cited: 1, named: 0, absent: 0, none: 0 }] };
 }
 
 /** detailOf() from the same server: place and picks on every run, answerMd on each engine's newest one. A null pick is a

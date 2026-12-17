@@ -2,9 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-ignore: plain JS module without types
 import * as R2 from '../admin/fixtures/round2.mjs';
+// @ts-ignore: plain JS module without types
+import { placedDetail } from '../admin/tests/prompts-fixture.mjs';
 import { audit } from '../server/audit.ts';
 import { search } from '../server/gsc.ts';
 import { seal } from '../server/seal.ts';
+import { PICKS_MAX } from '../server/answers.ts';
+import type { Query } from '../server/shared.ts';
 import { makeEnv, newDb, signIn, SITE } from './helpers.ts';
 import { addPrompt, addRun, setup } from './r2-helpers.ts';
 
@@ -51,6 +55,50 @@ test('every round 2 answer matches its fixture: prompts', async () => {
   assert.ok(real.losing.length >= 1 && real.losing[0].volume === 5400);
 });
 
+// The fixtures say what each stored answer held; the server is given the same answers and must say the same of them.
+const picksFor = (place: number | null, of: number | null) => (of === null ? null : Array.from({ length: of }, (_, i) => (i + 1 === place ? 'Sample Co' : `Studio ${i + 1}`)));
+async function put(q: Query, id: string, engine: string, at: string, r: { state: string; cited: boolean | null; place: number | null; error?: string | null; named?: boolean | null; position?: number | null }, picks: unknown, o: { answer?: string | null; answerMd?: string | null } = {}) {
+  await addRun(q, id, engine, at, { ok: r.state !== 'none', error: r.error ?? undefined, cited: !!r.cited, named: r.named ?? (r.place !== null || r.state === 'named'), position: r.position ?? null });
+  await q(`UPDATE a_prompt_runs SET picks = $4::jsonb, place = $5::int, answer = $6::text, answer_md = $7::text WHERE prompt_id = $1 AND engine = $2 AND checked_at = $3::timestamptz`,
+    [id, engine, at, picks === null ? null : JSON.stringify(picks), r.place, o.answer ?? null, o.answerMd ?? null]);
+}
+
+test('the list with places matches its fixture, value for value', async () => {
+  const { q, call } = await setup();
+  const want = R2.promptsPlaced();
+  for (const p of want.prompts) {
+    await addPrompt(q, p.id, p.text, { topic: p.topic || null, engines: p.engines, active: p.active });
+    for (const [engine, l] of Object.entries<any>(p.latest)) {
+      assert.ok(l.placeOf === null || (l.placeOf <= PICKS_MAX && (l.place ?? 0) <= l.placeOf), `${p.id} ${engine}: the server never keeps more than ${PICKS_MAX} picks`);
+      await put(q, p.id, engine, l.checkedAt, l, picksFor(l.place, l.placeOf));
+    }
+  }
+  const real = (await call('GET')).body;
+  check(want.summary.recommended, real.summary.recommended, 'recommended');
+  assert.deepEqual(real.summary.recommended, want.summary.recommended);
+  const facts = (a: any) => Object.fromEntries(a.prompts.map((p: any) => [p.id, { score: p.score, best: p.best,
+    latest: Object.fromEntries(Object.entries<any>(p.latest).map(([e, l]) => [e, [l.state, l.cited, l.place, l.placeOf]])) }]));
+  assert.deepEqual(facts(real), facts(want));
+  const topics = (a: any) => a.topics.map((t: any) => [t.topic, t.score, t.prompts, t.cited, t.named, t.absent, t.none]).sort();
+  assert.deepEqual(topics(real), topics(want));
+});
+
+test('one prompt with places matches its fixture, value for value', async () => {
+  const { q, call } = await setup();
+  const id = 'pk1a2b3c4d', want = placedDetail(id);
+  await addPrompt(q, id, want.prompt.text, { topic: want.prompt.topic, engines: want.prompt.engines });
+  const newest = new Set<string>();
+  for (const r of want.runs) {
+    assert.ok(newest.has(r.engine) ? r.answerMd === null : true, 'only the newest check of an engine has its whole answer');
+    newest.add(r.engine);
+    await put(q, id, r.engine, r.checkedAt, r, r.picks, r);
+  }
+  const real = (await call('GET', `?id=${id}`)).body;
+  const facts = (d: any) => d.runs.map((r: any) => JSON.stringify([r.engine, r.checkedAt, r.ok, r.state, r.cited, r.named, r.position, r.place, r.picks, r.answerMd, r.answer ?? null])).sort();
+  assert.deepEqual(facts(real), facts(want));
+  for (const r of want.runs) { const { sources, competitors, brands, tone, ...rest } = r; check(rest, real.runs.find((x: any) => x.engine === r.engine && x.checkedAt === r.checkedAt), `run ${r.engine} ${r.checkedAt}`); }
+});
+
 test('every round 2 answer matches its fixture: keyword map', async () => {
   const { q } = await newDb();
   const env = makeEnv(q, { GOOGLE_OAUTH_CLIENT_ID: 'client-id-test.apps.example', GOOGLE_OAUTH_CLIENT_SECRET: 'client-secret-test-value' });
@@ -84,7 +132,7 @@ test('every round 2 answer matches its fixture: audit', async () => {
 });
 
 test('no fixture string contains an em or en dash', () => {
-  const all = [R2.promptsLive(), R2.promptsMany(50), R2.mapAnswer(), R2.mapMany(50), R2.mapEmpty(), R2.mapOff(), R2.auditList(), R2.auditReport(), R2.shapes()];
+  const all = [R2.promptsLive(), R2.promptsPlaced(), placedDetail('pk1a2b3c4d'), R2.promptsMany(50), R2.mapAnswer(), R2.mapMany(50), R2.mapEmpty(), R2.mapOff(), R2.auditList(), R2.auditReport(), R2.shapes()];
   const json = JSON.stringify(all);
   assert.equal(new RegExp('[' + String.fromCharCode(0x2013, 0x2014) + ']').test(json), false);
 });
