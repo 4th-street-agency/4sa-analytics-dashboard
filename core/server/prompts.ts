@@ -6,7 +6,9 @@
 //                                    tracked competitors each answer names or cites, and the tone of each engine's latest
 //                                    answer. Each engine's latest check also carries answer, the whole answer as the engine
 //                                    gave it (up to ANSWER_MAX characters, line breaks kept), or null when it was checked
-//                                    before 0.12.0 kept it.
+//                                    before 0.12.0 kept it, and answerMd, the same answer as markdown (up to ANSWER_MD_MAX),
+//                                    or null. Every check carries picks, the businesses it recommends in order (null is not
+//                                    read yet, a null entry is one the answer does not name), and place, the site's among them.
 //   POST                             { text, topic?, engines? }   adds a prompt. 201 { ok: true, prompt }
 //   PUT    ?id=ID                    { text?, topic?, engines?, active? }   edits, pauses or resumes it. 200 { ok: true, prompt }
 //   DELETE ?id=ID                    deletes it. Its checks stay, so the month's spend does not drop. 200 { ok: true }
@@ -32,7 +34,7 @@
 import { randomBytes } from 'node:crypto';
 import { addDays, localDate, timezone } from './data.ts';
 import { check, citedAt, DEFAULT_ENGINES, ENGINES, engineOf, namedIn, type Check, type Engine, type Source } from './monid.ts';
-import { competitorsIn, knownTone, listCompetitors, placeIn, pointsOf, readRunTone, runColumns, type CompetitorHit } from './answers.ts';
+import { competitorsIn, knownTone, listCompetitors, placeIn, placeOfSql, pointsOf, readRunTone, recommendedOf, runColumns, type CompetitorHit, type Picks } from './answers.ts';
 import { SUGGEST_ENGINE } from './audit-ai.ts';
 import { suggestFromSite } from './audit.ts';
 import { publicHost } from './audit-checks.ts';
@@ -333,7 +335,7 @@ async function list(request: Request, env: Env, q: Query): Promise<Response> {
   ]);
   const { col } = await runColumns(q);
   const runs = await q(
-    `SELECT r.prompt_id, r.engine, r.checked_at, r.ok, r.error, r.cited, r.named, r.position, r.sources, r.brands, r.excerpt, ${col('tone', 'text')} AS tone, ${col('place', 'int')} AS place
+    `SELECT r.prompt_id, r.engine, r.checked_at, r.ok, r.error, r.cited, r.named, r.position, r.sources, r.brands, r.excerpt, ${col('tone', 'text')} AS tone, ${col('place', 'int')} AS place, ${placeOfSql(col)} AS place_of
      FROM a_prompt_runs r JOIN a_prompts p ON p.id = r.prompt_id AND p.deleted_at IS NULL
      WHERE r.checked_at >= $1::timestamptz ORDER BY r.checked_at DESC, r.id DESC LIMIT 6000`,
     [new Date(now.getTime() - HISTORY_DAYS * DAY).toISOString()]
@@ -345,6 +347,7 @@ async function list(request: Request, env: Env, q: Query): Promise<Response> {
 
   let checks = 0, cited = 0, namedChecks = 0, named = 0, prevChecks = 0, prevCited = 0;
   let lastCheckedAt: string | null = null;
+  const placed: Array<{ place: number | null; placeOf: number | null }> = [];
   const ownPath = (srcs: Source[]): string | null => {
     const m = srcs.find(x => isOwn(x.domain));
     if (!m) return null;
@@ -368,7 +371,7 @@ async function list(request: Request, env: Env, q: Query): Promise<Response> {
       const rs = byPair.get(`${po.id}|${e}`) || [];
       const last = rs[0];
       if (last) points.push(pointsOf({ ok: !!last.ok, cited: !!last.cited, named: !!last.named, place: numOrNull(last.place) }));
-      if (last) latest[e] = { state: stateOf(last), checkedAt: iso(last.checked_at), position: last.position == null ? null : Number(last.position), error: last.ok ? null : String(last.error || 'No answer.'), tone: null,
+      if (last) latest[e] = { state: stateOf(last), checkedAt: iso(last.checked_at), cited: last.ok && last.cited != null ? !!last.cited : null, place: numOrNull(last.place), placeOf: numOrNull(last.place_of), position: last.position == null ? null : Number(last.position), error: last.ok ? null : String(last.error || 'No answer.'), tone: null,
         citedUrl: last.ok && last.cited ? ownPath(parsed<Source[]>(last.sources, [])) : null };
       if (po.active) {
         onEngines.add(e);
@@ -393,6 +396,7 @@ async function list(request: Request, env: Env, q: Query): Promise<Response> {
       const [a, b] = oks;
       if (a && po.active) {
         checks++; if (a.cited) cited++;
+        placed.push({ place: numOrNull(a.place), placeOf: numOrNull(a.place_of) });
         if (a.named !== null && a.named !== undefined) { namedChecks++; if (a.named) named++; }
         if (b) { prevChecks++; if (b.cited) prevCited++; }
       }
@@ -467,7 +471,7 @@ async function list(request: Request, env: Env, q: Query): Promise<Response> {
     topics, weeks, losing, wins,
     spend: { month: spent / 1e6, cap: cap / 1e6, capped: spent >= cap },
     summary: { checks, cited, citedShare: share(cited, checks), namedChecks, named, namedShare: share(named, namedChecks),
-      prevChecks, prevCitedShare: share(prevCited, prevChecks), lastCheckedAt },
+      prevChecks, prevCitedShare: share(prevCited, prevChecks), recommended: recommendedOf(placed), lastCheckedAt },
     prompts: out,
     trackedCompetitors: tracked.length,
     competitors: [...comp.entries()].sort((x, y) => y[1].answers - x[1].answers || x[0].localeCompare(y[0])).slice(0, 12).map(([d, c]) => [d, c.answers, c.prompts.size]),
@@ -476,17 +480,19 @@ async function list(request: Request, env: Env, q: Query): Promise<Response> {
   });
 }
 
-/** For a select over a_prompt_runs r: answer, the whole stored answer of each engine's newest row only (null on the
- *  others, and on every row before the 0.12.0 migration, since to_jsonb reads a column that may not exist yet). */
-export const LATEST_ANSWER = `CASE WHEN row_number() OVER (PARTITION BY r.engine ORDER BY r.checked_at DESC, r.id DESC) = 1
-         THEN to_jsonb(r) ->> 'answer' END AS answer`;
+/** For a select over a_prompt_runs r: answer and answer_md, the whole stored answer and its formatted version, on each
+ *  engine's newest row only (null on the others, and on every row before the migration that adds the column, since
+ *  to_jsonb reads a column that may not exist yet). */
+export const LATEST_ANSWER = ['answer', 'answer_md'].map(c => `CASE WHEN row_number() OVER (PARTITION BY r.engine ORDER BY r.checked_at DESC, r.id DESC) = 1
+         THEN to_jsonb(r) ->> '${c}' END AS ${c}`).join(', ');
 
 async function detail(request: Request, env: Env, q: Query, id: string): Promise<Response> {
   const p = (await q(`SELECT id, text, topic, engines, active, created_by, created_at FROM a_prompts WHERE id = $1::text AND deleted_at IS NULL`, [id]))[0];
   if (!p) return refuse(404, 'That prompt no longer exists. Reload the page.');
+  const { col } = await runColumns(q);
   const [runs, tracked, s] = await Promise.all([
     q(`SELECT r.id, r.engine, r.checked_at, r.ok, r.error, r.cited, r.named, r.position, r.sources, r.brands, r.excerpt, r.cost_micro, r.attempts,
-         to_jsonb(r) ->> 'tone' AS tone, ${LATEST_ANSWER}
+         ${col('tone', 'text')} AS tone, ${col('picks', 'jsonb')} AS picks, ${col('place', 'int')} AS place, ${LATEST_ANSWER}
        FROM a_prompt_runs r WHERE r.prompt_id = $1::text ORDER BY r.checked_at DESC, r.id DESC LIMIT 60`, [id]),
     listCompetitors(q),
     readSettings(q, env, request)
@@ -500,6 +506,7 @@ async function detail(request: Request, env: Env, q: Query, id: string): Promise
       id: String(r.id), engine: String(r.engine), checkedAt: iso(r.checked_at), state: stateOf(r), ok: !!r.ok, error: r.ok ? null : String(r.error || 'No answer.'),
       cited: r.cited == null ? null : !!r.cited, named: r.named == null ? null : !!r.named, position: r.position == null ? null : Number(r.position),
       sources: srcs, brands, excerpt: r.excerpt ? String(r.excerpt) : '', answer: r.answer ? String(r.answer) : null,
+      answerMd: r.answer_md ? String(r.answer_md) : null, place: numOrNull(r.place), picks: parsed<Picks | null>(r.picks, null),
       competitors: r.ok ? competitorsIn(`${r.excerpt || ''} ${brands.join(' ')}`, srcs, tracked) : [],
       tone: knownTone(r, brand),
       cost: Number(r.cost_micro || 0) / 1e6, attempts: Number(r.attempts || 1)

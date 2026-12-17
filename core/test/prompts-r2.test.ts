@@ -248,3 +248,49 @@ test('a perplexity list is rewritten as gemini on a toggle', async () => {
   assert.equal((await call('PUT', '?action=engines', { engine: 'copilot', on: true })).status, 200);
   assert.deepEqual((await q(`SELECT engines FROM a_prompts`))[0]!.engines, ['chatgpt', 'gemini', 'copilot']);
 });
+
+// ---------- 0.23.0: the formatted answer and the placement ----------
+test('the list and one prompt give the place, the picks and the formatted answer; the recommended share leaves out answers that recommend nobody', async () => {
+  const { q, call, calls } = await setup();
+  await addPrompt(q, 'pa1b2c3d4e', 'first question', { engines: ['chatgpt', 'gemini', 'ai-mode', 'copilot'] });
+  await addPrompt(q, 'pb1b2c3d4e', 'paused question', { engines: ['chatgpt'], active: false });
+  const set = (engine: string, at: string, o: { picks?: unknown; place?: number; md?: string }, id = 'pa1b2c3d4e') =>
+    q(`UPDATE a_prompt_runs SET picks = $3::jsonb, place = $4::int, answer_md = $5::text WHERE prompt_id = $6 AND engine = $1 AND checked_at = $2::timestamptz`,
+      [engine, at, o.picks ? JSON.stringify(o.picks) : null, o.place ?? null, o.md ?? null, id]);
+  const old = '2026-10-13T13:00:00Z', at = '2026-10-20T13:00:00Z';
+  await addRun(q, 'pa1b2c3d4e', 'chatgpt', old, { named: true }); await set('chatgpt', old, { picks: ['Sample Co'], place: 1, md: 'Older.' });
+  await addRun(q, 'pa1b2c3d4e', 'chatgpt', at, { named: true }); await set('chatgpt', at, { picks: [null, 'Sample Co', 'Gamma Studio'], place: 2, md: '**Sample Co**' });
+  await addRun(q, 'pa1b2c3d4e', 'gemini', at, { named: true, cited: true }); await set('gemini', at, { picks: ['Sample Co'], place: 1 });
+  await addRun(q, 'pa1b2c3d4e', 'ai-mode', at); await set('ai-mode', at, { picks: [] });
+  await addRun(q, 'pa1b2c3d4e', 'copilot', at, { ok: false });
+  await addRun(q, 'pb1b2c3d4e', 'chatgpt', at, { named: true }); await set('chatgpt', at, { picks: ['Sample Co'], place: 1 }, 'pb1b2c3d4e');
+  const L = (await call('GET')).body, latest = L.prompts[0].latest;
+  const of = (e: string) => [latest[e].state, latest[e].cited, latest[e].place, latest[e].placeOf];
+  assert.deepEqual([of('chatgpt'), of('gemini'), of('ai-mode'), of('copilot')], [['named', false, 2, 3], ['cited', true, 1, 1], ['absent', false, null, 0], ['none', null, null, null]]);
+  assert.deepEqual(L.summary.recommended, { first: 1, of: 2, firstShare: 50 }, 'two answers recommend someone; a paused prompt is left out');
+  const D = (await call('GET', '?id=pa1b2c3d4e')).body.runs as any[];
+  const run = (e: string, n = 0) => { const r = D.filter(x => x.engine === e)[n]; return [r.answerMd, r.place, r.picks]; };
+  assert.deepEqual(run('chatgpt'), ['**Sample Co**', 2, [null, 'Sample Co', 'Gamma Studio']]);
+  assert.deepEqual(run('chatgpt', 1), [null, 1, ['Sample Co']], 'the formatted answer is on the newest run only');
+  assert.deepEqual([run('ai-mode'), run('copilot')], [[null, null, []], [null, null, null]]);
+  assert.equal(calls.length, 0, 'reading makes no call');
+});
+
+test('before the migration the list and one prompt load, with no place, picks or formatted answer', async () => {
+  const { q, call } = await setup();
+  await addPrompt(q, 'pa1b2c3d4e', 'first question', { engines: ['chatgpt', 'gemini'] });
+  await addRun(q, 'pa1b2c3d4e', 'chatgpt', '2026-10-20T13:00:00Z', { named: true });
+  await q(`UPDATE a_prompt_runs SET answer = 'Sample Co.', tone = 'positive'`);
+  const check = async (answer: string | null, tone: string | null) => {
+    const L = (await call('GET')).body, c = L.prompts[0].latest.chatgpt;
+    assert.deepEqual([c.state, c.cited, c.place, c.placeOf, c.tone, L.prompts[0].score], ['named', false, null, null, tone, 50]);
+    assert.deepEqual(L.summary.recommended, { first: 0, of: 0, firstShare: null });
+    const [r] = (await call('GET', '?id=pa1b2c3d4e')).body.runs;
+    assert.deepEqual([r.answer, r.answerMd, r.place, r.picks, r.tone], [answer, null, null, null, tone]);
+  };
+  await check('Sample Co.', 'positive');
+  await q(`ALTER TABLE a_prompt_runs DROP COLUMN answer_md, DROP COLUMN picks, DROP COLUMN place`);
+  await check('Sample Co.', 'positive');
+  await q(`ALTER TABLE a_prompt_runs DROP COLUMN answer, DROP COLUMN tone`);
+  await check(null, null);
+});

@@ -85,6 +85,14 @@ export function pointsOf(a: { ok: boolean; cited: boolean | null; named: boolean
   return a.named ? 0.5 : 0;
 }
 
+/** Among answers that recommend anyone (placeOf is how many they recommend), the share that put the site first, as a percentage. */
+export function recommendedOf(list: Array<{ place: number | null; placeOf: number | null }>): { first: number; of: number; firstShare: number | null } {
+  const some = list.filter(a => !!a.placeOf), first = some.filter(a => a.place === 1).length;
+  return { first, of: some.length, firstShare: some.length ? Math.round(first / some.length * 1000) / 10 : null };
+}
+/** For runColumns' col: how many businesses a run recommends. NULL when its picks are not read yet, or cannot be. */
+export const placeOfSql = (col: (name: 'picks', type: string) => string) => `jsonb_array_length(${col('picks', 'jsonb')})`;
+
 // ---------- Engines that disagree ----------
 
 export interface Divergence { promptId: string; cited: string[]; notCited: string[] }
