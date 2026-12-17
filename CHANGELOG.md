@@ -2,6 +2,15 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [0.22.2] 2026-12-17: Intended findings stay out of every count
+
+### Fixed
+
+- **The Site health card counted findings marked as intended.** Marking a finding as intended took it out of the Site health page, but the Site health card and the "Open site issues" tile still counted it. All three now agree.
+- **No new suggestion to fix a finding marked as intended.** The daily job raised one when the finding was high severity. A suggestion it already raised stays open until you dismiss it.
+
+There is no new step and no migration. From a version before 0.22.0, follow the 0.22.0 notes below.
+
 ## [0.22.1] 2026-12-17: Clearer names for widgets
 
 ### Fixed

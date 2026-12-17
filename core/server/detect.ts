@@ -183,7 +183,7 @@ export async function detectEngineFailures(q: Query): Promise<Detected[]> {
 
 export async function detectSiteIssues(q: Query): Promise<Detected[]> {
   const rows = await q(
-    `SELECT kind, url, detail, first_seen FROM a_site_issues WHERE resolved_at IS NULL AND severity = 'high' ORDER BY first_seen, kind, url LIMIT 25`,
+    `SELECT kind, url, detail, first_seen FROM a_site_issues WHERE resolved_at IS NULL AND detail -> 'ignored' IS NULL AND severity = 'high' ORDER BY first_seen, kind, url LIMIT 25`,
     []
   );
   return rows.map(r => {

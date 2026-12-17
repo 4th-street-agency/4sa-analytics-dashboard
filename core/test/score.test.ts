@@ -212,6 +212,8 @@ test('GET content/summary on a full site: suggestions with the top three, publis
   await q(`INSERT INTO a_site_issues (kind, url, severity) VALUES ('broken-page', 'https://sample.test/a', 'high'), ('missing-title', 'https://sample.test/b', 'medium'),
     ('long-title', 'https://sample.test/c', 'high')`);
   await q(`UPDATE a_site_issues SET resolved_at = now() WHERE url = 'https://sample.test/c'`);
+  // Marked as intended on the Site health page: out of both counts here too.
+  await q(`INSERT INTO a_site_issues (kind, url, severity, detail) VALUES ('noindex', 'https://sample.test/d', 'high', '{"ignored":{"by":"a@sample.test","at":"2026-10-18T12:00:00Z"}}')`);
   await q(`INSERT INTO a_jobs (id, last_ok_at) VALUES ('health', '2026-10-19T08:00:00Z')`);
   await q(`INSERT INTO a_keyword_targets (keyword, action, status) VALUES ('w1', 'write', 'open'), ('w2', 'write', 'open'), ('i1', 'improve', 'open'), ('w3', 'write', 'rejected'),
     ('site:a.test w4', 'write', 'open'), ('inurl:i2', 'improve', 'open')`); // a search operator is no target, even one stored before
