@@ -34,7 +34,7 @@
 import { randomBytes } from 'node:crypto';
 import { addDays, localDate, timezone } from './data.ts';
 import { check, citedAt, DEFAULT_ENGINES, ENGINES, engineOf, namedIn, type Check, type Engine, type Source } from './monid.ts';
-import { competitorsIn, knownTone, listCompetitors, placeIn, placeOfSql, pointsOf, readRunTone, recommendedOf, runColumns, type CompetitorHit, type Picks } from './answers.ts';
+import { competitorsIn, knownTone, listCompetitors, placeIn, placeOfSql, pointsOf, readRun, recommendedOf, runColumns, type CompetitorHit, type Picks } from './answers.ts';
 import { SUGGEST_ENGINE } from './audit-ai.ts';
 import { suggestFromSite } from './audit.ts';
 import { publicHost } from './audit-checks.ts';
@@ -79,11 +79,14 @@ const HISTORY_DAYS = 120;
 /** Suggest prompts: how many to ask for, and how many key pages to read beside the home page. */
 export const SUGGEST_COUNT = 15;
 export const SUGGEST_PAGES = 2;
-/** Tones read after one run, at most, and only for answers this recent. */
+/** Answers tried after one Run now, and in one sweep, at most, and only answers this recent. */
 const TONE_BATCH = 12;
+const SWEEP_READS = 30;
 const TONE_DAYS = 8;
 /** A tone read through Monid can take 48 seconds; one starts only with this much time left. */
 const TONE_MS = 50_000;
+/** The sweep's reads end this long before the job's deadline, so the jobs after it start in the same call. */
+const READS_LEAVE_MS = 30_000;
 
 const engineIds = ENGINES.map(e => e.id);
 const refuse = (status: number, message: string, field?: string) => json({ ok: false, message, ...(field ? { field } : {}) }, status);
@@ -213,31 +216,35 @@ async function settleShared(q: Query, hold: Hold | 'none', micro: number): Promi
  * Reads the tone of the latest ok answer of each prompt and engine that has none yet (only answers from the last TONE_DAYS,
  * and only prompts in ids when given), a few at a time, while TONE_MS of the deadline is left. The same call reads who the
  * answer recommends, so a latest answer with its whole text and no picks yet is read too, once the database has the column.
- * Each is stored on its row (answers.ts readRunTone). Nothing runs without a tone route. Returns how many were read.
+ * Each is stored on its row (answers.ts readRun). Nothing runs without a tone route or a place to keep a tone. batch is
+ * the most it tries. Many calls fail, so each run tries the unread answers in a new order: one that is always refused
+ * cannot hold back the others. Returns how many it read to the end, and how many are still unread.
  */
-async function fillTones(q: Query, env: Env, s: Settings, deadline: number, ids?: string[]): Promise<number> {
-  if (!routeOf(env, 'embeddings')) return 0;
+async function fillTones(q: Query, env: Env, s: Settings, deadline: number, { ids, batch = TONE_BATCH }: { ids?: string[]; batch?: number } = {}): Promise<{ read: number; left: number }> {
+  if (!routeOf(env, 'embeddings')) return { read: 0, left: 0 };
   const { has, col } = await runColumns(q);
+  if (!has('tone')) return { read: 0, left: 0 };
+  const now = nowOf(env);
   const rows = await q(
-    `SELECT * FROM (
-       SELECT DISTINCT ON (r.prompt_id, r.engine) r.id, r.ok, r.excerpt, r.named, ${col('tone', 'text')} AS tone, ${col('answer', 'text')} AS answer, ${col('answer_md', 'text')} AS answer_md,
-         ${col('picks', 'jsonb')} AS picks, ${has('picks') && has('place')} AS has_picks, r.checked_at
+    `SELECT *, count(*) OVER ()::int AS unread FROM (
+       SELECT DISTINCT ON (r.prompt_id, r.engine) r.id, r.ok, r.excerpt, r.named, r.tone, ${col('answer', 'text')} AS answer, ${col('answer_md', 'text')} AS answer_md,
+         ${col('picks', 'jsonb')} AS picks, ${has('picks') && has('place')} AS has_picks
        FROM a_prompt_runs r JOIN a_prompts p ON p.id = r.prompt_id AND p.deleted_at IS NULL
        WHERE r.ok AND r.checked_at >= $1::timestamptz AND ($2::text[] IS NULL OR r.prompt_id = ANY($2::text[]))
        ORDER BY r.prompt_id, r.engine, r.checked_at DESC, r.id DESC) l
-     WHERE (l.tone IS NULL AND l.excerpt IS NOT NULL) OR (l.has_picks AND l.picks IS NULL AND l.answer <> '') ORDER BY l.checked_at DESC LIMIT $3::int`,
-    [new Date(nowOf(env).getTime() - TONE_DAYS * DAY).toISOString(), ids ?? null, TONE_BATCH]
+     WHERE (l.tone IS NULL AND l.excerpt IS NOT NULL) OR (l.has_picks AND l.picks IS NULL AND l.answer <> '') ORDER BY md5(l.id::text || $4::text) LIMIT $3::int`,
+    [new Date(now.getTime() - TONE_DAYS * DAY).toISOString(), ids ?? null, batch, now.toISOString()]
   );
   const brand = s.brands[0] || s.domain;
   let next = 0, read = 0;
   const worker = async () => {
     while (next < rows.length && Date.now() + TONE_MS <= deadline) {
       const r = rows[next++]!;
-      if (await readRunTone(q, env, r, brand, s.brands)) read++;
+      if ((await readRun(q, env, r, brand, s.brands)).done) read++;
     }
   };
   await Promise.all(Array.from({ length: Math.min(SWEEP_PARALLEL, rows.length) }, worker));
-  return read;
+  return { read, left: Number(rows[0]?.unread ?? 0) - read };
 }
 
 /** The prompt and engine pairs due a check, oldest first. */
@@ -260,17 +267,19 @@ async function due(q: Query, env: Env, cadence: string, limit: number): Promise<
     .filter((j): j is Job => !!j.engine);
 }
 
-// The scheduled sweep, run by the cron route under the job's lease (jobs.ts), so two sweeps never overlap.
+// The scheduled sweep, run by the cron route under the job's lease (jobs.ts), so two sweeps never overlap. It asks for
+// another run while checks are left, or while answers are left to read and this run read some. One that read none (the
+// provider is down, the cap is reached) leaves them for tomorrow.
 async function sweep({ q, env, request, deadline }: JobContext): Promise<{ more: boolean; note: string }> {
   const s = await readSettings(q, env, request);
   if (s.cadence === 'off') return { more: false, note: 'Checks are off.' };
   const jobs = await due(q, env, s.cadence, SWEEP_CHECKS);
   const batch = jobs.slice(0, SWEEP_CHECKS);
   const { ran, capped } = await runJobs(q, env, batch, s, deadline, SWEEP_PARALLEL);
-  const tones = await fillTones(q, env, s, deadline);
+  const { read, left } = await fillTones(q, env, s, deadline - READS_LEAVE_MS, { batch: SWEEP_READS });
   const failed = ran.filter(r => r.state === 'none').length;
-  return { more: jobs.length > batch.length,
-    note: `${ran.length} ${ran.length === 1 ? 'check' : 'checks'}${failed ? `, ${failed} with no answer` : ''}.${capped ? ` ${capped} held back by the monthly cap.` : ''}${tones ? ` Read the tone of ${tones} ${tones === 1 ? 'answer' : 'answers'}.` : ''}` };
+  return { more: jobs.length > batch.length || (left > 0 && read > 0),
+    note: `${ran.length} ${ran.length === 1 ? 'check' : 'checks'}${failed ? `, ${failed} with no answer` : ''}.${capped ? ` ${capped} held back by the monthly cap.` : ''}${read || left ? ` Read ${read} ${read === 1 ? 'answer' : 'answers'}${left ? `, ${left} left to read` : ''}.` : ''}` };
 }
 registerJob({ id: 'prompts', every: 'daily', enabled: configured, run: sweep });
 
@@ -659,7 +668,7 @@ async function runNow(request: Request, env: Env, q: Query, id: string): Promise
   const deadline = Date.now() + RUN_MS;
   const { ran, capped } = await runJobs(q, env, jobs, s, deadline, jobs.length);
   // The tone of the answers just stored, while the run has time; any left over are read by the next sweep.
-  if (ran.some(r => r.state !== 'none')) await fillTones(q, env, s, deadline, [id]);
+  if (ran.some(r => r.state !== 'none')) await fillTones(q, env, s, deadline, { ids: [id] });
   if (!ran.length && capped) return refuse(409, 'This month\'s spending cap is reached, so nothing was checked. It resets on the 1st, or raise ANALYTICS_MONID_MONTHLY_CAP.');
   return json({ ok: true, results: ran.map(r => ({ engine: r.engine, state: r.state, error: r.error })), capped });
 }
@@ -690,7 +699,7 @@ async function runAll(request: Request, env: Env, q: Query, body: unknown): Prom
   if (!batch.length) return json({ ok: true, ran: [], left: 0, capped: 0 });
   const deadline = Date.now() + RUN_MS;
   const { ran, capped } = await runJobs(q, env, batch, s, deadline, SWEEP_PARALLEL);
-  if (ran.some(r => r.state !== 'none')) await fillTones(q, env, s, deadline, [...new Set(ran.map(r => r.promptId))]);
+  if (ran.some(r => r.state !== 'none')) await fillTones(q, env, s, deadline, { ids: [...new Set(ran.map(r => r.promptId))] });
   if (!ran.length && capped) return refuse(409, 'This month\'s spending cap is reached, so nothing was checked. It resets on the 1st, or raise ANALYTICS_MONID_MONTHLY_CAP.');
   return json({ ok: true, ran: ran.map(r => ({ promptId: r.promptId, engine: r.engine, state: r.state, error: r.error })), left, capped });
 }

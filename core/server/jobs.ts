@@ -14,7 +14,8 @@
 //   lease  a_jobs.lease_until, taken in one statement for 330 seconds, so a second cron call or a Run now click while
 //          the job runs does nothing and says so. runJobNow() is Run now: the same lease and the same bookkeeping.
 //   time   ctx.deadline is about 240 seconds after the call started; a job stops its batch before it and returns more.
-//   chain  when a job returned more: true and has run fewer than 12 times today, the route calls its own URL once more
+//   chain  when a job returned more: true and has run fewer than 12 times today, or the time ran out before every due
+//          job had its turn, the route calls its own URL once more
 //          with the same bearer, waiting at most 2 seconds for that call to be sent.
 // A job that throws records the message in a_jobs.error (a failed run, never "nothing found") and the next job still runs.
 import { timingSafeEqual } from 'node:crypto';
@@ -135,8 +136,9 @@ async function runAll(request: Request, env: Env): Promise<Response> {
   let chain = false;
   for (const job of jobs.slice()) {
     if (!job.enabled(env) || !isDue(job, rows.get(job.id), today, tz)) continue;
-    // Too little time left for another batch: what is due waits for the next call.
-    if (Date.now() + 15_000 > deadline) break;
+    // Too little time left for another batch: what is due gets the next call, also when no job asked for one. Each call
+    // runs at least one job, and a job runs at most MAX_RUNS_A_DAY times, so this ends.
+    if (Date.now() + 15_000 > deadline) { chain = true; break; }
     const r = await runOne(q, env, request, job, deadline);
     ran.push({ id: r.id, more: r.more, note: r.note, error: r.error });
     if (r.more && !r.held && r.runsToday < MAX_RUNS_A_DAY) chain = true;

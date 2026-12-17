@@ -67,8 +67,10 @@ Who sent a form and what they wrote, for up to 90 days, on a site whose own form
 - A job is `{ id, every: 'daily' | 'weekly' | 'continuous', enabled(env), run({ q, env, request, deadline }) }` returning `{ more, note?, clean? }`. `clean: false` is a run that did not finish what it must, so `a_jobs.last_ok_at` keeps the last run that did; only `entry-retention` uses it. It registers with `registerJob(job)` when its module is imported; the same id replaces the one there, in place.
 - Daily is once per day in the site time zone, weekly once in 7 days, continuous on every call. A job that returned `more: true` is due again on the next call. Each job runs at most 12 times a day.
 - Each run holds the job's lease (`a_jobs.lease_until`, 330 seconds), so a second call or a Run now click while it runs does nothing and says so. `runJobNow(q, env, request, id)` is Run now: the same lease and bookkeeping.
-- `deadline` is about 240 seconds after the call started. When a job says `more` and has runs left today, the route calls its own URL once more with the same bearer.
+- `deadline` is about 240 seconds after the call started. When a job says `more` and has runs left today, or the time ran out before every due job had its turn, the route calls its own URL once more with the same bearer.
 - A job that throws stores its message in `a_jobs.error`, and the next job still runs. A wrong or missing bearer is `401`, and so is any call when `CRON_SECRET` is not set.
+
+The `prompts` job also reads stored answers (tone, picks, place), up to 30 tries a run in a new order each time, since many reader calls fail. It returns `more` while answers are left unread and the run read at least one, and its reads end 30 seconds before `deadline` so the later jobs start in the same call.
 
 The target prompts sweep is the `prompts` job: a bearer `GET` on `/admin/api/prompts` no longer runs it.
 

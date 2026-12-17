@@ -387,24 +387,29 @@ export async function runColumns(q: Query): Promise<{ has: (name: string) => boo
  * already stored is kept. A row without its whole text is never read for picks: 600 characters can cut a list short.
  */
 export async function readRunTone(q: Query, env: Env, run: Row, brand = '', names: string[] = []): Promise<Tone | null> {
+  return (await readRun(q, env, run, brand, names)).tone;
+}
+/** The same, and done: this call stored the last thing the row was missing. A failed call, or a tone without the picks, is not done. */
+export async function readRun(q: Query, env: Env, run: Row, brand: string, names: string[]): Promise<{ tone: Tone | null; done: boolean }> {
   const had = asTone(run.tone), plain = String(run.answer || ''), md = String(run.answer_md || '');
   if (run.ok && run.has_picks === true && run.picks == null && plain.trim() && run.id != null) {
     const f = await readAnswerFacts(env, md || plain, brand, `${plain}\n${md}`);
-    if (!f) return had;
+    if (!f) return { tone: had, done: false };
     // Named is the stored fact: an answer that does not name the site never places it.
     const place = f.picks && run.named === true ? placeOf(f.picks, names) : null;
     await q(`UPDATE a_prompt_runs SET tone = coalesce(tone, $2::text), place = CASE WHEN picks IS NULL THEN $4::int ELSE place END, picks = coalesce(picks, $3::jsonb) WHERE id = $1::bigint`,
       [run.id, f.tone, f.picks && JSON.stringify(f.picks), place]);
-    return had ?? f.tone;
+    const t = had ?? f.tone;
+    return { tone: t, done: !!f.picks && !!t };
   }
-  if (had) return had;
-  if (!run.ok || !run.excerpt) return null;
+  if (had || !run.ok || !run.excerpt) return { tone: had, done: false };
   const t = await tone(env, String(run.excerpt), brand);
+  let done = false;
   if (t && run.id != null) {
     await q(`UPDATE a_prompt_runs SET tone = $2::text WHERE id = $1::bigint AND tone IS NULL`, [run.id, t])
-      .catch(err => { if (!missingColumn(err)) throw err; });
+      .then(() => { done = true; }, err => { if (!missingColumn(err)) throw err; });
   }
-  return t;
+  return { tone: t, done };
 }
 
 // ---------- GET /admin/api/ai/answers ----------
