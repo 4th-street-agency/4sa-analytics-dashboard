@@ -277,6 +277,18 @@ test('blocksToMd: an address with no name gets the one matching source\'s name, 
   assert.equal(blocksToMd([hours], [ref(0, 'Gamma Studio', null, 'Open 24 hours a day, 7 days a week')]), hours.snippet, 'a number that starts a sentence is not an address');
 });
 
+test('a business whose name Google left out, and the address gave back, is named: the page shows it in the answer', async () => {
+  const out = (title: string) => ({ text_blocks: [para('One to call:'), para('12 Sample Street, Springfield. Open late.')], references: [ref(0, title, null, '12 Sample Street, Springfield')] });
+  const { q, call } = await setup({ '/google/ai-mode': [done(out('Sample Co')), done(out('Rival Co'))] });
+  await call('PUT', '?action=settings', { brands: ['Sample Co'] });
+  for (const text of ['best sample service', 'best other service']) {
+    const { body } = await call('POST', '', { text, engines: ['ai-mode'] });
+    await call('POST', `?id=${body.prompt.id}&action=run`);
+  }
+  assert.deepEqual(await q(`SELECT named, position('**' in answer_md) > 0 AS bold, position('Co' in answer) > 0 AS plain FROM a_prompt_runs ORDER BY id`),
+    [{ named: true, bold: true, plain: false }, { named: false, bold: true, plain: false }]);
+});
+
 test('blocksToMd: a phrase repeated back to back is kept once, and the space before a comma or period goes', () => {
   const md = (s: string) => blocksToMd([para(s)], []);
   assert.equal(md('Ask Gamma Studio Works Gamma Studio Works , or Sample Co .'), 'Ask Gamma Studio Works, or Sample Co.');

@@ -43,7 +43,7 @@ Google AI Overviews also send a `link` on list items and `reference_indexes` on 
 - A first heading that is exactly "Shared" is dropped.
 - A last list is the source cards, and is dropped, only when no item has a title and every item's text contains the start of a reference's title (its first 24 letters and digits, case and spaces ignored).
 - A phrase of 12 or more characters repeated back to back is kept once, and the space before a comma or period is removed. Both come from links in Google's page.
-- **Missing company names.** Google's feed leaves the name out of some business entries. When a paragraph starts with a street address, and exactly one reference's snippet starts with or contains the same number and street, that reference's title goes before the paragraph in bold. In any other case nothing is added, because it would be a guess.
+- **Missing company names.** Google's feed leaves the name out of some business entries. When a paragraph starts with a street address, and exactly one reference's snippet starts with or contains the same number and street, that reference's title goes before the paragraph in bold. In any other case nothing is added, because it would be a guess. A name added this way counts as named, so a site recommended in such an entry can get its place.
 
 **Tables count as text.** Today a table's words are lost from the plain text too, so a business named only in a table reads "Not found". The plain text now has one line per row, with cells separated by " | ".
 
@@ -77,7 +77,7 @@ The sheet shows the first part of the formatted answer, at a fixed height, with 
 - **A business described without its name is still counted.** Google's feed leaves some names out, so the reader gives `null` in that place. Without it, a business listed fourth would read "1st".
 - At most 10 picks are kept, in order, without repeats. `null` entries may repeat.
 
-**What is trusted.** The reader's reply is checked before it is stored. A pick that does not appear in the answer's own text is dropped. The site's place is the first pick that matches a brand name with the same rule as `named`. If `named` is false, there is no place. An answer may contain text that tries to steer the reader; the worst it can do is change the order of names that are already in it.
+**What is trusted.** The reader's reply is checked before it is stored. A pick that does not appear in the answer's own text is never kept, but it holds its place as `null`. Leaving it out would move every business after it up, so a site could read "1st" when it is second. This way a wrong name can only make a place read too low. The site's place is the first pick that matches a brand name with the same rule as `named`. If `named` is false, there is no place. An answer may contain text that tries to steer the reader; the worst it can do is change the order of names that are already in it, or push one down.
 
 **Storing it.** Two columns on `a_prompt_runs`: `picks jsonb` (null is not read yet, `[]` is nobody recommended, a `null` entry is a business the answer did not name) and `place int` (null when the site is not among them).
 
@@ -104,7 +104,7 @@ An answer gets the highest row that applies, so no prompt or topic score falls b
 
 - **Prompt and topic scores:** the mean of the points, as now.
 - **Visibility score:** its AI part is now the mean of the points. Before, it was the cited share alone, so a mention counted as nothing. The part keeps its 0.35 weight.
-- **Past days keep their stored scores.** A note under the visibility chart gives the first day scored the new way: "From Dec 18, AI answers count recommendations as well as links." Without it, the rise would look like a win.
+- **Past days keep their stored scores.** A note under the visibility chart gives the first day scored the new way: "From Dec 18, AI answers count recommendations as well as links." Without it, the rise would look like a win. The note shows only while the chart still has a day scored the old way.
 
 ## What the pages say
 

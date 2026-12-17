@@ -320,8 +320,9 @@ function withoutAddresses(md: string): string {
 
 /**
  * The reader's picks as they may be trusted: names that are in the answer's own text (the same match as named), in order,
- * without repeats, at most PICKS_MAX. null when the reply held no list. An answer may try to steer the reader; the most it
- * can do is change the order of names it already holds.
+ * without repeats, at most PICKS_MAX. A name that is not in the text is never kept, but it still holds its place as null:
+ * leaving it out would move every business after it up. null when the reply held no list. An answer may try to steer the
+ * reader; it can only change the order of names it already holds, or push one down.
  */
 export function cleanPicks(raw: unknown, text: string): Picks | null {
   if (!Array.isArray(raw)) return null;
@@ -329,10 +330,12 @@ export function cleanPicks(raw: unknown, text: string): Picks | null {
   for (const v of raw.slice(0, 100)) {
     if (out.length >= PICKS_MAX) break;
     if (v !== null && typeof v !== 'string') continue;
-    const name = (v ?? '').replace(/\s+/g, ' ').trim(), key = normal(name);
+    // Control characters and half a surrogate pair are never part of a name, and Postgres refuses them in jsonb.
+    const name = (v ?? '').replace(/[\p{Cs}\p{Cc}]/gu, (c: string) => (/\s/.test(c) ? ' ' : '')).replace(/\s+/g, ' ').trim(), key = normal(name);
     if (!name || key === 'null') { out.push(null); continue; }
     // namedIn reads a to z and digits only; a name in another alphabet is looked for as it is written.
-    if (!key || name.length > 120 || seen.has(key) || !(namedIn(text, [name]) ?? lower.includes(name.toLowerCase()))) continue;
+    if (key && seen.has(key)) continue;
+    if (!key || name.length > 120 || !(namedIn(text, [name]) ?? lower.includes(name.toLowerCase()))) { out.push(null); continue; }
     seen.add(key); out.push(name);
   }
   return out;

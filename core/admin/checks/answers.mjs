@@ -285,7 +285,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     await ctx.close();
   }
   // ---------- The note under the visibility chart ----------
-  for (const [name, x, want] of [['once the AI part uses points', pointed(), 'From Oct 15, AI answers count recommendations as well as links.'], ['never before', full(), ''], ['nor for a day it cannot read', { ...full(), score: { ...full().score, aiPointsFrom: '<b>soon</b>' } }, '']]) {
+  for (const [name, x, want] of [['once the AI part uses points', pointed(), 'From Oct 15, AI answers count recommendations as well as links.'], ['never before', full(), ''], ['nor when every day on the chart has the new count', { ...pointed(), score: { ...pointed().score, aiPointsFrom: pointed().score.byDay[0].day } }, ''], ['nor for a day it cannot read', { ...full(), score: { ...full().score, aiPointsFrom: '<b>soon</b>' } }, '']]) {
     const { ctx, page } = await open(1280, 900, { signedIn: true, ans: { content: x } }, { url: BASE + '#/content' });
     await page.waitForSelector('.pg-cs-chart');
     const t = await text(page.locator('.pg-cs-chart'));

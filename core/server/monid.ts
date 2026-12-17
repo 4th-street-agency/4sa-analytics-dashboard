@@ -45,7 +45,7 @@ export const engineLabel = (id: string) => engineOf(id)?.label || RETIRED_LABELS
 
 export interface Source { domain: string; url: string; title: string }
 /** text is the plain answer, which every match reads. md is the same answer with its formatting, or '' when there is none. */
-export interface Answer { text: string; md: string; sources: Source[]; brands: string[] }
+export interface Answer { text: string; md: string; sources: Source[]; brands: string[]; /** Names only md has: the feed left them out and the address gave them back (blocksToMd). */ restored?: string[] }
 export interface Check {
   ok: boolean;
   /** Why there is no answer, in plain words. Null when ok. */
@@ -166,9 +166,9 @@ function linkTo(url: string, title: string): string {
 /**
  * Google's text_blocks as markdown, with the extras of Google's page out: the "Shared" heading at the top, the source cards
  * at the end, doubled link texts, and, where the feed left out a business's name and gave its address, the name of the one
- * source at that address. HTML is left as it is: the page that shows it escapes it. '' when there are no blocks.
+ * source at that address, which is also added to restored. HTML is left as it is: the page that shows it escapes it. '' when there are no blocks.
  */
-export function blocksToMd(blocks: unknown, references: unknown): string {
+export function blocksToMd(blocks: unknown, references: unknown, restored: string[] = []): string {
   const list = (Array.isArray(blocks) ? blocks : []).map(obj).filter((x): x is Record<string, unknown> => !!x);
   const refs = (Array.isArray(references) ? references : []).map(obj).filter((x): x is Record<string, unknown> => !!x)
     .map(r => ({ index: r.index, title: str(r.title), link: str(r.link), snippet: str(r.snippet) }));
@@ -196,7 +196,9 @@ export function blocksToMd(blocks: unknown, references: unknown): string {
     if (!address) return '';
     places ??= refs.map(r => ({ title: squash(r.title).replace(/\*/g, ''), at: ` ${streetWords(r.snippet).join(' ')} ` }));
     const hits = places.filter(p => p.at.includes(` ${address} `));
-    return hits.length === 1 && hits[0]!.title ? `**${hits[0]!.title}** ` : '';
+    if (hits.length !== 1 || !hits[0]!.title) return '';
+    restored.push(hits[0]!.title);
+    return `**${hits[0]!.title}** `;
   };
 
   const out: string[] = [];
@@ -261,8 +263,8 @@ export function readAnswer(output: unknown): Answer | null {
   const ents = Array.isArray(o.entities) ? o.entities.map(obj).filter(Boolean) as Record<string, unknown>[] : [];
   const brands = [...new Set([...ents.filter(e => BRAND_TYPES.has(str(e.type).toLowerCase())).map(e => str(e.name).trim()).filter(Boolean), ...places])].slice(0, 12);
   if (!text.trim() && !sources.length) return null;
-  const md = str(o.markdown).replace(/\r\n?/g, '\n').trim() || blocksToMd(o.text_blocks, o.references);
-  return { text, md, sources, brands };
+  const restored: string[] = [], md = str(o.markdown).replace(/\r\n?/g, '\n').trim() || blocksToMd(o.text_blocks, o.references, restored);
+  return { text, md, sources, brands, ...(restored.length ? { restored } : {}) };
 }
 
 // Lowercase words only, so "Sample-Creative," and "sample creative" read the same.

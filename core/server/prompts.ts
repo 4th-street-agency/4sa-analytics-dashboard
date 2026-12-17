@@ -153,7 +153,8 @@ const stateOf = (r: { ok?: unknown; cited?: unknown; named?: unknown }): State =
 
 async function store(q: Query, env: Env, job: Job, c: Check, s: Settings): Promise<Ran> {
   const a = c.answer, pos = a ? citedAt(a.sources, s.domain) : null;
-  const named = a ? namedIn(a.text, s.brands) : null;
+  // A name Google's feed left out and the address gave back (monid.ts blocksToMd) is named: the page shows it in the answer.
+  const named = a ? namedIn([a.text, ...(a.restored ?? [])].join('\n'), s.brands) : null;
   const excerpt = a ? a.text.replace(/\s+/g, ' ').trim().slice(0, EXCERPT) : null;
   const answer = a ? a.text.replace(/\r\n?/g, '\n').trim().slice(0, ANSWER_MAX) || null : null;
   const cols = 'prompt_id, engine, checked_at, ok, error, cited, named, position, sources, brands, excerpt, cost_micro, monid_run_id, attempts';
@@ -235,7 +236,7 @@ async function fillTones(q: Query, env: Env, s: Settings, deadline: number, { id
        FROM a_prompt_runs r JOIN a_prompts p ON p.id = r.prompt_id AND p.deleted_at IS NULL
        WHERE r.ok AND r.checked_at >= $1::timestamptz AND ($2::text[] IS NULL OR r.prompt_id = ANY($2::text[]))
        ORDER BY r.prompt_id, r.engine, r.checked_at DESC, r.id DESC) l
-     WHERE (l.tone IS NULL AND l.excerpt IS NOT NULL) OR (l.has_picks AND l.picks IS NULL AND l.answer <> '') ORDER BY md5(l.id::text || $4::text) LIMIT $3::int`,
+     WHERE (l.tone IS NULL AND l.excerpt <> '') OR (l.has_picks AND l.picks IS NULL AND l.answer <> '') ORDER BY md5(l.id::text || $4::text) LIMIT $3::int`,
     [new Date(now.getTime() - TONE_DAYS * DAY).toISOString(), ids ?? null, batch, now.toISOString()]
   );
   const brand = s.brands[0] || s.domain;
@@ -243,7 +244,8 @@ async function fillTones(q: Query, env: Env, s: Settings, deadline: number, { id
   const worker = async () => {
     while (next < rows.length && Date.now() + TONE_MS <= deadline) {
       const r = rows[next++]!;
-      if ((await readRun(q, env, r, brand, s.brands)).done) read++;
+      // One answer that cannot be read or stored is left for later. It never stops the others.
+      try { if ((await readRun(q, env, r, brand, s.brands)).done) read++; } catch { console.error('analytics: the reading of an answer could not be stored'); }
     }
   };
   await Promise.all(Array.from({ length: Math.min(SWEEP_PARALLEL, rows.length) }, worker));

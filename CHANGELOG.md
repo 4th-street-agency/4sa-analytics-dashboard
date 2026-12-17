@@ -18,17 +18,18 @@ All notable changes to this package are documented here. The format follows [Kee
 ### Fixed
 
 - **A business named only in a table reads as named.** Table text was lost before.
-- **More answers get a tone.** The AI reader fails often, and the daily job tried only 12 answers. It now keeps going the same day, within the limit of 12 runs a day. Failed reads are not billed.
+- **More answers get a tone.** The AI reader fails often, and the daily job tried only 12 answers. It now keeps going the same day, within the limit of 12 runs a day. The provider does not bill a read that fails. One that times out is counted at its full price, $0.00015, inside the same monthly cap.
 - **Daily jobs are no longer skipped when time runs out.** A slow batch of checks could leave the jobs after it, such as the visibility score, for the next day. They now run the same day.
 - **A failed check shows the provider's reason.** Some providers nest the reason one level deeper, and the page showed only "answered with an error (400)".
 
 ### Good to know
 
 - The order is read by an AI. On 37 cases marked by hand it was right 36 times, and the last one got no reply. It can still be wrong, so open the answer when a place matters.
-- Google leaves some business names out of its answers. Such a business keeps its place in the list as "a business the answer did not name".
-- An answer waiting to be read shows "Named" or "Cited", as before.
+- Google leaves some business names out of its answers. Such a business keeps its place in the list as "a business the answer did not name", unless its street address matches one of the answer's sources. Then that source's name is used, and it counts as named.
+- An answer waiting to be read shows "Named" or "Cited" in lists, as before. Opened, it shows "Named" next to whether it cites the website.
+- A name the AI gives that is not in the answer is never shown, but it still holds its place. So a place can read lower than it should, and not higher.
 
-**Action needed:** run the migration (INSTALL.md step 3). It adds three columns to `a_prompt_runs`. Until it runs, everything works as before, without formatting or places. Places appear after the next daily job.
+**Action needed:** run the migration (INSTALL.md step 3). It adds three columns to `a_prompt_runs`. Until it runs, there is no formatting and there are no places. The visibility score counts mentions from the day you update, with or without the migration. Places appear after the next daily job.
 
 From a version before 0.22.0, follow the 0.22.0 notes below too. One run of the migration covers both. From a version before 0.20.2, Copilot checks stop failing: they now ask Bing AI Mode, because the provider closed its Copilot address.
 

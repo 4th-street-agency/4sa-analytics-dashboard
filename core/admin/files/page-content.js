@@ -101,8 +101,9 @@
     // The number first: today's score and how it moved, then the history.
     const d = scoreDelta(S);
     const now = typeof S.today === 'number' ? `<p class="pg-cs-now"><span class="big">${fmt(S.today)}</span><span class="of">of 100 today</span>${d ? c.delta(d) : ''}</p>` : '';
-    // Days before this one were scored on links alone, so a rise there is the new count, not a win.
-    const from = /^\d{4}-\d\d-\d\d$/.test(S.aiPointsFrom || '') ? c.muted(`From ${c.esc(day(S.aiPointsFrom))}, AI answers count recommendations as well as links.`) : '';
+    // Days before this one were scored on links alone, so a rise there is the new count, not a win. A chart with no such day needs no note.
+    const before = /^\d{4}-\d\d-\d\d$/.test(S.aiPointsFrom || '') && S.byDay.some(r => r && typeof r.score === 'number' && r.day < S.aiPointsFrom);
+    const from = before ? c.muted(`From ${c.esc(day(S.aiPointsFrom))}, AI answers count recommendations as well as links.`) : '';
     return `<div class="pg-cs-chart">${c.card({ title: `Visibility score ${c.byUnit(h.unit)}`, icon: 'rank', right: c.esc(right), body: now + c.bars({ series: h.series, unit: h.unit, noun: 'point', end: h.end }) + from })}</div>`;
   }
 
