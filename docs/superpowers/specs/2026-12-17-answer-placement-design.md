@@ -70,17 +70,20 @@ The sheet shows the first part of the formatted answer, at a fixed height, with 
 **How it is read.** The tone call already sends each answer to an AI reader for about $0.00015. That call now asks for both, as `{"tone": "...", "picks": ["...", "..."]}`, and is given the whole answer (up to 12,000 characters) in place of the first 600. It gets the formatted version when there is one, without the link addresses, because the structure shows the order.
 
 - Picks are businesses the answer suggests choosing or calling. A business that is only a source, a product brand, or one the answer warns against is not a pick.
+- **The order is where each business is first recommended, reading from top to bottom.** The opening sentence counts, so a business named there is first even when a later list starts with another.
+- A business given only as the source of a price or a fact is not a pick.
+- When an answer is about one business and speaks well of it, that business is the only pick.
 - An answer that recommends nobody, such as one about price, has an empty list.
 - **A business described without its name is still counted.** Google's feed leaves some names out, so the reader gives `null` in that place. Without it, a business listed fourth would read "1st".
 - At most 10 picks are kept, in order, without repeats. `null` entries may repeat.
 
 **What is trusted.** The reader's reply is checked before it is stored. A pick that does not appear in the answer's own text is dropped. The site's place is the first pick that matches a brand name with the same rule as `named`. If `named` is false, there is no place. An answer may contain text that tries to steer the reader; the worst it can do is change the order of names that are already in it.
 
-**Storing it.** Two columns on `a_prompt_runs`: `picks jsonb` (null is not read yet, `[]` is nobody recommended, a `null` entry is a business Google did not name) and `place int` (null when the site is not among them).
+**Storing it.** Two columns on `a_prompt_runs`: `picks jsonb` (null is not read yet, `[]` is nobody recommended, a `null` entry is a business the answer did not name) and `place int` (null when the site is not among them).
 
 **What is not read.** An answer stored without its whole text (from before 0.12.0) gets a tone as today and no placement, because 600 characters can cut a list short. Before the migration nothing extra is read, so no call is paid for that cannot be stored.
 
-**When the read fails**, the row stays null and the answer shows and scores as it does today. The next sweep tries again, within the same 8 day window as tone.
+**When the read fails**, the row stays null and the answer shows and scores as it does today. The next sweep tries again, within the same 8 day window as tone. Failed reads are common (see below) and are not billed, so the daily job runs again the same day while answers are left unread and the last run read at least one, up to the existing limit of 12 runs a day.
 
 **Answers already stored.** The newest answer of each prompt and engine from the last 8 days is read once, so placement appears without waiting for a new check. A tone that is already stored is kept.
 
@@ -109,7 +112,7 @@ An answer gets the highest row that applies, so no prompt or topic score falls b
 
 - A placement tag: "Recommended 1st of 3", "Mentioned", or "Not mentioned". Before the read: "Named".
 - A website tag: "Website cited" or "Website not cited". The approved mockup said "linked". This uses "cited" because every other page, tile and agent tool already uses that word for the same fact.
-- One line with the picks in order. A `null` pick reads "a business Google did not name".
+- One line with the picks in order. A `null` pick reads "a business the answer did not name".
 - "Your site is source 4 of 9" stays, in the line about sources.
 
 **Lists, maps and history** have room for one tag: "1st", "2nd" and so on when there is a place, else Cited, Named, Not found or No answer. A placed answer that also cites the website carries a small link icon with the words "website cited" for screen readers.
@@ -130,6 +133,10 @@ An answer gets the highest row that applies, so no prompt or topic score falls b
 - **Google AI Mode** starts every answer with "Shared" and ends with source cards. Some business entries have no name in the blocks; the published feed does not carry it there.
 - **Google often gives no answer.** Of 96 Google runs on Dec 16 and 17, 38 had one. Empty runs are free, and a check already tries three times.
 
-## What is not known yet
+## How well the reader does
 
-- **How well the reader orders businesses.** It is measured on at least 20 real answers, marked by hand, before release. It must get the site's own place right in at least 18. If it does not, placement does not ship.
+Measured on 2026-12-17 with the shipped instruction and code, on 37 cases marked by hand before the reader was written: 35 places in real answers from ChatGPT, Gemini, Bing and Google, and 2 answers that recommend nobody.
+
+- **36 of 37 right.** The pass mark was 90%. The last case got no reply in 8 tries, so no answer that was read was placed wrongly.
+- **The provider fails often.** The first try got a reply for 14 of 34 answers. Since Dec 11, 141 of 392 calls to it succeeded. The failures are its own ("Gemini refused to respond", or 503) and cost nothing. Tone has had the same gaps since it shipped.
+- A site with its own `OPENAI_API_KEY` or `GEMINI_API_KEY` reads through that key instead. That route was not measured.
