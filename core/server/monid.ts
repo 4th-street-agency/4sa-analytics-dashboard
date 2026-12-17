@@ -312,7 +312,8 @@ const POLL_MS = 4000;
 
 interface RunBody {
   runId?: string; status?: string; output?: unknown; reason?: string;
-  providerResponse?: { httpStatus?: number; error?: { message?: string } };
+  /** error is { message } from most providers; cloro nests it one deeper, as { success, error: { code, message } }. */
+  providerResponse?: { httpStatus?: number; error?: { message?: unknown; error?: unknown } | string | null };
   billing?: { reportedCost?: { value?: number; unit?: string }; actualCost?: { value?: number; unit?: string } };
   price?: { amount?: { value?: number } };
 }
@@ -365,7 +366,7 @@ const headersOf = (key: string) => ({ authorization: `Bearer ${key}`, 'content-t
 const own = (env: Env, s: unknown, max: number) => ourNames(redactSecrets(String(s), { ...process.env, ...env })).replace(/\s+/g, ' ').slice(0, max);
 
 /**
- * The words in the body of a refused request. Monid does not publish its shape, so the usual ones are read: message, detail,
+ * The words in the body of a refused request, or in a provider's error. Monid does not publish its shape, so the usual ones are read: message, detail,
  * reason or error as text, and a detail nested under error, errors, issues or details, which is added to a general message.
  */
 function saidBy(v: unknown, depth = 0): string {
@@ -389,8 +390,9 @@ function settle(env: Env, status: number, b: RunBody, runId: string | null, labe
     return { ok: false, kind: 'final', error: why, reportedMicro, runId, ...(Number.isFinite(http) ? { http } : {}) };
   }
   if (!Number.isFinite(http) || http < 200 || http >= 300) {
-    const msg = b.providerResponse?.error?.message;
-    return { ok: false, kind: 'provider', error: `${label} answered with an error (${Number.isFinite(http) ? http : 'no status'})${msg ? ': ' + own(env, msg, 120) : ''}.`, reportedMicro, runId, ...(Number.isFinite(http) ? { http } : {}) };
+    // A message at the top is the whole reason; only without one is it looked for deeper.
+    const e = b.providerResponse?.error, flat = e && typeof e === 'object' ? e.message : null, msg = typeof flat === 'string' && flat ? flat : saidBy(e);
+    return { ok: false, kind: 'provider', error: `${label} answered with an error (${Number.isFinite(http) ? http : 'no status'})${msg ? ': ' + own(env, msg, 160) : ''}.`, reportedMicro, runId, ...(Number.isFinite(http) ? { http } : {}) };
   }
   return { ok: true, output: b.output, reportedMicro, runId };
 }
