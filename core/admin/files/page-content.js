@@ -80,9 +80,13 @@
     P = P || {};
     const pct = v => `${Math.round(Number(v || 0) * 100)}`;
     const w = p => `${Math.round(Number(p.weight || 0) * 100)}% of the score`;
+    // A part in points (score.ts) is their average. One stored before that, or by an older server, is the share that cite the site.
+    const aiLine = p => (p.basis === 'points' || p.points != null
+      ? `The average of the ${plural(p.answers, 'latest answer')} to target prompts. ${plural(p.cited, 'cites', 'cite')} the site. First place or a cited website counts 100, second or third 75, any other mention 50.`
+      : `${fmt(p.cited)} of the ${plural(p.answers, 'latest answer')} to target prompts cite the site.`);
     const rows = [
       ['Search', P.search, p => `Ranking strength on ${plural(p.queries, 'query', 'queries')} with impressions, average position ${Number(p.position || 0).toLocaleString('en-US', { maximumFractionDigits: 1 })}.`, 'Not counted: no Search Console data yet.'],
-      ['AI answers', P.ai, p => `${fmt(p.cited)} of the ${plural(p.answers, 'latest answer')} to target prompts cite the site.`, 'Not counted: no target prompt answers yet.'],
+      ['AI answers', P.ai, aiLine, 'Not counted: no target prompt answers yet.'],
       ['Engagement', P.engagement, p => `${fmt(p.engaged)} of ${plural(p.sessions, 'visit')} that day were engaged.`, 'Not counted: no tracked visits that day.']
     ].map(([name, p, line, none]) => p
       ? `<li><b>${name}</b><span class="v">${pct(p.value)} of 100</span><span class="pg-cs-sub">${c.esc(line(p))} ${c.esc(w(p))}.</span></li>`

@@ -62,6 +62,7 @@ export function full(end = END) {
 export function pointed(end = END) {
   const x = full(end);
   x.score.aiPointsFrom = addDays(end, -5);
+  x.parts.ai = { value: 0.55, weight: 0.35, cited: 6, answers: 15, basis: 'points', points: 8.25 };
   return x;
 }
 

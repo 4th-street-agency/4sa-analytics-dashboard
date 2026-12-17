@@ -270,6 +270,20 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     ok('places: the AI search summary shows the place too, best first', mini[0] === 'Recommended 1st, website cited' && mini.includes('Recommended 10th, website cited'), JSON.stringify(mini));
     await n.ctx.close();
   }
+  // ---------- What the AI part of the visibility score counts ----------
+  const aiPart = over => { const x = full(); x.parts.ai = { ...x.parts.ai, ...over }; return x; };
+  const RULE = 'First place or a cited website counts 100, second or third 75, any other mention 50.';
+  for (const [name, x, want] of [
+    ['in points', pointed(), `55 of 100 The average of the 15 latest answers to target prompts. 6 cite the site. ${RULE} 35% of the score.`],
+    ['with one answer that cites the site', aiPart({ value: 1, cited: 1, answers: 1, points: 1 }), `The average of the 1 latest answer to target prompts. 1 cites the site. ${RULE} `],
+    ['with no answer that cites it', aiPart({ value: 0, cited: 0, answers: 2, basis: 'points', points: 0 }), `The average of the 2 latest answers to target prompts. 0 cite the site. ${RULE} `],
+    ['from a server that counts links alone', full(), '40 of 100 6 of the 15 latest answers to target prompts cite the site. 35% of the score.']]) {
+    const { ctx, page } = await open(1280, 900, { signedIn: true, ans: { content: x } }, { url: BASE + '#/content' });
+    await page.waitForSelector('.pg-cs-parts');
+    const t = await text(page.locator('.pg-cs-parts li').nth(1));
+    ok(`places: the AI part of the score says what it counts, ${name}`, t.startsWith('AI answers') && t.includes(want) && /average/.test(t) === /average/.test(want), t);
+    await ctx.close();
+  }
   // ---------- The note under the visibility chart ----------
   for (const [name, x, want] of [['once the AI part uses points', pointed(), 'From Oct 15, AI answers count recommendations as well as links.'], ['never before', full(), ''], ['nor for a day it cannot read', { ...full(), score: { ...full().score, aiPointsFrom: '<b>soon</b>' } }, '']]) {
     const { ctx, page } = await open(1280, 900, { signedIn: true, ans: { content: x } }, { url: BASE + '#/content' });
