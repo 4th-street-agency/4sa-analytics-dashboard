@@ -169,7 +169,7 @@ export async function areaSummary(q: Query, env: Env): Promise<AreaSummary> {
        WHERE status = 'published' AND (published_at >= $1::timestamptz OR measured_at >= $1::timestamptz)
        ORDER BY coalesce(measured_at, published_at) DESC, id DESC LIMIT 10`, [since]),
     q(`SELECT max(day)::text AS d FROM a_gsc_rows`, []).then(r => (r[0]?.d as string | null) ?? null),
-    q(`SELECT count(*)::int AS open, count(*) FILTER (WHERE severity = 'high')::int AS high FROM a_site_issues WHERE resolved_at IS NULL`, []).then(r => r[0]),
+    q(`SELECT count(*)::int AS open, count(*) FILTER (WHERE severity = 'high')::int AS high FROM a_site_issues WHERE resolved_at IS NULL AND detail -> 'ignored' IS NULL`, []).then(r => r[0]),
     q(`SELECT last_ok_at FROM a_jobs WHERE id = 'health'`, []).then(r => r[0]),
     q(`SELECT count(*) FILTER (WHERE action = 'write')::int AS write, count(*) FILTER (WHERE action = 'improve')::int AS improve FROM a_keyword_targets WHERE status = 'open' AND keyword !~* $1::text`, [OPERATOR]).then(r => r[0]),
     q(`SELECT id, domain, status, result ->> 'kind' AS kind, result -> 'report' ->> 'score' AS score, result -> 'report' ->> 'grade' AS grade, finished_at

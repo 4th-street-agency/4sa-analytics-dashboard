@@ -125,6 +125,8 @@ test('high severity site issues and the top 5 open write targets raise suggestio
   await q(`INSERT INTO a_site_issues (kind, url, severity, detail) VALUES ('broken-page', 'https://sample.test/old', 'high', '{"status":404}'),
     ('missing-alt', 'https://sample.test/', 'low', '{}'), ('noindex', 'https://sample.test/fixed', 'high', '{}')`);
   await q(`UPDATE a_site_issues SET resolved_at = now() WHERE url = 'https://sample.test/fixed'`);
+  // Marked as intended: nobody is asked to fix it.
+  await q(`INSERT INTO a_site_issues (kind, url, severity, detail) VALUES ('noindex', 'https://sample.test/private', 'high', '{"ignored":{"by":"a@sample.test","at":"2026-10-18T12:00:00Z"}}')`);
   for (let i = 1; i <= 7; i++) {
     await q(`INSERT INTO a_keyword_targets (keyword, action) VALUES ($1, 'write')`, [`keyword ${i}`]);
     await q(`INSERT INTO a_keywords (keyword, volume) VALUES ($1, $2)`, [`keyword ${i}`, i * 100]);
