@@ -36,7 +36,7 @@
 // GET /admin/api/prompts?id=ID, each run gains:
 answerMd: string | null       // on each engine's newest run, else null
 place: number | null          // 1-based place of this site among picks
-picks: string[] | null        // null = not read yet; [] = the answer recommends nobody
+picks: (string | null)[] | null   // null = not read yet; [] = recommends nobody; a null entry = a business with no name in the answer
 
 // GET /admin/api/prompts gains:
 prompts[i].latest[engine].place: number | null
@@ -56,10 +56,12 @@ score.aiPointsFrom: string | null     // first stored day (YYYY-MM-DD) whose AI 
 
 **Needs the owner's yes first: five paid runs, about $0.02, and about $0.003 for the accuracy test in Task 8.** Lead only, no lane.
 
-- [ ] **Step 1:** Run one question through each of `/chatgpt/ask`, `/gemini/ask`, `/bing/ai-mode` (with `include: { markdown: true }`), `/google/ai-mode` and `/google/ai-overview`. Use a general question with no client name. Keep the outputs outside the repository.
-- [ ] **Step 2:** Write down for each: the field that holds markdown, whether links are inline, the cost reported, and whether `text` is the same as without `include`.
-- [ ] **Step 3:** For Google: every block type and key seen, whether list items lose company names, and what the last blocks look like.
-- [ ] **Step 4:** Correct the spec where a sample disagrees, and show the owner any change to what they approved. Then commit the spec.
+Done 2026-12-17. Google gave no answer to four tries (free), so past runs on the account were read instead.
+
+- [x] **Step 1:** Run one question through each of `/chatgpt/ask`, `/gemini/ask`, `/bing/ai-mode` (with `include: { markdown: true }`), `/google/ai-mode` and `/google/ai-overview`. Use a general question with no client name. Keep the outputs outside the repository.
+- [x] **Step 2:** Write down for each: the field that holds markdown, whether links are inline, the cost reported, and whether `text` is the same as without `include`.
+- [x] **Step 3:** For Google: every block type and key seen, whether list items lose company names, and what the last blocks look like.
+- [x] **Step 4:** Correct the spec where a sample disagrees, and show the owner any change to what they approved. Then commit the spec.
 
 ### Task 2: Keep the formatted answer
 
@@ -72,10 +74,14 @@ score.aiPointsFrom: string | null     // first stored day (YYYY-MM-DD) whose AI 
   - the request body for the three cloro engines holds `include: { markdown: true }`, and Google's is unchanged
   - `readAnswer` of a cloro answer gives `md` from `result.markdown`, and `text` from `result.text` as before
   - `blocksToMd` gives exact markdown for each row of the spec's table
-  - a first heading "Shared" and the trailing source cards are in `text` and not in `md`; a paragraph that only mentions a source's name stays
+  - a first heading "Shared" and the trailing source cards are in `text` and not in `md`; a real last list that mentions one source stays
+  - AI Overview `link` and `reference_indexes` become citation links, once per address
+  - a paragraph that starts with a street address gets the one matching reference's title in bold; with two matches or none, nothing is added
+  - a back to back repeat is kept once
+  - a name that appears only in a table is found by `namedIn(text, names)`
   - the existing Google AI Mode and Bing tests pass unchanged
 - [ ] **Step 2:** Run `node --test core/test/prompts.test.ts`. Expected: the new tests fail.
-- [ ] **Step 3:** Implement. `blocksToMd` escapes nothing; escaping belongs to the renderer.
+- [ ] **Step 3:** Implement. `blocksToMd` escapes no HTML; that belongs to the renderer. It does escape `|` and line ends inside table cells.
 - [ ] **Step 4:** Add the three columns with `ALTER TABLE a_prompt_runs ADD COLUMN IF NOT EXISTS`. `store()` writes `answer_md`, cut at the last line end under the limit. Its fallback for a missing column must still keep `answer` on a database at 0.12.0 to 0.22.x. Test that and a database with neither column.
 - [ ] **Step 5:** Tests pass. Commit.
 
@@ -85,10 +91,11 @@ score.aiPointsFrom: string | null     // first stored day (YYYY-MM-DD) whose AI 
 
 **Interfaces:**
 - Consumes: the Task 2 columns.
-- Produces: `readAnswerFacts(env: Env, text: string, brand: string): Promise<{ tone: Tone | null; picks: string[] | null } | null>`, `cleanPicks(raw: unknown, text: string): string[] | null`, `placeOf(picks: string[], names: string[]): number | null`. `tone()` and `readRunTone()` keep their signatures.
+- Produces: `readAnswerFacts(env: Env, text: string, brand: string): Promise<{ tone: Tone | null; picks: string[] | null } | null>`, `cleanPicks(raw: unknown, text: string): (string | null)[] | null`, `placeOf(picks: (string | null)[], names: string[]): number | null`. `tone()` and `readRunTone()` keep their signatures.
 
 - [ ] **Step 1: Failing tests:**
-  - `cleanPicks(['Gamma Studio', 'Not There', 'gamma studio'], 'Try Gamma Studio.')` is `['Gamma Studio']`; a value that is not a list is `null`; `[]` stays `[]`; 12 valid names give 10
+  - `cleanPicks(['Gamma Studio', 'Not There', 'gamma studio'], 'Try Gamma Studio.')` is `['Gamma Studio']`; a value that is not a list is `null`; `[]` stays `[]`; 12 valid names give 10; `[null, null, 'Gamma Studio']` is kept whole
+  - `placeOf([null, null, 'Sample Co'], ['Sample Co'])` is `3`
   - `placeOf(['Gamma Studio', 'Sample Co'], ['Sample Co'])` is `2`; with no match, `null`
   - a reply with a tone and no `picks` stores the tone and leaves `picks` null
   - a run with `named: false` never gets a `place`
@@ -97,7 +104,7 @@ score.aiPointsFrom: string | null     // first stored day (YYYY-MM-DD) whose AI 
   - on a database without the `picks` column, a row that already has a tone is not read again
   - opening the list or a prompt makes no AI call
 - [ ] **Step 2:** Run `node --test core/test/answers.test.ts`. Expected: the new tests fail.
-- [ ] **Step 3:** Implement. The text sent is the whole answer up to 12,000 characters, marked as data in the instruction. Raise the OpenAI route's `max_tokens` from 30 to 300, or the list is cut off. Names match with `namedIn`.
+- [ ] **Step 3:** Implement. The text sent is `answer_md` without link addresses, or `answer` when there is none, up to 12,000 characters, marked as data in the instruction. `cleanPicks` checks names against the plain `answer` and `answer_md` together. Raise the OpenAI route's `max_tokens` from 30 to 300, or the list is cut off. Names match with `namedIn`.
 - [ ] **Step 4:** `fillTones` also picks up newest answers that have a whole text and null `picks`, when the column exists (`to_jsonb(r) ? 'picks'`). Batch size, window, cap and deadline do not change.
 - [ ] **Step 5:** Tests pass. Commit.
 
@@ -130,9 +137,9 @@ score.aiPointsFrom: string | null     // first stored day (YYYY-MM-DD) whose AI 
 **Files:** Create `core/admin/files/answer-md.js`. Modify `core/admin/index.html`, `core/admin/files/page-ai.js`. Create `core/admin/checks/answers.mjs` (`check.mjs` runs every file in that folder).
 
 **Interfaces:**
-- Produces: `Proto.answerMd(md: string, opts: { level: number }): string`, HTML that is safe to insert.
+- Produces: `Proto.answerMd(md: string, opts: { level: number; sources?: Array<{ url: string; title: string; domain: string }> }): string`, HTML that is safe to insert.
 
-- [ ] **Step 1: Failing checks:** each element of the spec's subset; two list levels; `<img src=x onerror=...>`, `<script>`, `[x](javascript:...)`, `[x](data:...)` and an image with a remote address, with no request made and no dialog; an unclosed fence; a table with uneven rows; 40,000 characters in under 200 ms.
+- [ ] **Step 1: Failing checks:** each element of the spec's subset; two list levels; `<img src=x onerror=...>`, `<script>`, `[x](javascript:...)`, `[x](data:...)` and an image with a remote address, with no request made and no dialog; a `tel:` link as text; a citation as a chip; link text with brackets and an address with parentheses; an ordered list that starts at 3; Bing's uneven indents; an unclosed fence; a table with uneven rows; 40,000 characters in under 200 ms.
 - [ ] **Step 2:** Run the check. Expected: fails, because the file does not exist.
 - [ ] **Step 3:** Implement: escape first, then read blocks line by line, then inline marks. No pattern may backtrack across lines.
 - [ ] **Step 4:** Use it in `answerBlock`. Fixed height with "Show the full answer" when there is more. With no `answerMd`, the block is as today.
@@ -151,7 +158,7 @@ score.aiPointsFrom: string | null     // first stored day (YYYY-MM-DD) whose AI 
 
 ### Task 8: Measure, then release
 
-- [ ] **Step 1: Accuracy.** Take at least 20 stored answers from real sites, read through the agent tools and kept outside the repository. Write down the site's place by hand before running the reader. Run the reader on them (about $0.003, covered by the Task 1 yes). At least 18 must match. If fewer do, stop and show the owner the misses.
+- [ ] **Step 1: Accuracy.** Take at least 20 real answers from past runs on the account, across at least four engines, at least five of them with a business Google did not name. Keep them outside the repository. Write down the site's place by hand before running the reader. Run the reader on them (about $0.003, covered by the Task 1 yes). At least 18 must match. If fewer do, stop and show the owner the misses.
 - [ ] **Step 2:** Join the lanes and run the pages against the real server, not fixtures.
 - [ ] **Step 3:** CHANGELOG, INSTALL and README: the migration, the new points, and that the visibility score is likely to rise on the first day. Version 0.23.0.
 - [ ] **Step 4:** Independent review of the whole branch against the spec and the Review Focus. Fix what it finds.

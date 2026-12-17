@@ -1,6 +1,6 @@
 # AI answers: real formatting and placement scoring
 
-Date: 2026-12-17. Target release: 0.23.0. Status: direction approved by the owner 2026-12-17; this written version is awaiting review.
+Date: 2026-12-17. Target release: 0.23.0. Status: approved by the owner 2026-12-17. Corrected the same day from real answers: 3 paid samples and 38 past Google runs (see "What the samples showed").
 
 ## What and why
 
@@ -36,9 +36,18 @@ Two faults on Target prompts:
 | `code` | a fenced block with its language |
 | any other type | its text as a paragraph, so nothing is lost |
 
-**Cleaning Google's extras.** Two things in Google's blocks are page furniture: a first heading that is exactly "Shared", and the source cards at the end. A block is a source card only when its text starts with a reference's source and title run together. Both are dropped from the formatted version only.
+Google AI Overviews also send a `link` on list items and `reference_indexes` on paragraphs and items. Each becomes a citation link after the text, once per address. AI Mode sends neither, so its sources stay in the sources line only.
 
-**Storing it.** A new column, `answer_md`, up to 40,000 characters, cut at a line end. The plain `answer` and `excerpt` stay exactly as they are, because brand matching, competitors and tone read them.
+**Cleaning Google's extras.** These apply to the formatted version only:
+
+- A first heading that is exactly "Shared" is dropped.
+- A last list is the source cards, and is dropped, only when no item has a title and every item's text contains the start of a reference's title (its first 24 letters and digits, case and spaces ignored).
+- A phrase of 12 or more characters repeated back to back is kept once, and the space before a comma or period is removed. Both come from links in Google's page.
+- **Missing company names.** Google's feed leaves the name out of some business entries. When a paragraph starts with a street address, and exactly one reference's snippet starts with or contains the same number and street, that reference's title goes before the paragraph in bold. In any other case nothing is added, because it would be a guess.
+
+**Tables count as text.** Today a table's words are lost from the plain text too, so a business named only in a table reads "Not found". The plain text now has one line per row, with cells separated by " | ".
+
+**Storing it.** A new column, `answer_md`, up to 40,000 characters, cut at a line end. Apart from tables, the plain `answer` and `excerpt` stay as they are, because brand matching, competitors and tone read them.
 
 **Showing it.** A small renderer in the dashboard reads a fixed subset: headings, paragraphs, bold, italic, ordered and unordered lists (two levels), tables, links, inline and block code, quotes and rules.
 
@@ -46,6 +55,9 @@ Two faults on Target prompts:
 - Links are kept only for `http` and `https`. They open in a new tab with `rel="noopener noreferrer nofollow"`. Any other link shows as its text.
 - Images show as their alt text and are never fetched.
 - Headings start one level below the engine's own heading, so the page outline stays correct.
+- **Citations show as small chips.** Engines write a citation as the page's whole title, often several in a row. A link whose text is the title of one of the answer's sources shows as a chip with the domain, and the title on hover and for screen readers. Any other link shows its own text.
+- An ordered list keeps its starting number, because ChatGPT puts details between numbered businesses. An item is nested only when it is indented at least two spaces more than its parent, because Bing's indents are uneven.
+- Link text may hold brackets, and an address may hold parentheses.
 - A wide table scrolls inside its own box.
 - An answer with no `answer_md` shows as it does today.
 
@@ -55,15 +67,16 @@ The sheet shows the first part of the formatted answer, at a fixed height, with 
 
 **What it is.** The businesses an answer recommends, in the order it gives them, and the place of this site's brand in that list.
 
-**How it is read.** The tone call already sends each answer to an AI reader for about $0.00015. That call now asks for both, as `{"tone": "...", "picks": ["...", "..."]}`, and is given the whole answer (up to 12,000 characters) in place of the first 600.
+**How it is read.** The tone call already sends each answer to an AI reader for about $0.00015. That call now asks for both, as `{"tone": "...", "picks": ["...", "..."]}`, and is given the whole answer (up to 12,000 characters) in place of the first 600. It gets the formatted version when there is one, without the link addresses, because the structure shows the order.
 
 - Picks are businesses the answer suggests choosing or calling. A business that is only a source, a product brand, or one the answer warns against is not a pick.
 - An answer that recommends nobody, such as one about price, has an empty list.
-- At most 10 picks are kept, in order, without repeats.
+- **A business described without its name is still counted.** Google's feed leaves some names out, so the reader gives `null` in that place. Without it, a business listed fourth would read "1st".
+- At most 10 picks are kept, in order, without repeats. `null` entries may repeat.
 
 **What is trusted.** The reader's reply is checked before it is stored. A pick that does not appear in the answer's own text is dropped. The site's place is the first pick that matches a brand name with the same rule as `named`. If `named` is false, there is no place. An answer may contain text that tries to steer the reader; the worst it can do is change the order of names that are already in it.
 
-**Storing it.** Two columns on `a_prompt_runs`: `picks jsonb` (null is not read yet, `[]` is nobody recommended) and `place int` (null when the site is not among them).
+**Storing it.** Two columns on `a_prompt_runs`: `picks jsonb` (null is not read yet, `[]` is nobody recommended, a `null` entry is a business Google did not name) and `place int` (null when the site is not among them).
 
 **What is not read.** An answer stored without its whole text (from before 0.12.0) gets a tone as today and no placement, because 600 characters can cut a list short. Before the migration nothing extra is read, so no call is paid for that cannot be stored.
 
@@ -96,7 +109,7 @@ An answer gets the highest row that applies, so no prompt or topic score falls b
 
 - A placement tag: "Recommended 1st of 3", "Mentioned", or "Not mentioned". Before the read: "Named".
 - A website tag: "Website cited" or "Website not cited". The approved mockup said "linked". This uses "cited" because every other page, tile and agent tool already uses that word for the same fact.
-- One line with the picks in order.
+- One line with the picks in order. A `null` pick reads "a business Google did not name".
 - "Your site is source 4 of 9" stays, in the line about sources.
 
 **Lists, maps and history** have room for one tag: "1st", "2nd" and so on when there is a place, else Cited, Named, Not found or No answer. A placed answer that also cites the website carries a small link icon with the words "website cited" for screen readers.
@@ -110,8 +123,13 @@ An answer gets the highest row that applies, so no prompt or topic score falls b
 - One migration: three nullable columns on `a_prompt_runs`. The code works before it runs, as it does today for `answer` and `tone`.
 - A site that updates sees placement after the next daily job, and formatting as each prompt is checked again (weekly by default).
 
+## What the samples showed
+
+- **ChatGPT, Gemini and Bing** send `result.markdown` beside `result.text`, with headings, lists, tables and inline citations. The reported cost was $0.0028, $0.0024 and $0.0024, no more than the price on file.
+- **Bing** writes phone numbers as `tel:` links. These show as text.
+- **Google AI Mode** starts every answer with "Shared" and ends with source cards. Some business entries have no name in the blocks; the published feed does not carry it there.
+- **Google often gives no answer.** Of 96 Google runs on Dec 16 and 17, 38 had one. Empty runs are free, and a check already tries three times.
+
 ## What is not known yet
 
-- **The exact shape of each engine's formatted answer.** The documentation was read; no real formatted answer has been seen. The plan's first task captures one per engine, about $0.02 in total, and needs the owner's yes. If a sample disagrees with this design, the design is corrected before the build goes on.
-- **Company names missing from Google's lists.** In a stored answer, "Local Options" items have no company names. The published schema gives an item only `title` and `snippet`. The sample shows whether we drop the names or Google's data lacks them. If it lacks them, the list shows without them and nothing is guessed.
-- **How well the reader orders businesses.** It is measured on at least 20 stored answers, marked by hand, before release. It must get the site's own place right in at least 18. If it does not, placement does not ship.
+- **How well the reader orders businesses.** It is measured on at least 20 real answers, marked by hand, before release. It must get the site's own place right in at least 18. If it does not, placement does not ship.
