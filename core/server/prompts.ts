@@ -23,7 +23,8 @@
 // engine pairs that are due, and says more when pairs are left.
 // Tone is read after a check, never on a read: Run now and the sweep each read the tone of the latest answers that have
 // none (fillTones), with what time they have left, and store it on the answer's row. GET only reads stored tones, so
-// opening a prompt never waits on an AI call; a tone not read yet is null, "Not checked".
+// opening a prompt never waits on an AI call; a tone not read yet is null, "Not checked". The same call reads the
+// businesses the answer recommends, in order (picks), and the site's place among them, from answers kept whole.
 // A refused request answers { ok: false, message, field? }. Every statement is one parameterized query.
 //
 // Rules: a failed call is "no answer", never "not found", and is left out of both shares. Cited and named are two
@@ -31,7 +32,7 @@
 import { randomBytes } from 'node:crypto';
 import { addDays, localDate, timezone } from './data.ts';
 import { check, citedAt, DEFAULT_ENGINES, ENGINES, engineOf, namedIn, type Check, type Engine, type Source } from './monid.ts';
-import { competitorsIn, knownTone, listCompetitors, placeIn, readRunTone, type CompetitorHit } from './answers.ts';
+import { competitorsIn, knownTone, listCompetitors, placeIn, readRunTone, runColumns, type CompetitorHit } from './answers.ts';
 import { SUGGEST_ENGINE } from './audit-ai.ts';
 import { suggestFromSite } from './audit.ts';
 import { publicHost } from './audit-checks.ts';
@@ -208,18 +209,21 @@ async function settleShared(q: Query, hold: Hold | 'none', micro: number): Promi
 
 /**
  * Reads the tone of the latest ok answer of each prompt and engine that has none yet (only answers from the last TONE_DAYS,
- * and only prompts in ids when given), a few at a time, while TONE_MS of the deadline is left. Each tone is stored on its
- * row (answers.ts readRunTone). Nothing runs without a tone route. Returns how many were read.
+ * and only prompts in ids when given), a few at a time, while TONE_MS of the deadline is left. The same call reads who the
+ * answer recommends, so a latest answer with its whole text and no picks yet is read too, once the database has the column.
+ * Each is stored on its row (answers.ts readRunTone). Nothing runs without a tone route. Returns how many were read.
  */
 async function fillTones(q: Query, env: Env, s: Settings, deadline: number, ids?: string[]): Promise<number> {
   if (!routeOf(env, 'embeddings')) return 0;
+  const { has, col } = await runColumns(q);
   const rows = await q(
     `SELECT * FROM (
-       SELECT DISTINCT ON (r.prompt_id, r.engine) r.id, r.ok, r.excerpt, to_jsonb(r) ->> 'tone' AS tone, r.checked_at
+       SELECT DISTINCT ON (r.prompt_id, r.engine) r.id, r.ok, r.excerpt, r.named, ${col('tone', 'text')} AS tone, ${col('answer', 'text')} AS answer, ${col('answer_md', 'text')} AS answer_md,
+         ${col('picks', 'jsonb')} AS picks, ${has('picks') && has('place')} AS has_picks, r.checked_at
        FROM a_prompt_runs r JOIN a_prompts p ON p.id = r.prompt_id AND p.deleted_at IS NULL
        WHERE r.ok AND r.checked_at >= $1::timestamptz AND ($2::text[] IS NULL OR r.prompt_id = ANY($2::text[]))
        ORDER BY r.prompt_id, r.engine, r.checked_at DESC, r.id DESC) l
-     WHERE l.tone IS NULL AND l.excerpt IS NOT NULL ORDER BY l.checked_at DESC LIMIT $3::int`,
+     WHERE (l.tone IS NULL AND l.excerpt IS NOT NULL) OR (l.has_picks AND l.picks IS NULL AND l.answer <> '') ORDER BY l.checked_at DESC LIMIT $3::int`,
     [new Date(nowOf(env).getTime() - TONE_DAYS * DAY).toISOString(), ids ?? null, TONE_BATCH]
   );
   const brand = s.brands[0] || s.domain;
@@ -227,7 +231,7 @@ async function fillTones(q: Query, env: Env, s: Settings, deadline: number, ids?
   const worker = async () => {
     while (next < rows.length && Date.now() + TONE_MS <= deadline) {
       const r = rows[next++]!;
-      if (await readRunTone(q, env, r, brand)) read++;
+      if (await readRunTone(q, env, r, brand, s.brands)) read++;
     }
   };
   await Promise.all(Array.from({ length: Math.min(SWEEP_PARALLEL, rows.length) }, worker));
