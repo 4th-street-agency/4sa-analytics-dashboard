@@ -54,14 +54,15 @@ export async function listCompetitors(q: Query): Promise<Competitor[]> {
 
 // ---------- The latest ok answers ----------
 
-export interface LatestAnswer { promptId: string; text: string; engine: string; cited: boolean; named: boolean | null; checkedAt: string }
+export interface LatestAnswer { promptId: string; text: string; engine: string; cited: boolean; named: boolean | null; place: number | null; checkedAt: string }
 /**
  * The latest ok answer for each active prompt and each engine the prompt still uses. A failed check is skipped, so an
  * earlier ok answer stays the latest. asOf: only answers checked before that time.
  */
 export async function latestOk(q: Query, asOf?: string): Promise<LatestAnswer[]> {
+  const { col } = await runColumns(q);
   const rows = await q(
-    `SELECT DISTINCT ON (r.prompt_id, r.engine) r.prompt_id, p.text, r.engine, r.cited, r.named, r.checked_at
+    `SELECT DISTINCT ON (r.prompt_id, r.engine) r.prompt_id, p.text, r.engine, r.cited, r.named, ${col('place', 'int')} AS place, r.checked_at
      FROM a_prompt_runs r
      JOIN a_prompts p ON p.id = r.prompt_id AND p.deleted_at IS NULL AND p.active AND r.engine = ANY(p.engines)
      WHERE r.ok AND r.cited IS NOT NULL AND ($1::timestamptz IS NULL OR r.checked_at < $1::timestamptz)
@@ -69,7 +70,19 @@ export async function latestOk(q: Query, asOf?: string): Promise<LatestAnswer[]>
     [asOf ?? null]
   );
   return rows.map(r => ({ promptId: String(r.prompt_id), text: String(r.text), engine: String(r.engine), cited: !!r.cited,
-    named: r.named == null ? null : !!r.named, checkedAt: new Date(r.checked_at as string).toISOString() }));
+    named: r.named == null ? null : !!r.named, place: r.place == null ? null : Number(r.place), checkedAt: new Date(r.checked_at as string).toISOString() }));
+}
+
+/**
+ * What one answer is worth, 0 to 1, for every score (a prompt, a topic, the AI part of the visibility score): 1 when it
+ * recommends the site first or links its website, 0.75 for second or third, 0.5 when it names it in any other way, and 0
+ * for neither. The highest that applies. null, left out, when there is no answer.
+ */
+export function pointsOf(a: { ok: boolean; cited: boolean | null; named: boolean | null; place: number | null }): number | null {
+  if (!a.ok) return null;
+  if (a.cited || a.place === 1) return 1;
+  if (a.place === 2 || a.place === 3) return 0.75;
+  return a.named ? 0.5 : 0;
 }
 
 // ---------- Engines that disagree ----------

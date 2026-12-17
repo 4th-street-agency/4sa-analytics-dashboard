@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { jobIds, runJobNow } from '../server/jobs.ts';
 import { removeKeywords } from '../server/removed.ts';
-import { computeScore, POSITION_FLOOR, scoreJob, summary, WEIGHTS } from '../server/score.ts';
+import { computeScore, POSITION_FLOOR, scoreJob, scoreSummary, summary, WEIGHTS } from '../server/score.ts';
 import type { Query } from '../server/shared.ts';
 import { insertAll, makeEnv, newDb, signIn, SITE, UA, type SeedEvent } from './helpers.ts';
 
@@ -45,7 +45,34 @@ test('a site with only AI data scores from AI alone, and the weights renormalize
   const c = (await computeScore(q, env, DAY))!;
   assert.equal(c.score, 33, 'one cited of three latest answers');
   assert.deepEqual(Object.keys(c.parts), ['ai'], 'search and engagement are left out, not scored 0');
-  assert.deepEqual(c.parts.ai, { value: 0.3333, weight: 1, cited: 1, answers: 3 });
+  assert.deepEqual(c.parts.ai, { value: 0.3333, weight: 1, cited: 1, answers: 3, basis: 'points', points: 1 });
+});
+
+test('the AI part is the mean of the points: a mention counts half, and first place counts as much as a link', async () => {
+  const { q, env } = await setup();
+  await addPrompt(q, 'psc6aaaaaaa', 'Who makes the best sample widgets', ['chatgpt', 'gemini', 'ai-mode', 'ai-overview', 'copilot']);
+  for (const e of ['chatgpt', 'gemini', 'ai-mode', 'ai-overview', 'copilot']) await addRun(q, 'psc6aaaaaaa', e, 'miss');
+  const set = (engine: string, to: string) => q(`UPDATE a_prompt_runs SET ${to} WHERE engine = $1`, [engine]);
+  await set('chatgpt', `named = true, place = 1`); await set('gemini', `named = true, place = 3`); await set('ai-mode', `named = true`); await set('ai-overview', `cited = true`);
+  const c = (await computeScore(q, env, DAY))!;
+  assert.deepEqual(c.parts.ai, { value: 0.65, weight: 1, cited: 1, answers: 5, basis: 'points', points: 3.25 });
+  assert.equal(c.score, 65);
+  // Before the migration there is no place: a named answer is a mention.
+  await q(`ALTER TABLE a_prompt_runs DROP COLUMN place, DROP COLUMN picks, DROP COLUMN answer_md`);
+  assert.deepEqual((await computeScore(q, env, DAY))!.parts.ai, { value: 0.5, weight: 1, cited: 1, answers: 5, basis: 'points', points: 2.5 });
+});
+
+test('scoreSummary says the first stored day whose AI part is in points, and leaves the days before it as they were', async () => {
+  const { q, env } = await setup();
+  const put = (day: string, ai: unknown) => q(`INSERT INTO a_scores (day, score, parts) VALUES ($1::date, 50, $2::jsonb)`, [day, JSON.stringify(ai ? { ai } : {})]);
+  await put('2026-10-16', { value: 0.5, weight: 1, cited: 1, answers: 2 }); await put('2026-10-17', null);
+  assert.equal((await scoreSummary(q, env)).score.aiPointsFrom, null);
+  await put('2026-10-18', { value: 0.5, weight: 1, cited: 1, answers: 2, basis: 'points', points: 1 });
+  await put('2026-10-19', { value: 0.5, weight: 1, cited: 1, answers: 2, basis: 'points', points: 1 });
+  assert.equal((await scoreSummary(q, env)).score.aiPointsFrom, '2026-10-18');
+  await addPrompt(q, 'psc7aaaaaaa', 'Who makes the best sample widgets'); await addRun(q, 'psc7aaaaaaa', 'chatgpt', 'cited');
+  await runJobNow(q, env, new Request(`${SITE}/admin/api/cron`), 'score');
+  assert.deepEqual((await q(`SELECT parts FROM a_scores WHERE day = '2026-10-16'`))[0]!.parts, { ai: { value: 0.5, weight: 1, cited: 1, answers: 2 } });
 });
 
 test('no data, no row', async () => {
@@ -89,7 +116,7 @@ test('the score is 0 to 100 and matches a hand computation on fixed inputs', asy
   assert.equal(full.score, Math.round((0.5 * search + 0.35 * 0.5 + 0.15 * 0.5) * 100));
   assert.equal(full.score, 52);
   assert.deepEqual(full.parts.search, { value: 0.5333, weight: 0.5, queries: 3, impressions: 450, position: 15.1 });
-  assert.deepEqual(full.parts.ai, { value: 0.5, weight: 0.35, cited: 2, answers: 4 });
+  assert.deepEqual(full.parts.ai, { value: 0.5, weight: 0.35, cited: 2, answers: 4, basis: 'points', points: 2 });
   assert.deepEqual(full.parts.engagement, { value: 0.5, weight: 0.15, sessions: 4, engaged: 2 });
   // Without any tracked sessions the other two share the weight: (0.5 * s + 0.35 * 0.5) / 0.85.
   await q(`DELETE FROM a_events`, []);
@@ -160,12 +187,12 @@ test('GET content/summary: today, the score 28 days earlier, the days, and the p
   assert.equal((await call(null)).status, 401);
   assert.equal((await call(cookie, 'POST')).status, 405);
   const fresh = (await call()).body;
-  assert.deepEqual([fresh.ok, fresh.score, fresh.parts], [true, { day: null, today: null, prev28: null, byDay: [] }, null], 'a new site has no score yet');
+  assert.deepEqual([fresh.ok, fresh.score, fresh.parts], [true, { day: null, today: null, prev28: null, byDay: [], aiPointsFrom: null }, null], 'a new site has no score yet');
   const put = (day: string, score: number, parts: unknown = {}) => q(`INSERT INTO a_scores (day, score, parts) VALUES ($1::date, $2, $3::jsonb)`, [day, score, JSON.stringify(parts)]);
   await put('2026-09-20', 41); await put('2026-10-10', 55); await put('2026-10-20', 60, { ai: { value: 0.6, weight: 1, cited: 3, answers: 5 } });
   const r = (await call()).body;
   assert.equal(r.ok, true);
-  assert.deepEqual(r.score, { day: '2026-10-20', today: 60, prev28: 41, byDay: [{ day: '2026-09-20', score: 41 }, { day: '2026-10-10', score: 55 }, { day: '2026-10-20', score: 60 }] },
+  assert.deepEqual(r.score, { day: '2026-10-20', today: 60, prev28: 41, byDay: [{ day: '2026-09-20', score: 41 }, { day: '2026-10-10', score: 55 }, { day: '2026-10-20', score: 60 }], aiPointsFrom: null },
     'the nearest row up to 3 days before the 28th day back');
   assert.deepEqual(r.parts, { ai: { value: 0.6, weight: 1, cited: 3, answers: 5 } });
   await q(`DELETE FROM a_scores WHERE day = '2026-09-20'`, []);

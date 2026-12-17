@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { liveEngines, scoreOf } from '../server/prompts.ts';
 import { runJobNow } from '../server/jobs.ts';
-import { placeIn } from '../server/answers.ts';
+import { placeIn, pointsOf } from '../server/answers.ts';
 import { NOW, SITE } from './helpers.ts';
 import { addPrompt, addRun, DEFAULT_SCRIPT, setup } from './r2-helpers.ts';
 
@@ -60,10 +60,23 @@ test('engine health from the latest runs', async () => {
 });
 
 // ---------- S2 ----------
-test('scoreOf: cited 1, named 0.5, not found 0, the rest left out', () => {
-  assert.equal(scoreOf(['cited', 'named', 'none']), 75);
-  assert.equal(scoreOf(['absent', 'absent']), 0);
-  assert.equal(scoreOf(['none', 'unchecked']), null);
+test('pointsOf: first place or a link 1, second and third 0.75, any other mention 0.5, neither 0, no answer left out', () => {
+  const of = (o: Partial<Parameters<typeof pointsOf>[0]>) => pointsOf({ ok: true, cited: false, named: true, place: null, ...o });
+  assert.equal(of({ place: 1 }), 1);
+  assert.equal(of({ cited: true }), 1);
+  assert.equal(of({ cited: true, named: false }), 1);
+  assert.equal(of({ cited: true, place: 3 }), 1, 'the highest row that applies');
+  assert.deepEqual([of({ place: 2 }), of({ place: 3 }), of({ place: 4 }), of({})], [0.75, 0.75, 0.5, 0.5]);
+  assert.equal(of({ named: false }), 0);
+  assert.equal(of({ named: null }), 0);
+  assert.equal(pointsOf({ ok: false, cited: null, named: null, place: null }), null);
+});
+
+test('scoreOf: the mean of the points times 100; an answer with none is left out', () => {
+  assert.equal(scoreOf([1, 0.5, null]), 75);
+  assert.equal(scoreOf([1, 0.75, 0.5, 0]), 56);
+  assert.equal(scoreOf([0, 0]), 0);
+  assert.equal(scoreOf([null]), null);
   assert.equal(scoreOf([]), null);
 });
 
@@ -90,6 +103,22 @@ test('prompt and topic scores', async () => {
   assert.deepEqual(L.center, { cited: 1, of: 2 });
   assert.equal(A.latest.chatgpt.citedUrl, '/services');
   assert.equal(A.latest.gemini.citedUrl, null);
+});
+
+test('a place raises a prompt and topic score, and never lowers one', async () => {
+  const { q, call } = await setup();
+  await addPrompt(q, 'pa1b2c3d4e', 'first question', { topic: 'T1' });
+  await addRun(q, 'pa1b2c3d4e', 'chatgpt', '2026-10-20T13:00:00Z', { cited: true, named: true });
+  await addRun(q, 'pa1b2c3d4e', 'gemini', '2026-10-20T13:00:00Z', { named: true });
+  await addRun(q, 'pa1b2c3d4e', 'ai-mode', '2026-10-20T13:00:00Z');
+  const scores = async () => { const L = (await call('GET')).body; assert.equal(L.prompts[0].best, 'cited'); return [L.prompts[0].score, L.topics[0].score]; };
+  assert.deepEqual(await scores(), [50, 50]);
+  await q(`UPDATE a_prompt_runs SET place = 4 WHERE engine IN ('chatgpt', 'gemini')`);
+  assert.deepEqual(await scores(), [50, 50]);
+  await q(`UPDATE a_prompt_runs SET place = 2 WHERE engine = 'gemini'`);
+  assert.deepEqual(await scores(), [58, 58]);
+  await q(`UPDATE a_prompt_runs SET place = 1 WHERE engine = 'gemini'`);
+  assert.deepEqual(await scores(), [67, 67]);
 });
 
 test('best is unchecked with no run and none with only failed runs', async () => {

@@ -32,7 +32,7 @@
 import { randomBytes } from 'node:crypto';
 import { addDays, localDate, timezone } from './data.ts';
 import { check, citedAt, DEFAULT_ENGINES, ENGINES, engineOf, namedIn, type Check, type Engine, type Source } from './monid.ts';
-import { competitorsIn, knownTone, listCompetitors, placeIn, readRunTone, runColumns, type CompetitorHit } from './answers.ts';
+import { competitorsIn, knownTone, listCompetitors, placeIn, pointsOf, readRunTone, runColumns, type CompetitorHit } from './answers.ts';
 import { SUGGEST_ENGINE } from './audit-ai.ts';
 import { suggestFromSite } from './audit.ts';
 import { publicHost } from './audit-checks.ts';
@@ -274,6 +274,7 @@ registerJob({ id: 'prompts', every: 'daily', enabled: configured, run: sweep });
 
 // ---------- Reading ----------
 
+const numOrNull = (v: unknown) => (v == null ? null : Number(v));
 const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
 const parsed = <T>(v: unknown, fallback: T): T => (v == null ? fallback : typeof v === 'string' ? JSON.parse(v) as T : v as T);
 const share = (n: number, of: number) => (of ? Math.round(n / of * 1000) / 10 : null);
@@ -283,11 +284,9 @@ export function liveEngines(list: string[]): string[] {
   const mapped = new Set(list.map(e => (e === 'perplexity' ? 'gemini' : e)));
   return engineIds.filter(e => mapped.has(e));
 }
-/** What one latest answer is worth in a score: cited 1, named 0.5, not found 0. No answer and not checked are left out. */
-export const SCORE_OF: Record<string, number> = { cited: 1, named: 0.5, absent: 0 };
-/** The mean of the counted states times 100, rounded, or null when none counts. */
-export function scoreOf(states: string[]): number | null {
-  const v = states.filter(x => x in SCORE_OF).map(x => SCORE_OF[x]!);
+/** The mean of the answers' points (answers.ts pointsOf) times 100, rounded, or null when none counts. */
+export function scoreOf(points: Array<number | null>): number | null {
+  const v = points.filter((x): x is number => x !== null);
   return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length * 100) : null;
 }
 const BEST_ORDER = ['cited', 'named', 'absent', 'none', 'unchecked'];
@@ -332,8 +331,9 @@ async function list(request: Request, env: Env, q: Query): Promise<Response> {
     listCompetitors(q),
     readSettings(q, env, request).then(st => suggestQuote(q, env, st))
   ]);
+  const { col } = await runColumns(q);
   const runs = await q(
-    `SELECT r.prompt_id, r.engine, r.checked_at, r.ok, r.error, r.cited, r.named, r.position, r.sources, r.brands, r.excerpt, to_jsonb(r) ->> 'tone' AS tone
+    `SELECT r.prompt_id, r.engine, r.checked_at, r.ok, r.error, r.cited, r.named, r.position, r.sources, r.brands, r.excerpt, ${col('tone', 'text')} AS tone, ${col('place', 'int')} AS place
      FROM a_prompt_runs r JOIN a_prompts p ON p.id = r.prompt_id AND p.deleted_at IS NULL
      WHERE r.checked_at >= $1::timestamptz ORDER BY r.checked_at DESC, r.id DESC LIMIT 6000`,
     [new Date(now.getTime() - HISTORY_DAYS * DAY).toISOString()]
@@ -355,18 +355,19 @@ async function list(request: Request, env: Env, q: Query): Promise<Response> {
   const health = new Map<string, { of: number; answered: number; lastError: string | null; errorAt: string; lastAt: string | null }>();
   const onEngines = new Set<string>();
   const weekRows = new Map<string, { of: number; cited: number; named: number }>();
-  const topicAcc = new Map<string, { prompts: number; cited: number; named: number; absent: number; none: number; states: string[] }>();
+  const topicAcc = new Map<string, { prompts: number; cited: number; named: number; absent: number; none: number; points: Array<number | null> }>();
   const bump = (m: Map<string, { of: number; cited: number; named: number }>, k: string, r: Row) => {
     const t = m.get(k) || { of: 0, cited: 0, named: 0 }; t.of++; if (r.cited) t.cited++; if (r.named) t.named++; m.set(k, t);
   };
   const comp = new Map<string, { answers: number; prompts: Set<string> }>();
   const out = prompts.map(p => {
     const po = promptOut(p), latest: Record<string, unknown> = {}, instead = new Map<string, number>();
-    const rivals = new Map<string, CompetitorHit>();
+    const rivals = new Map<string, CompetitorHit>(), points: Array<number | null> = [];
     const days = new Map<string, { cited: number; named: number; ok: number }>();
     for (const e of po.engines) {
       const rs = byPair.get(`${po.id}|${e}`) || [];
       const last = rs[0];
+      if (last) points.push(pointsOf({ ok: !!last.ok, cited: !!last.cited, named: !!last.named, place: numOrNull(last.place) }));
       if (last) latest[e] = { state: stateOf(last), checkedAt: iso(last.checked_at), position: last.position == null ? null : Number(last.position), error: last.ok ? null : String(last.error || 'No answer.'), tone: null,
         citedUrl: last.ok && last.cited ? ownPath(parsed<Source[]>(last.sources, [])) : null };
       if (po.active) {
@@ -427,21 +428,21 @@ async function list(request: Request, env: Env, q: Query): Promise<Response> {
     const best = BEST_ORDER.find(b => states.includes(b)) || 'unchecked';
     const positions = got.filter(x => x.state === 'cited' && x.position != null).map(x => x.position as number);
     if (po.active) {
-      const t = topicAcc.get(po.topic) || { prompts: 0, cited: 0, named: 0, absent: 0, none: 0, states: [] };
-      t.prompts++; t.states.push(...states);
+      const t = topicAcc.get(po.topic) || { prompts: 0, cited: 0, named: 0, absent: 0, none: 0, points: [] };
+      t.prompts++; t.points.push(...points);
       if (best === 'cited') t.cited++; else if (best === 'named') t.named++; else if (best === 'absent') t.absent++; else t.none++;
       topicAcc.set(po.topic, t);
     }
     return {
       ...po, latest, lastCheckedAt: checkedAt,
-      sub: placeIn(po.text) || 'Anywhere', best, score: scoreOf(states), bestPosition: positions.length ? Math.min(...positions) : null,
+      sub: placeIn(po.text) || 'Anywhere', best, score: scoreOf(points), bestPosition: positions.length ? Math.min(...positions) : null,
       competitors: [...rivals.values()].sort((x, y) => x.domain.localeCompare(y.domain)),
       trend: [...days.entries()].sort((x, y) => x[0].localeCompare(y[0])).slice(-8).map(([day, t]) => ({ day, cited: t.cited, named: t.named, of: t.ok })),
       instead: [...instead.entries()].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0])).slice(0, 3).map(x => x[0])
     };
   });
   const cap = capMicro(env);
-  const topics = [...topicAcc.entries()].map(([topic, t]) => ({ topic, score: scoreOf(t.states), prompts: t.prompts, cited: t.cited, named: t.named, absent: t.absent, none: t.none }))
+  const topics = [...topicAcc.entries()].map(([topic, t]) => ({ topic, score: scoreOf(t.points), prompts: t.prompts, cited: t.cited, named: t.named, absent: t.absent, none: t.none }))
     .sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || a.topic.localeCompare(b.topic));
   const weeks = [...weekRows.entries()].map(([k, v]) => { const [week, engine] = k.split('|') as [string, string]; return { week, engine, of: v.of, cited: v.cited, named: v.named }; })
     .sort((a, b) => a.week.localeCompare(b.week) || (a.engine === 'all' ? -1 : b.engine === 'all' ? 1 : a.engine.localeCompare(b.engine)));
