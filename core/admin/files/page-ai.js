@@ -52,6 +52,25 @@
     .pg-pr-eng blockquote { margin: 0; padding: 10px 12px; background: var(--raised); border-radius: 10px; font-size: 13px; line-height: 1.5; color: var(--ink-2); overflow-wrap: anywhere; }
     .pg-pr-eng blockquote[data-pr-short].can-open { cursor: pointer; }
     .pg-pr-eng blockquote.pg-pr-full { white-space: pre-line; }
+    /* An answer with its formatting (Proto.answerMd). data-cut holds it at a fixed height until it is opened. */
+    .pg-pr-eng blockquote.pg-pr-md { position: relative; }
+    .pg-pr-md[data-cut] { max-height: 240px; overflow: hidden; cursor: pointer; -webkit-mask-image: linear-gradient(#000 calc(100% - 48px), transparent); mask-image: linear-gradient(#000 calc(100% - 48px), transparent); }
+    .pg-pr-md > * + * { margin-top: 10px; }
+    .pg-pr-md :is(h4, h5, h6) { color: var(--ink); font-size: 13px; font-weight: 650; line-height: 1.35; }
+    .pg-pr-md h4 { font-size: 14.5px; } .pg-pr-md > * + h4 { margin-top: 18px; } .pg-pr-md > * + :is(h5, h6) { margin-top: 14px; } .pg-pr-md > :is(h4, h5, h6) + * { margin-top: 6px; }
+    .pg-pr-md strong { color: var(--ink); font-weight: 650; }
+    .pg-pr-md :is(ul, ol) { padding-left: 22px; } .pg-pr-md :is(li + li, li > *) { margin-top: 4px; } .pg-pr-md li::marker { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+    .pg-pr-md li > :is(strong, em, code, a, br) { margin-top: 0; }
+    .pg-pr-md a { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+    .pg-pr-md a.amd-cite { position: relative; display: inline-block; margin: 1px 4px 1px 0; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--card); color: var(--ink-2); font-size: 11.5px; font-weight: 600; line-height: 18px; text-decoration: none; }
+    .pg-pr-md a.amd-cite::after { content: ''; position: absolute; inset: -3px 0; } .pg-pr-md a.amd-cite:hover { color: var(--ink); border-color: var(--ink-3); }
+    .pg-pr-md code { font-size: 12px; background: color-mix(in oklch, var(--ink) 8%, transparent); padding: 1px 5px; border-radius: 5px; }
+    .pg-pr-md pre { overflow-x: auto; padding: 10px 12px; border-radius: 8px; background: color-mix(in oklch, var(--ink) 6%, transparent); line-height: 1.5; } .pg-pr-md pre code { background: none; padding: 0; }
+    .pg-pr-md blockquote { margin: 10px 0 0; padding: 0 0 0 12px; background: none; border-radius: 0; border-left: 1px solid var(--line-2); } .pg-pr-md blockquote > * + * { margin-top: 8px; }
+    .pg-pr-md hr { border: 0; border-top: 1px solid var(--line-2); }
+    .pg-pr-md .amd-t { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 12.5px; line-height: 1.4; }
+    .pg-pr-md .amd-t tr { border-bottom: 1px solid var(--line-2); } .pg-pr-md .amd-t tbody tr:last-child { border-bottom: 0; }
+    .pg-pr-md .amd-t :is(th, td) { max-width: 260px; padding: 6px 16px 6px 0; text-align: left; vertical-align: top; overflow-wrap: break-word; } .pg-pr-md .amd-t th { color: var(--ink-3); font-size: 12px; font-weight: 600; }
     .pg-pr-more { align-self: flex-start; background: none; border: 0; padding: 2px 0; font: inherit; font-size: 13px; font-weight: 600; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
     .pg-pr-src { margin: 0; padding-left: 22px; font-size: 13px; line-height: 1.45; display: flex; flex-direction: column; gap: 4px; }
     .pg-pr-src li { overflow-wrap: anywhere; }
@@ -67,7 +86,7 @@
     .pg-pr-rows .pg-pr-main .pg-pr-open { font-weight: 600; }
     .pg-pr-msg { font-size: 13px; color: var(--ink-2); margin: 10px 0 0; min-height: 0; }
     .pg-pr-msg:empty { display: none; }
-    .pg-pr-tone { font-size: 13px; margin: 0; color: var(--ink-2); }
+    .pg-pr-tone { font-size: 13px; margin: 0; color: var(--ink-2); overflow-wrap: anywhere; }
     .fx .pg-pr-help { font-size: 12.5px; color: var(--ink-3); margin-top: 6px; line-height: 1.4; }
     .fx .pg-pr-chip small { color: inherit; opacity: .75; margin-left: 4px; }
     .pg-pr-hint { margin: 12px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--raised); font-size: 13px; line-height: 1.45; color: var(--ink-2); overflow-wrap: anywhere; }
@@ -217,7 +236,7 @@
   }
 
   // ---------- Target prompts ----------
-  const STATE = { cited: ['good', 'Cited', 3], named: ['acc', 'Named', 2], absent: ['neutral', 'Not found', 1], none: ['warn', 'No answer', 0] };
+  const STATE = { cited: ['good', 'Cited'], named: ['acc', 'Named'], absent: ['neutral', 'Not found'], none: ['warn', 'No answer'] };
   const usd = n => '$' + (Number(n) || 0).toFixed(2);
   // One check costs a fraction of a cent, so a run's cost keeps four places.
   const runCost = n => !n ? '$0' : n < 0.01 ? '$' + n.toFixed(4) : usd(n);
@@ -229,7 +248,8 @@
   const onEngs = P => engineList(P).filter(e => e.on !== false);
   const engineName = (P, id) => (engineList(P).find(e => e.id === id) || { label: String(id).charAt(0).toUpperCase() + String(id).slice(1) }).label;
   const shortName = (P, id) => String(engineName(P, id)).replace('Google ', '');
-  const statePill = (c, l) => { const [kind, word] = STATE[l.state] || STATE.none; return c.pill(kind, l.state === 'cited' && l.position ? `${word}, #${l.position}` : word); };
+  // One tag for one answer: its place when it has one, else Cited, Named, Not found or No answer.
+  const statePill = (c, l) => { const placed = l.state === 'none' ? '' : c.placePill(l); if (placed) return placed; const [kind, word] = STATE[l.state] || STATE.none; return c.pill(kind, l.state === 'cited' && l.position ? `${word}, #${l.position}` : word); };
   // The change in a share, in points. Gray (small) when there is no earlier check to compare with.
   const ptsDelta = (cur, prev) => {
     if (cur == null || prev == null) return null;
@@ -345,7 +365,7 @@
             run: `<button type="button" class="pz-run" data-pr-row-run="${c.esc(p.id)}" data-tip="${c.esc(`Run now, about <b>${money(per)}</b>`)}" aria-label="${c.esc('Run now: ' + p.text)}">${c.icon('play', '')}</button>` };
           engs.forEach(e => {
             const l = p.latest && p.latest[e.id];
-            cl[e.id] = !(p.engines || []).includes(e.id) ? '<span class="muted">Off</span>' : !l ? c.resultPill('unchecked') : `${c.resultPill(l.state, l.position)}${l.citedUrl ? `<a class="pz-path" href="https://${c.esc(siteOf(P))}${c.esc(l.citedUrl)}" target="_blank" rel="noopener noreferrer" title="${c.esc(l.citedUrl)}">${c.esc(midCut(l.citedUrl))}</a>` : ''}`;
+            cl[e.id] = !(p.engines || []).includes(e.id) ? '<span class="muted">Off</span>' : !l ? c.resultPill('unchecked') : `${c.resultPill(l.state, l.position, l)}${l.citedUrl ? `<a class="pz-path" href="https://${c.esc(siteOf(P))}${c.esc(l.citedUrl)}" target="_blank" rel="noopener noreferrer" title="${c.esc(l.citedUrl)}">${c.esc(midCut(l.citedUrl))}</a>` : ''}`;
           });
           return { id: p.id, attrs: `data-row="${c.esc(p.id)}" id="row-${c.esc(p.id)}"`, cells: cl };
         }) };
@@ -432,7 +452,7 @@
     if (!X || !X.div || !summaryOf(P).checks) return '';
     const rows = X.div.map((d, i) => {
       const p = listOf(P).find(x => x.id === d.promptId);
-      const pills = onEngs(P).map(e => { const l = p && p.latest && p.latest[e.id]; return `<span class="pz-ep"><small>${c.esc(shortName(P, e.id))}</small>${l ? c.resultPill(l.state, l.position) : c.resultPill('unchecked')}</span>`; }).join('');
+      const pills = onEngs(P).map(e => { const l = p && p.latest && p.latest[e.id]; return `<span class="pz-ep"><small>${c.esc(shortName(P, e.id))}</small>${l ? c.resultPill(l.state, l.position, l) : c.resultPill('unchecked')}</span>`; }).join('');
       return `<button type="button" class="pz-dis" data-dis="${i}" aria-haspopup="dialog"><b>${c.esc(d.text)}</b><span class="pz-eps">${pills}</span><span class="pz-ins">${c.esc(disSentence(P, d))}</span><svg class="chv" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>`;
     }).join('');
     return c.card({ title: 'Engines disagree', icon: 'ai', right: X.div.length ? `${X.div.length} ${X.div.length === 1 ? 'prompt' : 'prompts'}` : '',
@@ -489,7 +509,7 @@
         const l = p && p.latest && p.latest[e.id], run = D && (D.runs || []).find(r => r.engine === e.id && r.ok), src = run ? run.sources || [] : [];
         const pos = l && l.state === 'cited' ? l.position : null;
         const above = src.map((x, k) => ({ x, n: k + 1 })).filter(o => !isOwn(o.x.domain) && (!pos || o.n < pos));
-        return `<section class="pz-eng"><div class="pz-eng-h"><b>${c.esc(engineName(P, e.id))}</b>${l ? c.resultPill(l.state, l.position) : c.resultPill('unchecked')}</div>
+        return `<section class="pz-eng"><div class="pz-eng-h"><b>${c.esc(engineName(P, e.id))}</b>${l ? c.resultPill(l.state, l.position, l) : c.resultPill('unchecked')}</div>
           ${l && l.citedUrl ? `<a class="pz-eng-url" href="https://${c.esc(own)}${c.esc(l.citedUrl)}" target="_blank" rel="noopener noreferrer">${c.esc(l.citedUrl)}</a>` : ''}
           ${above.length ? `<p class="pz-eng-above">Above us: ${above.slice(0, 5).map(o => `<b>${c.esc(o.x.domain)}</b> #${o.n}`).join(', ')}</p>` : ''}
           ${src.length ? `<ol class="pz-eng-src">${src.map((x, k) => `<li${isOwn(x.domain) ? ' class="us"' : ''}><span>#${k + 1}</span>${c.esc(x.domain)}</li>`).join('')}</ol>` : (D ? '<p class="muted">No sources in the latest answer.</p>' : '<p class="muted">Loading</p>')}</section>`;
@@ -547,6 +567,7 @@
       parts.push(c.tiles([
         c.tile({ label: 'Cited in AI answers', icon: 'check', value: S.citedShare == null ? 'None yet' : S.citedShare, unit: S.citedShare == null ? '' : '%', delta: ptsDelta(S.citedShare, S.prevCitedShare) }),
         c.tile({ label: 'Named in AI answers', icon: 'ai', value: S.namedShare == null ? (((P.settings || {}).brands || []).length ? 'None yet' : 'Add names') : S.namedShare, unit: S.namedShare == null ? '' : '%' }),
+        ...(S.recommended ? [c.tile({ label: 'Recommended first', icon: 'rank', value: S.recommended.firstShare == null ? 'None yet' : S.recommended.firstShare, unit: S.recommended.firstShare == null ? '' : '%' })] : []),
         c.tile({ label: 'Spent this month', icon: 'pulse', value: usd(spend.month), unit: `of ${usd(spend.cap)}`, go: 'settings/connections?setup=monid' })
       ]));
       parts.push(`<div data-pr-wins>${winPanel(c, P)}</div>`);
@@ -660,13 +681,21 @@
     if (focusSel) { const el = [...document.querySelectorAll(focusSel)].find(x => x.getClientRects().length); if (el) el.focus(); }
   }
 
-  // The answer: its start, and when the whole answer is kept, a button that shows all of it. Engine text is escaped
-  // first; only **bold**, # headings and [text](link) (shown as its text) are read as formatting.
+  // The answer. When the server kept its formatting (answerMd), all of it as the engine laid it out, held at a fixed
+  // height with a button that opens it; fitAnswers takes both away from an answer that is short. Otherwise its start, and
+  // when the whole answer is kept, a button that shows all of it. Engine text is escaped first; only **bold**, # headings
+  // and [text](link) (shown as its text) are read as formatting.
   function fmtAnswer(c, t) {
     return c.esc(t).replace(/\[([^\]\n]+)\]\((?:https?:)?[^)\s]*\)/g, '$1')
       .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>').replace(/^#{1,6}\s+(.+)$/gm, '<strong>$1</strong>');
   }
   function answerBlock(c, r) {
+    const md = r.answerMd && Proto.answerMd ? Proto.answerMd(r.answerMd, { level: 4, sources: r.sources }) : '';
+    if (md) {
+      const id = 'pr-md-' + c.esc(r.id);
+      return `<blockquote class="pg-pr-md" id="${id}" data-pr-md data-cut>${md}</blockquote>
+        <button type="button" class="pg-pr-more" data-pr-ans aria-expanded="false" aria-controls="${id}">Show the full answer</button>`;
+    }
     const cut = r.excerpt.length >= 600;
     const more = !!r.answer && r.answer.replace(/\s+/g, ' ').trim().length > r.excerpt.length;
     const short = `<blockquote data-pr-short${more ? ' class="can-open"' : ''}>${c.esc(r.excerpt)}${cut ? '...' : ''}</blockquote>`;
@@ -676,6 +705,40 @@
       <button type="button" class="pg-pr-more" data-pr-ans aria-expanded="false" aria-controls="${id}">Show the full answer</button>`;
   }
 
+  // An answer that is whole, or nearly, at the fixed height needs no button.
+  const fitAnswers = root => root.querySelectorAll('[data-pr-md][data-cut]').forEach(b => {
+    if (b.scrollHeight > b.clientHeight + 60) return;
+    b.removeAttribute('data-cut');
+    b.parentElement.querySelector('[data-pr-ans]').hidden = true;
+  });
+  function openAnswer(t, open) {
+    const box = t.closest('.pg-pr-eng'), md = box.querySelector('[data-pr-md]');
+    if (md) { md.toggleAttribute('data-cut', !open); md.scrollTop = 0; }
+    else { box.querySelector('[data-pr-full]').hidden = !open; box.querySelector('[data-pr-short]').hidden = open; }
+    t.setAttribute('aria-expanded', String(open));
+    t.textContent = open ? 'Show less' : 'Show the full answer';
+    if (md && !open) t.scrollIntoView({ block: 'nearest' });
+  }
+
+  // The two tags over an answer: the site's place among the businesses it recommends, and whether it cites the website.
+  // picks is null until the answer is read, and the place is then not known: Named stays the word. null from a server
+  // that does not read places, so the answer keeps its one tag.
+  function answerTags(c, r) {
+    if (r.place === undefined && r.picks === undefined) return null;
+    const read = Array.isArray(r.picks), placed = Number.isInteger(r.place) && r.place > 0;
+    const of = read && r.picks.length >= r.place ? ` of ${r.picks.length}` : '';
+    const place = placed ? c.pill(r.place === 1 ? 'cited' : 'named', `Recommended ${c.ordinal(r.place)}${of}`)
+      : r.named == null ? '' : r.named ? c.pill('acc', read ? 'Mentioned' : 'Named') : c.pill('neutral', 'Not mentioned');
+    return [place, r.cited ? c.pill('good', 'Website cited') : c.pill('neutral', 'Website not cited')].filter(Boolean);
+  }
+  // Who the answer recommends, in its order, with the site's own name in bold. A null pick is a business with no name.
+  function picksLine(c, r) {
+    if (!Array.isArray(r.picks)) return '';
+    const name = (x, i) => { const n = typeof x === 'string' ? x.trim() : ''; return !n ? 'a business Google did not name' : i + 1 === r.place ? `<strong>${c.esc(n)}</strong>` : c.esc(n); };
+    const all = r.picks.map(name);
+    return `<p class="pg-pr-tone" data-pr-picks>${!all.length ? 'This answer recommends no business.' : all.length === 1 ? `Recommends ${all[0]}.` : `Recommends, in order: ${all.map((x, i) => `${i + 1}. ${x}`).join(', ')}.`}</p>`;
+  }
+
   function detailBody(P, D, runMsg) {
     const c = c0(), p = D.prompt, own = ((P && P.settings) || {}).domain || '';
     const isOwn = d => !!own && (d === own || d.endsWith('.' + own));
@@ -683,19 +746,22 @@
     const engines = p.engines.map(id => {
       const r = latest(id), name = engineName(P, id);
       if (!r) return `<section class="pg-pr-eng"><h3>${c.esc(name)} <span class="muted">Not checked yet</span></h3></section>`;
-      const head = `<h3>${c.esc(name)} ${statePill(c, r)} <span class="muted">${c.esc(fmtDate(r.checkedAt))}</span></h3>`;
+      const tags = r.ok ? answerTags(c, r) : null;
+      const head = `<h3>${c.esc(name)} ${tags ? tags.join(' ') : statePill(c, r)} <span class="muted">${c.esc(fmtDate(r.checkedAt))}</span></h3>`;
       if (!r.ok) return `<section class="pg-pr-eng">${head}<p class="muted">${c.esc(r.error || 'No answer.')} This check is left out of both shares.</p></section>`;
-      const facts = [r.cited ? `Your site is source ${r.position} of ${r.sources.length}.` : 'Your site is not among its sources.',
-        r.named == null ? 'Brand names are not set, so mentions are not checked.' : r.named ? 'The answer names your brand.' : 'The answer does not name your brand.'];
+      // The tags say whether the site is cited and named, so under them only the rest is said.
+      const facts = [r.cited ? `Your site is source ${r.position} of ${r.sources.length}.` : tags ? '' : 'Your site is not among its sources.',
+        r.named == null ? 'Brand names are not set, so mentions are not checked.' : tags ? '' : r.named ? 'The answer names your brand.' : 'The answer does not name your brand.',
+        r.brands && r.brands.length ? `Brands it names: ${r.brands.join(', ')}.` : ''].filter(Boolean);
       const src = r.sources.length ? `<ol class="pg-pr-src">${r.sources.map(x => `<li><a href="${c.esc(x.url)}" target="_blank" rel="noopener noreferrer">${c.esc(x.domain)}</a>${isOwn(x.domain) ? ' ' + c.pill('good', 'You') : ''}${x.title ? ` <span class="t">${c.esc(x.title)}</span>` : ''}</li>`).join('')}</ol>` : '<p class="muted">No sources were cited.</p>';
-      return `<section class="pg-pr-eng">${head}<p class="muted">${c.esc(facts.join(' '))}${r.brands && r.brands.length ? ` Brands it names: ${c.esc(r.brands.join(', '))}.` : ''}</p>
-        ${r.excerpt ? answerBlock(c, r) : ''}
+      return `<section class="pg-pr-eng">${head}${facts.length ? `<p class="muted">${c.esc(facts.join(' '))}</p>` : ''}${picksLine(c, r)}
+        ${r.excerpt || r.answerMd ? answerBlock(c, r) : ''}
         <p class="pg-pr-tone" data-pr-tone>Tone: <strong>${r.tone ? c.esc(r.tone.charAt(0).toUpperCase() + r.tone.slice(1)) : 'Not checked'}</strong></p>
         ${Array.isArray(r.competitors) && r.competitors.length ? `<p class="pg-pr-tone" data-pr-rivals>Competitors in this answer: ${r.competitors.map(x => `${c.esc(x.domain)} (${how(x)})`).join(', ')}.</p>` : ''}${src}</section>`;
     }).join('');
     const hist = (D.runs || []).slice(0, 30);
     const history = hist.length ? `<section class="pg-pr-eng"><h3>Every check</h3>${c.table({ cols: [{ label: 'Date' }, { label: 'Engine' }, { label: 'Result' }, { label: 'Cost', num: true }],
-      rows: hist.map(r => [{ html: c.esc(fmtDate(r.checkedAt)), sort: r.checkedAt }, engineName(P, r.engine), { html: statePill(c, r), sort: (STATE[r.state] || STATE.none)[2] }, { html: c.esc(runCost(r.cost)), sort: r.cost }]) })}</section>` : '';
+      rows: hist.map(r => [{ html: c.esc(fmtDate(r.checkedAt)), sort: r.checkedAt }, engineName(P, r.engine), { html: statePill(c, r), sort: c.resultRank(r) }, { html: c.esc(runCost(r.cost)), sort: r.cost }]) })}</section>` : '';
     const meta = [p.topic, p.active ? '' : 'Paused', `Added by ${p.createdBy}`].filter(Boolean).join('. ');
     return `<div><p class="pg-pr-q">${c.esc(p.text)}</p><p class="muted">${c.esc(meta)}</p></div>
       <div class="pg-pr-actions">
@@ -712,7 +778,7 @@
     const s = Proto.sheet({ opener, title: 'Target prompt', saveLabel: 'Done', rerender: false, onSave: () => true });
     s.host.querySelector('.fx-foot .quiet').hidden = true;
     let D = null, busy = false;
-    const draw = msg => Proto.redraw(s.body, detailBody(Proto.promptsNow(), D, msg));
+    const draw = msg => { Proto.redraw(s.body, detailBody(Proto.promptsNow(), D, msg)); fitAnswers(s.body); };
     const load = async msg => {
       try { D = await Proto.promptDetail(id); draw(msg); }
       catch (err) { s.body.innerHTML = `<div class="card err"><div class="errmsg"><span>Could not load this prompt.</span></div></div>`; }
@@ -721,15 +787,11 @@
     load();
     s.body.addEventListener('click', async e => {
       // Show the full answer: the button, or a click (not a text selection) on the shortened answer.
-      const q = e.target.closest('blockquote[data-pr-short].can-open');
+      const q = e.target.closest('a') ? null : e.target.closest('blockquote[data-pr-short].can-open, blockquote[data-pr-md][data-cut]');
       const t = e.target.closest('[data-pr-ans]') || (q && (window.getSelection() || {}).isCollapsed !== false && q.parentElement.querySelector('[data-pr-ans]'));
       if (t) {
-        const box = t.closest('.pg-pr-eng'), open = t.getAttribute('aria-expanded') !== 'true';
-        box.querySelector('[data-pr-full]').hidden = !open;
-        box.querySelector('[data-pr-short]').hidden = open;
-        t.setAttribute('aria-expanded', String(open));
-        t.textContent = open ? 'Show less' : 'Show the full answer';
-        if (q) t.focus();
+        openAnswer(t, t.getAttribute('aria-expanded') !== 'true');
+        if (q) t.focus({ preventScroll: q.matches('[data-pr-md]') });
         return;
       }
       const b = e.target.closest('button'); if (!b || !D || busy) return;
@@ -756,6 +818,13 @@
           text: `"${c.esc(D.prompt.text)}" stops being checked and leaves this page. Its checks still count toward this month's spend.`,
           onConfirm: () => { Proto.deletePrompt(id).then(r => { if (r.ok) { s.close(); refreshPage('[data-pr-add]'); } }); } });
       }
+    });
+    // A link below the part that shows can still be reached with Tab: the answer opens, so focus is never out of sight.
+    s.body.addEventListener('focusin', e => {
+      const md = e.target.closest('[data-pr-md][data-cut]');
+      if (!md || e.target.getBoundingClientRect().bottom <= md.getBoundingClientRect().bottom && !md.scrollTop) return;
+      openAnswer(md.parentElement.querySelector('[data-pr-ans]'), true);
+      e.target.scrollIntoView({ block: 'nearest' });
     });
     // After an edit, the sheet shows the new text.
     s.host.__reload = () => load();
@@ -919,15 +988,14 @@
   }
 
   // The Target prompts mini table: the five best results, three platforms.
-  const RANK = { cited: 4, named: 3, absent: 2, none: 1, unchecked: 0 };
   function miniTable(c, P) {
-    const list = listOf(P).filter(p => p.active !== false).slice().sort((a, b) => (RANK[b.best || 'unchecked'] - RANK[a.best || 'unchecked']) || bySortScore(a, b)).slice(0, 5);
+    const list = listOf(P).filter(p => p.active !== false).slice().sort((a, b) => (c.resultRank(c.bestAnswer(b)) - c.resultRank(c.bestAnswer(a))) || bySortScore(a, b)).slice(0, 5);
     if (!list.length) return c.muted('No prompts yet.');
     const engs = onEngs(P).slice(0, 3);
     return `<div class="pg-ai-mini">${c.table({ cols: [{ label: 'Prompt', strong: true }].concat(engs.map(e => ({ label: shortName(P, e.id) }))),
       rows: list.map(p => [{ html: `<button type="button" class="pg-pr-open" data-pr-item="${c.esc(p.id)}" aria-haspopup="dialog" title="${c.esc(p.text)}">${c.esc(cutText(p.text, 70))}</button>`, sort: p.text.toLowerCase() }].concat(engs.map(e => {
         const l = p.latest && p.latest[e.id];
-        return !(p.engines || []).includes(e.id) ? { html: '<span class="muted">Off</span>', sort: -2 } : { html: c.resultPill(l ? l.state : 'unchecked', l && l.position), sort: l ? (RANK[l.state] || 0) : -1 };
+        return !(p.engines || []).includes(e.id) ? { html: '<span class="muted">Off</span>', sort: -2 } : { html: c.resultPill(l ? l.state : 'unchecked', l && l.position, l), sort: c.resultRank(l) };
       }))) })}</div>`;
   }
   // The newest audit of the site: its grade, its date, the first findings (each opens the finding sheet) and Review all.

@@ -5,6 +5,7 @@ The live dashboard. Static files served at `/admin/*`; all data comes from `/adm
 - `index.html`: the shell. `config.js`: the site's settings (see below).
 - `files/admin-data.js`: the data layer (`Proto.load`, the synchronous `Proto.data`, `/me`, `/status`, login, logout, and the funnel writes `Proto.saveFunnel` and `Proto.deleteFunnel`).
 - `files/proto-app.js`: router, sign-in card, loading and error states, chart and table hydration.
+- `files/answer-md.js`: `Proto.answerMd(md, { level, sources })`, an AI answer's markdown as HTML that is safe to insert. The text is untrusted: it is escaped first, only http and https links are kept, and images are never fetched.
 - `files/page-*.js`: the MVP pages (summary, leads, traffic, ai, settings). A card whose data field is missing is left out. `page-traffic.js` also holds the funnel editor (New funnel, Edit, Delete), shown only when `/me` says `canEditFunnels`.
 - `fixtures/sample-data.js`: a made-up "Sample Co" (domain `sample.test`) used only by the tests, never loaded by `index.html`.
 

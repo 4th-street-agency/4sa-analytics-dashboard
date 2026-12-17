@@ -46,7 +46,15 @@
                                                   steps; steps = [[name, count, targetPct?]]; name = a line above the rate
      c.halfFunnel(steps, {h, big})                the funnel left to right, one image with the whole funnel as its label
      c.scoreRing(score)                           small 0 to 100 ring: green from 40, amber 20 to 39, red under 20, None for null
-     c.dot(state) c.resultPill(state, position)   cited | named | absent | none | unchecked, as a dot or a pill ("Cited, #2")
+     c.dot(state) c.resultPill(state, position, answer)   cited | named | absent | none | unchecked, as a dot or a pill
+                                                  ("Cited, #2"). answer = { place, placeOf, cited }: with a place (1 is the
+                                                  first business the answer recommends) the pill is "1st", "2nd" and so on,
+                                                  with a link icon when the answer also cites the site
+     c.placePill(answer)                          that "1st" pill, or '' when there is no place
+     c.ordinal(n)                                 1st, 2nd, 3rd, 11th
+     c.resultRank(answer)                         a number to sort answers by, the best highest. Follows the points of one
+                                                  answer: first or cited, then second or third, then named, then not found
+     c.bestAnswer(prompt)                         the prompt's best latest answer, { state } alone when it has none
      c.propLabel(id)                              a Search Console property as people read it
      c.copyBtn(text, {kind})                      "Copy prompt for agent"; the app copies text to the clipboard
      c.removedList({removed, operators})          the removed keywords with Put back (data-kw-restore), 12 and the rest on request,
@@ -105,6 +113,7 @@
     play: '<circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z"/>',
     check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
     copy: '<rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+    link: '<path d="M10 14a4.5 4.5 0 0 0 6.5.3l3-3a4.5 4.5 0 0 0-6.4-6.4l-1.2 1.2"/><path d="M14 10a4.5 4.5 0 0 0-6.5-.3l-3 3a4.5 4.5 0 0 0 6.4 6.4l1.2-1.2"/>',
     lock: '<rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     // A gear, not a sun: a toothed ring around the hub.
@@ -123,6 +132,9 @@
   const arrow = d => d === 'up' ? '&#9650;' : d === 'down' ? '&#9660;' : '&#9644;';
   // The result words, the same everywhere: [pill kind, word].
   const RESULT = { cited: ['cited', 'Cited'], named: ['named', 'Named'], absent: ['neutral', 'Not found'], none: ['warn', 'No answer'], unchecked: ['', 'Not checked'] };
+
+  const isPlace = n => Number.isInteger(n) && n > 0;
+  const isCited = a => a.cited === true || a.state === 'cited';
 
   const c = P.c = {
     esc, fmt,
@@ -228,7 +240,29 @@
     // A result dot: cited, named, absent (Not found), none (No answer) or unchecked (Not checked), with the word for screen readers.
     dot: state => `<span class="sd ${esc(RESULT[state] ? state : 'unchecked')}" aria-hidden="true"></span><span class="sr-only">${(RESULT[state] || RESULT.unchecked)[1]}</span>`,
     // The result as a pill, "Cited, #2" when cited with a position. No answer and Not checked are plain words.
-    resultPill: (state, position) => {
+    ordinal: n => n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th'),
+    placePill: a => {
+      if (!a || !isPlace(a.place)) return '';
+      const nth = c.ordinal(a.place), of = isPlace(a.placeOf) && a.placeOf >= a.place ? ` of ${a.placeOf}` : '', cited = isCited(a);
+      return `<span class="pill ${a.place === 1 || cited ? 'cited' : 'named'}" title="Recommended ${nth}${of}${cited ? ', website cited' : ''}"><span class="sr-only">Recommended </span>${nth}${cited ? `${c.icon('link', 'pill-ic')}<span class="sr-only">, website cited</span>` : ''}</span>`;
+    },
+    // Equal points keep the better place first, and a place above a plain citation.
+    resultRank: a => {
+      const st = (a && a.state) || 'unchecked';
+      if (st === 'unchecked' || !RESULT[st]) return -1;
+      if (st === 'none') return 0;
+      const n = isPlace(a.place) ? a.place : 0;
+      const points = n === 1 || isCited(a) ? 100 : n === 2 || n === 3 ? 75 : n || st === 'named' ? 50 : 1;
+      return points + (n ? 1 / n : 0);
+    },
+    bestAnswer: p => {
+      const on = Array.isArray(p.engines) ? p.engines : null, latest = p.latest || {};
+      return Object.keys(latest).filter(e => latest[e] && (!on || on.includes(e))).map(e => latest[e])
+        .reduce((a, b) => (c.resultRank(b) > c.resultRank(a) ? b : a), { state: p.best || 'unchecked' });
+    },
+    resultPill: (state, position, answer) => {
+      const placed = state === 'none' ? '' : c.placePill(answer);
+      if (placed) return placed;
       const r = RESULT[state] || RESULT.unchecked;
       if (state === 'none') return '<span class="na warn">No answer</span>';
       if (!RESULT[state] || state === 'unchecked') return '<span class="na">Not checked</span>';
