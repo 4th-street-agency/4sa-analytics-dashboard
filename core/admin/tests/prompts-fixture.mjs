@@ -89,3 +89,43 @@ export function promptShapes() {
     ['empty', base()]
   ];
 }
+
+/** The same kind of answer as the server keeps it formatted (answerMd): headings, a list in a list, numbered businesses
+ *  with details between them, a wide table, a quote and citations written as the sources' titles (detailOf's). */
+export function answerMarkdown() {
+  return `**Sample Co** is the first studio I would call for a corporate film, then get a second quote from **Rival Co**. [Ten studios compared](https://rival.example/page)
+
+## Studios worth a call
+
+1. **Sample Co**
+
+Clear corporate films with a calm, steady style. [Our corporate video work](https://sample.test/page)[Ten studios compared](https://rival.example/page)
+
+- Phone: [555-0100](tel:5550100)
+- Known for:
+    - Quick turnarounds
+    - A fixed price, agreed first
+
+2. **Rival Co**
+
+Launch videos with a larger crew. See [their reel (2026)](https://rival.example/reel_(2026)).
+
+### What it is likely to cost
+
+| Type of film | Typical price | What it includes |
+| --- | --- | --- |
+| **Interview** | $1,500 to $3,000 | One day of filming, one finished film, captions |
+| **Launch film** | $6,000 to $12,000 | Two days of filming, a script, music and three cuts |
+| **Training series** | $9,000 to $20,000 | Four to six films with one shared look |
+
+> **Before you call:** write down where the film will be shown. It decides the length and the price.
+
+* * *
+
+## What to ask
+
+1. Who will be on set?
+2. How many rounds of changes are included?
+3. Who owns the raw footage?
+`;
+}

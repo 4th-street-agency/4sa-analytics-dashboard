@@ -17,7 +17,7 @@ const dir = path.dirname(fileURLToPath(import.meta.url));
 const files = path.join(dir, 'files');
 const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
 // index.html loads from absolute /admin/ paths; the files sit in this folder.
-const scripts = [...html.matchAll(/<script src="([^"]+)"/g)].map(m => m[1].replace(/^\/admin\//, '')).filter(s => /files\/(proto-components|proto-map|page-[a-z-]+)\.js$/.test(s));
+const scripts = [...html.matchAll(/<script src="([^"]+)"/g)].map(m => m[1].replace(/^\/admin\//, '')).filter(s => /files\/(proto-components|proto-map|answer-md|page-[a-z-]+)\.js$/.test(s));
 // A page file index.html lists before its lane has built it is left out here, as the browser leaves out a 404.
 const missingScripts = scripts.filter(s => !fs.existsSync(path.join(dir, s)));
 for (const s of missingScripts) console.log(`note ${s} is listed in index.html and not built yet`);

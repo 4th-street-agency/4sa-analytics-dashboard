@@ -52,6 +52,25 @@
     .pg-pr-eng blockquote { margin: 0; padding: 10px 12px; background: var(--raised); border-radius: 10px; font-size: 13px; line-height: 1.5; color: var(--ink-2); overflow-wrap: anywhere; }
     .pg-pr-eng blockquote[data-pr-short].can-open { cursor: pointer; }
     .pg-pr-eng blockquote.pg-pr-full { white-space: pre-line; }
+    /* An answer with its formatting (Proto.answerMd). data-cut holds it at a fixed height until it is opened. */
+    .pg-pr-eng blockquote.pg-pr-md { position: relative; }
+    .pg-pr-md[data-cut] { max-height: 240px; overflow: hidden; cursor: pointer; -webkit-mask-image: linear-gradient(#000 calc(100% - 48px), transparent); mask-image: linear-gradient(#000 calc(100% - 48px), transparent); }
+    .pg-pr-md > * + * { margin-top: 10px; }
+    .pg-pr-md :is(h4, h5, h6) { color: var(--ink); font-size: 13px; font-weight: 650; line-height: 1.35; }
+    .pg-pr-md h4 { font-size: 14.5px; } .pg-pr-md > * + h4 { margin-top: 18px; } .pg-pr-md > * + :is(h5, h6) { margin-top: 14px; } .pg-pr-md > :is(h4, h5, h6) + * { margin-top: 6px; }
+    .pg-pr-md strong { color: var(--ink); font-weight: 650; }
+    .pg-pr-md :is(ul, ol) { padding-left: 22px; } .pg-pr-md :is(li + li, li > *) { margin-top: 4px; } .pg-pr-md li::marker { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+    .pg-pr-md li > :is(strong, em, code, a, br) { margin-top: 0; }
+    .pg-pr-md a { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+    .pg-pr-md a.amd-cite { position: relative; display: inline-block; margin: 1px 4px 1px 0; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--card); color: var(--ink-2); font-size: 11.5px; font-weight: 600; line-height: 18px; text-decoration: none; }
+    .pg-pr-md a.amd-cite::after { content: ''; position: absolute; inset: -3px 0; } .pg-pr-md a.amd-cite:hover { color: var(--ink); border-color: var(--ink-3); }
+    .pg-pr-md code { font-size: 12px; background: color-mix(in oklch, var(--ink) 8%, transparent); padding: 1px 5px; border-radius: 5px; }
+    .pg-pr-md pre { overflow-x: auto; padding: 10px 12px; border-radius: 8px; background: color-mix(in oklch, var(--ink) 6%, transparent); line-height: 1.5; } .pg-pr-md pre code { background: none; padding: 0; }
+    .pg-pr-md blockquote { margin: 10px 0 0; padding: 0 0 0 12px; background: none; border-radius: 0; border-left: 1px solid var(--line-2); } .pg-pr-md blockquote > * + * { margin-top: 8px; }
+    .pg-pr-md hr { border: 0; border-top: 1px solid var(--line-2); }
+    .pg-pr-md .amd-t { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 12.5px; line-height: 1.4; }
+    .pg-pr-md .amd-t tr { border-bottom: 1px solid var(--line-2); } .pg-pr-md .amd-t tbody tr:last-child { border-bottom: 0; }
+    .pg-pr-md .amd-t :is(th, td) { max-width: 260px; padding: 6px 16px 6px 0; text-align: left; vertical-align: top; overflow-wrap: break-word; } .pg-pr-md .amd-t th { color: var(--ink-3); font-size: 12px; font-weight: 600; }
     .pg-pr-more { align-self: flex-start; background: none; border: 0; padding: 2px 0; font: inherit; font-size: 13px; font-weight: 600; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
     .pg-pr-src { margin: 0; padding-left: 22px; font-size: 13px; line-height: 1.45; display: flex; flex-direction: column; gap: 4px; }
     .pg-pr-src li { overflow-wrap: anywhere; }
@@ -660,13 +679,21 @@
     if (focusSel) { const el = [...document.querySelectorAll(focusSel)].find(x => x.getClientRects().length); if (el) el.focus(); }
   }
 
-  // The answer: its start, and when the whole answer is kept, a button that shows all of it. Engine text is escaped
-  // first; only **bold**, # headings and [text](link) (shown as its text) are read as formatting.
+  // The answer. When the server kept its formatting (answerMd), all of it as the engine laid it out, held at a fixed
+  // height with a button that opens it; fitAnswers takes both away from an answer that is short. Otherwise its start, and
+  // when the whole answer is kept, a button that shows all of it. Engine text is escaped first; only **bold**, # headings
+  // and [text](link) (shown as its text) are read as formatting.
   function fmtAnswer(c, t) {
     return c.esc(t).replace(/\[([^\]\n]+)\]\((?:https?:)?[^)\s]*\)/g, '$1')
       .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>').replace(/^#{1,6}\s+(.+)$/gm, '<strong>$1</strong>');
   }
   function answerBlock(c, r) {
+    const md = r.answerMd && Proto.answerMd ? Proto.answerMd(r.answerMd, { level: 4, sources: r.sources }) : '';
+    if (md) {
+      const id = 'pr-md-' + c.esc(r.id);
+      return `<blockquote class="pg-pr-md" id="${id}" data-pr-md data-cut>${md}</blockquote>
+        <button type="button" class="pg-pr-more" data-pr-ans aria-expanded="false" aria-controls="${id}">Show the full answer</button>`;
+    }
     const cut = r.excerpt.length >= 600;
     const more = !!r.answer && r.answer.replace(/\s+/g, ' ').trim().length > r.excerpt.length;
     const short = `<blockquote data-pr-short${more ? ' class="can-open"' : ''}>${c.esc(r.excerpt)}${cut ? '...' : ''}</blockquote>`;
@@ -674,6 +701,21 @@
     const id = 'pr-ans-' + c.esc(r.id);
     return `${short}<blockquote class="pg-pr-full" id="${id}" data-pr-full hidden>${fmtAnswer(c, r.answer)}</blockquote>
       <button type="button" class="pg-pr-more" data-pr-ans aria-expanded="false" aria-controls="${id}">Show the full answer</button>`;
+  }
+
+  // An answer that is whole, or nearly, at the fixed height needs no button.
+  const fitAnswers = root => root.querySelectorAll('[data-pr-md][data-cut]').forEach(b => {
+    if (b.scrollHeight > b.clientHeight + 60) return;
+    b.removeAttribute('data-cut');
+    b.parentElement.querySelector('[data-pr-ans]').hidden = true;
+  });
+  function openAnswer(t, open) {
+    const box = t.closest('.pg-pr-eng'), md = box.querySelector('[data-pr-md]');
+    if (md) { md.toggleAttribute('data-cut', !open); md.scrollTop = 0; }
+    else { box.querySelector('[data-pr-full]').hidden = !open; box.querySelector('[data-pr-short]').hidden = open; }
+    t.setAttribute('aria-expanded', String(open));
+    t.textContent = open ? 'Show less' : 'Show the full answer';
+    if (md && !open) t.scrollIntoView({ block: 'nearest' });
   }
 
   function detailBody(P, D, runMsg) {
@@ -689,7 +731,7 @@
         r.named == null ? 'Brand names are not set, so mentions are not checked.' : r.named ? 'The answer names your brand.' : 'The answer does not name your brand.'];
       const src = r.sources.length ? `<ol class="pg-pr-src">${r.sources.map(x => `<li><a href="${c.esc(x.url)}" target="_blank" rel="noopener noreferrer">${c.esc(x.domain)}</a>${isOwn(x.domain) ? ' ' + c.pill('good', 'You') : ''}${x.title ? ` <span class="t">${c.esc(x.title)}</span>` : ''}</li>`).join('')}</ol>` : '<p class="muted">No sources were cited.</p>';
       return `<section class="pg-pr-eng">${head}<p class="muted">${c.esc(facts.join(' '))}${r.brands && r.brands.length ? ` Brands it names: ${c.esc(r.brands.join(', '))}.` : ''}</p>
-        ${r.excerpt ? answerBlock(c, r) : ''}
+        ${r.excerpt || r.answerMd ? answerBlock(c, r) : ''}
         <p class="pg-pr-tone" data-pr-tone>Tone: <strong>${r.tone ? c.esc(r.tone.charAt(0).toUpperCase() + r.tone.slice(1)) : 'Not checked'}</strong></p>
         ${Array.isArray(r.competitors) && r.competitors.length ? `<p class="pg-pr-tone" data-pr-rivals>Competitors in this answer: ${r.competitors.map(x => `${c.esc(x.domain)} (${how(x)})`).join(', ')}.</p>` : ''}${src}</section>`;
     }).join('');
@@ -712,7 +754,7 @@
     const s = Proto.sheet({ opener, title: 'Target prompt', saveLabel: 'Done', rerender: false, onSave: () => true });
     s.host.querySelector('.fx-foot .quiet').hidden = true;
     let D = null, busy = false;
-    const draw = msg => Proto.redraw(s.body, detailBody(Proto.promptsNow(), D, msg));
+    const draw = msg => { Proto.redraw(s.body, detailBody(Proto.promptsNow(), D, msg)); fitAnswers(s.body); };
     const load = async msg => {
       try { D = await Proto.promptDetail(id); draw(msg); }
       catch (err) { s.body.innerHTML = `<div class="card err"><div class="errmsg"><span>Could not load this prompt.</span></div></div>`; }
@@ -721,15 +763,11 @@
     load();
     s.body.addEventListener('click', async e => {
       // Show the full answer: the button, or a click (not a text selection) on the shortened answer.
-      const q = e.target.closest('blockquote[data-pr-short].can-open');
+      const q = e.target.closest('a') ? null : e.target.closest('blockquote[data-pr-short].can-open, blockquote[data-pr-md][data-cut]');
       const t = e.target.closest('[data-pr-ans]') || (q && (window.getSelection() || {}).isCollapsed !== false && q.parentElement.querySelector('[data-pr-ans]'));
       if (t) {
-        const box = t.closest('.pg-pr-eng'), open = t.getAttribute('aria-expanded') !== 'true';
-        box.querySelector('[data-pr-full]').hidden = !open;
-        box.querySelector('[data-pr-short]').hidden = open;
-        t.setAttribute('aria-expanded', String(open));
-        t.textContent = open ? 'Show less' : 'Show the full answer';
-        if (q) t.focus();
+        openAnswer(t, t.getAttribute('aria-expanded') !== 'true');
+        if (q) t.focus({ preventScroll: q.matches('[data-pr-md]') });
         return;
       }
       const b = e.target.closest('button'); if (!b || !D || busy) return;
@@ -756,6 +794,13 @@
           text: `"${c.esc(D.prompt.text)}" stops being checked and leaves this page. Its checks still count toward this month's spend.`,
           onConfirm: () => { Proto.deletePrompt(id).then(r => { if (r.ok) { s.close(); refreshPage('[data-pr-add]'); } }); } });
       }
+    });
+    // A link below the part that shows can still be reached with Tab: the answer opens, so focus is never out of sight.
+    s.body.addEventListener('focusin', e => {
+      const md = e.target.closest('[data-pr-md][data-cut]');
+      if (!md || e.target.getBoundingClientRect().bottom <= md.getBoundingClientRect().bottom && !md.scrollTop) return;
+      openAnswer(md.parentElement.querySelector('[data-pr-ans]'), true);
+      e.target.scrollIntoView({ block: 'nearest' });
     });
     // After an edit, the sheet shows the new text.
     s.host.__reload = () => load();
