@@ -299,7 +299,7 @@ const count = async (q: Query, where = 'true') => Number((await q(`SELECT count(
 test('the first sync backfills newest first in batches and says more until 16 months are in', async () => {
   const { q, env, calls } = await setup({ query: body => [200, { rows: dailyRows(body) }] }, { CRON_SECRET: CRON });
   assert.ok(jobIds().includes('gsc-sync'));
-  assert.equal(jobIds().indexOf('gsc-sync'), 0, 'it replaced the stub in its place');
+  assert.equal(jobIds().indexOf('gsc-sync'), 1, 'it replaced the stub in its place');
   // Not connected: nothing to do, and not a failure.
   const idle = await runSync(env);
   assert.deepEqual([idle.ran, idle.error, idle.more], [true, null, false]);

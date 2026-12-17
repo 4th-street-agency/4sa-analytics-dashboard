@@ -4,7 +4,7 @@
 // it only feeds a keyed hash used as the rate limit key.
 import { browserOf, channelOf, deviceOf, isBot } from './classify.ts';
 import { internalReason, type InternalReason } from './internal.ts';
-import { clientIp, db, empty, eventEnv, guard, hit, keyedHash, nowOf, sameOrigin, text, type Env, type Query } from './shared.ts';
+import { clientIp, db, empty, eventEnv, guard, hit, keyedHash, nowOf, REF, sameOrigin, text, type Env, type Query } from './shared.ts';
 
 export const MAX_BYTES = 4096;
 export const RATE_PER_MINUTE = 120;
@@ -33,6 +33,8 @@ export interface CleanEvent {
   utm_content: string | null;
   lead_kind: string | null;
   lead_target: string | null;
+  /** A form lead's submission ID, which a form entry carries too (lead-entries.ts). Null for every other event. */
+  lead_ref: string | null;
   engaged_ms: number | null;
   is_test: boolean;
   /** The tracker's device tag: someone on the team or at the client marked this browser as internal. */
@@ -143,11 +145,13 @@ export function parseEvent(input: unknown): CleanEvent | string {
   if (typeof o.session !== 'string' || !ID.test(o.session)) return 'Missing or invalid session id.';
   const path = cleanPath(o.path);
   if (!path) return 'Missing or invalid path.';
-  let lead_kind: string | null = null, lead_target: string | null = null, engaged_ms: number | null = null;
+  let lead_kind: string | null = null, lead_target: string | null = null, lead_ref: string | null = null, engaged_ms: number | null = null;
   if (type === 'lead') {
     if (typeof o.lead_kind !== 'string' || !KINDS.has(o.lead_kind)) return 'A lead needs lead_kind form, call or email.';
     lead_kind = o.lead_kind;
     lead_target = str(o.lead_target, 200);
+    // Not a UUID: the lead is stored without it, so the field cannot carry an address or a name.
+    if (lead_kind === 'form' && typeof o.lead_ref === 'string' && REF.test(o.lead_ref)) lead_ref = o.lead_ref.toLowerCase();
   }
   if (type === 'engage') {
     const ms = o.engaged_ms;
@@ -163,7 +167,7 @@ export function parseEvent(input: unknown): CleanEvent | string {
     utm_campaign: str(o.utm_campaign, 100),
     utm_term: str(o.utm_term, 100),
     utm_content: str(o.utm_content, 100),
-    lead_kind, lead_target, engaged_ms,
+    lead_kind, lead_target, lead_ref, engaged_ms,
     is_test: o.test === true,
     internal: o.internal === true,
     // Engage events never carry ab: a visit is assigned on its pageview, and converts on its lead.
@@ -202,12 +206,15 @@ export async function insertEvent(q: Query, e: CleanEvent, extra: { ts: Date; en
     e.utm_campaign, e.utm_term, e.utm_content, extra.channel, extra.device, extra.browser, extra.country, e.lead_kind, e.lead_target,
     e.engaged_ms, e.is_test];
   const tagged = [...params, !!extra.internal, extra.internal || null];
-  if (e.ab) {
+  // ab came with the Optimize migration and lead_ref with 0.22.0. While one is missing the event keeps the other, then goes in
+  // without either, so a site that has not migrated yet loses only what it has no room for.
+  const ab = e.ab && { col: 'ab', cast: 'jsonb', v: JSON.stringify(e.ab) }, ref = e.lead_ref && { col: 'lead_ref', cast: 'text', v: e.lead_ref };
+  for (const cols of ab && ref ? [[ab, ref], [ab], [ref]] : ab ? [[ab]] : ref ? [[ref]] : []) {
     try {
-      await q(`INSERT INTO a_events (${COLS}, is_internal, internal_reason, ab) VALUES (${VALS}, $22::bool, $23::text, $24::jsonb)`, [...tagged, JSON.stringify(e.ab)]);
+      await q(`INSERT INTO a_events (${COLS}, is_internal, internal_reason, ${cols.map(c => c.col).join(', ')})
+               VALUES (${VALS}, $22::bool, $23::text, ${cols.map((c, i) => `$${24 + i}::${c.cast}`).join(', ')})`, [...tagged, ...cols.map(c => c.v)]);
       return;
     } catch (err) {
-      // Before the Optimize migration there is no ab column: store the event as before, without it.
       if (!missingSchema(err)) throw err;
     }
   }

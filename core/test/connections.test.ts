@@ -38,9 +38,9 @@ test('status: Your site is the site domain from config until one is saved, and s
 test('status: cron says whether CRON_SECRET is set and when a job last ran, and never the secret', async () => {
   const { q } = await newDb();
   const off = (await ask(makeEnv(q, { fetch: wallet, CRON_SECRET: undefined }))).body;
-  assert.deepEqual(off.cron, { ok: false, set: false, lastRunAt: null });
+  assert.deepEqual(off.cron, { ok: false, set: false, lastRunAt: null, entries: null });
   const env = makeEnv(q, { fetch: wallet, CRON_SECRET: 'sentinel-cron-0099' });
-  assert.deepEqual((await ask(env)).body.cron, { ok: true, set: true, lastRunAt: null });
+  assert.deepEqual((await ask(env)).body.cron, { ok: true, set: true, lastRunAt: null, entries: null });
   await q(`INSERT INTO a_jobs (id, last_run_at) VALUES ('gsc-sync', '2026-10-20T13:00:00Z'), ('health', '2026-10-21T13:00:00Z')`);
   const ran = (await ask(env)).body;
   assert.equal(ran.cron.lastRunAt, '2026-10-21T13:00:00.000Z');
@@ -49,7 +49,7 @@ test('status: cron says whether CRON_SECRET is set and when a job last ran, and 
   await q(`DROP TABLE a_jobs`);
   const before = await ask(env);
   assert.equal(before.code, 200);
-  assert.deepEqual(before.body.cron, { ok: true, set: true, lastRunAt: null });
+  assert.deepEqual(before.body.cron, { ok: true, set: true, lastRunAt: null, entries: null });
 });
 
 test('status: Monid spend is the shared ledger every Monid feature counts against, with the cap', async () => {

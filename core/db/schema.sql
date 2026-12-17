@@ -693,3 +693,34 @@ CREATE TABLE IF NOT EXISTS a_github_events (
 
 -- A comment left on the review site is marked, so the live overlay and the review overlay each show their own. A site migrated before this gets the column, and running it twice is safe.
 ALTER TABLE a_review_comments ADD COLUMN IF NOT EXISTS on_review boolean NOT NULL DEFAULT false;
+
+-- Form entries (0.22.0): what a person wrote in a form, saved by the site's own server (lead-entries.ts) and deleted by
+-- the entry-retention job after 88 days. ref is the submission ID the lead event carries too (a_events.lead_ref), which is
+-- how a name finds its lead. ref_shared marks an ID the site used twice: such an entry names no lead. No email address,
+-- phone number or IP address is stored here.
+ALTER TABLE a_events ADD COLUMN IF NOT EXISTS lead_ref text;
+
+CREATE INDEX IF NOT EXISTS a_events_env_lead_ref ON a_events (env, lead_ref) WHERE lead_ref IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS a_lead_entries (
+  id bigserial PRIMARY KEY,
+  ref text,
+  ref_shared bool NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  env text NOT NULL,
+  status text NOT NULL CHECK (status IN ('accepted', 'blocked_filter', 'blocked_turnstile', 'test')),
+  rule text,
+  form text,
+  first_name text,
+  last_name text,
+  company text,
+  message text,
+  answers jsonb NOT NULL DEFAULT '[]'::jsonb,
+  path text,
+  deployment text,
+  layout text
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS a_lead_entries_env_ref ON a_lead_entries (env, ref) WHERE ref IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS a_lead_entries_env_created ON a_lead_entries (env, created_at);

@@ -9,6 +9,8 @@
 //   due    daily: not finished today in the site time zone. weekly: not finished in the last 7 days. continuous: every
 //          call (its run checks its own queue). Any job that said more: true last time is due again, and no job runs
 //          more than 12 times a day.
+//   clean  a run that returns clean: false did not finish what it must (entry-retention left old rows), so last_ok_at keeps
+//          the time of the last run that did. Every other job leaves it out: a run that did not throw counts.
 //   lease  a_jobs.lease_until, taken in one statement for 330 seconds, so a second cron call or a Run now click while
 //          the job runs does nothing and says so. runJobNow() is Run now: the same lease and the same bookkeeping.
 //   time   ctx.deadline is about 240 seconds after the call started; a job stops its batch before it and returns more.
@@ -24,12 +26,12 @@ export interface Job {
   id: string;
   every: 'daily' | 'weekly' | 'continuous';
   enabled(env: Env): boolean;
-  run(ctx: JobContext): Promise<{ more: boolean; note?: string }>;
+  run(ctx: JobContext): Promise<{ more: boolean; note?: string; clean?: boolean }>;
 }
 export interface Ran { id: string; more: boolean; note: string | null; error: string | null }
 
-/** The order jobs run in. A job registered under another id runs after these, in the order it registered. */
-export const JOB_ORDER = ['gsc-sync', 'prompts', 'detect', 'notion-watch', 'measure', 'health', 'audit', 'score', 'content-index'] as const;
+/** The order jobs run in. entry-retention is first because a slow day can end the run before the later ones start. A job registered under another id runs after these, in the order it registered. */
+export const JOB_ORDER = ['entry-retention', 'gsc-sync', 'prompts', 'detect', 'notion-watch', 'measure', 'health', 'audit', 'score', 'content-index'] as const;
 const EVERY: Record<string, Job['every']> = { health: 'weekly', audit: 'continuous', 'content-index': 'weekly' };
 
 export const MAX_RUNS_A_DAY = 12;
@@ -70,10 +72,11 @@ async function runOne(q: Query, env: Env, request: Request, job: Job, deadline: 
     [job.id, new Date(now.getTime() + LEASE_MS).toISOString(), now.toISOString()]
   );
   if (!got.length) return { id: job.id, more: false, note: 'Already running. This run was skipped.', error: null, held: true, runsToday: 0 };
-  let out: Ran;
+  let out: Ran, clean = false;
   try {
     const r = await job.run({ q, env, request, deadline });
     out = { id: job.id, more: !!r?.more, note: r?.note ? String(r.note).slice(0, 500) : null, error: null };
+    clean = r?.clean !== false;
   } catch (err) {
     out = { id: job.id, more: false, note: null, error: message(err, env) };
   }
@@ -83,7 +86,7 @@ async function runOne(q: Query, env: Env, request: Request, job: Job, deadline: 
        more = $4::bool, note = $5::text, error = $6::text,
        runs_today = CASE WHEN runs_day = $7::date THEN runs_today + 1 ELSE 1 END, runs_day = $7::date
      WHERE id = $1::text RETURNING runs_today`,
-    [job.id, done.toISOString(), out.error === null, out.more, out.note, out.error, localDate(done, timezone(env))]
+    [job.id, done.toISOString(), clean, out.more, out.note, out.error, localDate(done, timezone(env))]
   );
   return { ...out, held: false, runsToday: Number(rows[0]?.runs_today ?? 0) };
 }

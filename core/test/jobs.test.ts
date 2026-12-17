@@ -15,7 +15,7 @@ const counter = () => { const c = { n: 0 }; return c; };
 const ranOf = (body: any, id: string) => body.ran.find((r: any) => r.id === id);
 
 test('the jobs are registered in the plan order, with stubs until each workstream lands', async () => {
-  assert.deepEqual(JOB_ORDER, ['gsc-sync', 'prompts', 'detect', 'notion-watch', 'measure', 'health', 'audit', 'score', 'content-index']);
+  assert.deepEqual(JOB_ORDER, ['entry-retention', 'gsc-sync', 'prompts', 'detect', 'notion-watch', 'measure', 'health', 'audit', 'score', 'content-index']);
   assert.deepEqual(jobIds().slice(0, JOB_ORDER.length), JOB_ORDER, 'replacing a stub keeps its place');
   const { q } = await newDb();
   const { body } = await tick(makeEnv(q, { CRON_SECRET: SECRET }));
@@ -54,6 +54,24 @@ test('a wrong or missing bearer is 401, and no CRON_SECRET means no run', async 
   const before = await tick(env);
   assert.equal(before.status, 503);
   assert.match(before.body.message, /migration/);
+});
+
+test('a job that says clean: false keeps the time of its last clean run', async () => {
+  const { q } = await newDb();
+  const clock: Clock = { now: new Date(NOW) };
+  const env = makeEnv(q, { T_CLEAN: '1' } as Partial<Env>, clock);
+  let clean: boolean | undefined;
+  registerJob({ id: 't-clean', every: 'daily', enabled: e => !!(e as Record<string, unknown>).T_CLEAN, run: async () => ({ more: clean === false, ...(clean === undefined ? {} : { clean }) }) });
+  const lastOk = async () => { await runJobNow(q, env, new Request(SITE), 't-clean'); const v = (await q(`SELECT last_ok_at FROM a_jobs WHERE id = 't-clean'`))[0]!.last_ok_at; return v ? new Date(v as string).toISOString() : null; };
+  clean = false;
+  assert.equal(await lastOk(), null);
+  clean = undefined;
+  assert.equal(await lastOk(), NOW.toISOString(), 'every other job is as it was');
+  clock.now = new Date(NOW.getTime() + 60_000);
+  clean = false;
+  assert.equal(await lastOk(), NOW.toISOString());
+  clean = true;
+  assert.equal(await lastOk(), clock.now.toISOString());
 });
 
 test('a daily job runs once a day in the site time zone', async () => {

@@ -8,7 +8,7 @@ import { makeEnv, newDb, signIn, SITE } from './helpers.ts';
 // signed out, each answers 401 from its own handler. mcp has no browser session: with no ANALYTICS_MCP_KEY set it answers 503.
 const BUILT = ['google/connect', 'google/callback', 'content/search', 'content/health', 'ai/audit', 'content/keywords', 'content/competitors',
   'content/suggestions', 'content/calendar', 'mcp', 'agent-keys', 'page-map', 'review', 'review/site', 'handoff',
-  'heatmaps', 'ab', 'ab/active', 'github', 'people'];
+  'heatmaps', 'ab', 'ab/active', 'github', 'people', 'lead-entries'];
 const STUBS: string[] = [];
 
 test('known paths reach their handler, unknown paths are 404, and a nested path such as google/callback resolves', async () => {

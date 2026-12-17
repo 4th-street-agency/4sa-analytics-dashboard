@@ -205,10 +205,11 @@
       else if (st) st.last = n;
     }
 
-    function lead(kind, target) {
+    // ref: the form's submission ID, which the site's server stores too. Only a form lead has one.
+    function lead(kind, target, ref) {
       act();
       if (!st || !cur.p) return;
-      send({ type: 'lead', path: cur.p, title: cur.t, lead_kind: kind, lead_target: clip(target, 200) });
+      send({ type: 'lead', path: cur.p, title: cur.t, lead_kind: kind, lead_target: clip(target, 200), lead_ref: ref ? clip(ref, 40) : undefined });
     }
 
     d.addEventListener('click', safe(function (e) {
@@ -228,7 +229,7 @@
     w.addEventListener('4sa:consent', safe(function () { if (allow() && !lastKey) pv(true); }));
     w.addEventListener('analytics:lead', safe(function (e) {
       var x = e.detail || {};
-      if (x.kind === 'form') lead('form', x.target);
+      if (x.kind === 'form') lead('form', x.target, x.ref);
     }));
 
     d.addEventListener('visibilitychange', safe(function () {

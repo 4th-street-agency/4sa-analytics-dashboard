@@ -124,7 +124,7 @@ test('a read key lists only the read only tools and refuses the others as a tool
   const full = (await mcp(env, LIST, MASTER)).body.result.tools as any[];
   const read = (await mcp(env, LIST, secret)).body.result.tools as any[];
   assert.ok(read.length > 0 && read.length < full.length);
-  assert.deepEqual(read.map(t => t.name), full.filter(t => t.annotations.readOnlyHint).map(t => t.name), 'exactly the readOnlyHint tools, in order');
+  assert.deepEqual(read.map(t => t.name), full.filter(t => t.annotations.readOnlyHint && t.name !== 'get_lead_entries').map(t => t.name), 'the readOnlyHint tools, in order, without the one that needs a full key');
   assert.ok(read.every(t => t.annotations.readOnlyHint === true));
   const refused = await mcp(env, call('create_gap', { title: 'Should not be made' }), secret);
   assert.equal(refused.status, 200);
