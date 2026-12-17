@@ -209,7 +209,7 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     const dlg = await sheet(page), eng = n => dlg.locator('.pg-pr-eng').nth(n);
     const one = await text(eng(0)), two = await text(eng(1)), three = await text(eng(2));
     ok(`places: the sheet tags the place and the website, and keeps the source line (${at})`, /^ChatGPT Recommended 1st of 3 Website cited Oct 20 Your site is source 2 of 2\. /.test(one) && /^Gemini Recommended 2nd of 4 Website not cited Oct 20 /.test(two) && !/names your brand/.test(one + two) && /^Google AI Mode No answer /.test(three) && !/Website/.test(three), [one.slice(0, 160), two.slice(0, 160), three.slice(0, 90)].join('\n      '));
-    ok(`places: one line gives the picks in order, and a null one reads a business Google did not name (${at})`, one.includes('Recommends, in order: 1. Sample Co, 2. a business Google did not name, 3. Rival Co.') && two.includes('Recommends, in order: 1. Rival Co, 2. Sample Co, 3. Gamma Studio, 4. Delta Films.')
+    ok(`places: one line gives the picks in order, and a null one reads a business the answer did not name (${at})`, one.includes('Recommends, in order: 1. Sample Co, 2. a business the answer did not name, 3. Rival Co.') && two.includes('Recommends, in order: 1. Rival Co, 2. Sample Co, 3. Gamma Studio, 4. Delta Films.')
       && await eng(0).locator('[data-pr-picks] strong').innerText() === 'Sample Co' && await dlg.locator('[data-pr-picks]').count() === 2, one.slice(0, 400));
     const hist = await results(dlg.locator('.pg-pr-eng').last());
     ok(`places: Every check has one tag a row (${at})`, JSON.stringify(hist.map(x => x[0])) === JSON.stringify(['Recommended 1st, website cited', 'Recommended 2nd', 'No answer', 'Not found', 'Named']), JSON.stringify(hist));

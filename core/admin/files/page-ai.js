@@ -734,7 +734,7 @@
   // Who the answer recommends, in its order, with the site's own name in bold. A null pick is a business with no name.
   function picksLine(c, r) {
     if (!Array.isArray(r.picks)) return '';
-    const name = (x, i) => { const n = typeof x === 'string' ? x.trim() : ''; return !n ? 'a business Google did not name' : i + 1 === r.place ? `<strong>${c.esc(n)}</strong>` : c.esc(n); };
+    const name = (x, i) => { const n = typeof x === 'string' ? x.trim() : ''; return !n ? 'a business the answer did not name' : i + 1 === r.place ? `<strong>${c.esc(n)}</strong>` : c.esc(n); };
     const all = r.picks.map(name);
     return `<p class="pg-pr-tone" data-pr-picks>${!all.length ? 'This answer recommends no business.' : all.length === 1 ? `Recommends ${all[0]}.` : `Recommends, in order: ${all.map((x, i) => `${i + 1}. ${x}`).join(', ')}.`}</p>`;
   }
