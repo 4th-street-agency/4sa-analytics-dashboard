@@ -19,6 +19,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 - **A business named only in a table reads as named.** Table text was lost before.
 - **More answers get a tone.** The AI reader fails often, and the daily job tried only 12 answers. It now keeps going the same day, within the limit of 12 runs a day. Failed reads are not billed.
+- **Daily jobs are no longer skipped when time runs out.** A slow batch of checks could leave the jobs after it, such as the visibility score, for the next day. They now run the same day.
 - **A failed check shows the provider's reason.** Some providers nest the reason one level deeper, and the page showed only "answered with an error (400)".
 
 ### Good to know

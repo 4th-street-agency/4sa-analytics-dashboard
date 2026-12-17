@@ -70,7 +70,7 @@ Who sent a form and what they wrote, for up to 90 days, on a site whose own form
 - `deadline` is about 240 seconds after the call started. When a job says `more` and has runs left today, or the time ran out before every due job had its turn, the route calls its own URL once more with the same bearer.
 - A job that throws stores its message in `a_jobs.error`, and the next job still runs. A wrong or missing bearer is `401`, and so is any call when `CRON_SECRET` is not set.
 
-The `prompts` job also reads stored answers (tone, picks, place), up to 30 tries a run in a new order each time, since many reader calls fail. It returns `more` while answers are left unread and the run read at least one, and its reads end 30 seconds before `deadline` so the later jobs start in the same call.
+The `prompts` job also reads stored answers (tone, picks, place), up to 30 tries a run in a new order each time, since many reader calls fail. It returns `more` while answers are left unread and the run read at least one or ran out of time before it had tried 8, and its reads end 30 seconds before `deadline` so the later jobs start in the same call.
 
 The target prompts sweep is the `prompts` job: a bearer `GET` on `/admin/api/prompts` no longer runs it.
 

@@ -455,8 +455,9 @@ test('answers the provider always refuses do not keep the others from being read
 test('reads stop early enough to leave the jobs after the sweep time to start', async () => {
   const b = await backlog(2, () => false);
   const short = await b.run(75_000);
-  assert.deepEqual([short.asked.length, short.more], [0, false]);
-  assert.equal((await b.run(90_000)).asked.length, 2);
+  assert.deepEqual([short.asked.length, short.more], [0, true], 'it had no time to try, so it gets another run today');
+  const enough = await b.run(90_000);
+  assert.deepEqual([enough.asked.length, enough.more], [2, false]);
 });
 
 test('before the migration the sweep reads the missing tones once, and asks for no more', async () => {

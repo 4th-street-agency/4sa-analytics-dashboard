@@ -82,6 +82,8 @@ export const SUGGEST_PAGES = 2;
 /** Answers tried after one Run now, and in one sweep, at most, and only answers this recent. */
 const TONE_BATCH = 12;
 const SWEEP_READS = 30;
+/** A sweep that ran out of time before this many tries has not shown that the provider is down. */
+const FAIR_TRIES = 8;
 const TONE_DAYS = 8;
 /** A tone read through Monid can take 48 seconds; one starts only with this much time left. */
 const TONE_MS = 50_000;
@@ -218,12 +220,13 @@ async function settleShared(q: Query, hold: Hold | 'none', micro: number): Promi
  * answer recommends, so a latest answer with its whole text and no picks yet is read too, once the database has the column.
  * Each is stored on its row (answers.ts readRun). Nothing runs without a tone route or a place to keep a tone. batch is
  * the most it tries. Many calls fail, so each run tries the unread answers in a new order: one that is always refused
- * cannot hold back the others. Returns how many it read to the end, and how many are still unread.
+ * cannot hold back the others. Returns how many it read to the end, how many are
+ * still unread, and whether time ran out before FAIR_TRIES of them were tried.
  */
-async function fillTones(q: Query, env: Env, s: Settings, deadline: number, { ids, batch = TONE_BATCH }: { ids?: string[]; batch?: number } = {}): Promise<{ read: number; left: number }> {
-  if (!routeOf(env, 'embeddings')) return { read: 0, left: 0 };
+async function fillTones(q: Query, env: Env, s: Settings, deadline: number, { ids, batch = TONE_BATCH }: { ids?: string[]; batch?: number } = {}): Promise<{ read: number; left: number; short: boolean }> {
+  if (!routeOf(env, 'embeddings')) return { read: 0, left: 0, short: false };
   const { has, col } = await runColumns(q);
-  if (!has('tone')) return { read: 0, left: 0 };
+  if (!has('tone')) return { read: 0, left: 0, short: false };
   const now = nowOf(env);
   const rows = await q(
     `SELECT *, count(*) OVER ()::int AS unread FROM (
@@ -244,7 +247,7 @@ async function fillTones(q: Query, env: Env, s: Settings, deadline: number, { id
     }
   };
   await Promise.all(Array.from({ length: Math.min(SWEEP_PARALLEL, rows.length) }, worker));
-  return { read, left: Number(rows[0]?.unread ?? 0) - read };
+  return { read, left: Number(rows[0]?.unread ?? 0) - read, short: next < rows.length && next < FAIR_TRIES };
 }
 
 /** The prompt and engine pairs due a check, oldest first. */
@@ -268,7 +271,7 @@ async function due(q: Query, env: Env, cadence: string, limit: number): Promise<
 }
 
 // The scheduled sweep, run by the cron route under the job's lease (jobs.ts), so two sweeps never overlap. It asks for
-// another run while checks are left, or while answers are left to read and this run read some. One that read none (the
+// another run while checks are left, or while answers are left to read and this run read some or had no time to try. One that tried and read none (the
 // provider is down, the cap is reached) leaves them for tomorrow.
 async function sweep({ q, env, request, deadline }: JobContext): Promise<{ more: boolean; note: string }> {
   const s = await readSettings(q, env, request);
@@ -276,9 +279,9 @@ async function sweep({ q, env, request, deadline }: JobContext): Promise<{ more:
   const jobs = await due(q, env, s.cadence, SWEEP_CHECKS);
   const batch = jobs.slice(0, SWEEP_CHECKS);
   const { ran, capped } = await runJobs(q, env, batch, s, deadline, SWEEP_PARALLEL);
-  const { read, left } = await fillTones(q, env, s, deadline - READS_LEAVE_MS, { batch: SWEEP_READS });
+  const { read, left, short } = await fillTones(q, env, s, deadline - READS_LEAVE_MS, { batch: SWEEP_READS });
   const failed = ran.filter(r => r.state === 'none').length;
-  return { more: jobs.length > batch.length || (left > 0 && read > 0),
+  return { more: jobs.length > batch.length || (left > 0 && (read > 0 || short)),
     note: `${ran.length} ${ran.length === 1 ? 'check' : 'checks'}${failed ? `, ${failed} with no answer` : ''}.${capped ? ` ${capped} held back by the monthly cap.` : ''}${read || left ? ` Read ${read} ${read === 1 ? 'answer' : 'answers'}${left ? `, ${left} left to read` : ''}.` : ''}` };
 }
 registerJob({ id: 'prompts', every: 'daily', enabled: configured, run: sweep });
