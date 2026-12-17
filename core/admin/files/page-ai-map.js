@@ -24,6 +24,9 @@
   const siteOf = P => String(((P && P.settings) || {}).domain || (globalThis.AdminConfig || {}).domain || '');
   let note = '';
 
+  // The prompt's result in words: its best place, else the word for its best state.
+  const word = p => { const c = c0(), n = c.bestAnswer(p).place; return Number.isInteger(n) && n > 0 ? `Recommended ${c.ordinal(n)}` : WORD[p.best || 'unchecked']; };
+
   function topicsOf(P) {
     const listed = (Array.isArray(P.topics) ? P.topics : []).filter(t => t && typeof t.topic === 'string');
     const by = new Map(listed.map(t => [t.topic, t]));
@@ -35,14 +38,15 @@
   function detail(P, id) {
     const c = c0(), p = listOf(P).find(x => x.id === id);
     if (!p) return c.muted('Pick a prompt on the ring.');
+    const best = c.bestAnswer(p);
     const per = (P.schedule && P.schedule.perPrompt) || 0, own = siteOf(P);
     const rows = onEngs(P).map(e => {
       const on = (p.engines || []).includes(e.id), l = p.latest && p.latest[e.id];
-      const state = !on ? null : l ? c.resultPill(l.state, l.position) : c.resultPill('unchecked');
+      const state = !on ? null : l ? c.resultPill(l.state, l.position, l) : c.resultPill('unchecked');
       const sub = !on ? '' : l && l.citedUrl ? `<small><a class="pm-link" href="https://${c.esc(own)}${c.esc(l.citedUrl)}" target="_blank" rel="noopener noreferrer">${c.esc(own + l.citedUrl)}</a></small>` : l && l.checkedAt ? `<small>Checked ${c.esc(fmtDate(l.checkedAt))}</small>` : '';
       return `<li><span>${c.esc(e.label)}</span>${on ? state : '<span class="muted">Off</span>'}${sub}</li>`;
     }).join('');
-    return `<div class="mp-det"><div class="path">${c.esc(topicName(p.topic))}, ${c.esc(p.sub || 'Anywhere')}</div><h3>${c.esc(p.text)}</h3>${c.resultPill(p.best || 'unchecked')}
+    return `<div class="mp-det"><div class="path">${c.esc(topicName(p.topic))}, ${c.esc(p.sub || 'Anywhere')}</div><h3>${c.esc(p.text)}</h3>${c.resultPill(p.best || 'unchecked', null, best)}
       <ul>${rows}</ul><div class="pm-rn"><button type="button" class="btn" data-run-det="${c.esc(p.id)}">${c.icon('play', '')}Run now <small>${c.esc(money(per))}</small></button></div><p class="pm-msg" role="status" aria-live="polite" data-pm-msg>${c.esc(note)}</p></div>`;
   }
 
@@ -55,7 +59,7 @@
       get sel() { return state.sel; }, set sel(v) { state.sel = v; },
       cv: { R0: 62, R1a: 66, R1b: 150, R2a: 154, R2b: 232, R3a: 238, R3b: 262, RL: 288, GAP: 22, cut: 44 },
       leaves: () => Proto.maps.orderLeaves(list.map(p => ({ ...p, topic: p.topic || '', sub: p.sub || 'Anywhere' })), () => topics.map(t => t.topic), topicScore, p => fin(p.score) ? p.score : null, tie)
-        .map(p => ({ id: p.id, topic: p.topic, sub: p.sub, cls: p.best || 'unchecked', label: p.text, tip: `${c.esc(p.text)}<br><b>${WORD[p.best || 'unchecked']}</b>` })),
+        .map(p => ({ id: p.id, topic: p.topic, sub: p.sub, cls: p.best || 'unchecked', label: p.text, tip: `${c.esc(p.text)}<br><b>${word(p)}</b>` })),
       topicScore, shortTopic: topicName,
       topicLine: t => { const v = tmap.get(t) || {}; return `${v.cited || 0} of ${v.prompts || 0} cited`; },
       center: () => ({ num: `${ce.cited} of ${ce.of}`, sub: 'cited', short: 'cited', pct: ce.of ? ce.cited / ce.of * 100 : 0 }),

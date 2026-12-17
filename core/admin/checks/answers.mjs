@@ -1,8 +1,11 @@
-// AI answers (answer placement): the markdown renderer (files/answer-md.js) and the formatted answer in the prompt sheet.
+// AI answers (answer placement): the markdown renderer (files/answer-md.js), the formatted answer in the prompt sheet,
+// and the site's place among the businesses an answer recommends, wherever an answer's result shows.
 // The renderer cases compare the exact HTML, then hostile answers are put on the page with every request and dialog
-// watched. s.ans = { detail, list } answers GET /admin/api/prompts for this file. Screenshots: answers-*.png.
+// watched. s.ans = { detail, list, content } answers GET /admin/api/prompts (one prompt, all)
+// and content/summary for this file. Screenshots: answers-*.png.
 import path from 'node:path';
-import { detailOf, answerMarkdown } from '../tests/prompts-fixture.mjs';
+import { detailOf, answerMarkdown, placedAnswer, placedDetail } from '../tests/prompts-fixture.mjs';
+import { full, pointed } from '../fixtures/content-summary.mjs';
 
 const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'];
 const SOURCES = [{ domain: 'guide.test', url: 'https://www.guide.test/ten', title: 'Ten studios compared [2026 Guide] | Guide' }, { domain: 'sample.test', url: 'https://sample.test/work', title: 'Our work' }];
@@ -52,6 +55,7 @@ const SLOW = { 'open brackets': fill('['), 'empty links': fill('[]('), 'links ne
   'spaces': '#' + fill(' ') + 'x', 'spaces and hashes': '# a' + fill(' #'), 'a wide and tall table': fill('|a', 20000) + '\n' + fill('|-', 20000) + '|\n' + fill('|\n', 20000), 'table headers': fill('a|b\n-|-\n'), 'unclosed fences': fill('```\n~~~\n'), 'fences in items': fill('- a\n  ```\n'), 'entities': fill('"'), 'titles never closed': fill('[a](b "') };
 
 export function mock(ep, req, url, s, answer) {
+  if (s.ans && s.ans.content && ep === 'content/summary') return answer(200, s.ans.content);
   if (!s.ans || ep !== 'prompts' || req.method() !== 'GET') return undefined;
   if (url.searchParams.get('id')) return s.ans.detail ? answer(200, s.ans.detail(url.searchParams.get('id'))) : undefined;
   return s.ans.list ? answer(200, s.ans.list) : undefined;
@@ -177,5 +181,102 @@ export async function run({ open, ok, BASE, OUT, AXE }) {
     const od = await sheet(old.page);
     ok('answers: an answer with no formatting kept shows as before', await od.evaluate(el => !el.querySelector('[data-pr-md]') && el.querySelectorAll('[data-pr-short]').length === 2 && !!el.querySelector('[data-pr-full]')));
     await old.ctx.close();
+  }
+
+  // ---------- The place ----------
+  const text = async l => (await l.innerText()).replace(/\s+/g, ' ').trim();
+  // Every result in an element as a screen reader says it: [words, has the link icon, what the tip says].
+  const results = l => l.evaluate(el => [...el.querySelectorAll('.pill, .na')].map(p => [p.textContent.replace(/\s+/g, ' ').trim(), !!p.querySelector('svg'), p.title]));
+  const PLACED = { detail: placedDetail, list: placedAnswer() };
+  for (const [w, h, scheme] of [[1280, 900, 'light'], [1280, 900, 'dark'], [390, 844, 'light'], [390, 844, 'dark']]) {
+    const at = `${w}px, ${scheme}`;
+    const { ctx, page } = await open(w, h, { signedIn: true, ans: PLACED }, { url: PR, scheme });
+    await page.waitForSelector('.pg-pr .tiles'); await page.waitForTimeout(450);
+    const tiles = await page.locator('.pg-pr .tiles > .card').allInnerTexts();
+    ok(`places: Target prompts has the tiles Cited, Named, Recommended first and Spent this month (${at})`, tiles.length === 4 && ['Cited in AI answers', 'Named in AI answers', 'Recommended first', 'Spent this month'].every((x, i) => tiles[i].includes(x)) && /16\.7\s*%/.test(tiles[2]), JSON.stringify(tiles));
+    const a = await results(page.locator('#row-pk1a2b3c4d')), b = await results(page.locator('#row-pk5e6f7g8h'));
+    ok(`places: a row shows 1st with the link icon and 2nd without, and No answer as before (${at})`, JSON.stringify(a.slice(0, 3)) === JSON.stringify([['Recommended 1st, website cited', true, 'Recommended 1st of 3, website cited'], ['Recommended 2nd', false, 'Recommended 2nd of 4'], ['No answer', false, '']]), JSON.stringify(a));
+    const n = await results(page.locator('#row-pm1n2o3p4q'));
+    ok(`places: with no place a row keeps Not found, Cited and Named, and 11th is spelled right (${at})`, JSON.stringify(b.map(x => x[0])) === JSON.stringify(['Not found', 'Cited, #1', 'Recommended 11th, website cited']) && n.map(x => x[0]).join() === 'Not found,Not found,Named', JSON.stringify({ b, n }));
+    const doc = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    ok(`places: Target prompts does not scroll sideways (${at})`, doc <= 0, String(doc));
+    let v = await axeOn(page, AXE, '.pg-pr');
+    ok(`places: axe on Target prompts: 0 violations (${at})`, !v.length, v.join('; '));
+    await page.setViewportSize({ width: w, height: w === 390 ? 2600 : 1500 }); await page.waitForTimeout(200);
+    await page.screenshot({ path: path.join(OUT, `answers-list-${w}-${scheme}.png`) });
+    await page.setViewportSize({ width: w, height: h });
+
+    const dlg = await sheet(page), eng = n => dlg.locator('.pg-pr-eng').nth(n);
+    const one = await text(eng(0)), two = await text(eng(1)), three = await text(eng(2));
+    ok(`places: the sheet tags the place and the website, and keeps the source line (${at})`, /^ChatGPT Recommended 1st of 3 Website cited Oct 20 Your site is source 2 of 2\. /.test(one) && /^Gemini Recommended 2nd of 4 Website not cited Oct 20 /.test(two) && !/names your brand/.test(one + two) && /^Google AI Mode No answer /.test(three) && !/Website/.test(three), [one.slice(0, 160), two.slice(0, 160), three.slice(0, 90)].join('\n      '));
+    ok(`places: one line gives the picks in order, and a null one reads a business Google did not name (${at})`, one.includes('Recommends, in order: 1. Sample Co, 2. a business Google did not name, 3. Rival Co.') && two.includes('Recommends, in order: 1. Rival Co, 2. Sample Co, 3. Gamma Studio, 4. Delta Films.')
+      && await eng(0).locator('[data-pr-picks] strong').innerText() === 'Sample Co' && await dlg.locator('[data-pr-picks]').count() === 2, one.slice(0, 400));
+    const hist = await results(dlg.locator('.pg-pr-eng').last());
+    ok(`places: Every check has one tag a row (${at})`, JSON.stringify(hist.map(x => x[0])) === JSON.stringify(['Recommended 1st, website cited', 'Recommended 2nd', 'No answer', 'Not found', 'Named']), JSON.stringify(hist));
+    const f = await fits(page);
+    ok(`places: the sheet does not scroll sideways (${at})`, f.sheet <= 0 && f.doc <= 0, JSON.stringify(f));
+    v = await axeOn(page, AXE, '.fx');
+    ok(`places: axe on the sheet: 0 violations (${at})`, !v.length, v.join('; '));
+    await page.screenshot({ path: path.join(OUT, `answers-sheet-${w}-${scheme}.png`) });
+    await ctx.close();
+
+    const m = await open(w, h, { signedIn: true, ans: PLACED }, { url: BASE + '#/ai/map?view=canvas&sel=pk1a2b3c4d', scheme });
+    await m.page.waitForSelector('.mp-cv'); await m.page.waitForTimeout(450);
+    await m.page.waitForFunction(() => /corporate videos/.test((document.querySelector('.mp-det h3') || {}).textContent || ''), null, { timeout: 3000 }).catch(() => {});
+    const md = await results(m.page.locator('.mp-det').first());
+    ok(`places: the map's panel shows the best place, then one tag for each platform (${at})`, JSON.stringify(md.map(x => x[0])) === JSON.stringify(['Recommended 1st, website cited', 'Recommended 1st, website cited', 'Recommended 2nd', 'No answer']), JSON.stringify(md));
+    // Both maps' panels open with an h3 under the page's h1. That is older than the places and is left out here.
+    v = (await axeOn(m.page, AXE, 'body')).filter(x => !x.startsWith('heading-order'));
+    ok(`places: axe on the map with its panel open: nothing but the older heading order (${at})`, !v.length, v.join('; '));
+    await m.page.screenshot({ path: path.join(OUT, `answers-map-${w}-${scheme}.png`) });
+    await m.ctx.close();
+  }
+  {
+    // One sheet for each thing a server can send: not read yet, nobody recommended, no brand names, hostile names.
+    const first = over => id => { const d = placedDetail(id); d.runs[0] = { ...d.runs[0], answerMd: null, ...over }; return d; };
+    const say = async (over, look) => {
+      const { ctx, page } = await open(1280, 900, { signedIn: true, ans: { detail: first(over) } }, { url: PR });
+      await page.waitForSelector('.pg-pr .tiles');
+      const seen = watch(page, BASE), dlg = await sheet(page), e = dlg.locator('.pg-pr-eng').first();
+      const out = { head: await text(e.locator('h3')), all: await text(e), picks: await e.locator('[data-pr-picks]').count(), seen, look: look ? await look(page, e) : null };
+      await ctx.close(); return out;
+    };
+    let r = await say({ place: null, picks: null });
+    ok('places: before an answer is read the tag is Named, with no picks line', r.head === 'ChatGPT Named Website cited Oct 20' && !r.picks, JSON.stringify(r));
+    r = await say({ place: null, picks: ['Rival Co'] });
+    ok('places: named but not picked reads Mentioned', r.head === 'ChatGPT Mentioned Website cited Oct 20' && r.all.includes('Recommends 1. Rival Co.') === false && r.all.includes('Recommends Rival Co.'), JSON.stringify(r));
+    r = await say({ place: null, picks: [], named: false, cited: false, position: null, state: 'absent' });
+    ok('places: an answer that recommends nobody says so', r.head === 'ChatGPT Not mentioned Website not cited Oct 20' && r.all.includes('This answer recommends no business.'), JSON.stringify(r));
+    r = await say({ place: null, picks: null, named: null });
+    ok('places: with no brand names set there is no place tag, and the sheet says why', r.head === 'ChatGPT Website cited Oct 20' && /Brand names are not set/.test(r.all), JSON.stringify(r));
+    r = await say({ place: 2, picks: [EVIL, 'Sample Co', 'x'.repeat(400), 7, ''] }, (page, e) => e.evaluate(el => ({ bad: el.querySelectorAll('script, iframe, [onerror], [onload], img').length, wide: document.querySelector('.fx-body').scrollWidth - document.querySelector('.fx-body').clientWidth })));
+    ok('places: hostile and very long names stay text, run nothing and fit', !r.look.bad && r.look.wide <= 0 && !r.seen.length && r.head.startsWith('ChatGPT Recommended 2nd of 5'), JSON.stringify(r).slice(0, 600));
+    r = await say({ place: 0, picks: 'Sample Co' });
+    ok('places: a place or picks in a shape it does not know is left out', r.head === 'ChatGPT Named Website cited Oct 20' && !r.picks, JSON.stringify(r));
+
+    // An older server: none of the new words, anywhere.
+    const { ctx, page } = await open(1280, 900, { signedIn: true, ans: { detail: detailOf } }, { url: PR });
+    await page.waitForSelector('.pg-pr .tiles');
+    const list = await text(page.locator('.pg-pr')), dlg = await sheet(page), sh = await text(dlg);
+    ok('places: with an older server the list and the sheet read as before', !/Recommend|Mentioned|Website/.test(list + sh) && /ChatGPT Cited, #2 Oct 20 Your site is source 2 of 2\. The answer names your brand\. Brands it names: Rival Co\./.test(sh) && await page.locator('.pg-pr .tiles > .card').count() === 3, sh.slice(0, 300));
+    await ctx.close();
+    const none = placedAnswer(); none.summary.recommended = { first: 0, of: 0, firstShare: null };
+    const n = await open(1280, 900, { signedIn: true, ans: { list: none } }, { url: PR });
+    await n.page.waitForSelector('.pg-pr .tiles');
+    ok('places: Recommended first reads None yet when no answer recommends anyone', /None yet/.test(await n.page.locator('.pg-pr .tiles > .card').nth(2).innerText()));
+    // The same place words on the AI search summary's table.
+    await n.page.goto(BASE + '#/ai?p=28'); await n.page.waitForSelector('.pg-ai-mini');
+    const mini = (await results(n.page.locator('.pg-ai-mini'))).map(x => x[0]);
+    ok('places: the AI search summary shows the place too, best first', mini[0] === 'Recommended 1st, website cited' && mini.includes('Recommended 11th, website cited'), JSON.stringify(mini));
+    await n.ctx.close();
+  }
+  // ---------- The note under the visibility chart ----------
+  for (const [name, x, want] of [['once the AI part uses points', pointed(), 'From Oct 15, AI answers count recommendations as well as links.'], ['never before', full(), ''], ['nor for a day it cannot read', { ...full(), score: { ...full().score, aiPointsFrom: '<b>soon</b>' } }, '']]) {
+    const { ctx, page } = await open(1280, 900, { signedIn: true, ans: { content: x } }, { url: BASE + '#/content' });
+    await page.waitForSelector('.pg-cs-chart');
+    const t = await text(page.locator('.pg-cs-chart'));
+    ok(`places: the visibility chart has its note ${name}`, want ? t.endsWith(want) : !/count recommendations|soon/.test(t), t.slice(-160));
+    if (want) await page.screenshot({ path: path.join(OUT, 'answers-chart-note.png') });
+    await ctx.close();
   }
 }

@@ -532,6 +532,7 @@ td.num, th.num { text-align: right; } /* every table, including the charts' hidd
 .pill.cited { background: var(--good-soft); color: oklch(36% 0.1 150); }
 .pill.named { background: transparent; color: oklch(40% 0.1 150); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--good) 55%, transparent); }
 .dark .pill.cited, .dark .pill.named { color: var(--good); }
+.pill .pill-ic { width: 12px; height: 12px; margin-left: 4px; vertical-align: -2px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .na { color: var(--ink-3); font-size: 12px; } .na.warn { color: var(--warn-ink); }
 
 /* Grouped table (c.groupTable). The wrapper does not scroll: an overflow wrapper would become the sticky container and

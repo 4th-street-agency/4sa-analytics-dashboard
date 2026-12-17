@@ -3,6 +3,7 @@
 //   off      MONID_API_KEY is not set: no checks, two prompts written ahead
 //   fresh    the key is set, prompts added, nothing checked yet
 //   live     checks on every engine: cited, named, not found and a failed call, with history and competitors
+//   placed   live, from a server that reads who each answer recommends (place, placeOf, cited, summary.recommended)
 //   capped   the month's cap is reached
 //   failing  every call failed, so there is no share to show
 //   empty    the key is set and there are no prompts
@@ -83,6 +84,7 @@ export function promptShapes() {
     ['off', base({ configured: false, trackedCompetitors: 0, prompts: [prompt('pa1b2c3d4e', 'Best wedding videographer in town'), prompt('pf5g6h7i8j', 'How much does a promo video cost')] })],
     ['fresh', base({ prompts: [prompt('pa1b2c3d4e', 'Best wedding videographer in town')] })],
     ['live', liveAnswer()],
+    ['placed', placedAnswer()],
     ['capped', { ...liveAnswer(), spend: { month: 5.01, cap: 5, capped: true } }],
     ['failing', base({ settings: settings({ brands: [], domainFrom: 'host' }), prompts: [prompt('pa1b2c3d4e', 'Best wedding videographer in town', { lastCheckedAt: at(2),
       latest: { chatgpt: { state: 'none', checkedAt: at(2), position: null, error: 'The Monid wallet is empty. Add funds at app.monid.ai.' } } })] })],
@@ -128,4 +130,30 @@ Launch videos with a larger crew. See [their reel (2026)](https://rival.example/
 2. How many rounds of changes are included?
 3. Who owns the raw footage?
 `;
+}
+
+/** liveAnswer() from a server that reads who each answer recommends: place (1 based), placeOf (how many it recommends,
+ *  null when not read yet) and cited on each latest check, and summary.recommended. Scores use the same points. */
+export function placedAnswer() {
+  const a = liveAnswer(), [video, launch, , columbus] = a.prompts;
+  const put = (p, engine, place, placeOf, cited, over = {}) => { p.latest[engine] = { ...p.latest[engine], ...over, place, placeOf, cited }; };
+  put(video, 'chatgpt', 1, 3, true); put(video, 'gemini', 2, 4, false); put(video, 'ai-mode', null, null, null);
+  put(launch, 'chatgpt', null, 3, false); put(launch, 'gemini', null, 0, true); put(launch, 'ai-mode', 11, 12, true); put(launch, 'copilot', null, null, false);
+  put(columbus, 'chatgpt', null, 3, false); put(columbus, 'gemini', null, 3, false); put(columbus, 'ai-mode', null, null, false, { state: 'named' });
+  Object.assign(video, { score: 88 }); Object.assign(launch, { score: 50 }); Object.assign(columbus, { score: 17, best: 'named' });
+  return { ...a, summary: { ...a.summary, recommended: { first: 1, of: 6, firstShare: 16.7 } },
+    topics: [{ topic: 'Video', score: 53, prompts: 2, cited: 1, named: 1, absent: 0, none: 0 }, { topic: '', score: 50, prompts: 1, cited: 1, named: 0, absent: 0, none: 0 }] };
+}
+
+/** detailOf() from the same server: place and picks on every run, answerMd on each engine's newest one. A null pick is a
+ *  business the engine did not name, [] recommends nobody, and picks null has not been read. */
+export function placedDetail(id) {
+  const d = detailOf(id), [first, second, failed, older] = d.runs;
+  return { ...d, runs: [
+    { ...first, answerMd: answerMarkdown(), place: 1, picks: ['Sample Co', null, 'Rival Co'] },
+    { ...second, answerMd: null, place: 2, picks: ['Rival Co', 'Sample Co', 'Gamma Studio', 'Delta Films'] },
+    { ...failed, answerMd: null, place: null, picks: null },
+    { ...older, answerMd: null, place: null, picks: [] },
+    { ...older, id: '715', checkedAt: at(15), state: 'named', named: true, answerMd: null, place: null, picks: null }
+  ] };
 }
