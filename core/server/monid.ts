@@ -19,8 +19,9 @@ export interface Engine {
   priceMicro: number;
   input: (prompt: string, country: string) => Record<string, unknown>;
 }
-// cloro's endpoints are POST: the body is { prompt, country } (country in capitals, as in 'US').
-const ask = (prompt: string, country: string) => ({ prompt, country });
+// cloro's endpoints are POST: the body is { prompt, country } (country in capitals, as in 'US'). include.markdown adds the
+// answer with its formatting as result.markdown, beside the same result.text, at no extra cost.
+const ask = (prompt: string, country: string) => ({ prompt, country, include: { markdown: true } });
 // The Google surfaces come from litescrape and are GET endpoints: Monid takes their query parameters under queryParams
 // (as `monid inspect` lists them: q, gl, ...). A flat { query, country } is not a valid input and the run is not made.
 const search = (q: string, country: string) => ({ queryParams: { q, gl: String(country || 'US').toLowerCase() } });
@@ -43,7 +44,8 @@ const RETIRED_LABELS: Record<string, string> = { perplexity: 'Perplexity' };
 export const engineLabel = (id: string) => engineOf(id)?.label || RETIRED_LABELS[id] || id;
 
 export interface Source { domain: string; url: string; title: string }
-export interface Answer { text: string; sources: Source[]; brands: string[] }
+/** text is the plain answer, which every match reads. md is the same answer with its formatting, or '' when there is none. */
+export interface Answer { text: string; md: string; sources: Source[]; brands: string[]; /** Names only md has: the feed left them out and the address gave them back (blocksToMd). */ restored?: string[] }
 export interface Check {
   ok: boolean;
   /** Why there is no answer, in plain words. Null when ok. */
@@ -68,9 +70,17 @@ const URL_KEYS = ['url', 'link', 'href', 'source_url', 'source'];
 const TITLE_KEYS = ['label', 'title', 'name', 'source_name'];
 const BRAND_TYPES = new Set(['brand', 'organization', 'company', 'business']);
 
+/** A table block's rows as lists of cell texts: [{ cells: ['Provider', 'Rating'] }, ...]. */
+function tableRows(v: unknown): string[][] {
+  if (!Array.isArray(v)) return [];
+  return v.map(r => (Array.isArray(r) ? r : obj(r)?.cells)).filter(Array.isArray)
+    .map(cells => cells.map(c => (typeof c === 'number' ? String(c) : str(c) || str(obj(c)?.snippet)).replace(/\s+/g, ' ').trim())).filter(r => r.some(Boolean));
+}
+
 /**
- * The text of litescrape's text_blocks: [{ type: 'heading' | 'paragraph' | 'list', snippet, list: [{ title, snippet }] }]
- * (captured from a real Google AI Mode run). Its answers carry no single text field.
+ * The text of litescrape's text_blocks: [{ type: 'heading' | 'paragraph' | 'list' | 'table', snippet, list: [{ title,
+ * snippet }], table: [{ cells }] }] (captured from real Google runs). Its answers carry no single text field. A table is
+ * one line per row, its cells separated by " | ".
  */
 function textBlocks(v: unknown): string {
   if (!Array.isArray(v)) return '';
@@ -80,13 +90,147 @@ function textBlocks(v: unknown): string {
     if (!x) continue;
     if (str(x.snippet)) out.push(str(x.snippet));
     if (Array.isArray(x.list)) for (const i of x.list) { const y = obj(i); if (y) out.push([str(y.title), str(y.snippet)].filter(Boolean).join(': ')); }
+    for (const r of tableRows(x.table)) out.push(r.join(' | '));
   }
   return out.join('\n').trim();
+}
+
+// ---------- Google's blocks as markdown ----------
+
+const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
+const ALNUM = /[\p{L}\p{N}]/u;
+/** A doubled link text is looked for from 12 to this many characters. */
+const REPEAT_MIN = 12, REPEAT_MAX = 200;
+
+/**
+ * One line with Google's extras out. A link in Google's page comes through as its text twice ("Sample Guide Sample Guide ,"):
+ * a phrase of REPEAT_MIN or more characters repeated back to back, as whole words, is kept once, and the space before a
+ * comma or period goes. A phrase that ends in a comma is a list the writer repeated, so it stays.
+ */
+function tidy(line: string): string {
+  // Where a word starts, or is joined to the one before it ("GuideSample"). Only a word start can begin a phrase.
+  const s = squash(line), starts = [...s.matchAll(/(?<![\p{L}\p{N}])[\p{L}\p{N}]|(?<=\p{Ll})\p{Lu}/gu)].map(m => m.index);
+  const again = (phrase: string, at: number) => s.startsWith(phrase, at) && !ALNUM.test(s.charAt(at + phrase.length));
+  let out = '', from = 0;
+  for (let i = 0; i < starts.length; i++) {
+    const a = starts[i]!;
+    if (a < from || (a > 0 && ALNUM.test(s[a - 1]!))) continue;
+    for (let j = i + 1; j < starts.length; j++) {
+      const b = starts[j]!;
+      if (b - a > REPEAT_MAX + 1) break;
+      if (b - a < REPEAT_MIN || s[b] !== s[a]) continue;
+      const phrase = s.slice(a, b).trimEnd();
+      if (phrase.length < REPEAT_MIN || /[,;:]$/.test(phrase) || !again(phrase, b)) continue;
+      let end = b + phrase.length;
+      for (let next = end; ; end = next + phrase.length, next = end) {
+        if (s[next] === ' ') next++;
+        if (!again(phrase, next)) break;
+      }
+      out += s.slice(from, a) + phrase;
+      from = end;
+      break;
+    }
+  }
+  return (out + s.slice(from)).replace(/ (?=[,.](?![\p{L}\p{N}]))/gu, '');
+}
+
+const STREET: Record<string, string> = { street: 'st', avenue: 'ave', boulevard: 'blvd', road: 'rd', drive: 'dr', lane: 'ln', court: 'ct', place: 'pl', parkway: 'pkwy', highway: 'hwy',
+  circle: 'cir', square: 'sq', terrace: 'ter', trail: 'trl', north: 'n', south: 's', east: 'e', west: 'w', northeast: 'ne', northwest: 'nw', southeast: 'se', southwest: 'sw' };
+const SUFFIX = new Set(['st', 'ave', 'blvd', 'rd', 'dr', 'ln', 'ct', 'pl', 'pkwy', 'hwy', 'cir', 'sq', 'ter', 'trl', 'way', 'pike', 'plaza', 'loop', 'row', 'alley', 'broadway']);
+const SIDE = new Set(['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']);
+const streetWords = (s: string) => words(s).trim().split(' ').map(w => STREET[w] || w);
+/** The number and street a paragraph starts with ("12 sample st n"), or null when it does not start with a street address. */
+function addressOf(text: string): string | null {
+  const head = /^\d{1,6}[a-z]? [^,|;\n]{1,80}/i.exec(text);
+  if (!head) return null;
+  const w = streetWords(head[0]).slice(0, 8);
+  let at = w.length - 1;
+  while (at > 0 && !(SUFFIX.has(w[at]!) && (at > 1 || w[at] === 'broadway'))) at--;
+  if (at < 1) return null;
+  if (SIDE.has(w[at + 1] || '')) at++;
+  return w.slice(0, at + 1).join(' ');
+}
+
+const letters = (s: string) => s.toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, '');
+/** Brackets or parentheses that close in order, so they can stand inside a link. */
+function balanced(s: string, open: string, close: string): boolean {
+  let depth = 0;
+  for (const c of s) { if (c === open) depth++; else if (c === close && --depth < 0) return false; }
+  return depth === 0;
+}
+function linkTo(url: string, title: string): string {
+  const t = squash(title).slice(0, 200), u = url.trim().replace(/\s/g, '%20').replace(/</g, '%3C').replace(/>/g, '%3E');
+  return `[${balanced(t, '[', ']') ? t : squash(t.replace(/[[\]]/g, ''))}](${balanced(u, '(', ')') ? u : u.replace(/\(/g, '%28').replace(/\)/g, '%29')})`;
+}
+
+/**
+ * Google's text_blocks as markdown, with the extras of Google's page out: the "Shared" heading at the top, the source cards
+ * at the end, doubled link texts, and, where the feed left out a business's name and gave its address, the name of the one
+ * source at that address, which is also added to restored. HTML is left as it is: the page that shows it escapes it. '' when there are no blocks.
+ */
+export function blocksToMd(blocks: unknown, references: unknown, restored: string[] = []): string {
+  const list = (Array.isArray(blocks) ? blocks : []).map(obj).filter((x): x is Record<string, unknown> => !!x);
+  const refs = (Array.isArray(references) ? references : []).map(obj).filter((x): x is Record<string, unknown> => !!x)
+    .map(r => ({ index: r.index, title: str(r.title), link: str(r.link), snippet: str(r.snippet) }));
+  const itemsOf = (b: Record<string, unknown> | undefined) => (Array.isArray(b?.list) ? b.list.map(obj).filter((x): x is Record<string, unknown> => !!x) : []);
+
+  if (list[0]?.type === 'heading' && str(list[0].snippet).trim() === 'Shared') list.shift();
+  // The source cards: no item has a title, and every item holds the start of a source's title.
+  const cards = itemsOf(list[list.length - 1]), starts = refs.map(r => letters(r.title).slice(0, 24)).filter(Boolean);
+  if (cards.length && cards.every(i => { const t = letters(str(i.snippet)); return !str(i.title).trim() && starts.some(s => t.includes(s)); })) list.pop();
+
+  const cites = (x: Record<string, unknown>): string => {
+    const urls = [{ link: str(x.link), title: '' }, ...(Array.isArray(x.reference_indexes) ? x.reference_indexes : []).map(n => refs.find(r => r.index === n)).filter(r => !!r)];
+    const seen = new Set<string>(), out: string[] = [];
+    for (const { link, title } of urls) {
+      const page = link.trim().replace(/#.*$/s, '');
+      if (!/^https?:\/\//i.test(page) || seen.has(page)) continue;
+      seen.add(page);
+      out.push(linkTo(link, title || refs.find(r => r.link === link)?.title || hostOf(link) || page));
+    }
+    return out.map(l => ' ' + l).join('');
+  };
+  let places: Array<{ title: string; at: string }> | null = null;
+  const nameAt = (text: string): string => {
+    const address = addressOf(text);
+    if (!address) return '';
+    places ??= refs.map(r => ({ title: squash(r.title).replace(/\*/g, ''), at: ` ${streetWords(r.snippet).join(' ')} ` }));
+    const hits = places.filter(p => p.at.includes(` ${address} `));
+    if (hits.length !== 1 || !hits[0]!.title) return '';
+    restored.push(hits[0]!.title);
+    return `**${hits[0]!.title}** `;
+  };
+
+  const out: string[] = [];
+  for (const b of list) {
+    const text = str(b.snippet).split('\n').map(tidy).filter(Boolean).join('\n');
+    if (b.type === 'code' || str(b.code)) {
+      const code = (str(b.code) || str(b.snippet) || str(b.text)).replace(/\r\n?/g, '\n').replace(/^\n+/, '').trimEnd();
+      const fence = '`'.repeat(Math.max(3, 1 + [...code.matchAll(/`+/g)].reduce((n, m) => Math.max(n, m[0].length), 0)));
+      if (code) out.push(`${fence}${str(b.language).replace(/[^\w+#.-]/g, '')}\n${code}\n${fence}`);
+      continue;
+    }
+    if (text && b.type === 'heading') out.push(`### ${squash(text)}`);
+    else if (text) out.push(nameAt(text) + text + cites(b));
+    else if (str(b.text)) out.push(tidy(str(b.text)) + cites(b));
+    const items = itemsOf(b).map(i => {
+      // "Is it free?:" has a colon Google added after the writer's own mark.
+      const title = tidy(str(i.title)).replace(/([.?!:;,\u2026]):$/, '$1').replace(/\*\*/g, ''), snippet = tidy(str(i.snippet));
+      const body = (title ? `**${title}**` : '') + (title && snippet && !/^[,.]/.test(snippet) ? ' ' : '') + snippet;
+      return body && `- ${body}${cites(i)}`;
+    }).filter(Boolean);
+    if (items.length) out.push(items.join('\n'));
+    const rows = tableRows(b.table).map(r => r.map(c => tidy(c).replace(/\|/g, '\\|'))), width = Math.max(0, ...rows.map(r => r.length));
+    const row = (r: string[]) => `| ${Array.from({ length: width }, (_, i) => r[i] || '').join(' | ')} |`;
+    if (rows.length) out.push([row(rows[0]!), row(Array(width).fill('---')), ...rows.slice(1).map(row)].join('\n'));
+  }
+  return out.join('\n\n');
 }
 
 /**
  * Reads an engine's answer out of a run's output. cloro answers { success, result: { text, sources: [{ position, url,
  * label, footnote }], entities: [{ type, name }] } }; a source with footnote true was read but not cited, so it is left out.
+ * result.markdown is the same answer with its formatting; Google's answers come as blocks, which blocksToMd turns into it.
  * The litescrape answer shape is not published, so the common names for the text and the reference list are tried in turn.
  */
 export function readAnswer(output: unknown): Answer | null {
@@ -119,7 +263,8 @@ export function readAnswer(output: unknown): Answer | null {
   const ents = Array.isArray(o.entities) ? o.entities.map(obj).filter(Boolean) as Record<string, unknown>[] : [];
   const brands = [...new Set([...ents.filter(e => BRAND_TYPES.has(str(e.type).toLowerCase())).map(e => str(e.name).trim()).filter(Boolean), ...places])].slice(0, 12);
   if (!text.trim() && !sources.length) return null;
-  return { text, sources, brands };
+  const restored: string[] = [], md = str(o.markdown).replace(/\r\n?/g, '\n').trim() || blocksToMd(o.text_blocks, o.references, restored);
+  return { text, md, sources, brands, ...(restored.length ? { restored } : {}) };
 }
 
 // Lowercase words only, so "Sample-Creative," and "sample creative" read the same.
@@ -169,7 +314,8 @@ const POLL_MS = 4000;
 
 interface RunBody {
   runId?: string; status?: string; output?: unknown; reason?: string;
-  providerResponse?: { httpStatus?: number; error?: { message?: string } };
+  /** error is { message } from most providers; cloro nests it one deeper, as { success, error: { code, message } }. */
+  providerResponse?: { httpStatus?: number; error?: { message?: unknown; error?: unknown } | string | null };
   billing?: { reportedCost?: { value?: number; unit?: string }; actualCost?: { value?: number; unit?: string } };
   price?: { amount?: { value?: number } };
 }
@@ -222,7 +368,7 @@ const headersOf = (key: string) => ({ authorization: `Bearer ${key}`, 'content-t
 const own = (env: Env, s: unknown, max: number) => ourNames(redactSecrets(String(s), { ...process.env, ...env })).replace(/\s+/g, ' ').slice(0, max);
 
 /**
- * The words in the body of a refused request. Monid does not publish its shape, so the usual ones are read: message, detail,
+ * The words in the body of a refused request, or in a provider's error. Monid does not publish its shape, so the usual ones are read: message, detail,
  * reason or error as text, and a detail nested under error, errors, issues or details, which is added to a general message.
  */
 function saidBy(v: unknown, depth = 0): string {
@@ -246,8 +392,9 @@ function settle(env: Env, status: number, b: RunBody, runId: string | null, labe
     return { ok: false, kind: 'final', error: why, reportedMicro, runId, ...(Number.isFinite(http) ? { http } : {}) };
   }
   if (!Number.isFinite(http) || http < 200 || http >= 300) {
-    const msg = b.providerResponse?.error?.message;
-    return { ok: false, kind: 'provider', error: `${label} answered with an error (${Number.isFinite(http) ? http : 'no status'})${msg ? ': ' + own(env, msg, 120) : ''}.`, reportedMicro, runId, ...(Number.isFinite(http) ? { http } : {}) };
+    // A message at the top is the whole reason; only without one is it looked for deeper.
+    const e = b.providerResponse?.error, flat = e && typeof e === 'object' ? e.message : null, msg = typeof flat === 'string' && flat ? flat : saidBy(e);
+    return { ok: false, kind: 'provider', error: `${label} answered with an error (${Number.isFinite(http) ? http : 'no status'})${msg ? ': ' + own(env, msg, 160) : ''}.`, reportedMicro, runId, ...(Number.isFinite(http) ? { http } : {}) };
   }
   return { ok: true, output: b.output, reportedMicro, runId };
 }

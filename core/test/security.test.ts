@@ -492,6 +492,7 @@ test('LOW7, LOW9: a status that is not a number is an error, a reported cost is 
   await paidRun(env, { provider: 'x', endpoint: '/y', input: {}, label: 'X', holdMicro: 1000, priceMicro: 1000, timeoutMs: 5000 });
   assert.equal((await spent(q, env, 'monid')).micro, MAX_RUN_MICRO, 'written without overflow');
   for (const body of [{ runId: 'r4', status: 'COMPLETED', providerResponse: { httpStatus: 503, error: { message: `Upstream said: bad token Bearer ${key} please retry.` } } },
+    { runId: 'r6', status: 'COMPLETED', providerResponse: { httpStatus: 400, error: { success: false, error: { code: 'BAD', message: `Upstream said: bad token Bearer ${key} please retry.` } } } },
     { runId: 'r5', status: 'BLOCKED', reason: `key ${key} flagged.` }]) {
     const r = await run(once(body), key, { provider: 'p', endpoint: '/e', input: {} }, Date.now() + 5000);
     assert.ok(!r.ok && !r.error.includes(key) && !r.error.includes(key.slice(0, 12)), !r.ok ? r.error : '');

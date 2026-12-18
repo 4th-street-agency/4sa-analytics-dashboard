@@ -1,6 +1,7 @@
 // Workstream 7: answers from GET /admin/api/content/summary (core/server/score.ts summary), for smoke.mjs and
 // checks/content-summary.mjs. The Content summary and the AI search summary both read it. Neutral names only.
 //   fresh()   a brand new site: no score, no key set, nothing yet
+//   pointed() full, with the first day whose AI part uses points (score.aiPointsFrom)
 //   full()    every module on, a score with history and parts, suggestions, published work with verdicts, an audit
 
 const DAY = 86_400_000;
@@ -57,6 +58,14 @@ export function full(end = END) {
   };
 }
 
+/** full(), with the day the AI part began to use points: 5 days before the end. */
+export function pointed(end = END) {
+  const x = full(end);
+  x.score.aiPointsFrom = addDays(end, -5);
+  x.parts.ai = { value: 0.55, weight: 0.35, cited: 6, answers: 15, basis: 'points', points: 8.25 };
+  return x;
+}
+
 /** Keys set but nothing has run yet: Search Console connected with no rows, never crawled, no audit. */
 export function waiting() {
   const x = fresh();
@@ -81,6 +90,7 @@ export function shapes() {
     ['content keys set, nothing yet', { group: 'content', x: waiting() }],
     ['content partial', { group: 'content', x: partial() }],
     ['content full', { group: 'content', x: full() }],
+    ['content with AI points', { group: 'content', x: pointed() }],
     ['content failed read', { group: 'content', x: null }],
     ['content before the migration', { group: 'content', x: null, err: 503 }],
     ['ai summary new site', { group: 'ai', x: fresh() }],

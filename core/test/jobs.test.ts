@@ -158,6 +158,22 @@ test('more: true chains once more, up to 12 runs a day, then waits for tomorrow'
   assert.ok(Date.now() - t0 < 3000);
 });
 
+test('a job that uses all the time leaves the jobs after it to a run of their own, the same day', async t => {
+  const real = Date.now, after = counter(), slow = counter();
+  let ahead = 0;
+  t.mock.method(Date, 'now', () => real() + ahead);
+  registerJob({ id: 'test-slow', every: 'daily', enabled: env => !!env.testSlow, run: async () => { slow.n++; ahead += 230_000; return { more: false }; } });
+  registerJob({ id: 'test-late', every: 'daily', enabled: env => !!env.testSlow, run: async () => { after.n++; return { more: false }; } });
+  const { q: db } = await newDb();
+  // The test database keeps its own timers, so it never sees the clock jump.
+  const q: typeof db = async (text, params) => { const was = ahead; ahead = 0; try { return await db(text, params); } finally { ahead = was; } };
+  const env = makeEnv(q, { CRON_SECRET: SECRET, testSlow: true, fetch: (async () => new Response('{}')) as unknown as typeof fetch });
+  const first = await tick(env);
+  assert.deepEqual([slow.n, after.n, first.body.chained], [1, 0, true], 'no job said more, and one is still due');
+  const second = await tick(env);
+  assert.deepEqual([slow.n, after.n, second.body.chained], [1, 1, false]);
+});
+
 test('a job that throws records its error and the next job still runs', async () => {
   const after = counter();
   registerJob({ id: 'test-throw', every: 'daily', enabled: env => !!env.testThrow, run: async () => { throw new Error('The provider refused the key (401).'); } });

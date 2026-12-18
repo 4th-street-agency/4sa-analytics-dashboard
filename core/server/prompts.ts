@@ -6,7 +6,9 @@
 //                                    tracked competitors each answer names or cites, and the tone of each engine's latest
 //                                    answer. Each engine's latest check also carries answer, the whole answer as the engine
 //                                    gave it (up to ANSWER_MAX characters, line breaks kept), or null when it was checked
-//                                    before 0.12.0 kept it.
+//                                    before 0.12.0 kept it, and answerMd, the same answer as markdown (up to ANSWER_MD_MAX),
+//                                    or null. Every check carries picks, the businesses it recommends in order (null is not
+//                                    read yet, a null entry is one the answer does not name), and place, the site's among them.
 //   POST                             { text, topic?, engines? }   adds a prompt. 201 { ok: true, prompt }
 //   PUT    ?id=ID                    { text?, topic?, engines?, active? }   edits, pauses or resumes it. 200 { ok: true, prompt }
 //   DELETE ?id=ID                    deletes it. Its checks stay, so the month's spend does not drop. 200 { ok: true }
@@ -23,7 +25,8 @@
 // engine pairs that are due, and says more when pairs are left.
 // Tone is read after a check, never on a read: Run now and the sweep each read the tone of the latest answers that have
 // none (fillTones), with what time they have left, and store it on the answer's row. GET only reads stored tones, so
-// opening a prompt never waits on an AI call; a tone not read yet is null, "Not checked".
+// opening a prompt never waits on an AI call; a tone not read yet is null, "Not checked". The same call reads the
+// businesses the answer recommends, in order (picks), and the site's place among them, from answers kept whole.
 // A refused request answers { ok: false, message, field? }. Every statement is one parameterized query.
 //
 // Rules: a failed call is "no answer", never "not found", and is left out of both shares. Cited and named are two
@@ -31,7 +34,7 @@
 import { randomBytes } from 'node:crypto';
 import { addDays, localDate, timezone } from './data.ts';
 import { check, citedAt, DEFAULT_ENGINES, ENGINES, engineOf, namedIn, type Check, type Engine, type Source } from './monid.ts';
-import { competitorsIn, knownTone, listCompetitors, placeIn, readRunTone, type CompetitorHit } from './answers.ts';
+import { competitorsIn, knownTone, listCompetitors, placeIn, placeOfSql, pointsOf, readRun, recommendedOf, runColumns, type CompetitorHit, type Picks } from './answers.ts';
 import { SUGGEST_ENGINE } from './audit-ai.ts';
 import { suggestFromSite } from './audit.ts';
 import { publicHost } from './audit-checks.ts';
@@ -63,16 +66,29 @@ const RUN_MS = 150_000;
 const EXCERPT = 600;
 /** The whole answer is kept up to this many characters (a_prompt_runs.answer, from 0.12.0). */
 export const ANSWER_MAX = 20000;
+/** The formatted answer (a_prompt_runs.answer_md, from 0.23.0) is kept up to this many characters, cut at a line end. */
+export const ANSWER_MD_MAX = 40000;
+/** The formatted answer as it is stored: whole lines under the limit, or null when the engine sent none. */
+function mdToStore(md: string): string | null {
+  if (md.length <= ANSWER_MD_MAX) return md || null;
+  const end = md.lastIndexOf('\n', ANSWER_MD_MAX);
+  return md.slice(0, end > 0 ? end : ANSWER_MD_MAX).trimEnd();
+}
 const HISTORY_DAYS = 120;
 
 /** Suggest prompts: how many to ask for, and how many key pages to read beside the home page. */
 export const SUGGEST_COUNT = 15;
 export const SUGGEST_PAGES = 2;
-/** Tones read after one run, at most, and only for answers this recent. */
+/** Answers tried after one Run now, and in one sweep, at most, and only answers this recent. */
 const TONE_BATCH = 12;
+const SWEEP_READS = 30;
+/** A sweep that ran out of time before this many tries has not shown that the provider is down. */
+const FAIR_TRIES = 8;
 const TONE_DAYS = 8;
 /** A tone read through Monid can take 48 seconds; one starts only with this much time left. */
 const TONE_MS = 50_000;
+/** The sweep's reads end this long before the job's deadline, so the jobs after it start in the same call. */
+const READS_LEAVE_MS = 30_000;
 
 const engineIds = ENGINES.map(e => e.id);
 const refuse = (status: number, message: string, field?: string) => json({ ok: false, message, ...(field ? { field } : {}) }, status);
@@ -137,19 +153,24 @@ const stateOf = (r: { ok?: unknown; cited?: unknown; named?: unknown }): State =
 
 async function store(q: Query, env: Env, job: Job, c: Check, s: Settings): Promise<Ran> {
   const a = c.answer, pos = a ? citedAt(a.sources, s.domain) : null;
-  const named = a ? namedIn(a.text, s.brands) : null;
+  // A name Google's feed left out and the address gave back (monid.ts blocksToMd) is named: the page shows it in the answer.
+  const named = a ? namedIn([a.text, ...(a.restored ?? [])].join('\n'), s.brands) : null;
   const excerpt = a ? a.text.replace(/\s+/g, ' ').trim().slice(0, EXCERPT) : null;
   const answer = a ? a.text.replace(/\r\n?/g, '\n').trim().slice(0, ANSWER_MAX) || null : null;
   const cols = 'prompt_id, engine, checked_at, ok, error, cited, named, position, sources, brands, excerpt, cost_micro, monid_run_id, attempts';
   const vals = '$1::text, $2::text, $3::timestamptz, $4::bool, $5::text, $6::bool, $7::bool, $8::int, $9::jsonb, $10::jsonb, $11::text, $12::int, $13::text, $14::int';
   const params = [job.promptId, job.engine.id, nowOf(env).toISOString(), c.ok, c.error, a ? pos !== null : null, a ? named : null, pos,
     a ? JSON.stringify(a.sources) : null, a ? JSON.stringify(a.brands) : null, excerpt, c.costMicro, c.runId, Math.max(1, c.attempts)];
-  try {
-    await q(`INSERT INTO a_prompt_runs (${cols}, answer) VALUES (${vals}, $15::text)`, [...params, answer]);
-  } catch (err) {
-    // Before the 0.12.0 migration there is no answer column: keep the check, without its whole answer.
-    if ((err as { code?: string })?.code !== '42703') throw err;
-    await q(`INSERT INTO a_prompt_runs (${cols}) VALUES (${vals})`, params);
+  // The columns a later migration added, newest first. A database without them keeps the check with what it has room for:
+  // 0.12.0 to 0.22.x has answer and not answer_md, and before 0.12.0 there is neither.
+  const text = { answer, answer_md: a ? mdToStore(a.md) : null };
+  for (const extra of [['answer', 'answer_md'], ['answer'], []] as Array<Array<keyof typeof text>>) {
+    try {
+      await q(`INSERT INTO a_prompt_runs (${[cols, ...extra].join(', ')}) VALUES (${[vals, ...extra.map((_, i) => `$${params.length + 1 + i}::text`)].join(', ')})`, [...params, ...extra.map(c => text[c])]);
+      break;
+    } catch (err) {
+      if (!extra.length || (err as { code?: string })?.code !== '42703') throw err;
+    }
   }
   return { promptId: job.promptId, engine: job.engine.id, state: stateOf({ ok: c.ok, cited: pos !== null, named }), error: c.error };
 }
@@ -196,30 +217,39 @@ async function settleShared(q: Query, hold: Hold | 'none', micro: number): Promi
 
 /**
  * Reads the tone of the latest ok answer of each prompt and engine that has none yet (only answers from the last TONE_DAYS,
- * and only prompts in ids when given), a few at a time, while TONE_MS of the deadline is left. Each tone is stored on its
- * row (answers.ts readRunTone). Nothing runs without a tone route. Returns how many were read.
+ * and only prompts in ids when given), a few at a time, while TONE_MS of the deadline is left. The same call reads who the
+ * answer recommends, so a latest answer with its whole text and no picks yet is read too, once the database has the column.
+ * Each is stored on its row (answers.ts readRun). Nothing runs without a tone route or a place to keep a tone. batch is
+ * the most it tries. Many calls fail, so each run tries the unread answers in a new order: one that is always refused
+ * cannot hold back the others. Returns how many it read to the end, how many are
+ * still unread, and whether time ran out before FAIR_TRIES of them were tried.
  */
-async function fillTones(q: Query, env: Env, s: Settings, deadline: number, ids?: string[]): Promise<number> {
-  if (!routeOf(env, 'embeddings')) return 0;
+async function fillTones(q: Query, env: Env, s: Settings, deadline: number, { ids, batch = TONE_BATCH }: { ids?: string[]; batch?: number } = {}): Promise<{ read: number; left: number; short: boolean }> {
+  if (!routeOf(env, 'embeddings')) return { read: 0, left: 0, short: false };
+  const { has, col } = await runColumns(q);
+  if (!has('tone')) return { read: 0, left: 0, short: false };
+  const now = nowOf(env);
   const rows = await q(
-    `SELECT * FROM (
-       SELECT DISTINCT ON (r.prompt_id, r.engine) r.id, r.ok, r.excerpt, to_jsonb(r) ->> 'tone' AS tone, r.checked_at
+    `SELECT *, count(*) OVER ()::int AS unread FROM (
+       SELECT DISTINCT ON (r.prompt_id, r.engine) r.id, r.ok, r.excerpt, r.named, r.tone, ${col('answer', 'text')} AS answer, ${col('answer_md', 'text')} AS answer_md,
+         ${col('picks', 'jsonb')} AS picks, ${has('picks') && has('place')} AS has_picks
        FROM a_prompt_runs r JOIN a_prompts p ON p.id = r.prompt_id AND p.deleted_at IS NULL
        WHERE r.ok AND r.checked_at >= $1::timestamptz AND ($2::text[] IS NULL OR r.prompt_id = ANY($2::text[]))
        ORDER BY r.prompt_id, r.engine, r.checked_at DESC, r.id DESC) l
-     WHERE l.tone IS NULL AND l.excerpt IS NOT NULL ORDER BY l.checked_at DESC LIMIT $3::int`,
-    [new Date(nowOf(env).getTime() - TONE_DAYS * DAY).toISOString(), ids ?? null, TONE_BATCH]
+     WHERE (l.tone IS NULL AND l.excerpt <> '') OR (l.has_picks AND l.picks IS NULL AND l.answer <> '') ORDER BY md5(l.id::text || $4::text) LIMIT $3::int`,
+    [new Date(now.getTime() - TONE_DAYS * DAY).toISOString(), ids ?? null, batch, now.toISOString()]
   );
   const brand = s.brands[0] || s.domain;
   let next = 0, read = 0;
   const worker = async () => {
     while (next < rows.length && Date.now() + TONE_MS <= deadline) {
       const r = rows[next++]!;
-      if (await readRunTone(q, env, r, brand)) read++;
+      // One answer that cannot be read or stored is left for later. It never stops the others.
+      try { if ((await readRun(q, env, r, brand, s.brands)).done) read++; } catch { console.error('analytics: the reading of an answer could not be stored'); }
     }
   };
   await Promise.all(Array.from({ length: Math.min(SWEEP_PARALLEL, rows.length) }, worker));
-  return read;
+  return { read, left: Number(rows[0]?.unread ?? 0) - read, short: next < rows.length && next < FAIR_TRIES };
 }
 
 /** The prompt and engine pairs due a check, oldest first. */
@@ -242,22 +272,25 @@ async function due(q: Query, env: Env, cadence: string, limit: number): Promise<
     .filter((j): j is Job => !!j.engine);
 }
 
-// The scheduled sweep, run by the cron route under the job's lease (jobs.ts), so two sweeps never overlap.
+// The scheduled sweep, run by the cron route under the job's lease (jobs.ts), so two sweeps never overlap. It asks for
+// another run while checks are left, or while answers are left to read and this run read some or had no time to try. One that tried and read none (the
+// provider is down, the cap is reached) leaves them for tomorrow.
 async function sweep({ q, env, request, deadline }: JobContext): Promise<{ more: boolean; note: string }> {
   const s = await readSettings(q, env, request);
   if (s.cadence === 'off') return { more: false, note: 'Checks are off.' };
   const jobs = await due(q, env, s.cadence, SWEEP_CHECKS);
   const batch = jobs.slice(0, SWEEP_CHECKS);
   const { ran, capped } = await runJobs(q, env, batch, s, deadline, SWEEP_PARALLEL);
-  const tones = await fillTones(q, env, s, deadline);
+  const { read, left, short } = await fillTones(q, env, s, deadline - READS_LEAVE_MS, { batch: SWEEP_READS });
   const failed = ran.filter(r => r.state === 'none').length;
-  return { more: jobs.length > batch.length,
-    note: `${ran.length} ${ran.length === 1 ? 'check' : 'checks'}${failed ? `, ${failed} with no answer` : ''}.${capped ? ` ${capped} held back by the monthly cap.` : ''}${tones ? ` Read the tone of ${tones} ${tones === 1 ? 'answer' : 'answers'}.` : ''}` };
+  return { more: jobs.length > batch.length || (left > 0 && (read > 0 || short)),
+    note: `${ran.length} ${ran.length === 1 ? 'check' : 'checks'}${failed ? `, ${failed} with no answer` : ''}.${capped ? ` ${capped} held back by the monthly cap.` : ''}${read || left ? ` Read ${read} ${read === 1 ? 'answer' : 'answers'}${left ? `, ${left} left to read` : ''}.` : ''}` };
 }
 registerJob({ id: 'prompts', every: 'daily', enabled: configured, run: sweep });
 
 // ---------- Reading ----------
 
+const numOrNull = (v: unknown) => (v == null ? null : Number(v));
 const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
 const parsed = <T>(v: unknown, fallback: T): T => (v == null ? fallback : typeof v === 'string' ? JSON.parse(v) as T : v as T);
 const share = (n: number, of: number) => (of ? Math.round(n / of * 1000) / 10 : null);
@@ -267,11 +300,9 @@ export function liveEngines(list: string[]): string[] {
   const mapped = new Set(list.map(e => (e === 'perplexity' ? 'gemini' : e)));
   return engineIds.filter(e => mapped.has(e));
 }
-/** What one latest answer is worth in a score: cited 1, named 0.5, not found 0. No answer and not checked are left out. */
-export const SCORE_OF: Record<string, number> = { cited: 1, named: 0.5, absent: 0 };
-/** The mean of the counted states times 100, rounded, or null when none counts. */
-export function scoreOf(states: string[]): number | null {
-  const v = states.filter(x => x in SCORE_OF).map(x => SCORE_OF[x]!);
+/** The mean of the answers' points (answers.ts pointsOf) times 100, rounded, or null when none counts. */
+export function scoreOf(points: Array<number | null>): number | null {
+  const v = points.filter((x): x is number => x !== null);
   return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length * 100) : null;
 }
 const BEST_ORDER = ['cited', 'named', 'absent', 'none', 'unchecked'];
@@ -316,8 +347,9 @@ async function list(request: Request, env: Env, q: Query): Promise<Response> {
     listCompetitors(q),
     readSettings(q, env, request).then(st => suggestQuote(q, env, st))
   ]);
+  const { col } = await runColumns(q);
   const runs = await q(
-    `SELECT r.prompt_id, r.engine, r.checked_at, r.ok, r.error, r.cited, r.named, r.position, r.sources, r.brands, r.excerpt, to_jsonb(r) ->> 'tone' AS tone
+    `SELECT r.prompt_id, r.engine, r.checked_at, r.ok, r.error, r.cited, r.named, r.position, r.sources, r.brands, r.excerpt, ${col('tone', 'text')} AS tone, ${col('place', 'int')} AS place, ${placeOfSql(col)} AS place_of
      FROM a_prompt_runs r JOIN a_prompts p ON p.id = r.prompt_id AND p.deleted_at IS NULL
      WHERE r.checked_at >= $1::timestamptz ORDER BY r.checked_at DESC, r.id DESC LIMIT 6000`,
     [new Date(now.getTime() - HISTORY_DAYS * DAY).toISOString()]
@@ -329,6 +361,7 @@ async function list(request: Request, env: Env, q: Query): Promise<Response> {
 
   let checks = 0, cited = 0, namedChecks = 0, named = 0, prevChecks = 0, prevCited = 0;
   let lastCheckedAt: string | null = null;
+  const placed: Array<{ place: number | null; placeOf: number | null }> = [];
   const ownPath = (srcs: Source[]): string | null => {
     const m = srcs.find(x => isOwn(x.domain));
     if (!m) return null;
@@ -339,19 +372,20 @@ async function list(request: Request, env: Env, q: Query): Promise<Response> {
   const health = new Map<string, { of: number; answered: number; lastError: string | null; errorAt: string; lastAt: string | null }>();
   const onEngines = new Set<string>();
   const weekRows = new Map<string, { of: number; cited: number; named: number }>();
-  const topicAcc = new Map<string, { prompts: number; cited: number; named: number; absent: number; none: number; states: string[] }>();
+  const topicAcc = new Map<string, { prompts: number; cited: number; named: number; absent: number; none: number; points: Array<number | null> }>();
   const bump = (m: Map<string, { of: number; cited: number; named: number }>, k: string, r: Row) => {
     const t = m.get(k) || { of: 0, cited: 0, named: 0 }; t.of++; if (r.cited) t.cited++; if (r.named) t.named++; m.set(k, t);
   };
   const comp = new Map<string, { answers: number; prompts: Set<string> }>();
   const out = prompts.map(p => {
     const po = promptOut(p), latest: Record<string, unknown> = {}, instead = new Map<string, number>();
-    const rivals = new Map<string, CompetitorHit>();
+    const rivals = new Map<string, CompetitorHit>(), points: Array<number | null> = [];
     const days = new Map<string, { cited: number; named: number; ok: number }>();
     for (const e of po.engines) {
       const rs = byPair.get(`${po.id}|${e}`) || [];
       const last = rs[0];
-      if (last) latest[e] = { state: stateOf(last), checkedAt: iso(last.checked_at), position: last.position == null ? null : Number(last.position), error: last.ok ? null : String(last.error || 'No answer.'), tone: null,
+      if (last) points.push(pointsOf({ ok: !!last.ok, cited: !!last.cited, named: !!last.named, place: numOrNull(last.place) }));
+      if (last) latest[e] = { state: stateOf(last), checkedAt: iso(last.checked_at), cited: last.ok && last.cited != null ? !!last.cited : null, place: numOrNull(last.place), placeOf: numOrNull(last.place_of), position: last.position == null ? null : Number(last.position), error: last.ok ? null : String(last.error || 'No answer.'), tone: null,
         citedUrl: last.ok && last.cited ? ownPath(parsed<Source[]>(last.sources, [])) : null };
       if (po.active) {
         onEngines.add(e);
@@ -376,6 +410,7 @@ async function list(request: Request, env: Env, q: Query): Promise<Response> {
       const [a, b] = oks;
       if (a && po.active) {
         checks++; if (a.cited) cited++;
+        placed.push({ place: numOrNull(a.place), placeOf: numOrNull(a.place_of) });
         if (a.named !== null && a.named !== undefined) { namedChecks++; if (a.named) named++; }
         if (b) { prevChecks++; if (b.cited) prevCited++; }
       }
@@ -411,21 +446,21 @@ async function list(request: Request, env: Env, q: Query): Promise<Response> {
     const best = BEST_ORDER.find(b => states.includes(b)) || 'unchecked';
     const positions = got.filter(x => x.state === 'cited' && x.position != null).map(x => x.position as number);
     if (po.active) {
-      const t = topicAcc.get(po.topic) || { prompts: 0, cited: 0, named: 0, absent: 0, none: 0, states: [] };
-      t.prompts++; t.states.push(...states);
+      const t = topicAcc.get(po.topic) || { prompts: 0, cited: 0, named: 0, absent: 0, none: 0, points: [] };
+      t.prompts++; t.points.push(...points);
       if (best === 'cited') t.cited++; else if (best === 'named') t.named++; else if (best === 'absent') t.absent++; else t.none++;
       topicAcc.set(po.topic, t);
     }
     return {
       ...po, latest, lastCheckedAt: checkedAt,
-      sub: placeIn(po.text) || 'Anywhere', best, score: scoreOf(states), bestPosition: positions.length ? Math.min(...positions) : null,
+      sub: placeIn(po.text) || 'Anywhere', best, score: scoreOf(points), bestPosition: positions.length ? Math.min(...positions) : null,
       competitors: [...rivals.values()].sort((x, y) => x.domain.localeCompare(y.domain)),
       trend: [...days.entries()].sort((x, y) => x[0].localeCompare(y[0])).slice(-8).map(([day, t]) => ({ day, cited: t.cited, named: t.named, of: t.ok })),
       instead: [...instead.entries()].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0])).slice(0, 3).map(x => x[0])
     };
   });
   const cap = capMicro(env);
-  const topics = [...topicAcc.entries()].map(([topic, t]) => ({ topic, score: scoreOf(t.states), prompts: t.prompts, cited: t.cited, named: t.named, absent: t.absent, none: t.none }))
+  const topics = [...topicAcc.entries()].map(([topic, t]) => ({ topic, score: scoreOf(t.points), prompts: t.prompts, cited: t.cited, named: t.named, absent: t.absent, none: t.none }))
     .sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || a.topic.localeCompare(b.topic));
   const weeks = [...weekRows.entries()].map(([k, v]) => { const [week, engine] = k.split('|') as [string, string]; return { week, engine, of: v.of, cited: v.cited, named: v.named }; })
     .sort((a, b) => a.week.localeCompare(b.week) || (a.engine === 'all' ? -1 : b.engine === 'all' ? 1 : a.engine.localeCompare(b.engine)));
@@ -450,7 +485,7 @@ async function list(request: Request, env: Env, q: Query): Promise<Response> {
     topics, weeks, losing, wins,
     spend: { month: spent / 1e6, cap: cap / 1e6, capped: spent >= cap },
     summary: { checks, cited, citedShare: share(cited, checks), namedChecks, named, namedShare: share(named, namedChecks),
-      prevChecks, prevCitedShare: share(prevCited, prevChecks), lastCheckedAt },
+      prevChecks, prevCitedShare: share(prevCited, prevChecks), recommended: recommendedOf(placed), lastCheckedAt },
     prompts: out,
     trackedCompetitors: tracked.length,
     competitors: [...comp.entries()].sort((x, y) => y[1].answers - x[1].answers || x[0].localeCompare(y[0])).slice(0, 12).map(([d, c]) => [d, c.answers, c.prompts.size]),
@@ -459,17 +494,19 @@ async function list(request: Request, env: Env, q: Query): Promise<Response> {
   });
 }
 
-/** For a select over a_prompt_runs r: answer, the whole stored answer of each engine's newest row only (null on the
- *  others, and on every row before the 0.12.0 migration, since to_jsonb reads a column that may not exist yet). */
-export const LATEST_ANSWER = `CASE WHEN row_number() OVER (PARTITION BY r.engine ORDER BY r.checked_at DESC, r.id DESC) = 1
-         THEN to_jsonb(r) ->> 'answer' END AS answer`;
+/** For a select over a_prompt_runs r: answer and answer_md, the whole stored answer and its formatted version, on each
+ *  engine's newest row only (null on the others, and on every row before the migration that adds the column, since
+ *  to_jsonb reads a column that may not exist yet). */
+export const LATEST_ANSWER = ['answer', 'answer_md'].map(c => `CASE WHEN row_number() OVER (PARTITION BY r.engine ORDER BY r.checked_at DESC, r.id DESC) = 1
+         THEN to_jsonb(r) ->> '${c}' END AS ${c}`).join(', ');
 
 async function detail(request: Request, env: Env, q: Query, id: string): Promise<Response> {
   const p = (await q(`SELECT id, text, topic, engines, active, created_by, created_at FROM a_prompts WHERE id = $1::text AND deleted_at IS NULL`, [id]))[0];
   if (!p) return refuse(404, 'That prompt no longer exists. Reload the page.');
+  const { col } = await runColumns(q);
   const [runs, tracked, s] = await Promise.all([
     q(`SELECT r.id, r.engine, r.checked_at, r.ok, r.error, r.cited, r.named, r.position, r.sources, r.brands, r.excerpt, r.cost_micro, r.attempts,
-         to_jsonb(r) ->> 'tone' AS tone, ${LATEST_ANSWER}
+         ${col('tone', 'text')} AS tone, ${col('picks', 'jsonb')} AS picks, ${col('place', 'int')} AS place, ${LATEST_ANSWER}
        FROM a_prompt_runs r WHERE r.prompt_id = $1::text ORDER BY r.checked_at DESC, r.id DESC LIMIT 60`, [id]),
     listCompetitors(q),
     readSettings(q, env, request)
@@ -483,6 +520,7 @@ async function detail(request: Request, env: Env, q: Query, id: string): Promise
       id: String(r.id), engine: String(r.engine), checkedAt: iso(r.checked_at), state: stateOf(r), ok: !!r.ok, error: r.ok ? null : String(r.error || 'No answer.'),
       cited: r.cited == null ? null : !!r.cited, named: r.named == null ? null : !!r.named, position: r.position == null ? null : Number(r.position),
       sources: srcs, brands, excerpt: r.excerpt ? String(r.excerpt) : '', answer: r.answer ? String(r.answer) : null,
+      answerMd: r.answer_md ? String(r.answer_md) : null, place: numOrNull(r.place), picks: parsed<Picks | null>(r.picks, null),
       competitors: r.ok ? competitorsIn(`${r.excerpt || ''} ${brands.join(' ')}`, srcs, tracked) : [],
       tone: knownTone(r, brand),
       cost: Number(r.cost_micro || 0) / 1e6, attempts: Number(r.attempts || 1)
@@ -635,7 +673,7 @@ async function runNow(request: Request, env: Env, q: Query, id: string): Promise
   const deadline = Date.now() + RUN_MS;
   const { ran, capped } = await runJobs(q, env, jobs, s, deadline, jobs.length);
   // The tone of the answers just stored, while the run has time; any left over are read by the next sweep.
-  if (ran.some(r => r.state !== 'none')) await fillTones(q, env, s, deadline, [id]);
+  if (ran.some(r => r.state !== 'none')) await fillTones(q, env, s, deadline, { ids: [id] });
   if (!ran.length && capped) return refuse(409, 'This month\'s spending cap is reached, so nothing was checked. It resets on the 1st, or raise ANALYTICS_MONID_MONTHLY_CAP.');
   return json({ ok: true, results: ran.map(r => ({ engine: r.engine, state: r.state, error: r.error })), capped });
 }
@@ -666,7 +704,7 @@ async function runAll(request: Request, env: Env, q: Query, body: unknown): Prom
   if (!batch.length) return json({ ok: true, ran: [], left: 0, capped: 0 });
   const deadline = Date.now() + RUN_MS;
   const { ran, capped } = await runJobs(q, env, batch, s, deadline, SWEEP_PARALLEL);
-  if (ran.some(r => r.state !== 'none')) await fillTones(q, env, s, deadline, [...new Set(ran.map(r => r.promptId))]);
+  if (ran.some(r => r.state !== 'none')) await fillTones(q, env, s, deadline, { ids: [...new Set(ran.map(r => r.promptId))] });
   if (!ran.length && capped) return refuse(409, 'This month\'s spending cap is reached, so nothing was checked. It resets on the 1st, or raise ANALYTICS_MONID_MONTHLY_CAP.');
   return json({ ok: true, ran: ran.map(r => ({ promptId: r.promptId, engine: r.engine, state: r.state, error: r.error })), left, capped });
 }

@@ -2,6 +2,7 @@
 // pages (see docs/plans/2026-11-11-analytics-round2-build.md, section 2). Neutral names only: sample.test, rival.test,
 // Sample Co. Both the server contract test and the UI checks read this file.
 //   promptsLive()      GET /admin/api/prompts, configured, every new field
+//   promptsPlaced()    the same with each answer's place, placeOf and cited, and summary.recommended
 //   promptsMany(n)     n prompts across 3 topics with long texts (the overlap checks)
 //   mapAnswer()        GET /admin/api/content/search?view=map, full
 //   mapMany(n)         the same with n queries
@@ -15,7 +16,7 @@
 //   auditReport()      GET /admin/api/ai/audit?id=
 //   shapes()           the smoke list (see fixtures/README.md)
 import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
-import { liveAnswer } from '../tests/prompts-fixture.mjs';
+import { liveAnswer, placedAnswer } from '../tests/prompts-fixture.mjs';
 
 export const LONG_PROMPT = 'Which company should a mid sized venue hire to install and maintain a large indoor display wall, with a clear price, a fast timeline and a written warranty, in Columbus?';
 export const LONG_PATH = '/guides/the-complete-planning-checklist-for-a-large-indoor-display-wall-in-a-new-building/step-by-step';
@@ -24,6 +25,8 @@ const TOPICS = ['Installation', 'Repairs', 'Pricing'];
 
 /** The prompts answer with every round 2 field. The base shape lives in tests/prompts-fixture.mjs. */
 export function promptsLive() { return liveAnswer(); }
+/** The same with the place of the site in each answer (answer placement). */
+export function promptsPlaced() { return placedAnswer(); }
 
 /** n prompts across 3 topics, long texts included, with their scores, subtopics and best results. */
 export function promptsMany(n = 50) {
@@ -180,6 +183,7 @@ export function shapes() {
     ['audit report', has('page-ai-audit.js'), { group: 'ai', page: 'audit', x: { list: auditList(), audit: auditReport().audit, id: '7' } }],
     ['platforms', has('page-settings.js', "'platforms'") || has('page-settings.js', ' platforms:'), { group: 'settings', page: 'platforms', x: promptsLive() }],
     ['ai map', has('page-ai-map.js'), { group: 'ai', page: 'map', x: null, prompts: promptsLive() }],
+    ['ai map with places', has('page-ai-map.js'), { group: 'ai', page: 'map', x: null, prompts: promptsPlaced() }],
     ['ai map ring', has('page-ai-map.js'), { group: 'ai', page: 'map', x: null, prompts: promptsRing() }]
   ];
   return all.filter(s => s[1]).map(s => [s[0], s[2]]);

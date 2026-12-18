@@ -9,7 +9,7 @@ import { bulkAuthority, call, keywordData, keywordSuggestions, lastFailure, MONI
 import { DIMENSIONS, embed, modelFor, OCTEN_MODEL } from '../server/embed.ts';
 import { crawl, map, scrape, startCrawl } from '../server/firecrawl.ts';
 import { configured, moduleStatus, route } from '../server/keys.ts';
-import { MONID } from '../server/monid.ts';
+import { MONID, run } from '../server/monid.ts';
 import { run as pagespeed } from '../server/pagespeed.ts';
 import { record, spent } from '../server/spend.ts';
 import type { Env, Query } from '../server/shared.ts';
@@ -485,4 +485,20 @@ test('a refused run says why', async () => {
   assert.equal(await ask(401, { message: 'no' }), 'Monid refused the key. Check MONID_API_KEY.');
   assert.equal(await ask(402, { message: 'no' }), 'The Monid wallet is empty. Add funds at app.monid.ai.');
   assert.equal(await ask(500, { message: 'oops' }), 'Monid could not run it.', 'a server error is not a refusal');
+});
+
+test('a provider that nests its reason still has it in the error; the flat shape and one with no words read as before', async () => {
+  const said = async (error: unknown) => {
+    const env = makeEnv((async () => []) as any, { MONID_API_KEY: 'monid_test_key', fetch: (async () => new Response(JSON.stringify({ runId: 'r1', status: 'COMPLETED', output: null, providerResponse: { httpStatus: 400, error } }))) as unknown as typeof fetch });
+    const r = await run(env, 'monid_test_key', { provider: 'cloro', endpoint: '/copilot/ask', input: {} }, Date.now() + 5000, { label: 'Bing AI Mode' });
+    assert.ok(!r.ok && r.kind === 'provider' && r.http === 400);
+    return r.ok ? '' : r.error;
+  };
+  const none = 'Bing AI Mode answered with an error (400).';
+  const blocked = await said({ success: false, error: { code: 'MODEL_UNAVAILABLE', message: "Copilot now blocks logged-out sessions, so this endpoint no longer returns answers. For Bing's AI answers, run cloro /bing/ai-mode; for other assistants, /chatgpt/ask or /gemini/ask." } });
+  assert.ok(blocked.startsWith('Bing AI Mode answered with an error (400): Copilot now blocks logged-out sessions, so this endpoint no longer returns answers.'), blocked);
+  assert.ok(blocked.length <= none.length + 2 + 160, 'cut at the limit');
+  assert.equal(await said({ message: 'Bad Gateway' }), 'Bing AI Mode answered with an error (400): Bad Gateway.');
+  assert.equal(await said({ message: 'Bad Gateway', details: ['more'] }), 'Bing AI Mode answered with an error (400): Bad Gateway.', 'a flat message is not added to');
+  for (const e of [undefined, null, {}, { message: '' }, { success: false, error: { code: 'X' } }]) assert.equal(await said(e), none, JSON.stringify(e));
 });

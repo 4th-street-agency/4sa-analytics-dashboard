@@ -169,3 +169,24 @@ test('get_client names the site from the first brand name when the route passes 
   const named = makeEnv(q, { ANALYTICS_MCP_KEY: MASTER, site: { name: 'Route Name' } });
   assert.equal((await tool(named, 'get_client', {})).data.name, 'Route Name', 'a route that passes site.name still wins');
 });
+
+test('get_prompt_detail gives the place and the picks, and the formatted answer when asked; list_ai_citations the recommended first share', async () => {
+  const { q, env } = await setup();
+  await q(`INSERT INTO a_prompts (id, text, engines, created_by) VALUES ('pplace123456', 'Who repairs garage doors', '{chatgpt,gemini,ai-mode}', 'x')`);
+  const add = (engine: string, picks: unknown, place: number | null) => q(`INSERT INTO a_prompt_runs (prompt_id, engine, checked_at, ok, cited, named, sources, brands, excerpt, answer, answer_md, picks, place)
+    VALUES ('pplace123456', $1, '2026-10-20T13:00:00Z', true, false, true, '[]', '[]', 'Sample Co.', 'Sample Co.', '**Sample Co.**', $2::jsonb, $3::int)`, [engine, picks && JSON.stringify(picks), place]);
+  await add('chatgpt', [null, 'Sample Co'], 2); await add('gemini', ['Sample Co'], 1); await add('ai-mode', [], null);
+  const detail = async (args: Record<string, unknown> = {}) => Object.fromEntries((await tool(env, 'get_prompt_detail', { promptId: 'pplace123456', ...args })).data.runs.map((r: any) => [r.engine, r]));
+  const plain = await detail();
+  assert.deepEqual([plain.chatgpt.place, plain.chatgpt.picks, plain['ai-mode'].place, plain['ai-mode'].picks], [2, [null, 'Sample Co'], null, []]);
+  assert.ok(!('answerMarkdown' in plain.chatgpt) && !('answer' in plain.chatgpt), 'answers only when asked for');
+  assert.equal((await detail({ includeAnswers: true })).chatgpt.answerMarkdown, '**Sample Co.**');
+  const note = (await tool(env, 'get_prompt_detail', { promptId: 'pplace123456' })).data.note;
+  assert.doesNotMatch(note, /Only the first 600 characters/); assert.match(note, /excerpt is the first 600 characters/);
+  const summary = async () => (await tool(env, 'list_ai_citations', {})).data.summary;
+  assert.deepEqual((await summary()).recommended, { first: 1, of: 2, firstShare: 50 }, 'the answer that recommends nobody is left out');
+  await q(`ALTER TABLE a_prompt_runs DROP COLUMN answer_md, DROP COLUMN picks, DROP COLUMN place`);
+  const r = (await detail({ includeAnswers: true })).chatgpt;
+  assert.deepEqual([r.place, r.picks, r.answerMarkdown, r.answer], [null, null, null, 'Sample Co.']);
+  assert.deepEqual((await summary()).recommended, { first: 0, of: 0, firstShare: null });
+});

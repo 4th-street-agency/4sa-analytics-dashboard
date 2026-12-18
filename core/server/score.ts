@@ -4,18 +4,20 @@
 //                      the newest stored day up to that day (max(day) in a_gsc_rows), since Google's data lags about 3 days.
 //                      Each query scores (30 - position) / 30 above the floor (POSITION_FLOOR = 30, so position 30 and lower
 //                      score 0), weighted by its share of the impressions.
-//   ai           0.35  the cited share of the latest ok answer for each active prompt and engine, as of the end of that day
+//   ai           0.35  the mean of the points (answers.ts pointsOf) of the latest ok answer for each active prompt and
+//                      engine, as of the end of that day. Before 0.23.0 it was the cited share; a day stored then keeps it,
+//                      and one in points says so (parts.ai.basis)
 //   engagement   0.15  the engaged-visit rate for that day: sessions with two pageviews, 10 seconds engaged or a lead,
 //                      the same definition as the Traffic page (data.ts WINDOW_SQL), on the site's own tracking
 // A part with no data is left out and the weights renormalize over the parts that remain, so a missing part is never a 0.
 // With no parts there is no row. A failed AI answer is "no answer" and is left out of the AI part (answers.ts latestOk).
 //   computeScore(q, env, day)   { score, parts } for one day (YYYY-MM-DD in the site's time zone), or null with no data
 //   scoreJob                    the `score` job (daily): computes yesterday's row and replaces it if it is already there
-//   scoreSummary(q, env)        { score: { day, today, prev28, byDay }, parts } for GET /admin/api/content/summary
+//   scoreSummary(q, env)        { score: { day, today, prev28, byDay, aiPointsFrom }, parts } for GET /admin/api/content/summary
 //   areaSummary(q, env)         every Content area's line: modules, suggestions, published28, search, health, keywords, audit
 //   summary                     the content/summary route handler: scoreSummary and areaSummary together
 import { addDays, leadKinds, localDate, timezone, WINDOW_SQL } from './data.ts';
-import { latestOk } from './answers.ts';
+import { latestOk, pointsOf } from './answers.ts';
 import { registerJob, type Job, type JobContext } from './jobs.ts';
 import { configured } from './keys.ts';
 import { OPERATOR } from './removed.ts';
@@ -32,7 +34,8 @@ export type PartName = keyof typeof WEIGHTS;
 export interface Parts {
   /** value is 0 to 1; weight is the renormalized weight used in the score. */
   search?: { value: number; weight: number; queries: number; impressions: number; position: number };
-  ai?: { value: number; weight: number; cited: number; answers: number };
+  /** points is the sum over the answers, and value their mean. A day from before 0.23.0 has neither points nor basis: its value is the cited share. */
+  ai?: { value: number; weight: number; cited: number; answers: number; basis?: 'points'; points?: number };
   engagement?: { value: number; weight: number; sessions: number; engaged: number };
 }
 export interface Computed { score: number; parts: Parts }
@@ -56,10 +59,11 @@ async function searchPart(q: Query, day: string): Promise<{ value: number; queri
   return r && num(r.impressions) > 0 ? { value: num(r.share), queries: num(r.queries), impressions: num(r.impressions), position: num(r.position) } : null;
 }
 
-async function aiPart(q: Query, env: Env, day: string): Promise<{ value: number; cited: number; answers: number } | null> {
+async function aiPart(q: Query, env: Env, day: string): Promise<{ value: number; cited: number; answers: number; points: number } | null> {
   const end = (await q(`SELECT ((($1::date) + 1)::timestamp AT TIME ZONE $2::text) AS t`, [day, timezone(env)]))[0]?.t;
   const rows = await latestOk(q, new Date(end as string).toISOString());
-  return rows.length ? { value: rows.filter(a => a.cited).length / rows.length, cited: rows.filter(a => a.cited).length, answers: rows.length } : null;
+  const points = rows.reduce((a, r) => a + (pointsOf({ ok: true, ...r }) ?? 0), 0);
+  return rows.length ? { value: points / rows.length, cited: rows.filter(a => a.cited).length, answers: rows.length, points } : null;
 }
 
 async function engagementPart(q: Query, env: Env, day: string): Promise<{ value: number; sessions: number; engaged: number } | null> {
@@ -82,7 +86,7 @@ export async function computeScore(q: Query, env: Env, day: string): Promise<Com
   const sum = have.reduce((a, [n, v]) => a + WEIGHTS[n] * v, 0) / total;
   const parts: Parts = {};
   if (search) parts.search = { value: round4(search.value), weight: w('search'), queries: search.queries, impressions: Math.round(search.impressions), position: Math.round(search.position * 10) / 10 };
-  if (ai) parts.ai = { value: round4(ai.value), weight: w('ai'), cited: ai.cited, answers: ai.answers };
+  if (ai) parts.ai = { value: round4(ai.value), weight: w('ai'), cited: ai.cited, answers: ai.answers, basis: 'points', points: ai.points };
   if (engagement) parts.engagement = { value: round4(engagement.value), weight: w('engagement'), sessions: engagement.sessions, engaged: engagement.engaged };
   return { score: Math.max(0, Math.min(100, Math.round(sum * 100))), parts };
 }
@@ -113,17 +117,22 @@ const parsed = <T>(v: unknown): T => (typeof v === 'string' ? JSON.parse(v) as T
 
 /**
  * The score side of the summary: the latest score with its day, the score 28 days before it (the row on that day, or
- * the nearest earlier one within 3 days), a point for each of the last 90 days that has one, and the latest day's parts.
+ * the nearest earlier one within 3 days), a point for each of the last 90 days that has one, the first day ever stored
+ * whose AI part is in points (null before the first), and the latest day's parts.
  */
-export async function scoreSummary(q: Query, env: Env): Promise<{ score: { day: string | null; today: number | null; prev28: number | null; byDay: Array<{ day: string; score: number }> }; parts: Parts | null }> {
+export async function scoreSummary(q: Query, env: Env): Promise<{ score: { day: string | null; today: number | null; prev28: number | null; byDay: Array<{ day: string; score: number }>; aiPointsFrom: string | null }; parts: Parts | null }> {
   const since = addDays(localDate(nowOf(env), timezone(env)), -HISTORY_DAYS);
-  const rows: Row[] = await q(`SELECT day::text AS day, score, parts FROM a_scores WHERE day >= $1::date ORDER BY day`, [since]);
+  const [rows, first] = await Promise.all([
+    q(`SELECT day::text AS day, score, parts FROM a_scores WHERE day >= $1::date ORDER BY day`, [since]),
+    q(`SELECT min(day)::text AS day FROM a_scores WHERE parts -> 'ai' ->> 'basis' = 'points'`, [])
+  ]);
+  const aiPointsFrom = (first[0]?.day as string | null) ?? null;
   const byDay = rows.map(r => ({ day: String(r.day), score: num(r.score) }));
   const last = rows[rows.length - 1];
-  if (!last) return { score: { day: null, today: null, prev28: null, byDay }, parts: null };
+  if (!last) return { score: { day: null, today: null, prev28: null, byDay, aiPointsFrom }, parts: null };
   const target = addDays(String(last.day), -28);
   const before = (await q(`SELECT score FROM a_scores WHERE day <= $1::date AND day >= ($1::date - 3) ORDER BY day DESC LIMIT 1`, [target]))[0];
-  return { score: { day: String(last.day), today: num(last.score), prev28: before ? num(before.score) : null, byDay }, parts: parsed<Parts>(last.parts) };
+  return { score: { day: String(last.day), today: num(last.score), prev28: before ? num(before.score) : null, byDay, aiPointsFrom }, parts: parsed<Parts>(last.parts) };
 }
 
 export interface AreaSummary {
@@ -193,7 +202,7 @@ export async function areaSummary(q: Query, env: Env): Promise<AreaSummary> {
 }
 
 /**
- * GET only, signed in. 200 { ok: true, score: { day, today, prev28, byDay }, parts, modules, suggestions, published28,
+ * GET only, signed in. 200 { ok: true, score: { day, today, prev28, byDay, aiPointsFrom }, parts, modules, suggestions, published28,
  * search, health, keywords, audit } (scoreSummary and areaSummary). 503 before the migration.
  */
 export async function summary(request: Request, env: Env): Promise<Response> {

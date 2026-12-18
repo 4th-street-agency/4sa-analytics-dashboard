@@ -26,7 +26,7 @@
 // the master key). The arguments and the key are never stored.
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { anyKey, findKey, touchKey, type Scope } from './agent-keys.ts';
-import { divergence, latestOk, competitorsIn } from './answers.ts';
+import { competitorsIn, divergence, latestOk, placeOfSql, recommendedOf, runColumns, type Picks } from './answers.ts';
 import { auditMarkdown, createAudit, getAudit, listAudits, suggestAuditPrompts } from './audit.ts';
 import { addDays, leadKinds, timezone, windowOf } from './data.ts';
 import { ENTRY_FILTERS, listEntries } from './lead-entries.ts';
@@ -496,14 +496,15 @@ tool('run_site_audit', false, 'Crawl the site now and re-measure its top pages: 
 const stateOf = (r: Row) => !r.ok ? 'none' : r.cited ? 'cited' : r.named ? 'named' : 'absent';
 const DAYS_MS = 86_400_000;
 
-tool('list_ai_citations', true, 'How AI answer engines treat the site\'s target prompts. A failed check keeps its error and is left out of every share, since a failed call is not evidence of absence. Views: summary (default), by-platform, by-prompt, cited-domains (who the engines cite instead, often the useful signal). Free.', schema({
+tool('list_ai_citations', true, 'How AI answer engines treat the site\'s target prompts. A failed check keeps its error and is left out of every share, since a failed call is not evidence of absence. The summary\'s recommended is how often the site is the first business recommended, among the answers that recommend any. Views: summary (default), by-platform, by-prompt, cited-domains (who the engines cite instead, often the useful signal). Free.', schema({
   days: int('Days to look back, default 28.', 1, 120),
   view: oneOf('Which view, default summary.', ['summary', 'by-platform', 'by-prompt', 'cited-domains'])
 }), async (c, a) => {
   const days = a.days ?? 28, view = a.view ?? 'summary';
   const since = new Date(nowOf(c.env).getTime() - days * DAYS_MS).toISOString();
+  const { col } = await runColumns(c.q);
   const [rows, s] = await Promise.all([
-    c.q(`SELECT r.prompt_id, p.text, r.engine, r.checked_at, r.ok, r.error, r.cited, r.named, r.sources
+    c.q(`SELECT r.prompt_id, p.text, r.engine, r.checked_at, r.ok, r.error, r.cited, r.named, r.sources, ${col('place', 'int')} AS place, ${placeOfSql(col)} AS place_of
          FROM a_prompt_runs r JOIN a_prompts p ON p.id = r.prompt_id AND p.deleted_at IS NULL
          WHERE r.checked_at >= $1::timestamptz ORDER BY r.checked_at DESC, r.id DESC LIMIT 6000`, [since]),
     readSettings(c.q, c.env, c.request)
@@ -514,7 +515,8 @@ tool('list_ai_citations', true, 'How AI answer engines treat the site\'s target 
   const group = (list: Row[], key: (r: Row) => string) => { const m = new Map<string, Row[]>(); for (const r of list) { const k = key(r); (m.get(k) || m.set(k, []).get(k)!).push(r); } return m; };
   const base = {
     view, days, domain: s.domain,
-    summary: { checks: oks.length, cited, citedShare: share(cited, oks.length), namedChecks: known.length, named, namedShare: share(named, known.length), failed: failed.length },
+    summary: { checks: oks.length, cited, citedShare: share(cited, oks.length), namedChecks: known.length, named, namedShare: share(named, known.length),
+      recommended: recommendedOf(oks.map(r => ({ place: r.place == null ? null : num(r.place), placeOf: r.place_of == null ? null : num(r.place_of) }))), failed: failed.length },
     errors: failed.slice(0, 10).map(r => ({ engine: String(r.engine), promptId: String(r.prompt_id), prompt: String(r.text), error: String(r.error || 'No answer.'), checkedAt: iso(r.checked_at) }))
   };
   if (view === 'by-platform') {
@@ -546,16 +548,17 @@ tool('list_ai_citations', true, 'How AI answer engines treat the site\'s target 
   return done(base);
 });
 
-tool('get_prompt_detail', true, 'One target prompt in depth: each check newest first with its state (cited, named, absent, or none when the call failed and then its error), the sources, who is cited instead and which tracked competitors are named. Pass includeAnswers to read the stored answer excerpt, which shows why a rival is cited, and each engine\'s newest whole answer. Free.', schema({
+tool('get_prompt_detail', true, 'One target prompt in depth: each check newest first with its state (cited, named, absent, or none when the call failed and then its error), the sources, who is cited instead and which tracked competitors are named. picks is the businesses the answer recommends, in order (null when not read yet, and a null entry is a business the answer gives no name for), and place is the site\'s place among them. Pass includeAnswers to read the stored answer excerpt, which shows why a rival is cited, and each engine\'s newest whole answer, plain and as markdown. Free.', schema({
   promptId: str('The prompt\'s id, from list_ai_citations by-prompt.'),
-  includeAnswers: bool('Include the stored answer excerpt for each check, and answer, the whole answer, on each engine\'s newest check (null when it was checked before the whole answer was kept).'),
+  includeAnswers: bool('Include the stored answer excerpt for each check, and on each engine\'s newest check answer, the whole answer, and answerMarkdown, the same with its formatting (null when it was checked before they were kept).'),
   answerLimit: int('Most checks to return, default 20.', 1, 60)
 }, ['promptId']), async (c, a) => {
   const p = (await c.q(`SELECT id, text, topic, engines, active, created_at FROM a_prompts WHERE id = $1::text AND deleted_at IS NULL`, [a.promptId]))[0];
   if (!p) return fail('That prompt no longer exists. Reload the page.');
+  const { col } = await runColumns(c.q);
   const [runs, tracked, s] = await Promise.all([
     c.q(`SELECT r.id, r.engine, r.checked_at, r.ok, r.error, r.cited, r.named, r.position, r.sources, r.brands, r.excerpt, r.cost_micro, r.attempts,
-         ${LATEST_ANSWER}
+         ${col('picks', 'jsonb')} AS picks, ${col('place', 'int')} AS place, ${LATEST_ANSWER}
          FROM a_prompt_runs r WHERE prompt_id = $1::text ORDER BY checked_at DESC, id DESC LIMIT $2::int`, [a.promptId, a.answerLimit ?? 20]),
     listCompetitors(c.q),
     readSettings(c.q, c.env, c.request)
@@ -568,14 +571,14 @@ tool('get_prompt_detail', true, 'One target prompt in depth: each check newest f
     return {
       id: String(r.id), engine: String(r.engine), checkedAt: iso(r.checked_at), state: stateOf(r), ok: !!r.ok, error: r.ok ? null : String(r.error || 'No answer.'),
       cited: r.cited == null ? null : !!r.cited, named: r.named == null ? null : !!r.named, position: r.position == null ? null : Number(r.position),
-      sources, brands, competitors: r.ok ? competitorsIn(`${r.excerpt || ''} ${brands.join(' ')}`, sources, tracked) : [],
-      cost: num(r.cost_micro) / 1e6, attempts: num(r.attempts) || 1, ...(a.includeAnswers ? { excerpt: r.excerpt ? String(r.excerpt) : '', answer: r.answer ? String(r.answer) : null } : {})
+      place: r.place == null ? null : num(r.place), picks: parsed<Picks | null>(r.picks, null), sources, brands, competitors: r.ok ? competitorsIn(`${r.excerpt || ''} ${brands.join(' ')}`, sources, tracked) : [],
+      cost: num(r.cost_micro) / 1e6, attempts: num(r.attempts) || 1, ...(a.includeAnswers ? { excerpt: r.excerpt ? String(r.excerpt) : '', answer: r.answer ? String(r.answer) : null, answerMarkdown: r.answer_md ? String(r.answer_md) : null } : {})
     };
   });
   return done({
     prompt: { id: String(p.id), text: String(p.text), topic: p.topic ? String(p.topic) : '', engines: p.engines, active: !!p.active },
     runs: out, citedInstead: [...instead.entries()].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0])).slice(0, 10).map(([domain, answers]) => ({ domain, answers })),
-    note: 'Only the first 600 characters of each answer are kept, plus the brands the engine listed.'
+    note: 'excerpt is the first 600 characters of an answer. The whole answer is on each engine\'s newest check, with includeAnswers. Competitors are looked for in the excerpt and the brands the engine listed.'
   });
 });
 

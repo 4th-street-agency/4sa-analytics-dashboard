@@ -394,6 +394,13 @@ ALTER TABLE a_prompt_runs ADD COLUMN IF NOT EXISTS tone text;
 -- 0.12.0: the whole answer as the engine gave it, up to 20,000 characters with its line breaks (excerpt stays the
 -- first 600 characters, on one line, for matching and tone). Null on checks from before.
 ALTER TABLE a_prompt_runs ADD COLUMN IF NOT EXISTS answer text;
+-- 0.23.0: the same answer with its formatting, as markdown, up to 40,000 characters. Null when the engine sent none.
+ALTER TABLE a_prompt_runs ADD COLUMN IF NOT EXISTS answer_md text;
+-- 0.23.0: the businesses the answer recommends, in its order, read in the same call as the tone (answers.ts). Null is not
+-- read yet, [] is nobody recommended, and a null entry is a business the answer gives no name for. place is the site's
+-- 1-based place among them, null when it is not one of them.
+ALTER TABLE a_prompt_runs ADD COLUMN IF NOT EXISTS picks jsonb;
+ALTER TABLE a_prompt_runs ADD COLUMN IF NOT EXISTS place int;
 
 -- How far the Search Console sync has pulled for the property, kept after each batch, so a failed run carries on from
 -- there instead of starting the 16 month backfill again (gsc.ts). Null before the first batch and after a new property.

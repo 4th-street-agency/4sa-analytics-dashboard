@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { citedAt, namedIn, readAnswer } from '../server/monid.ts';
-import { prompts } from '../server/prompts.ts';
+import { blocksToMd, citedAt, ENGINES, namedIn, readAnswer } from '../server/monid.ts';
+import { ANSWER_MD_MAX, prompts } from '../server/prompts.ts';
 import { status } from '../server/status.ts';
 import type { Env } from '../server/shared.ts';
 import { makeEnv, newDb, NOW, signIn, SITE, type Clock } from './helpers.ts';
@@ -131,7 +131,7 @@ test('a prompt saved with the copilot id is checked on Bing AI Mode, and cited',
   const run = await call('POST', `?id=${id}&action=run`);
   assert.deepEqual(run.body.results.map((r: any) => [r.engine, r.state]), [['copilot', 'cited']]);
   const sent = calls.filter(c => c.endpoint === '/bing/ai-mode');
-  assert.deepEqual(sent.map(c => [c.provider, c.input]), [['cloro', { prompt: 'who does sample service', country: 'US' }]]);
+  assert.deepEqual(sent.map(c => [c.provider, c.input]), [['cloro', { prompt: 'who does sample service', country: 'US', include: { markdown: true } }]]);
   assert.equal(calls.some(c => c.endpoint === '/copilot/ask'), false);
   const engine = (await call('GET')).body.engines.find((e: any) => e.id === 'copilot');
   assert.deepEqual([engine.label, engine.price], ['Bing AI Mode', 0.0048]);
@@ -201,6 +201,145 @@ test('the whole answer is kept with its line breaks, returned on each engine\'s 
   assert.equal(r2.body.results[0].state, 'absent', 'the check is stored');
   const D2 = (await call('GET', `?id=${id2}`)).body;
   assert.deepEqual([D2.runs.length, D2.runs[0].excerpt, D2.runs[0].answer], [1, 'Saved without its whole answer.', null]);
+});
+
+// ---------- The formatted answer (0.23.0) ----------
+// The shapes are from real answers; every name, address and link in them is made up.
+const ref = (index: number, title: string, link: string | null, snippet = '') => ({ index, title, source: 'Google', ...(link ? { link } : {}), snippet });
+const para = (snippet: string, more: Record<string, unknown> = {}) => ({ type: 'paragraph', snippet, ...more });
+
+test('the three cloro engines ask for markdown; Google AI Mode and AI Overviews are asked as before', () => {
+  for (const e of ENGINES) assert.deepEqual(e.input('a question', 'US'), e.provider === 'cloro' ? { prompt: 'a question', country: 'US', include: { markdown: true } } : { queryParams: { q: 'a question', gl: 'us' } }, e.id);
+});
+
+test('a cloro answer keeps its markdown beside the same plain text; an answer without one has none', () => {
+  const r = { ...cloro('Gamma Studio\n\nOpen late.', ['https://a.example/']).result, markdown: '## Gamma Studio\r\n\r\n- Open **late**.\n' };
+  const a = readAnswer({ success: true, result: r })!;
+  assert.equal(a.text, 'Gamma Studio\n\nOpen late.');
+  assert.equal(a.md, '## Gamma Studio\n\n- Open **late**.');
+  assert.equal(readAnswer(cloro('Plain only.', []))!.md, '');
+});
+
+test('blocksToMd: each kind of block, exactly', () => {
+  assert.equal(blocksToMd([
+    { type: 'heading', snippet: 'Local options' },
+    para('Two companies stand out.'),
+    { type: 'list', list: [{ title: 'Best for:', snippet: 'Large walls.' }, { title: 'Is it free?:', snippet: 'Sometimes.' }, { title: 'Timeline' }, { snippet: 'Just text.' }, { title: 'Lock the dates', snippet: ', then the crew.' }] },
+    { type: 'table', table: [{ cells: ['Provider', 'Fit'] }, { cells: ['Gamma Studio', 'Homes | offices\nand shops'] }, { cells: ['Sample Co'] }] },
+    { type: 'code', language: 'js', code: 'const a = 1;\nrun(a);' },
+    { type: 'note', snippet: 'Something new.' }
+  ], []), [
+    '### Local options',
+    'Two companies stand out.',
+    '- **Best for:** Large walls.\n- **Is it free?** Sometimes.\n- **Timeline**\n- Just text.\n- **Lock the dates**, then the crew.',
+    '| Provider | Fit |\n| --- | --- |\n| Gamma Studio | Homes \\| offices and shops |\n| Sample Co |  |',
+    '```js\nconst a = 1;\nrun(a);\n```',
+    'Something new.'
+  ].join('\n\n'));
+  for (const v of [null, undefined, 'text', {}, [null, 3, {}, { type: 'list', list: 'x' }, { type: 'table', table: [] }]]) assert.equal(blocksToMd(v, null), '', JSON.stringify(v));
+  assert.equal(blocksToMd([{ type: 'code', code: 'a\n```\nb' }], []), '````\na\n```\nb\n````', 'a fence inside the code does not close it');
+});
+
+test('blocksToMd: "Shared" and the source cards go from the formatted version only; a real last list stays', () => {
+  const refs = [ref(0, 'A Sample Guide to Picking the Right Installer', 'https://guide.example/a'), ref(1, 'Gamma Studio', 'https://www.google.com/searchviewer/1')];
+  const cards = { type: 'list', list: [{ snippet: 'Guide SiteA Sample Guide to Picking the Ri...' }, { snippet: 'GoogleGamma Studio12 Sample St, Springfield · A studio' }] };
+  const blocks = [{ type: 'heading', snippet: 'Shared' }, para('Ask Gamma Studio.'), cards];
+  assert.equal(blocksToMd(blocks, refs), 'Ask Gamma Studio.');
+  const text = readAnswer({ text_blocks: blocks, references: refs })!.text;
+  assert.match(text, /^Shared\n/); assert.match(text, /GoogleGamma Studio12 Sample St/);
+  const last = (list: unknown[]) => blocksToMd([para('Pick one:'), { type: 'list', list }], refs);
+  assert.equal(last([{ snippet: 'Gamma Studio is quick.' }, { snippet: 'Any licensed crew.' }]), 'Pick one:\n\n- Gamma Studio is quick.\n- Any licensed crew.', 'one item names a source, the other does not');
+  assert.equal(last([{ title: 'Gamma Studio', snippet: 'Gamma Studio is quick.' }]), 'Pick one:\n\n- **Gamma Studio** Gamma Studio is quick.', 'an item with a title is not a card');
+  assert.equal(blocksToMd([cards, para('Then more.')], refs).split('\n')[0], '- Guide SiteA Sample Guide to Picking the Ri...', 'only the last block can be the cards');
+  assert.equal(blocksToMd([para('Hi.'), { type: 'heading', snippet: 'Shared' }], refs), 'Hi.\n\n### Shared', 'only the first heading');
+  assert.equal(blocksToMd([{ type: 'heading', snippet: 'Shared studios' }], refs), '### Shared studios');
+});
+
+test('blocksToMd: AI Overview links and reference indexes are citation links, once per address', () => {
+  const refs = [ref(1, 'Prices [2026]', 'https://a.example/prices'), ref(2, 'No address', null), ref(3, 'Guide', 'https://b.example/guide_(new)'), ref(4, 'Bad', 'javascript:alert(1)')];
+  assert.equal(blocksToMd([
+    para('It depends.', { reference_indexes: [1, 2, 3, 4, 9, 1] }),
+    { type: 'list', list: [{ title: 'Small:', snippet: 'A little.', link: 'https://b.example/guide_(new)', reference_indexes: [3, 1] }, { snippet: 'More.', link: 'https://c.example/x y' }, { snippet: 'None.', link: 'javascript:alert(1)' }] }
+  ], refs), 'It depends. [Prices [2026]](https://a.example/prices) [Guide](https://b.example/guide_(new))\n\n' +
+    '- **Small:** A little. [Guide](https://b.example/guide_(new)) [Prices [2026]](https://a.example/prices)\n- More. [c.example](https://c.example/x%20y)\n- None.');
+  assert.equal(blocksToMd([para('Odd.', { reference_indexes: [1] })], [ref(1, 'A ] title', 'https://a.example/)')]), 'Odd. [A title](https://a.example/%29)', 'a lone bracket or parenthesis cannot end the link early');
+});
+
+test('blocksToMd: an address with no name gets the one matching source\'s name, and only then', () => {
+  const p = para('12 Sample St N Suite 4, Springfield | (555) 010-0100');
+  const gamma = ref(0, 'Gamma Studio', null, '12 Sample Street N Suite 4, Springfield · A studio'), rival = ref(1, 'Rival Co', null, 'Find us at 12 sample st n, rear door.');
+  const other = ref(2, 'Other Co', null, '112 Sample St N, Springfield');
+  assert.equal(blocksToMd([p], [other, gamma]), `**Gamma Studio** ${p.snippet}`);
+  assert.equal(blocksToMd([p], [rival]), `**Rival Co** ${p.snippet}`, 'anywhere in the snippet');
+  assert.equal(blocksToMd([p], [gamma, rival]), p.snippet, 'two matches would be a guess');
+  assert.equal(blocksToMd([p], [other]), p.snippet, 'another number is another address');
+  const hours = para('24 hours a day, they answer.');
+  assert.equal(blocksToMd([hours], [ref(0, 'Gamma Studio', null, 'Open 24 hours a day, 7 days a week')]), hours.snippet, 'a number that starts a sentence is not an address');
+});
+
+test('a business whose name Google left out, and the address gave back, is named: the page shows it in the answer', async () => {
+  const out = (title: string) => ({ text_blocks: [para('One to call:'), para('12 Sample Street, Springfield. Open late.')], references: [ref(0, title, null, '12 Sample Street, Springfield')] });
+  const { q, call } = await setup({ '/google/ai-mode': [done(out('Sample Co')), done(out('Rival Co'))] });
+  await call('PUT', '?action=settings', { brands: ['Sample Co'] });
+  for (const text of ['best sample service', 'best other service']) {
+    const { body } = await call('POST', '', { text, engines: ['ai-mode'] });
+    await call('POST', `?id=${body.prompt.id}&action=run`);
+  }
+  assert.deepEqual(await q(`SELECT named, position('**' in answer_md) > 0 AS bold, position('Co' in answer) > 0 AS plain FROM a_prompt_runs ORDER BY id`),
+    [{ named: true, bold: true, plain: false }, { named: false, bold: true, plain: false }]);
+});
+
+test('blocksToMd: a phrase repeated back to back is kept once, and the space before a comma or period goes', () => {
+  const md = (s: string) => blocksToMd([para(s)], []);
+  assert.equal(md('Ask Gamma Studio Works Gamma Studio Works , or Sample Co .'), 'Ask Gamma Studio Works, or Sample Co.');
+  assert.equal(md('See (The Sample Guide to Walls The Sample Guide to Walls ).'), 'See (The Sample Guide to Walls ).');
+  assert.equal(md('See Gamma Studio WorksGamma Studio Works today.'), 'See Gamma Studio Works today.', 'joined with no space');
+  assert.equal(md('In film production, film production, and more.'), 'In film production, film production, and more.', 'a list the writer repeated is not a doubled link');
+  assert.equal(md('Sample Co Sample Co wins.'), 'Sample Co Sample Co wins.', 'under 12 characters');
+  assert.equal(md('From .5 to .75, or a .NET app'), 'From .5 to .75, or a .NET app', 'a point that starts a word is not a full stop');
+  assert.equal(md('Gamma Studio Worksmanship Gamma Studio Works'), 'Gamma Studio Worksmanship Gamma Studio Works', 'whole words only');
+});
+
+test('blocksToMd and the table text stay quick on a 40,000 character answer', () => {
+  const n = 40_000, time = (f: () => unknown) => { const t = performance.now(); f(); return performance.now() - t; };
+  const hard = ['aA'.repeat(n / 2), 'a '.repeat(n / 2), 'ab'.repeat(n / 2), ' '.repeat(n), 'x' + ' '.repeat(n) + 'y', 'word '.repeat(59).concat('end ').repeat(n / 300), '1 '.repeat(n / 2), '12 ' + 'a'.repeat(n), '12 ' + 'ab '.repeat(n / 3), '['.repeat(n), ' ,'.repeat(n / 2), '`'.repeat(n)];
+  for (const s of hard) {
+    const ms = time(() => { blocksToMd([para(s), { type: 'list', list: [{ title: s, snippet: s }] }, { type: 'table', table: [{ cells: [s] }] }, { type: 'code', code: s }], [ref(0, s, 'https://a.example/', s)]); });
+    assert.ok(ms < 1000, `${JSON.stringify(s.slice(0, 12))}: ${Math.round(ms)} ms`);
+  }
+});
+
+test('a name that is only in a table is found: the plain text has one line per row', () => {
+  const a = readAnswer({ ai_overview: { text_blocks: [para('Three to compare:'), { type: 'table', table: [{ cells: ['Provider', 'Rating'] }, { cells: ['Sample Co', '5/5'] }] }], references: [] } })!;
+  assert.equal(a.text, 'Three to compare:\nProvider | Rating\nSample Co | 5/5');
+  assert.equal(namedIn(a.text, ['Sample Co']), true);
+});
+
+test('the formatted answer is stored, cut at a line end, on a database at any release', async () => {
+  const line = `- ${'x'.repeat(97)}\n`, long = line.repeat(500);
+  const answer = (text: string, markdown: string) => done({ success: true, result: { ...cloro(text, ['https://sample.test/']).result, markdown } });
+  const { q, call } = await setup({ '/chatgpt/ask': [answer('First whole answer.', long), answer('Second\nwhole answer.', '**Second**'), answer('Third answer.', '**Third**')] });
+  const run = async (text: string) => {
+    const id = (await call('POST', '', { text, engines: ['chatgpt'] })).body.prompt.id;
+    const r = await call('POST', `?id=${id}&action=run`);
+    assert.equal(r.body.results[0].state, 'cited', 'the check is stored');
+    const rows = await q(`SELECT to_jsonb(r) AS j FROM a_prompt_runs r WHERE prompt_id = $1`, [id]);
+    assert.equal(rows.length, 1, 'once');
+    return rows[0]!.j as any;
+  };
+  const a = await run('migrated');
+  assert.equal(a.answer, 'First whole answer.');
+  assert.ok(a.answer_md.length <= ANSWER_MD_MAX && a.answer_md.length > ANSWER_MD_MAX - 100, String(a.answer_md.length));
+  assert.ok(a.answer_md.endsWith('x') && a.answer_md.split('\n').every((l: string) => l.length === 99), 'no line is cut in two');
+  assert.deepEqual([a.picks, a.place], [null, null], 'not read yet');
+  // 0.12.0 to 0.22.x: answer and tone, and none of the new columns.
+  await q(`ALTER TABLE a_prompt_runs DROP COLUMN answer_md, DROP COLUMN picks, DROP COLUMN place`);
+  const b = await run('the release before');
+  assert.equal(b.answer, 'Second\nwhole answer.', 'the whole answer is still kept');
+  assert.ok(!('answer_md' in b));
+  // Before 0.12.0: neither.
+  await q(`ALTER TABLE a_prompt_runs DROP COLUMN answer`);
+  assert.equal((await run('an old release')).excerpt, 'Third answer.');
 });
 
 test('an async run is polled until it completes', async () => {
