@@ -33,7 +33,7 @@ import { gradePage, gradeSiteSignals, hostOf, letter, normalDomain, origin, PAGE
 import { isFileUrl, isHtmlPage, map, MONID_MAP_MICRO, MONID_PAGE_MICRO, scrape, type FcPage } from './firecrawl.ts';
 import { registerJob, runJobNow, type Job, type JobContext } from './jobs.ts';
 import { configured, route as routeOf } from './keys.ts';
-import { DEFAULT_ENGINES, engineOf } from './monid.ts';
+import { DEFAULT_ENGINES, engineOf, holdOf } from './monid.ts';
 import { PAGESPEED_TIMEOUT_MS, run as pagespeed } from './pagespeed.ts';
 import { capMicro, PREVIEW_HOST, readSettings, siteName as siteNameOf, siteNotSet } from './prompts.ts';
 import { reserve, settle, spent } from './spend.ts';
@@ -369,11 +369,11 @@ function summaryOf(row: Row): AuditSummary {
 
 /**
  * The most one audit of Your site can cost on Monid, in dollars: the page list, up to PAGE_LIMIT page reads (when pages are
- * read through Monid), and every target prompt (up to 25) on each default engine at its price times its tries.
+ * read through Monid), and every target prompt (up to 25) on each default engine at its price times its tries, plus its fallback.
  */
 export function auditMost(env: Env, prompts: number): number {
   const reads = routeOf(env, 'firecrawl') === 'monid' ? MONID_MAP_MICRO + PAGE_LIMIT * MONID_PAGE_MICRO : 0;
-  const visibility = prompts * DEFAULT_ENGINES.reduce((a, e) => { const x = engineOf(e); return a + (x ? x.priceMicro * x.tries : 0); }, 0);
+  const visibility = prompts * DEFAULT_ENGINES.reduce((a, e) => { const x = engineOf(e); return a + (x ? holdOf(x) : 0); }, 0);
   return Math.round((reads + visibility) / 100) / 1e4;
 }
 
@@ -451,7 +451,7 @@ export async function suggestFromSite(q: Query, env: Env, request: Request, rawD
   // The answer's hold is taken first, in one statement against the shared cap, so requests that cannot be answered are
   // refused before they pay for any page read. The page reads then hold their own price as they run (via-monid.ts).
   const engine = engineOf(SUGGEST_ENGINE)!;
-  const hold = await reserve(q, env, 'monid', 1, engine.priceMicro * engine.tries);
+  const hold = await reserve(q, env, 'monid', 1, holdOf(engine));
   if (!hold) return none('The monthly Monid cap (ANALYTICS_MONID_MONTHLY_CAP) is reached, so no prompts were suggested.');
   const home = await scrape(env, origin(domain) + '/');
   if (!home.ok || !home.page.markdown.trim()) {

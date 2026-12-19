@@ -7,7 +7,7 @@
 // (spend.ts reserve, one statement); after it, the hold is settled to what it really cost. A failed answer is "no answer": kept in the
 // transcript with its reason and left out of every rate and the score. When no answer came back at all, the pillar
 // is not measured and is left out of the audit's score (the Search Dashboard scored it a neutral 50).
-import { check, citedAt, DEFAULT_ENGINES, engineOf, namedIn, type Engine } from './monid.ts';
+import { check, citedAt, DEFAULT_ENGINES, engineOf, holdOf, namedIn, type Engine } from './monid.ts';
 import { reserve, settle, type Hold } from './spend.ts';
 import { extractJsonLd, letter, type Finding } from './audit-checks.ts';
 import type { FcPage } from './firecrawl.ts';
@@ -72,7 +72,7 @@ export async function aiBatch(q: Query, env: Env, s: AiState, who: { domain: str
       // The call is taken before the first await, so two workers never take the same one.
       const i = s.next++, engine = engineOf(s.engines[i % s.engines.length]!) as Engine, prompt = s.prompts[Math.floor(i / s.engines.length)]!;
       // Held against the shared cap in one statement before the call, so parallel workers and other features cannot pass it.
-      const hold = await reserve(q, env, 'monid', 1, engine.priceMicro * engine.tries);
+      const hold = await reserve(q, env, 'monid', 1, holdOf(engine));
       if (!hold) { s.capped = { ran: s.results.length, planned }; return; }
       // An earlier call was refused while this hold was taken: give it back, so the run stops at the same leading prompts.
       if (s.capped || s.stopped) { await settle(q, hold, 0, 0); return; }
@@ -238,7 +238,7 @@ export async function suggestFromHome(q: Query, env: Env, home: FcPage, country:
   const engine = engineOf(SUGGEST_ENGINE) as Engine;
   if (!String(env.MONID_API_KEY || '').trim()) return { prompts: [], understanding: null, locality, error: 'Add MONID_API_KEY to suggest prompts.' };
   // A hold the caller already took (suggestFromSite takes it before reading any page), else one taken here.
-  const hold = opts.hold ?? await reserve(q, env, 'monid', 1, engine.priceMicro * engine.tries);
+  const hold = opts.hold ?? await reserve(q, env, 'monid', 1, holdOf(engine));
   if (!hold) return { prompts: [], understanding: null, locality, error: 'The monthly Monid cap (ANALYTICS_MONID_MONTHLY_CAP) is reached, so no prompts were suggested.' };
   const localRule = locality
     ? `\n\nThis business operates in: ${locality}.\nAt least ${localCount(count)} of the ${count} questions must name one of those places, the way a local customer would type it.`
