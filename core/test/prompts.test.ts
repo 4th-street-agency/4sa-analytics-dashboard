@@ -137,6 +137,18 @@ test('a prompt saved with the copilot id is checked on Bing AI Mode, and cited',
   assert.deepEqual([engine.label, engine.price], ['Bing AI Mode', 0.0048]);
 });
 
+test('Run now: Google AI Mode answered by the cloro fallback is stored with its sources, its cost and a cloro run id', async () => {
+  const { q, call, calls } = await setup({ '/google/ai-mode': [completed503, completed503, completed503, done(cloro('Sample Co films events.', ['https://rival.example/', 'https://sample.test/events']), 4800)] });
+  await call('PUT', '?action=settings', { brands: 'Sample Co', country: 'us' });
+  const id = (await call('POST', '', { text: 'who films events', engines: ['ai-mode'] })).body.prompt.id;
+  const run = await call('POST', `?id=${id}&action=run`);
+  assert.deepEqual(run.body.results.map((r: any) => [r.engine, r.state]), [['ai-mode', 'cited']]);
+  assert.deepEqual(calls.filter(c => c.endpoint === '/google/ai-mode').map(c => c.provider), ['litescrape', 'litescrape', 'litescrape', 'cloro']);
+  const row = (await q(`SELECT ok, cited, position, cost_micro, monid_run_id, attempts FROM a_prompt_runs WHERE engine = 'ai-mode'`))[0]!;
+  assert.deepEqual([row.ok, row.cited, row.position, Number(row.cost_micro), row.attempts], [true, true, 2, 4800, 4]);
+  assert.match(String(row.monid_run_id), /^cloro:/, 'the stored run id names the provider that answered');
+});
+
 test('Run now: cited, named and not found per engine; a 503 inside COMPLETED is no answer and is left out of the shares', async () => {
   const script = {
     '/chatgpt/ask': [done(cloro('Sample Co is a fine pick.', ['https://rival.example/', 'https://sample.test/services']))],
@@ -151,7 +163,8 @@ test('Run now: cited, named and not found per engine; a 503 inside COMPLETED is 
   assert.equal(run.status, 200);
   const states = Object.fromEntries(run.body.results.map((r: any) => [r.engine, r.state]));
   assert.deepEqual(states, { chatgpt: 'cited', gemini: 'absent', 'ai-mode': 'none' });
-  assert.equal(calls.filter(c => c.endpoint === '/google/ai-mode').length, 3, 'Google AI Mode gets 3 tries');
+  assert.equal(calls.filter(c => c.endpoint === '/google/ai-mode' && c.provider === 'litescrape').length, 3, 'Google AI Mode gets 3 tries');
+  assert.equal(calls.filter(c => c.endpoint === '/google/ai-mode' && c.provider === 'cloro').length, 1, 'then one try through the cloro fallback');
   assert.equal(calls.filter(c => c.endpoint === '/gemini/ask').length, 2, 'the others get 1 retry');
   assert.ok(calls.filter(c => c.provider === 'cloro').every(c => (c.input as any).country === 'CA'), 'every cloro call (POST) asks from the set country, flat');
   const mode = calls.find(c => c.endpoint === '/google/ai-mode')!.input as any;
@@ -178,7 +191,7 @@ test('Run now: cited, named and not found per engine; a 503 inside COMPLETED is 
   const g = D.runs.find((r: any) => r.engine === 'chatgpt');
   assert.deepEqual([g.cited, g.named, g.brands, g.sources.length, g.excerpt], [true, true, ['Rival Co'], 2, 'Sample Co is a fine pick.']);
   const rows = await q(`SELECT engine, ok, cited, named, attempts FROM a_prompt_runs ORDER BY engine`);
-  assert.deepEqual(rows.map(r => [r.engine, r.ok, r.cited, r.named, r.attempts]), [['ai-mode', false, null, null, 3], ['chatgpt', true, true, true, 1], ['gemini', true, false, false, 2]]);
+  assert.deepEqual(rows.map(r => [r.engine, r.ok, r.cited, r.named, r.attempts]), [['ai-mode', false, null, null, 4], ['chatgpt', true, true, true, 1], ['gemini', true, false, false, 2]]);
 });
 
 test('the whole answer is kept with its line breaks, returned on each engine\'s newest check only, and a check still saves before the migration', async () => {

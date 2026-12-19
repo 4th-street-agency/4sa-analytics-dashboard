@@ -33,7 +33,7 @@
 // separate shares and are never averaged. Checks stop for the month when ANALYTICS_MONID_MONTHLY_CAP (default $5) is reached.
 import { randomBytes } from 'node:crypto';
 import { addDays, localDate, timezone } from './data.ts';
-import { check, citedAt, DEFAULT_ENGINES, ENGINES, engineOf, namedIn, type Check, type Engine, type Source } from './monid.ts';
+import { check, citedAt, DEFAULT_ENGINES, ENGINES, engineOf, holdOf, namedIn, type Check, type Engine, type Source } from './monid.ts';
 import { competitorsIn, knownTone, listCompetitors, placeIn, placeOfSql, pointsOf, readRun, recommendedOf, runColumns, type CompetitorHit, type Picks } from './answers.ts';
 import { SUGGEST_ENGINE } from './audit-ai.ts';
 import { suggestFromSite } from './audit.ts';
@@ -188,7 +188,7 @@ async function runJobs(q: Query, env: Env, jobs: Job[], s: Settings, deadline: n
   const worker = async () => {
     while (next < jobs.length) {
       const job = jobs[next++]!;
-      const hold = job.engine.priceMicro * job.engine.tries;
+      const hold = holdOf(job.engine);
       if (spent + hold > cap) { capped++; continue; }
       if (Date.now() + 15_000 > deadline) continue;
       spent += hold;
@@ -759,7 +759,7 @@ export async function monidSpent(q: Query, env: Env): Promise<number> {
 export async function suggestQuote(q: Query, env: Env, s?: Settings): Promise<{ cost: number; most: number; left: number; cap: number; error: string | null }> {
   const engine = engineOf(SUGGEST_ENGINE)!, cap = capMicro(env);
   const reads = routeOf(env, 'firecrawl') === 'monid' ? (1 + SUGGEST_PAGES) * MONID_SCRAPE_MICRO : 0;
-  const cost = reads + engine.priceMicro, most = reads + engine.priceMicro * engine.tries;
+  const cost = reads + engine.priceMicro, most = reads + holdOf(engine);
   const left = Math.max(0, cap - await monidSpent(q, env));
   const error = !configured(env) ? 'Add MONID_API_KEY in the hosting settings first. Suggestions are written by an AI engine on the site\'s own Monid account.'
     : left < most ? `This month's Monid limit of ${usd(cap)} is reached, so nothing can be suggested. It resets on the 1st, or raise ANALYTICS_MONID_MONTHLY_CAP.`
