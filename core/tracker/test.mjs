@@ -119,6 +119,38 @@ console.log('utms and referrer');
   await ctx.close();
 }
 
+// 2b. An ad click id with no UTMs counts as paid search; the id itself is never sent or stored
+console.log('ad click ids');
+{
+  const google = { referer: 'https://www.google.com/' };
+  const cases = [
+    ['gclid', '/?campaignid=12345&keyword=repair&gclid=SECRETID', google, { utm_source: 'google', utm_medium: 'cpc', utm_campaign: '12345' }],
+    ['gbraid', '/?gbraid=SECRETID', google, { utm_source: 'google', utm_medium: 'cpc', utm_campaign: undefined }],
+    ['wbraid, no referrer', '/?wbraid=SECRETID', {}, { utm_source: 'google', utm_medium: 'cpc', referrer_host: undefined }],
+    ['msclkid', '/?msclkid=SECRETID', { referer: 'https://www.bing.com/' }, { utm_source: 'bing', utm_medium: 'cpc', referrer_host: 'bing.com' }],
+    ['a campaignid that is not a number is left out', '/?gclid=SECRETID&campaignid=%7Bcampaignid%7D', google, { utm_source: 'google', utm_campaign: undefined }],
+    ['explicit UTMs win', '/?utm_source=google&utm_medium=organic&utm_campaign=gbp&campaignid=1&gclid=SECRETID', google, { utm_source: 'google', utm_medium: 'organic', utm_campaign: 'gbp' }],
+    ['a lone utm_source wins', '/?utm_source=flyer&gclid=SECRETID', google, { utm_source: 'flyer', utm_medium: undefined }],
+    ['a lone utm_campaign is kept', '/?utm_campaign=spring&campaignid=1&gclid=SECRETID', google, { utm_source: 'google', utm_medium: 'cpc', utm_campaign: 'spring' }],
+    ['an empty gclid is not an ad', '/?gclid=&campaignid=1', google, { utm_source: undefined, utm_medium: undefined, utm_campaign: undefined, referrer_host: 'google.com' }],
+    ['a plain Google visit stays untagged', '/', google, { utm_source: undefined, utm_medium: undefined, referrer_host: 'google.com' }]
+  ];
+  for (const [name, path, opts, want] of cases) {
+    const { ctx, page, events, errors } = await open();
+    await page.goto(base + path, opts);
+    await sleep(200);
+    await astroNav(page, '/about', 'About');
+    await sleep(200);
+    await page.click('#tel');
+    await sleep(200);
+    ok(events.length >= 3 && events.every((e) => Object.entries(want).every(([k, v]) => e[k] === v)), `${name}: on every event of the session`, events);
+    const stored = await page.evaluate(() => JSON.stringify([{ ...sessionStorage }, { ...localStorage }]));
+    ok(!JSON.stringify(events).includes('SECRETID') && !stored.includes('SECRETID'), `${name}: click id not sent or stored`);
+    ok(errors.length === 0, `${name}: no page errors`, errors);
+    await ctx.close();
+  }
+}
+
 // 3 and 4. Call, email and form leads
 console.log('leads');
 {
