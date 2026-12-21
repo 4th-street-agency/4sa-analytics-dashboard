@@ -2,6 +2,14 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow v0.x semver.
 
+## [0.23.1] 2026-12-21: Ad clicks count as paid search
+
+### Fixed
+
+- **Google Ads and Microsoft Ads visits without UTMs read as organic or Direct.** Auto-tagged ads add a click id to the landing URL but no UTMs, and the tracker kept only UTMs, so a Google Ads visit counted as "Google organic", or as "Direct" when the browser sent no referrer. The tracker now reads `gclid`, `gbraid` or `wbraid` as `google` / `cpc`, and `msclkid` as `bing` / `cpc`, when the URL has no `utm_source` and no `utm_medium`. A numeric `campaignid` becomes the campaign, unless `utm_campaign` is set. The click id itself is never stored or sent.
+
+UTMs on the URL still win. Visits recorded before the update keep their old source. There is no new step and no migration: copy the new `tracker/` folder. From a version before 0.22.0, follow the 0.22.0 notes below.
+
 ## [0.23.0] 2026-12-17: Answers as the engine wrote them, and who it recommends first
 
 ### Added

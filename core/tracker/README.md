@@ -57,6 +57,8 @@ A JSON object per request (`text/plain`, under 4 KB) by `navigator.sendBeacon`, 
 | `heat` | `type`, `visitor`, `session`, `path`, `pv` (an id per pageview), `device` (`mobile` under 768 px wide, `tablet` under 1024, else `desktop`), then `clicks` and or `scroll` (below). Never stored with the other events and never counted as a visit |
 | test | any of the above with `test: true` |
 
+Ad clicks: when the landing URL has `gclid`, `gbraid` or `wbraid` and neither `utm_source` nor `utm_medium`, the session gets `utm_source` `google` and `utm_medium` `cpc`; `msclkid` gives `bing` and `cpc`. With no `utm_campaign`, a numeric `campaignid` in the URL is used for it. UTMs in the URL always win. The click id itself is never sent or stored.
+
 Pageviews and leads also carry `ab: { "<test id>": "<variant key>" }` when the visitor has A/B assignment cookies (`_4sa_ab_<id>`, id `[a-z0-9]{6,16}`, key `[a-z0-9-]{1,20}`). Engage and heat never do. In consent mode, the first pageview sent after consent on a page that was served before it carries `ab.consent = "late"`: the edge could not split that page, so the dashboard's split check leaves it out. Test ids are 10 characters, so `consent` is never one.
 
 A click in `clicks` is `{ s, rx, ry, x, y, h }`: `s` a short CSS selector for the clicked element, `rx` and `ry` the place inside it (0 to 1), `x` the page x as a share of the document width, `y` the page y in px, `h` the document height in px. A click in a form field (input, textarea, select, contenteditable, password fields included) is `{ s, f: 1, x, y, h }`, with no place inside the field. `scroll` is the deepest share of the document seen on this pageview, 0 to 100.
