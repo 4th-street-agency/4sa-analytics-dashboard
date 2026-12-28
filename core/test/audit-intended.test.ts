@@ -28,10 +28,10 @@ test('the list says what an audit can cost', async () => {
   const { q, call } = await setup();
   for (const [i, t] of ['one', 'two'].entries()) await q(`INSERT INTO a_prompts (id, text, engines, active, created_by) VALUES ($1::text, $2::text, '{chatgpt,gemini,ai-mode}', true, 'x')`, [`pa1b2c3d4${i}`, `question ${t}`]);
   const L = (await call('GET')).body;
-  // The page list (1,000) and PAGE_LIMIT page reads (1,000 each) through Monid, then 2 prompts on 3 engines at price times tries:
-  // (5,600 x 2 + 4,800 x 2 + 150 x 3) = 21,250 each.
+  // The page list (1,000) and PAGE_LIMIT page reads (1,000 each) through Monid, then 2 prompts on 3 engines at price times tries,
+  // plus Google AI Mode's one cloro fallback: (5,600 x 2 + 4,800 x 2 + 150 x 3 + 4,800) = 26,050 each.
   assert.equal(PAGE_LIMIT, 150);
-  assert.equal(L.estimate.most, (1000 + 150 * 1000 + 2 * 21_250) / 1e6);
+  assert.equal(L.estimate.most, (1000 + 150 * 1000 + 2 * 26_050) / 1e6);
   const own = await setup({ FIRECRAWL_API_KEY: 'fc-key' });
   assert.equal((await own.call('GET')).body.estimate.most, 0, 'pages read on the site\'s own Firecrawl cost nothing on Monid, and no prompts yet');
 });

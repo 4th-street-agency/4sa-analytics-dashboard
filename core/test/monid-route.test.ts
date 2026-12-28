@@ -386,10 +386,85 @@ test('the engines keep their behaviour on the shared run helper (a COMPLETED 503
   const { check, engineOf } = await import('../server/monid.ts');
   const m = await world({ monid: () => done(null, 0, 503) }, MONID_ONLY);
   const c = await check(m.env, engineOf('ai-mode')!, 'who repairs garage doors', 'US', Date.now() + 60_000);
-  assert.deepEqual([c.ok, c.costMicro, c.attempts], [false, 0, 3]);
+  assert.deepEqual([c.ok, c.costMicro, c.attempts], [false, 0, 4], '3 litescrape tries, then the cloro fallback, which also answered 503');
   assert.match(String(c.error), /Google AI Mode answered with an error \(503\)/);
+  assert.match(String(c.error), /The fallback also failed/);
   const q: Query = m.q;
   assert.deepEqual(await spent(q, m.env, 'monid'), { units: 0, micro: 0 }, 'check() itself records nothing; prompts.ts records');
+});
+
+// ---------- Google AI Mode: litescrape first, cloro once when litescrape fails on its side ----------
+
+const cloroAnswer = (text: string, urls: string[]) => ({ success: true, result: { text, sources: urls.map((url, i) => ({ position: i + 1, label: 'Source ' + (i + 1), url })) } });
+const litescrapeAnswer = (text: string, urls: string[]) => ({ text_blocks: [{ type: 'paragraph', snippet: text }], references: urls.map((link, index) => ({ index, link, title: 'Ref ' + index, source: 'x' })) });
+async function aiMode(monid: (r: Run) => Reply, deadline = Date.now() + 120_000) {
+  const { check, engineOf } = await import('../server/monid.ts');
+  const m = await world({ monid }, MONID_ONLY);
+  return { c: await check(m.env, engineOf('ai-mode')!, 'who repairs garage doors', 'US', deadline), runs: m.runs() };
+}
+
+test('AI Mode fallback: a litescrape answer is used as it is, and cloro is never called', async () => {
+  const { c, runs } = await aiMode(() => done(litescrapeAnswer('Sample Co repairs doors.', ['https://sample.test/']), 150));
+  assert.equal(c.ok, true);
+  assert.deepEqual(runs.map(r => r.provider), ['litescrape']);
+  assert.deepEqual([c.provider, c.costMicro, c.attempts], ['litescrape', 150, 1]);
+  assert.doesNotMatch(String(c.runId), /^cloro:/, 'a litescrape run id is stored as it was');
+});
+
+test('AI Mode fallback: after 3 litescrape 503s, cloro answers once and its answer, cost and provider are kept', async () => {
+  const { c, runs } = await aiMode(r => r.provider === 'litescrape' ? done(null, 0, 503) : done(cloroAnswer('Sample Co and Rival Co.', ['https://rival.example/', 'https://sample.test/a']), 4800));
+  assert.deepEqual(runs.map(r => r.provider), ['litescrape', 'litescrape', 'litescrape', 'cloro']);
+  const fb = runs[3]!;
+  assert.deepEqual([fb.endpoint, fb.input], ['/google/ai-mode', { prompt: 'who repairs garage doors', country: 'US', include: { markdown: true } }], 'cloro takes a POST body like its other engines');
+  assert.equal(c.ok, true);
+  assert.deepEqual(c.answer!.sources.map(s => s.domain), ['rival.example', 'sample.test'], 'cited pages read the same way as the other cloro engines');
+  assert.equal(c.provider, 'cloro');
+  assert.match(String(c.runId), /^cloro:r\d+$/, 'the stored run id names the provider that answered');
+  assert.deepEqual([c.costMicro, c.attempts, c.error], [4800, 4, null], 'the litescrape 503s cost nothing; the fallback costs what it reported');
+});
+
+test('AI Mode fallback: when cloro fails too the check is failed, with both reasons, and costs only what was billed', async () => {
+  const { c, runs } = await aiMode(r => r.provider === 'litescrape' ? done(null, 0, 503) : done(null, 0, 502));
+  assert.deepEqual(runs.map(r => r.provider), ['litescrape', 'litescrape', 'litescrape', 'cloro']);
+  assert.deepEqual([c.ok, c.answer, c.costMicro, c.attempts], [false, null, 0, 4]);
+  assert.match(String(c.error), /\(503\).*The fallback also failed: .*\(502\)/);
+});
+
+test('AI Mode fallback: never for a 4xx the request caused, a key or wallet problem, or with no time left', async () => {
+  const bad = await aiMode(() => done(null, 0, 400));
+  assert.deepEqual(bad.runs.map(r => r.provider), ['litescrape', 'litescrape', 'litescrape'], 'a 400 is not retried on another provider');
+  assert.equal(bad.c.ok, false);
+  const { check, engineOf } = await import('../server/monid.ts');
+  for (const status of [402, 401]) {
+    const m = await world({ monid: () => ({ status, body: {} }) }, MONID_ONLY);
+    await check(m.env, engineOf('ai-mode')!, 'q', 'US', Date.now() + 120_000);
+    assert.deepEqual(m.runs().map(r => r.provider), ['litescrape'], `a ${status} stops at once`);
+  }
+  const late = await aiMode(() => done(null, 0, 503), Date.now() + 20_000);
+  assert.equal(late.runs.some(r => r.provider === 'cloro'), false, 'too close to the deadline for a fallback call');
+});
+
+test('AI Mode fallback: a litescrape run lost while it was going falls back, without a second litescrape run', async () => {
+  const { c, runs } = await aiMode(r => r.provider === 'litescrape' ? { later: [{ status: 500, body: {} }] } as any : done(cloroAnswer('Sample Co.', ['https://sample.test/']), 4800));
+  assert.deepEqual(runs.map(r => r.provider), ['litescrape', 'cloro'], 'the lost run may still bill, so it is not started again; cloro is asked once');
+  assert.deepEqual([c.ok, c.provider, c.costMicro], [true, 'cloro', 150 + 4800], 'the lost run is counted at its price, the fallback at what it reported');
+});
+
+test('AI Mode fallback: a request Monid refused as wrong (400, 422) or a rate limit (429) is not sent to cloro', async () => {
+  for (const status of [400, 422, 429]) {
+    const { c, runs } = await aiMode(() => ({ status, body: { message: 'input is not valid' } }));
+    assert.equal(c.ok, false);
+    assert.equal(runs.some(r => r.provider === 'cloro'), false, `a Monid ${status} stays on litescrape`);
+  }
+});
+
+test('AI Mode fallback: a litescrape run with no answer in it falls back too, and the hold covers the fallback', async () => {
+  const { holdOf, engineOf } = await import('../server/monid.ts');
+  const { c, runs } = await aiMode(r => r.provider === 'litescrape' ? done({}, 150) : done(cloroAnswer('Sample Co.', ['https://sample.test/']), 4800));
+  assert.deepEqual(runs.map(r => r.provider), ['litescrape', 'litescrape', 'litescrape', 'cloro']);
+  assert.deepEqual([c.ok, c.costMicro], [true, 3 * 150 + 4800], 'billed empty answers are kept in the cost');
+  assert.equal(holdOf(engineOf('ai-mode')!), 3 * 150 + 4800);
+  assert.equal(holdOf(engineOf('chatgpt')!), 2 * 5600, 'engines with no fallback hold as before');
 });
 
 test('the weekly health job keeps a Monid crawl id in its note and picks it up on the next run', async () => {

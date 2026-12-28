@@ -18,7 +18,11 @@ export interface Engine {
   /** Monid's published price per answer, in micro dollars. Used for the cap before a call, and when a run reports no cost. */
   priceMicro: number;
   input: (prompt: string, country: string) => Record<string, unknown>;
+  /** A second provider for the same surface, asked once when every try above failed for a reason on the provider's side. */
+  fallback?: Fallback;
 }
+/** One more call to another provider: its price is held and charged only when it runs. */
+export interface Fallback { provider: string; endpoint: string; priceMicro: number; input: (prompt: string, country: string) => Record<string, unknown> }
 // cloro's endpoints are POST: the body is { prompt, country } (country in capitals, as in 'US'). include.markdown adds the
 // answer with its formatting as result.markdown, beside the same result.text, at no extra cost.
 const ask = (prompt: string, country: string) => ({ prompt, country, include: { markdown: true } });
@@ -30,7 +34,12 @@ export const ENGINES: Engine[] = [
   // cloro's Perplexity endpoint answers 400 MODEL_UNAVAILABLE for every call (Perplexity blocks logged-out sessions), so
   // Gemini, which cloro says to use instead and which answers in the same shape, takes its place.
   { id: 'gemini', label: 'Gemini', provider: 'cloro', endpoint: '/gemini/ask', tries: 2, priceMicro: 4800, input: ask },
-  { id: 'ai-mode', label: 'Google AI Mode', provider: 'litescrape', endpoint: '/google/ai-mode', tries: 3, priceMicro: 150, input: search },
+  // Google AI Mode: litescrape first (3 tries), then once through cloro's /google/ai-mode when all three fail on litescrape's
+  // side. cloro's endpoint is POST { prompt, country } like its others and answers in the same shape (result.text and
+  // result.sources). Monid lists it at 6 cloro credits an answer, the same as Gemini and Bing AI Mode: $0.0048
+  // (monid inspect -p cloro -e /google/ai-mode; cloro.com/docs/api-reference/endpoint/monitor-aimode).
+  { id: 'ai-mode', label: 'Google AI Mode', provider: 'litescrape', endpoint: '/google/ai-mode', tries: 3, priceMicro: 150, input: search,
+    fallback: { provider: 'cloro', endpoint: '/google/ai-mode', priceMicro: 4800, input: ask } },
   { id: 'ai-overview', label: 'Google AI Overviews', provider: 'litescrape', endpoint: '/google/ai-overview', tries: 3, priceMicro: 150, input: search },
   // Bing AI Mode, the AI answer page at bing.com/copilotsearch. cloro closed its Copilot app endpoint (400 MODEL_UNAVAILABLE:
   // Copilot blocks logged-out sessions) and says to use this one, which answers in the same shape. The id stays 'copilot', so
@@ -38,6 +47,8 @@ export const ENGINES: Engine[] = [
   { id: 'copilot', label: 'Bing AI Mode', provider: 'cloro', endpoint: '/bing/ai-mode', tries: 2, priceMicro: 4800, input: ask }
 ];
 export const DEFAULT_ENGINES = ['chatgpt', 'gemini', 'ai-mode'];
+/** The most one check can cost: every try, and the fallback when an engine has one. Held against the cap before the call. */
+export const holdOf = (e: Engine) => e.priceMicro * e.tries + (e.fallback?.priceMicro ?? 0);
 export const engineOf = (id: string) => ENGINES.find(e => e.id === id) || null;
 /** Engines that are no longer run, kept so the answers already stored under them still read by name. */
 const RETIRED_LABELS: Record<string, string> = { perplexity: 'Perplexity' };
@@ -56,6 +67,12 @@ export interface Check {
   attempts: number;
   /** The run was left going or lost: it may still answer and bill, so check() does not start another. */
   unresolved?: boolean;
+  /** The provider that gave this result: the engine's own, or its fallback's. */
+  provider?: string;
+  /** Why the last call failed, for the fallback rule: a RunResult kind, or 'empty' for a run with no answer in it. */
+  failure?: Exclude<RunResult, { ok: true }>['kind'] | 'empty';
+  /** The provider's HTTP status on a failed call, when one came back. */
+  http?: number;
 }
 
 export const hostOf = (url: string): string => {
@@ -479,36 +496,70 @@ export async function runStatus(env: Env, key: string, runId: string, timeoutMs:
 /** One call: start the run, wait for an async run until the deadline, and say whether an answer came back. */
 async function once(env: Env, key: string, engine: Engine, prompt: string, country: string, deadline: number): Promise<Check> {
   const r = await run(env, key, { provider: engine.provider, endpoint: engine.endpoint, input: engine.input(prompt, country) }, deadline, { label: engine.label });
+  const provider = engine.provider;
   // The run's own cost when Monid reports one. Provider errors are not charged; a run left going (or lost) may be.
   if (!r.ok) {
     const unresolved = r.kind === 'pending' || r.kind === 'lost';
     const costMicro = unresolved ? engine.priceMicro : r.reportedMicro ?? 0;
-    return { ok: false, error: r.error, answer: null, costMicro, runId: r.runId, attempts: 1, ...(unresolved ? { unresolved: true } : {}) };
+    return { ok: false, error: r.error, answer: null, costMicro, runId: r.runId, attempts: 1, provider, failure: r.kind, ...(r.http !== undefined ? { http: r.http } : {}), ...(unresolved ? { unresolved: true } : {}) };
   }
   const costMicro = r.reportedMicro ?? engine.priceMicro;
   const answer = readAnswer(r.output);
-  if (!answer) return { ok: false, error: `${engine.label} sent no answer.`, answer: null, costMicro, runId: r.runId, attempts: 1 };
-  return { ok: true, error: null, answer, costMicro, runId: r.runId, attempts: 1 };
+  if (!answer) return { ok: false, error: `${engine.label} sent no answer.`, answer: null, costMicro, runId: r.runId, attempts: 1, provider, failure: 'empty' };
+  return { ok: true, error: null, answer, costMicro, runId: r.runId, attempts: 1, provider };
 }
 
-// A key or wallet problem will not clear on a retry.
+// A key or wallet problem, or a blocked run, will not clear on a retry.
 const FINAL_ERRORS = /refused the key|wallet is empty|blocked the run/;
 
-/** Asks one engine one prompt, with the engine's retries, until it answers or the deadline passes. */
+/**
+ * Whether a failed check goes to the engine's fallback: only for a failure on the provider's side, read from the failure's
+ * kind and status, never its words. Yes for a 5xx from the provider, a run with no answer in it, and no answer in time (a
+ * run left going or lost, Monid not reached, or a run Monid timed out). No for any 4xx (the request itself was wrong, or a
+ * limit another provider would not lift), a key or wallet problem (the same Monid account either way), a blocked or failed
+ * run, and a provider error with no status, since a fallback that may not help is not worth paying for.
+ */
+export function fallsBack(c: Check): boolean {
+  if (c.ok) return false;
+  if (c.http !== undefined && c.http < 500) return false;
+  switch (c.failure) {
+    case 'provider': return c.http !== undefined && c.http >= 500;
+    case 'empty': case 'pending': case 'lost': case 'unreached': return true;
+    case 'final': return c.error === TOO_LONG;
+    default: return false;
+  }
+}
+/** Time a fallback call needs before the deadline: cloro's AI Mode answers in about 16 s, 21 s at the tail. */
+export const FALLBACK_MS = 25_000;
+
+/** Asks one engine one prompt, with the engine's retries and then its fallback, until it answers or the deadline passes. */
 export async function check(env: Env, engine: Engine, prompt: string, country: string, deadline: number): Promise<Check> {
   const key = String(env.MONID_API_KEY || '').trim();
   if (!key) return { ok: false, error: 'MONID_API_KEY is not set.', answer: null, costMicro: 0, runId: null, attempts: 0 };
+  const fb = engine.fallback;
+  // With a fallback, the engine's own tries stop FALLBACK_MS early, so a slow or timed out run still leaves the fallback its
+  // time. When the deadline is too close for both, the engine's own tries get all of it, as before.
+  const own = fb && deadline - FALLBACK_MS > Date.now() + 10_000 ? deadline - FALLBACK_MS : deadline;
   let last: Check | null = null, cost = 0;
   for (let i = 1; i <= engine.tries; i++) {
-    if (i > 1 && Date.now() + 5000 > deadline) break;
-    last = await once(env, key, engine, prompt, country, deadline);
+    if (i > 1 && Date.now() + 5000 > own) break;
+    last = await once(env, key, engine, prompt, country, own);
     cost += last.costMicro;
     last = { ...last, costMicro: cost, attempts: i };
     if (last.ok || FINAL_ERRORS.test(last.error || '')) break;
-    // A run left going or lost may still answer and bill: another run would pay twice for one answer.
+    // A run left going or lost may still answer and bill: another run of it would pay twice for one answer.
     if (last.unresolved) break;
   }
-  return last!;
+  if (!fb || !last || !fallsBack(last) || Date.now() + FALLBACK_MS > deadline) return last!;
+  // The fallback's cost is added only here, when it runs. Every fallback run's stored id names its provider (cloro:<id>,
+  // or cloro:none when Monid gave no id), so a check that went to the fallback can be told apart without a new column;
+  // ok says whether it answered.
+  const second = await once(env, key, { ...engine, provider: fb.provider, endpoint: fb.endpoint, priceMicro: fb.priceMicro, input: fb.input, tries: 1, fallback: undefined }, prompt, country, deadline);
+  const runId = `${fb.provider}:${second.runId ?? 'none'}`;
+  const attempts = last.attempts + 1;
+  if (second.ok) return { ...second, runId, costMicro: cost + second.costMicro, attempts };
+  // Both failed: the check is failed, with both reasons and what both cost.
+  return { ...second, runId, costMicro: cost + second.costMicro, attempts, error: `${last.error} The fallback also failed: ${second.error}` };
 }
 
 /** The wallet balance in dollars, or null when Monid cannot be read. */
