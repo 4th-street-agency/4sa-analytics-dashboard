@@ -3,26 +3,26 @@
 (function (w, d) {
   'use strict';
   try {
-    // No-track flag (?_4sa_nt=1 or window.name _4sa_nt): nothing runs.
+    // No-track (?_4sa_nt=1 or window.name _4sa_nt): nothing runs.
     if (/^\/admin(\/|$)/.test(w.location.pathname) || /[?&]_4sa_nt=1(&|$)/.test(w.location.search) || w.name === '_4sa_nt' || w.__4saAnalytics) return;
 
     var el = d.currentScript || d.querySelector('script[data-endpoint]');
     var EP = (el && el.getAttribute('data-endpoint')) || '/api/a/collect';
     var IDLE = 18e5, CAP = 18e5, SK = '_4sa_s', VK = '_4sa_v';
-    // data-consent="required": nothing stored or sent until the cookie _4sa_consent=1. pre: page served before it.
+    // data-consent="required": nothing stored or sent until cookie _4sa_consent=1. pre: page served before.
     var CM = !!el && el.getAttribute('data-consent') === 'required';
     function consented() { return !CM || /(?:^|;\s*)_4sa_consent=1(?:;|$)/.test(d.cookie); }
     var pre = !consented();
     var now = Date.now, st = null, vid = null, lastKey = null;
     var cur = { p: '', t: '' }, acc = 0, t0 = null, hasFocus = true, internal = false;
-    // Heat: data-heat-sample (0 to 1, default 1) of sessions; data-heat="off" is 0.
+    // Heat: data-heat-sample (0 to 1, default 1); data-heat="off" is 0.
     // Per pageview: pid id, hb buffer, hn count, sc deepest scroll, ss last sent.
     var HS = el && el.getAttribute('data-heat') === 'off' ? 0 : parseFloat(el && el.getAttribute('data-heat-sample'));
     if (!(HS >= 0)) HS = 1;
     var pid = '', hb = [], hn = 0, sc = 0, ss = 0, de = d.documentElement;
 
-    // Internal device tag: ?internal=1 marks this browser as the team's or the client's own, ?internal=0 clears it.
-    // The dashboard sets it when someone signs in. localStorage holds only '1' or '0' under _4sa_i.
+    // Internal device tag: ?internal=1 marks the team's or client's browser, ?internal=0 clears it.
+    // Set on dashboard sign-in. _4sa_i holds only '1' or '0'.
     try {
       var iq = new URLSearchParams(w.location.search).get('internal');
       if ((iq === '1' || iq === '0') && consented()) w.localStorage.setItem('_4sa_i', iq);
@@ -48,8 +48,7 @@
     }
     function clip(s, n) { return String(s == null ? '' : s).slice(0, n); }
 
-    // Visitor id: localStorage only. Under Global Privacy Control nothing is stored
-    // and the session id stands in for the visitor.
+    // Visitor id: localStorage only. Under GPC nothing is stored; the session id stands in.
     function visitor() {
       if (w.navigator.globalPrivacyControl === true) return st.id;
       if (vid) return vid;
@@ -61,7 +60,7 @@
       return vid;
     }
 
-    // Session: sessionStorage, new after 30 minutes idle. Holds the first pageview's UTMs and referrer.
+    // Session: sessionStorage, new after 30 min idle. Keeps the first page's UTMs and referrer.
     function saveS() { if (consented()) try { w.sessionStorage.setItem(SK, JSON.stringify(st)); } catch (e) {} }
     // No consent: forget the ids.
     function allow() {
@@ -77,6 +76,14 @@
         k = q.get('utm_' + n);
         if (k) u['utm_' + n] = clip(k, 100);
       });
+      // Ad click id, no UTMs: paid. Id never kept.
+      k = q.get('gclid') || q.get('gbraid') || q.get('wbraid') ? 'google' : q.get('msclkid') && 'bing';
+      if (k && !u.utm_source && !u.utm_medium) {
+        u.utm_source = k;
+        u.utm_medium = 'cpc';
+        k = q.get('campaignid');
+        if (k > 0 && !u.utm_campaign) u.utm_campaign = clip(k, 100);
+      }
       r = host(d.referrer);
       if (r === host(w.location.href)) r = '';
       if (r) u.referrer_host = clip(r, 100);
@@ -99,7 +106,7 @@
       // A/B assignment cookies, read only.
       if (o.type === 'pageview' || o.type === 'lead') {
         while ((m = re.exec(d.cookie))) (ab = ab || {})[m[1]] = m[2];
-        // Served unsplit before consent: left out of the split check. Test ids are 10 characters.
+        // Served unsplit before consent: out of the split check. Test ids are 10 chars.
         if (pre && o.type === 'pageview') { (ab = ab || {}).consent = 'late'; pre = false; }
         if (ab) o.ab = ab;
       }
@@ -118,7 +125,7 @@
       } catch (e) { return Promise.resolve({ ok: false, status: 0 }); }
     }
 
-    // Engage: focused, visible time, accumulated into one event per hide or navigation.
+    // Engage: focused, visible time, one event per hide or navigation.
     function run() { if (t0 === null && d.visibilityState === 'visible' && hasFocus) t0 = now(); }
     function stop() { if (t0 !== null) { acc += now() - t0; t0 = null; } }
     function flush() {
@@ -129,7 +136,7 @@
       hsend(1);
     }
 
-    // Heat: clicks in chunks of 10, the rest and scroll at the flush. Never text or values.
+    // Heat: clicks in tens, the rest and scroll at flush. Never text or values.
     function heat() { return st && st.h && cur.p; }
     function depth() {
       if (heat()) sc = Math.max(sc, Math.min(100, Math.round((w.scrollY + w.innerHeight) / (de.scrollHeight || 1) * 100)));
@@ -162,7 +169,7 @@
     }
     function hclick(e) {
       var t = e.target, f, r, o, W = de.scrollWidth || 1, c = function (v) { return Math.round(Math.min(1, Math.max(0, v || 0)) * 1000) / 1000; };
-      // detail 0: keyboard or synthetic, no place on the page.
+      // detail 0: keyboard or synthetic, no place.
       if (!heat() || hn >= 50 || !e.detail || !t || t.nodeType !== 1) return;
       f = t.closest('input,textarea,select') || (t.isContentEditable && t.closest('[contenteditable]'));
       o = { s: path(f || t), x: c(e.pageX / W), y: Math.round(e.pageY), h: de.scrollHeight };
@@ -198,7 +205,7 @@
       run();
     }
 
-    // Any interaction after a long idle starts a new session and counts its first page.
+    // Interaction after a long idle starts a new session and counts its page.
     function act() {
       var n = now();
       if (st && cur.p && n - st.last > IDLE) { flush(); newSession(); pv(true); }
@@ -217,7 +224,7 @@
       var a =e.target && e.target.closest && e.target.closest('a[href^="tel:"],a[href^="mailto:"]');
       if (!a) { act(); return; }
       var h = a.getAttribute('href'), t = h.replace(/^[a-z]+:/i, ''), call = h.charAt(0).toLowerCase() === 't';
-      // mailto:?subject=... has no address: it shares the page, so it is not an email lead.
+      // mailto:?subject=... has no address: a page share, not an email lead.
       if (!call && !t.split('?')[0].trim()) { act(); return; }
       lead(call ? 'call' : 'email', t);
     }), true);
@@ -225,7 +232,7 @@
       d.addEventListener(n, safe(act), { capture: true, passive: true });
     });
     w.addEventListener('scroll', safe(depth), { passive: true });
-    // Fired by the site after setting or removing _4sa_consent.
+    // Fired by the site after it sets or removes _4sa_consent.
     w.addEventListener('4sa:consent', safe(function () { if (allow() && !lastKey) pv(true); }));
     w.addEventListener('analytics:lead', safe(function (e) {
       var x = e.detail || {};
@@ -240,7 +247,7 @@
     w.addEventListener('focus', safe(function () { hasFocus = true; run(); }));
     w.addEventListener('pageshow', safe(function (e) { if (e.persisted) pv(true); }));
 
-    // Navigation: Astro view transitions, History API and back/forward. One pageview per URL change.
+    // Navigation: Astro transitions, History API, back/forward. One pageview per URL.
     function later() { setTimeout(safe(function () { pv(false); }), 100); }
     d.addEventListener('astro:page-load', safe(function () { pv(false); }));
     w.addEventListener('popstate', safe(later));
@@ -254,7 +261,7 @@
     });
 
     w.__4saAnalytics = {
-      // Sends one event flagged test:true so setup can prove the pipeline. Resolves { ok, status }.
+      // One event flagged test:true, to prove the pipeline. Resolves { ok, status }.
       test: function () {
         try {
           if (missing()) newSession();

@@ -8,6 +8,14 @@ All notable changes to this package are documented here. The format follows [Kee
 
 - **Google AI Mode has a backup.** When all 3 tries on the usual provider (litescrape) fail on its side, with a 5xx error, no answer in time or an empty answer, the check asks cloro's Google AI Mode once. Its cited pages are read the same way as the other cloro engines. That call costs about $0.0048 and is charged only when it runs. A request the provider refused as wrong (a 4xx), or a key or wallet problem, never goes to the backup. A check that went to the backup has its run id stored as `cloro:<id>`, whether or not the backup answered. When a backup is set, the usual provider's tries stop 25 seconds before the sweep's deadline so the backup still has time. The most a Google AI Mode check can cost, which is held against the monthly cap, goes from $0.00045 to $0.00525. No database change.
 
+## [0.23.1] 2026-12-21: Ad clicks count as paid search
+
+### Fixed
+
+- **Google Ads and Microsoft Ads visits without UTMs read as organic or Direct.** Auto-tagged ads add a click id to the landing URL but no UTMs, and the tracker kept only UTMs, so a Google Ads visit counted as "Google organic", or as "Direct" when the browser sent no referrer. The tracker now reads `gclid`, `gbraid` or `wbraid` as `google` / `cpc`, and `msclkid` as `bing` / `cpc`, when the URL has no `utm_source` and no `utm_medium`. A numeric `campaignid` becomes the campaign, unless `utm_campaign` is set. The click id itself is never stored or sent.
+
+UTMs on the URL still win. Visits recorded before the update keep their old source. There is no new step and no migration: copy the new `tracker/` folder. From a version before 0.22.0, follow the 0.22.0 notes below.
+
 ## [0.23.0] 2026-12-17: Answers as the engine wrote them, and who it recommends first
 
 ### Added
